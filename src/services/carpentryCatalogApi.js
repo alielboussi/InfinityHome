@@ -329,6 +329,33 @@ export async function postSetFloor2ProductStock(assemblyId, quantity) {
   });
 }
 
+export async function fetchFarmCatalogList() {
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(await staffAuthHeaders()),
+  };
+  const resp = await fetch(apiUrl('/api/warehouse-mobile'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ op: 'catalog-farm-list' }),
+  });
+  const { payload } = await parseResponse(resp);
+  if (!resp.ok || payload?.ok === false) {
+    throw new Error(payload?.error || `Farm catalog failed (${resp.status})`);
+  }
+  return payload;
+}
+
+export async function postCreateFarmProduct({ name, sku, quantity }) {
+  invalidateProductionPortalSnapshotCache();
+  return postCarpentryCatalog({
+    op: 'create-farm-product',
+    name,
+    sku,
+    quantity,
+  });
+}
+
 export async function postSetFarmProductStock(assemblyId, quantity) {
   invalidateProductionPortalSnapshotCache();
   try {
