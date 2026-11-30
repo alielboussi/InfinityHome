@@ -64,33 +64,48 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
   }, [toast]);
 
   const setScreenAccess = (screenId, allowed) => {
-    setGrant((prev) => ({
-      ...prev,
-      screens: {
+    setGrant((prev) => {
+      const screens = {
         ...prev.screens,
         [screenId]: buildMobileScreenAccessRow(allowed),
-      },
-    }));
+      };
+      if (screenId === 'warehouse_storerooms') {
+        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
+          screens[id] = buildMobileScreenAccessRow(allowed);
+        });
+      }
+      return { ...prev, screens };
+    });
   };
 
   const setLocationStockIncrease = (screenId, allowed) => {
-    setGrant((prev) => ({
-      ...prev,
-      location_stock_increase: {
+    setGrant((prev) => {
+      const next = {
         ...(prev.location_stock_increase || {}),
         [screenId]: allowed ? 'allow' : 'deny',
-      },
-    }));
+      };
+      if (screenId === 'warehouse_storerooms') {
+        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
+          next[id] = allowed ? 'allow' : 'deny';
+        });
+      }
+      return { ...prev, location_stock_increase: next };
+    });
   };
 
   const setLocationPhotoUpload = (screenId, allowed) => {
-    setGrant((prev) => ({
-      ...prev,
-      location_photo_upload: {
+    setGrant((prev) => {
+      const next = {
         ...(prev.location_photo_upload || {}),
         [screenId]: allowed ? 'allow' : 'deny',
-      },
-    }));
+      };
+      if (screenId === 'warehouse_storerooms') {
+        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
+          next[id] = allowed ? 'allow' : 'deny';
+        });
+      }
+      return { ...prev, location_photo_upload: next };
+    });
   };
 
   const handleSave = async () => {

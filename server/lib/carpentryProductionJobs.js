@@ -434,7 +434,7 @@ export async function finishCarpentryProductionJob(sb, {
     },
   });
 
-  if (dest === 'floor1' && linkedQuoteId && !meta.catalog_manufacture) {
+  if ((dest === 'floor1' || dest === 'delivery') && linkedQuoteId && !meta.catalog_manufacture) {
     try {
       const { printQuoteOrderLabelsForQuote } = await import('./quoteProductionRouting.js');
       await printQuoteOrderLabelsForQuote(sb, {
@@ -444,6 +444,26 @@ export async function finishCarpentryProductionJob(sb, {
       });
     } catch (labelErr) {
       console.warn('[carpentryProductionJobs] order label print failed:', labelErr?.message || labelErr);
+    }
+  } else if (dest === 'delivery' && !meta.catalog_manufacture) {
+    try {
+      const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
+      const labelName = String(job.product_name || '').trim();
+      if (labelName) {
+        await enqueueWarehouseProductionLabelJob(sb, {
+          name: labelName,
+          sku: String(job.product_sku || meta.quote_number || labelName).trim(),
+          qty,
+          printedBy: producedBy || 'Carpentry workshop',
+          source: 'quote_production_complete',
+          printedAt: new Date(),
+          customerName: meta.customer_name,
+          customerPhone: meta.customer_phone,
+          quoteNumber: meta.quote_number,
+        });
+      }
+    } catch (labelErr) {
+      console.warn('[carpentryProductionJobs] delivery label print failed:', labelErr?.message || labelErr);
     }
   }
 

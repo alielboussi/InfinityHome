@@ -3,6 +3,7 @@ import { isWarehouseSetAssembly } from './warehouseSetMath.js';
 import { parseCarpentryMeta } from './carpentryCatalogView.js';
 import { findUpholsteryFinishedForRawAssembly } from './upholsteryCatalogView.js';
 import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
+import { assemblyUsesPacketBom } from './warehouseCatalogProductCompleteness.js';
 
 /** Unfinished WIP on Floor 2 for carpentry / Floor 2 products. */
 export function buildCarpentryFinishingCandidates(assemblies, inventoryRows, floor2LocationId) {
@@ -19,6 +20,8 @@ export function buildCarpentryFinishingCandidates(assemblies, inventoryRows, flo
   for (const row of allRows) {
     if (!row?.id || !isWarehouseProductAssembly(row) || isWarehouseSetAssembly(row)) continue;
     if (row?.metadata?.storeroom?.is_storeroom_material === true) continue;
+    const farmMeta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    if (farmMeta.farm_catalog === true || farmMeta.farm_warehouse_product === true) continue;
     const aid = String(row.id);
     const qty = qtyByAssembly.get(aid) || 0;
     const hasFloor2InventoryRow = qtyByAssembly.has(aid);
@@ -26,6 +29,8 @@ export function buildCarpentryFinishingCandidates(assemblies, inventoryRows, flo
     const inCarpentry = carpentryMeta.selected;
     const linkedUpholstery = Boolean(findUpholsteryFinishedForRawAssembly(allRows, aid));
     const hasFloor2WipPhoto = Boolean(readWarehouseFloor2WipImageUrl(row));
+    const floor2Wip = qty > 0 || inCarpentry || linkedUpholstery || hasFloor2WipPhoto;
+    if (assemblyUsesPacketBom(row) && !floor2Wip) continue;
     if (qty <= 0 && !inCarpentry && !linkedUpholstery && !hasFloor2WipPhoto && !hasFloor2InventoryRow) continue;
     const wipImage = readWarehouseFloor2WipImageUrl(row);
     results.push({

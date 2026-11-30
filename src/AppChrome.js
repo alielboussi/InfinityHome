@@ -124,6 +124,7 @@ const TITLE_MAP = {
   '/showroom-orders': 'Showroom Orders',
   '/showroom-orders/create': 'Showroom Orders',
   '/hassan-floor-2': 'Floor 2',
+  '/hassan-farm': 'Farm',
   '/quotationer': 'Create Quote',
   '/sales-report': 'Sales Report',
   '/sales-report-mobile': 'Sales Report',

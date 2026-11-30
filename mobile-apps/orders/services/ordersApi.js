@@ -64,6 +64,11 @@ export async function fetchOrdersShowroomFloor2() {
   return payload?.products || [];
 }
 
+export async function fetchOrdersFarmList() {
+  const payload = await warehouseMobileRequest('orders-farm-list');
+  return payload?.products || [];
+}
+
 export function createOrdersShowroomQuote(lines) {
   return warehouseMobileRequest('orders-showroom-create', { lines });
 }

@@ -28,6 +28,15 @@ import { formatAssemblyDimensions } from './utils/warehouseAssemblySpecs';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 import { isWarehouseAccessorySubcategory } from './utils/warehouseAccessoryCatalog';
 
+const UNCATEGORIZED_FILTER = '__uncategorized__';
+
+function assemblyMatchesCategoryFilter(asm, categoryFilter) {
+  if (!categoryFilter) return true;
+  const id = String(asm?.category_id || '').trim();
+  if (categoryFilter === UNCATEGORIZED_FILTER) return !id;
+  return id === String(categoryFilter);
+}
+
 function floor2ProductDisplayName(asm, fallback = '') {
   const explicitSetName = String(asm?.metadata?.floor2_set_name || '').trim();
   if (explicitSetName) return explicitSetName;
@@ -48,7 +57,7 @@ function buildAssemblyMapFromCatalog(catalog) {
 
 export default function WarehouseFloor2Page({
   pageTitle = 'Warehouse Floor 2',
-  pageSubtitle = 'Unfinished carpentry WIP (after workshop Manufacture, manual add from Floor 1, or create here). New Floor 2 products also list on Floor 1; new Floor 1 products seed Floor 2 WIP automatically.',
+  pageSubtitle = 'Floor 2 WIP only. Floor 1 catalog products stay on Floor 1 (search them there).',
   embedInHub = false,
   readOnly = false,
   loadFreshOnMount = false,
@@ -67,6 +76,7 @@ export default function WarehouseFloor2Page({
   const [warehouseSetCandidates, setWarehouseSetCandidates] = useState(() => initialCatalog?.setCandidates || []);
   const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [stockEditById, setStockEditById] = useState({});
   const [busyId, setBusyId] = useState('');
   const sessionUser = useMemo(() => getCurrentUser(), []);
@@ -228,20 +238,28 @@ export default function WarehouseFloor2Page({
     [displayFloor2Stock, assemblyById],
   );
 
+  const sortedCategories = useMemo(
+    () => [...(categories || [])]
+      .map((c) => ({ id: String(c.id), name: String(c.name || '').trim() }))
+      .filter((c) => c.name)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [categories],
+  );
+
   const filteredStockFamilyGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return stockFamilyGroups;
     return stockFamilyGroups.filter((group) => {
+      const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
+      const asm = assemblyById.get(aid);
+      if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
+      if (!q) return true;
       if (String(group.familyBase || '').toLowerCase().includes(q)) return true;
-      return (group.rows || []).some((row) => {
-        const aid = String(row.assembly_id || '');
-        const asm = assemblyById.get(aid);
-        const name = String(asm?.name || '').toLowerCase();
-        const sku = String(asm?.family_sku || '').toLowerCase();
-        return name.includes(q) || sku.includes(q);
-      });
+      const name = String(asm?.name || '').toLowerCase();
+      const sku = String(asm?.family_sku || '').toLowerCase();
+      const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
+      return name.includes(q) || sku.includes(q) || cat.includes(q);
     });
-  }, [stockFamilyGroups, search, assemblyById]);
+  }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName]);
 
   const renderStockEditor = (aid, rowQty) => {
     const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : rowQty;
@@ -438,18 +456,29 @@ export default function WarehouseFloor2Page({
       ) : null}
       {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
 
-      <div className="kitwe-catalog-add-toolbar kitwe-catalog-add-toolbar--inline-row">
-        <div className="carpentry-add-search-wrap kitwe-catalog-add-toolbar__search">
-          <input
-            type="search"
-            className="kitwe-search-input carpentry-add-search-input kitwe-catalog-search"
-            style={{ width: '100%' }}
-            placeholder="Search Floor 2 products by name or SKU…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        {!readOnly ? (
+      <div className="warehouse-catalog-filter-row warehouse-catalog-filter-row--flat">
+        <input
+          type="search"
+          className="warehouse-catalog-filter-control warehouse-catalog-search products-search-bar"
+          placeholder="Search Floor 2 products by name or SKU…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          className="warehouse-catalog-filter-control warehouse-catalog-category-select"
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="Filter by category"
+        >
+          <option value="">All categories</option>
+          <option value={UNCATEGORIZED_FILTER}>Uncategorized</option>
+          {sortedCategories.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+      </div>
+      {!readOnly ? (
+        <div className="kitwe-catalog-add-toolbar kitwe-catalog-add-toolbar--inline-row">
           <CategoryRemainingChecklist
             toolbarInline
             categories={categories}
@@ -461,18 +490,18 @@ export default function WarehouseFloor2Page({
             addButtonLabel="Add selected to Floor 2"
             onAddSelected={handleAddFloor2Batch}
           />
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {loading ? <p>Loading…</p> : null}
 
-      {!loading && search.trim() && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
+      {!loading && (search.trim() || categoryFilter) && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
-          No Floor 2 products match your search.
+          No Floor 2 products match your search or category.
         </p>
       ) : null}
 
-      {!loading && !search.trim() && stockFamilyGroups.length === 0 ? (
+      {!loading && !search.trim() && !categoryFilter && stockFamilyGroups.length === 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
           No unfinished products on Floor 2 yet. Add from Floor 1 above, create in the carpentry app, or set stock on
           a carpentry-catalog product.

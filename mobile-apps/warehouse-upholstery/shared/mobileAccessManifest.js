@@ -179,10 +179,22 @@ export function isWarehouseProductStockQtyEditAllowed(grant) {
 export const FLOOR2_AND_STOREROOM_SCREEN_IDS = Object.freeze([
   'warehouse_floor_2',
   'warehouse_farm_1',
+  'warehouse_storerooms',
   'warehouse_storeroom_1',
   'warehouse_storeroom_2',
   'warehouse_storeroom_3',
 ]);
+
+export const LEGACY_STOREROOM_SCREEN_IDS = Object.freeze([
+  'warehouse_storeroom_1',
+  'warehouse_storeroom_2',
+  'warehouse_storeroom_3',
+]);
+
+export function isStoreroomsCatalogPageAllowed(grant) {
+  if (isMobileScreenAccessAllowed(grant, 'warehouse_storerooms')) return true;
+  return LEGACY_STOREROOM_SCREEN_IDS.some((id) => isMobileScreenAccessAllowed(grant, id));
+}
 
 export function isCatalogLocationStockIncreaseAllowed(grant, screenId, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
@@ -214,9 +226,7 @@ export function isWarehouseFloor2CreateSetAllowed(grant, email) {
 export const MOBILE_DASHBOARD_NAV_SCREEN_IDS = Object.freeze([
   'warehouse_products',
   'warehouse_farm_1',
-  'warehouse_storeroom_1',
-  'warehouse_storeroom_2',
-  'warehouse_storeroom_3',
+  'warehouse_storerooms',
   'warehouse_packets',
   'warehouse_unused_packets',
   'warehouse_incomplete_products',
@@ -248,29 +258,36 @@ export const MOBILE_SCREENS = Object.freeze([
   {
     id: 'warehouse_farm_1',
     label: 'Farm',
-    description: 'Farm warehouse — same SKUs and Floor 2 WIP photos; independent farm on-hand qty',
+    description: 'Farm warehouse — own product list; SKUs may match Floor 1 / Floor 2',
+    permissionMatrix: true,
+    supportsLocationStockAndPhoto: true,
+  },
+  {
+    id: 'warehouse_storerooms',
+    label: 'Storerooms',
+    description: 'All carpentry storerooms on one product grid (per-room qty + grand total; extra rooms appear automatically)',
     permissionMatrix: true,
     supportsLocationStockAndPhoto: true,
   },
   {
     id: 'warehouse_storeroom_1',
-    label: 'Storeroom 1',
-    description: 'Storeroom 1 materials, UOMs, stock on hand, qty increase, and photo import',
-    permissionMatrix: true,
+    label: 'Storeroom 1 (legacy)',
+    description: 'Merged into Storerooms — kept for old grants',
+    permissionMatrix: false,
     supportsLocationStockAndPhoto: true,
   },
   {
     id: 'warehouse_storeroom_2',
-    label: 'Storeroom 2',
-    description: 'Storeroom 2 materials, UOMs, stock on hand, qty increase, and photo import',
-    permissionMatrix: true,
+    label: 'Storeroom 2 (legacy)',
+    description: 'Merged into Storerooms — kept for old grants',
+    permissionMatrix: false,
     supportsLocationStockAndPhoto: true,
   },
   {
     id: 'warehouse_storeroom_3',
-    label: 'Storeroom 3',
-    description: 'Storeroom 3 materials, UOMs, stock on hand, qty increase, and photo import',
-    permissionMatrix: true,
+    label: 'Storeroom 3 (legacy)',
+    description: 'Merged into Storerooms — kept for old grants',
+    permissionMatrix: false,
     supportsLocationStockAndPhoto: true,
   },
   {
@@ -341,9 +358,10 @@ const SCREEN_NAV_ROUTE = Object.freeze({
   warehouse_products: 'WarehouseProducts',
   warehouse_floor_2: 'WarehouseFloor2',
   warehouse_farm_1: 'FarmWarehouse',
-  warehouse_storeroom_1: 'WarehouseStoreroom1',
-  warehouse_storeroom_2: 'WarehouseStoreroom2',
-  warehouse_storeroom_3: 'WarehouseStoreroom3',
+  warehouse_storerooms: 'WarehouseStorerooms',
+  warehouse_storeroom_1: 'WarehouseStorerooms',
+  warehouse_storeroom_2: 'WarehouseStorerooms',
+  warehouse_storeroom_3: 'WarehouseStorerooms',
   warehouse_incomplete_products: 'WarehouseIncompleteProducts',
   warehouse_packets: 'WarehousePackets',
   warehouse_unused_packets: 'WarehouseUnusedPackets',
@@ -496,6 +514,11 @@ export const ORDERS_APP_SCREENS = Object.freeze([
     id: 'orders_floor2',
     label: 'Floor 2',
     description: 'Floor 2 WIP stock (read-only)',
+  },
+  {
+    id: 'orders_farm',
+    label: 'Farm',
+    description: 'Farm warehouse stock (read-only)',
   },
   {
     id: 'orders_deliveries',
@@ -683,6 +706,10 @@ export function canMobileScreenView(grant, screenId) {
       || isMobileScreenAccessAllowed(grant, 'warehouse_floor_2');
   }
 
+  if (screenId === 'warehouse_storerooms' || LEGACY_STOREROOM_SCREEN_IDS.includes(screenId)) {
+    return isStoreroomsCatalogPageAllowed(grant);
+  }
+
   if (screenId === 'warehouse_incomplete_products') {
     return isMobileScreenAccessAllowed(grant, 'warehouse_incomplete_products');
   }
@@ -722,6 +749,9 @@ export function getMobileDashboardNavItems(grant, userEmail) {
       if (screen.id === 'warehouse_products') {
         return isMobileScreenAccessAllowed(grant, 'warehouse_products')
           || isMobileScreenAccessAllowed(grant, 'warehouse_floor_2');
+      }
+      if (screen.id === 'warehouse_storerooms') {
+        return isStoreroomsCatalogPageAllowed(grant);
       }
       return isMobileScreenAccessAllowed(grant, screen.id);
     })
@@ -786,6 +816,10 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
     && !isMobileScreenAccessAllowed(merged, 'warehouse_products')
   ) {
     merged.screens.warehouse_products = buildMobileScreenAccessRow(true);
+  }
+
+  if (isStoreroomsCatalogPageAllowed(merged)) {
+    merged.screens.warehouse_storerooms = buildMobileScreenAccessRow(true);
   }
 
   const productsAllowed = isMobileScreenAccessAllowed(merged, 'warehouse_products');

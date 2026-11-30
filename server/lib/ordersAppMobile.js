@@ -704,9 +704,10 @@ export async function opOrdersShowroomFloor2List(sb) {
   const { parseUpholsteryMeta } = await import('../../src/utils/upholsteryCatalogView.js');
   const { buildCarpentryFinishingCandidates } = await import('../../src/utils/carpentryFinishingView.js');
 
-  const [{ data: assemblies, error: aErr }, { data: locRows, error: locErr }] = await Promise.all([
+  const [{ data: assemblies, error: aErr }, { data: locRows, error: locErr }, { data: catRows }] = await Promise.all([
     sb.from('warehouse_assemblies').select('id, name, family_sku, item_kind, metadata, category_id, image_url'),
     sb.from('locations').select('id, name'),
+    sb.from('categories').select('id, name'),
   ]);
   if (aErr) throw new Error(aErr.message || 'Failed to load catalog');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -724,16 +725,20 @@ export async function opOrdersShowroomFloor2List(sb) {
   const floor2Inv = (invRows || []).map((row) => ({ ...row, location_id: floor2Id }));
   const candidates = buildCarpentryFinishingCandidates(allRows, floor2Inv, floor2Id);
   const asmById = new Map(allRows.map((row) => [String(row.id), row]));
+  const categoryNameById = new Map((catRows || []).map((c) => [String(c.id), String(c.name || '').trim()]));
   const products = candidates.map((row) => {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
     const wipImage = readWarehouseFloor2WipImageUrl(asm || row);
     const floor2SetName = String(asm?.metadata?.floor2_set_name || '').trim();
     const workshop_route = parseUpholsteryMeta(asm || {}).selected ? 'upholstery' : 'carpentry';
+    const categoryId = asm?.category_id || row.category_id || null;
     return {
       assembly_id: aid,
       name: String(row.name || aid).trim(),
       family_sku: String(row.family_sku || asm?.family_sku || '').trim(),
+      category_id: categoryId,
+      category_name: categoryId ? (categoryNameById.get(String(categoryId)) || '') : '',
       quantity: Math.max(0, Number(row.floor2_qty) || 0),
       image_url: wipImage || String(asm?.image_url || '').trim(),
       floor2_image_url: wipImage,
@@ -742,6 +747,12 @@ export async function opOrdersShowroomFloor2List(sb) {
     };
   });
   return { products, floor2_location_id: floor2Id };
+}
+
+/** Farm warehouse stock for Hassan Orders app (read-only, same catalog as web Farm). */
+export async function opOrdersFarmList(sb) {
+  const { catalogFarmList } = await import('./farmWarehouseDelivery.js');
+  return catalogFarmList(sb);
 }
 
 export async function opOrdersShowroomCreate(sb, body, user) {

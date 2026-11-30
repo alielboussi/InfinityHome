@@ -4,7 +4,7 @@ import WarehouseColorChip from './components/WarehouseColorChip';
 import { canManageCatalog, getCurrentUser } from './accessControl';
 import useRealtimeRefresh from './hooks/useRealtimeRefresh';
 import { useAuthProfileMobileGrant } from './hooks/useAuthProfileMobileGrant';
-import { isWarehouseCatalogAddProductAllowed } from './mobile/mobileAccessManifest';
+import { isCatalogLocationStockIncreaseAllowed, isWarehouseCatalogAddProductAllowed } from './mobile/mobileAccessManifest';
 import {
   fetchWarehouseCatalog,
   findOrCreateWarehouseCategory,
@@ -47,6 +47,8 @@ import {
   warehouseCatalogAllowsSetCreate,
 } from './constants/warehouseShowroomLocations';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
+import { resolveFarmWarehouse1Location } from './constants/farmWarehouseLocations';
+import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import db from './dataClient';
 import {
   expandWarehouseSetItemsRows,
@@ -71,6 +73,7 @@ const emptyProductForm = {
   accessory_subcategory_ids: [],
   floor2_wip_qty: '',
   floor1_qty: '',
+  farm_qty: '',
 };
 
 export default function WarehouseProductEditPage() {
@@ -78,16 +81,21 @@ export default function WarehouseProductEditPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isNew = !productId;
-  const createPortal = searchParams.get('portal') === 'warehouse-floor-2'
+  const portalParam = String(searchParams.get('portal') || '').trim();
+  const createPortal = portalParam === 'warehouse-floor-2'
     ? 'warehouse-floor-2'
-    : 'warehouse-products';
+    : (portalParam === 'warehouse-farm-1' ? 'warehouse-farm-1' : 'warehouse-products');
+  const isFarmPortal = createPortal === 'warehouse-farm-1';
   const returnPath = searchParams.get('return')
-    || (createPortal === 'warehouse-floor-2' ? '/warehouse-floors?floor=2' : '/warehouse-products');
+    || (createPortal === 'warehouse-floor-2'
+      ? '/warehouse-floors?floor=2'
+      : (isFarmPortal ? '/warehouse-floors?floor=farm' : '/warehouse-products'));
   const allowSetCreate = warehouseCatalogAllowsSetCreate(createPortal);
   const newKind = allowSetCreate && searchParams.get('kind') === 'set' ? 'set' : 'product';
   const canManage = useMemo(() => canManageCatalog(getCurrentUser()), []);
   const { grant, loading: grantLoading } = useAuthProfileMobileGrant();
-  const canAddProduct = canManage || isWarehouseCatalogAddProductAllowed(grant);
+  const canAddProduct = canManage || isWarehouseCatalogAddProductAllowed(grant)
+    || (isFarmPortal && isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', getCurrentUser()?.email));
   const rtTick = useRealtimeRefresh([
     'warehouse_assemblies',
     'warehouse_packets',
@@ -126,6 +134,8 @@ export default function WarehouseProductEditPage() {
   const [categoryAddBusy, setCategoryAddBusy] = useState(false);
   const [formReady, setFormReady] = useState(false);
   const newProductFormInitializedRef = useRef(false);
+  const farmSkuAutoRef = useRef(false);
+  const saveInFlightRef = useRef(false);
 
   const applyCatalogSnapshot = useCallback((data) => {
     setAssemblies(data.assemblies || []);
@@ -161,12 +171,41 @@ export default function WarehouseProductEditPage() {
           setError('');
         }
       }
+      if (isNew && createPortal === 'warehouse-farm-1') {
+        const { data: locRows, error: locErr } = await db.from('locations').select('id, name');
+        if (locErr) throw new Error(locErr.message || 'Failed to load locations');
+        const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+        if (!farmLoc?.id) {
+          setError('Farm Warehouse 1 location is missing — run node scripts/ensureFarmWarehouseLocation.js');
+        } else {
+          setWarehouseLocationId(farmLoc.id);
+          setWarehouseLocationName(farmLoc.name || 'Farm');
+          setError('');
+        }
+      }
       if (!isNew) {
-        const row = (data.assemblies || []).find((a) => String(a.id) === String(productId));
+        let row = (data.assemblies || []).find((a) => String(a.id) === String(productId));
+        if (!row) {
+          const { data: direct, error: directErr } = await db
+            .from('warehouse_assemblies')
+            .select('*')
+            .eq('id', productId)
+            .maybeSingle();
+          if (directErr) throw new Error(directErr.message || 'Failed to load product');
+          row = direct;
+        }
         if (!row) {
           setError('Product not found.');
           setFormReady(false);
         } else {
+          if (isFarmCatalogAssembly(row) || createPortal === 'warehouse-farm-1') {
+            const { data: locRows } = await db.from('locations').select('id, name');
+            const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+            if (farmLoc?.id) {
+              setWarehouseLocationId(farmLoc.id);
+              setWarehouseLocationName(farmLoc.name || 'Farm');
+            }
+          }
           const mergedLinks = normalizeAssemblyPacketRows(data.assemblyPackets, data.packets);
           const packetLinks = mergedLinks
             .filter((link) => String(link.assembly_id) === String(row.id))
@@ -227,6 +266,9 @@ export default function WarehouseProductEditPage() {
         setProductForm({
           ...emptyProductForm,
           catalog_kind: newKind,
+          inventory_mode: createPortal === 'warehouse-farm-1'
+            ? WAREHOUSE_INVENTORY_MODE.FINISHED
+            : emptyProductForm.inventory_mode,
           set_location_id: defaultSetLoc,
           set_components: newKind === 'set' ? [{ component_assembly_id: '', quantity: 1 }] : [],
         });
@@ -278,11 +320,11 @@ export default function WarehouseProductEditPage() {
     if (grantLoading) return;
     if (isNew) {
       if (!canAddProduct) {
-        navigate('/warehouse-products', { replace: true });
+        navigate(isFarmPortal ? returnPath : '/warehouse-products', { replace: true });
         return;
       }
-    } else if (!canManage) {
-      navigate('/warehouse-products', { replace: true });
+    } else if (!canManage && !(isFarmPortal && canAddProduct)) {
+      navigate(isFarmPortal ? returnPath : '/warehouse-products', { replace: true });
       return;
     }
     if (isNew && !allowSetCreate && searchParams.get('kind') === 'set') {
@@ -510,12 +552,13 @@ export default function WarehouseProductEditPage() {
     }
   };
 
-  const handleGenerateProductSku = async () => {
+  const handleGenerateProductSku = useCallback(async () => {
     setSkuGenBusy(true);
     setError('');
     try {
       const generated = await generateUniqueWarehouseSku({
         excludeAssemblyId: isNew ? null : productId,
+        farmCatalog: isFarmPortal,
       });
       setProductForm((f) => ({ ...f, family_sku: generated }));
     } catch (err) {
@@ -523,17 +566,31 @@ export default function WarehouseProductEditPage() {
     } finally {
       setSkuGenBusy(false);
     }
-  };
+  }, [isFarmPortal, isNew, productId]);
+
+  useEffect(() => {
+    if (!isNew || !isFarmPortal || !formReady || farmSkuAutoRef.current) return;
+    if (String(productForm.family_sku || '').trim()) {
+      farmSkuAutoRef.current = true;
+      return;
+    }
+    farmSkuAutoRef.current = true;
+    handleGenerateProductSku();
+  }, [formReady, handleGenerateProductSku, isFarmPortal, isNew, productForm.family_sku]);
 
   const handleSaveProduct = async (e) => {
     e.preventDefault();
+    if (saveInFlightRef.current || saving) return;
+    saveInFlightRef.current = true;
     if (!warehouseLocationId) {
+      saveInFlightRef.current = false;
       setError('Warehouse location is not configured — cannot link packets. Check Locations settings.');
       return;
     }
     const savingSet = productForm.catalog_kind === 'set';
     if (savingSet) {
       if (String(productForm.set_location_id) !== String(warehouseSetRecipeLocationId)) {
+        saveInFlightRef.current = false;
         setError('Set recipe location must be Warehouse (factory).');
         return;
       }
@@ -541,6 +598,7 @@ export default function WarehouseProductEditPage() {
         (line) => String(line?.component_assembly_id || '').trim(),
       );
       if (!validLines.length) {
+        saveInFlightRef.current = false;
         setError('Add at least one product to this set.');
         return;
       }
@@ -552,6 +610,7 @@ export default function WarehouseProductEditPage() {
       if (!normalizedSku) {
         setError('Product SKU is required.');
         setSaving(false);
+        saveInFlightRef.current = false;
         return;
       }
       const finishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
@@ -598,10 +657,12 @@ export default function WarehouseProductEditPage() {
         && createPortal === 'warehouse-floor-2'
         && !savingSet
         && String(productPayload.floor2_wip_qty ?? '').trim() !== '';
+      const farmQtyCaptured = isNew && isFarmPortal && !savingSet;
       const showBoxModal = !savingSet
         && warehouseLocationId
         && assemblyId
         && !floor2QtyCaptured
+        && !farmQtyCaptured
         && shouldPromptWarehouseBoxQtyOnProductSave(assemblyLike);
       if (showBoxModal) {
         const unitsPerBox = assemblyUnitsPerCarton(assemblyLike);
@@ -635,6 +696,7 @@ export default function WarehouseProductEditPage() {
       setError(err?.message || 'Save failed');
     } finally {
       setSaving(false);
+      saveInFlightRef.current = false;
     }
   };
 
@@ -773,14 +835,14 @@ export default function WarehouseProductEditPage() {
     });
   };
 
-  if (!canManage && !(isNew && canAddProduct)) return null;
+  if (!canManage && !(canAddProduct && (isNew || isFarmPortal))) return null;
 
   return (
     <div className="products-container warehouse-products-page" style={{ maxWidth: 960, margin: '0 auto', padding: 16 }}>
       <div className="page-header-row">
         <h1 className="products-title" style={{ margin: 0 }}>
           {isNew
-            ? (isSetForm ? 'New set' : 'New product')
+            ? (isSetForm ? 'New set' : (isFarmPortal ? 'New farm product' : 'New product'))
             : (isSetForm ? 'Edit set' : 'Edit product')}
         </h1>
       </div>
@@ -792,7 +854,7 @@ export default function WarehouseProductEditPage() {
               {isSetForm ? 'Set' : 'Product'}
             </span>
             {isNew
-              ? (isSetForm ? 'New set' : 'New product')
+              ? (isSetForm ? 'New set' : (isFarmPortal ? 'New farm product' : 'New product'))
               : (isSetForm ? 'Edit set' : 'Edit product')}
           </h3>
           <div className="warehouse-form-grid">
@@ -897,6 +959,23 @@ export default function WarehouseProductEditPage() {
               </div>
             ) : null}
           </div>
+          {isNew && isFarmPortal && !isSetForm ? (
+            <div className="warehouse-field">
+              <label htmlFor="wh-farm-qty">Farm quantity</label>
+              <input
+                id="wh-farm-qty"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="On-hand at Farm"
+                value={productForm.farm_qty}
+                onChange={(e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value }))}
+              />
+              <p className="warehouse-field-hint">
+                Saved as Farm Warehouse stock. SKU may match Floor 1 or Floor 2.
+              </p>
+            </div>
+          ) : null}
           {isNew && createPortal === 'warehouse-floor-2' && !isSetForm ? (
             <div className="warehouse-field">
               <label htmlFor="wh-floor2-wip-qty">Floor 2 quantity</label>

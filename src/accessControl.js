@@ -27,6 +27,7 @@ export const HASSAN_AWAD = Object.freeze({
     '/showroom-orders',
     '/showroom-orders/create',
     '/hassan-floor-2',
+    '/hassan-farm',
     '/warehouse-deliveries',
     '/warehouse-returns',
     '/warehouse-returns-trackage',

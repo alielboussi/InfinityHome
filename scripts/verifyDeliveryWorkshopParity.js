@@ -80,7 +80,7 @@ assert(
   'delivery queue must resolve order names from quotation items',
 );
 assert(
-  queue.includes('name_override || line?.name'),
+  queue.includes('quoteLineOrderDisplayName'),
   'quote routing line names must prefer name_override over catalog name',
 );
 assert(

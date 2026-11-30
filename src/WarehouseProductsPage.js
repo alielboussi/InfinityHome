@@ -54,6 +54,7 @@ import {
   isIncompletePacketBomProduct,
   isUncategorizedWarehouseProduct,
 } from './utils/warehouseCatalogProductCompleteness';
+import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
@@ -388,7 +389,11 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     if (isSetsView) {
       return (assemblies || []).filter((a) => isWarehouseSetAssembly(a) && !isWarehouseAccessorySubcategory(a));
     }
-    const base = (assemblies || []).filter((a) => !isWarehouseSetAssembly(a) && !isWarehouseAccessorySubcategory(a));
+    const base = (assemblies || []).filter((a) => (
+      !isWarehouseSetAssembly(a)
+      && !isWarehouseAccessorySubcategory(a)
+      && !isFarmCatalogAssembly(a)
+    ));
     return base.filter((a) => {
       const pktList = packetsByAssembly.get(String(a.id)) || [];
       if (isIncompleteView) return isIncompletePacketBomProduct(a, pktList);

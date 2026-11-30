@@ -27,6 +27,13 @@ const groups = buildDeliveryPrintGroupsFromEntries([{
   metadata: { assembly_id: 'set1', assembly_name: 'Recliner 3+2 Set', finished_unit: true, units: 1 },
 }], formatter);
 
+const quoteKept = formatter.displayName('wardrobe (bedroom)', 'set1');
+assert.strictEqual(
+  quoteKept,
+  'wardrobe (bedroom) - Cream White',
+  'linked catalog assembly must not replace the quote product name',
+);
+
 assert.strictEqual(
   groups[0].assembly_name,
   'Recliner 3+2 Set - Cream White',

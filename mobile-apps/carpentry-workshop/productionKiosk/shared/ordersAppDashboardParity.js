@@ -159,6 +159,16 @@ export const ORDERS_APP_DASHBOARD_PARITY = Object.freeze([
     mciIcon: 'floor-plan',
   },
   {
+    screenId: 'orders_farm',
+    navGroup: 'warehouse',
+    webLabel: 'Farm',
+    webRoute: '/hassan-farm',
+    webSearch: '',
+    mobileStack: 'Farm',
+    i18nKey: 'tileFarm',
+    mciIcon: 'barn',
+  },
+  {
     screenId: 'orders_deliveries',
     navGroup: 'warehouse',
     webLabel: 'Deliveries',

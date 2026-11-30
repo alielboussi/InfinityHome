@@ -6,15 +6,14 @@ import {
   FlatList,
   Image,
   Modal,
-  PixelRatio,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
   isCatalogLocationPhotoUploadAllowed,
@@ -25,35 +24,40 @@ import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { theme } from '../shared/theme';
 
-const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
-const CARD_GAP = 12;
-
-function storeroomScreenIdForIndex(index) {
-  const n = Math.floor(Number(index) || 1);
-  if (n === 2) return 'warehouse_storeroom_2';
-  if (n === 3) return 'warehouse_storeroom_3';
-  return 'warehouse_storeroom_1';
+function formatQty(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '0';
+  return String(Math.max(0, Math.floor(n)));
 }
 
-export default function WarehouseStoreroomScreen({ route }) {
-  const storeroomIndex = Math.min(3, Math.max(1, Math.floor(Number(route?.params?.storeroomIndex) || 1)));
-  const screenId = storeroomScreenIdForIndex(storeroomIndex);
+function qtyLineStyle(qty) {
+  return Number(qty) > 0 ? styles.qtyPositive : styles.qtyZero;
+}
+
+export default function WarehouseStoreroomScreen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, screenId, userEmail);
-  const canUploadPhoto = isCatalogLocationPhotoUploadAllowed(grant, screenId, userEmail);
+  const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_1', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_2', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_3', userEmail);
+  const canUploadPhoto = isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storerooms', userEmail)
+    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_1', userEmail)
+    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_2', userEmail)
+    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_3', userEmail);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [storerooms, setStorerooms] = useState([]);
   const [materials, setMaterials] = useState([]);
   const materialsRef = useRef([]);
   materialsRef.current = materials;
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
-  const [busyId, setBusyId] = useState('');
+  const [busyKey, setBusyKey] = useState('');
   const [photoBusyId, setPhotoBusyId] = useState('');
   const [selectedId, setSelectedId] = useState('');
-  const [qtyDraftById, setQtyDraftById] = useState({});
+  const [qtyDraftByKey, setQtyDraftByKey] = useState({});
 
   const loadMaterials = useCallback(async ({ fromPull = false } = {}) => {
     const hasCached = materialsRef.current.length > 0;
@@ -61,18 +65,20 @@ export default function WarehouseStoreroomScreen({ route }) {
     else if (fromPull) setRefreshing(true);
     setError('');
     try {
-      const res = await warehouseMobileRequest('catalog-storeroom-list', {
-        storeroom_index: storeroomIndex,
-      });
+      const res = await warehouseMobileRequest('catalog-storerooms-list', {});
+      setStorerooms(Array.isArray(res?.storerooms) ? res.storerooms : []);
       setMaterials(Array.isArray(res?.materials) ? res.materials : []);
     } catch (e) {
-      setError(e?.message || `Failed to load Storeroom ${storeroomIndex} materials`);
-      if (!hasCached) setMaterials([]);
+      setError(e?.message || 'Failed to load storeroom products');
+      if (!hasCached) {
+        setStorerooms([]);
+        setMaterials([]);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [storeroomIndex]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -95,21 +101,26 @@ export default function WarehouseStoreroomScreen({ route }) {
     [materials, selectedId],
   );
 
+  const roomQty = useCallback((item, room) => (
+    Math.max(0, Math.floor(Number(item?.qty_by_location?.[room.id]) || 0))
+  ), []);
+
   const openModal = (item) => {
-    if (busyId || photoBusyId || !item) return;
+    if (busyKey || photoBusyId || !item) return;
     setSelectedId(String(item.assembly_id || item.id));
   };
 
   const closeModal = () => {
-    if (busyId || photoBusyId) return;
+    if (busyKey || photoBusyId) return;
     setSelectedId('');
   };
 
-  const handleAdjustQty = async (item, direction) => {
-    if (!canIncreaseStock || busyId) return;
+  const handleAdjustQty = async (item, room, direction) => {
+    if (!canIncreaseStock || busyKey || !item || !room) return;
     const aid = String(item.assembly_id || item.id || '').trim();
+    const draftKey = `${aid}:${room.id}`;
     if (!aid) return;
-    const rawDraft = String(qtyDraftById[aid] ?? '').trim();
+    const rawDraft = String(qtyDraftByKey[draftKey] ?? '').trim();
     const amount = rawDraft === '' ? 1 : Number(rawDraft);
     if (!Number.isFinite(amount) || amount <= 0) {
       Alert.alert('Invalid quantity', 'Enter a positive quantity or leave empty to adjust by 1.');
@@ -117,11 +128,11 @@ export default function WarehouseStoreroomScreen({ route }) {
     }
     const sign = direction < 0 ? -1 : 1;
     const delta = sign * amount;
-    setBusyId(aid);
+    setBusyKey(draftKey);
     setError('');
     try {
       const res = await warehouseMobileRequest('catalog-storeroom-stock-increase', {
-        storeroom_index: storeroomIndex,
+        storeroom_index: room.storeroom_index,
         assembly_id: aid,
         delta,
       });
@@ -130,27 +141,31 @@ export default function WarehouseStoreroomScreen({ route }) {
         setMaterials((prev) =>
           prev.map((row) => {
             const rid = String(row.assembly_id || row.id || '');
-            return rid === aid ? { ...row, quantity: nextQty } : row;
+            if (rid !== aid) return row;
+            const qty_by_location = { ...(row.qty_by_location || {}), [room.id]: nextQty };
+            const grand_qty = Object.values(qty_by_location).reduce((sum, n) => sum + Math.max(0, Number(n) || 0), 0);
+            return { ...row, qty_by_location, grand_qty };
           }),
         );
       }
-      setQtyDraftById((prev) => {
+      setQtyDraftByKey((prev) => {
         const next = { ...prev };
-        delete next[aid];
+        delete next[draftKey];
         return next;
       });
       await loadMaterials();
     } catch (e) {
       Alert.alert('Stock update failed', e?.message || 'Could not update storeroom stock.');
     } finally {
-      setBusyId('');
+      setBusyKey('');
     }
   };
 
   const pickAndUploadPhoto = async (assemblyId) => {
-    if (!canUploadPhoto || busyId || photoBusyId) return;
+    if (!canUploadPhoto || busyKey || photoBusyId) return;
     const aid = String(assemblyId || '').trim();
     if (!aid) return;
+    const firstRoom = storerooms[0];
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -167,7 +182,7 @@ export default function WarehouseStoreroomScreen({ route }) {
       setPhotoBusyId(aid);
       const imageBase64 = await prepareCatalogPhotoForUpload({ uri: picked.assets[0].uri });
       const res = await warehouseMobileRequest('catalog-storeroom-photo-upload', {
-        storeroom_index: storeroomIndex,
+        storeroom_index: firstRoom?.storeroom_index || 1,
         assembly_id: aid,
         image_base64: imageBase64,
       });
@@ -188,76 +203,62 @@ export default function WarehouseStoreroomScreen({ route }) {
     }
   };
 
-  const renderMaterialCard = ({ item }) => {
+  const renderCard = ({ item }) => {
     const id = String(item.assembly_id || item.id);
     const cardImage = resolveProductImageUrl(item?.image_url);
-    const cardBusy = busyId === id || photoBusyId === id;
-    const qty = Number(item.quantity) || 0;
-    const uomLabel = String(item.uom || '').trim();
+    const grand = Math.max(0, Math.floor(Number(item.grand_qty) || 0));
     return (
       <Pressable
-        style={({ pressed }) => [
-          styles.tile,
-          pressed && styles.tilePressed,
-          cardBusy && styles.tileBusy,
-        ]}
-        disabled={Boolean(busyId || photoBusyId)}
+        style={({ pressed }) => [styles.gridCard, pressed && styles.cardPressed]}
         onPress={() => openModal(item)}
       >
-        {cardImage ? (
-          <Image source={{ uri: cardImage }} style={styles.tileImage} resizeMode="cover" />
-        ) : (
-          <View style={styles.tileImagePlaceholder} />
-        )}
-        <View style={styles.tileOverlay} />
-        <View style={styles.tileNameBar}>
-          <Text style={styles.tileName} numberOfLines={2}>
-            {item.name}
-          </Text>
-          <Text style={styles.tileUomSub}>
-            {uomLabel ? `${qty} ${uomLabel}` : `Qty: ${qty}`}
-          </Text>
-        </View>
-        {!cardImage ? (
-          <View style={styles.tileNoImageCenter} pointerEvents="none">
-            <MaterialCommunityIcons name="image-off-outline" size={48} color={theme.textMuted} />
+        <View style={styles.cardPress}>
+          <View style={styles.cardMain}>
+            <View style={styles.thumbWrap}>
+              {cardImage ? (
+                <Image source={{ uri: cardImage }} style={styles.thumb} resizeMode="contain" />
+              ) : (
+                <View style={styles.thumbEmpty} />
+              )}
+            </View>
+            <Text style={styles.cardTitle} numberOfLines={2}>{item.name}</Text>
+            <Text style={styles.cardSku} numberOfLines={1}>{item.family_sku || '—'}</Text>
           </View>
-        ) : null}
-        <Pressable
-          style={styles.inlayBtn}
-          hitSlop={12}
-          disabled={Boolean(busyId || photoBusyId)}
-          onPress={() => openModal(item)}
-        >
-          <MaterialCommunityIcons
-            name={canIncreaseStock ? 'plus-box-outline' : canUploadPhoto ? 'image-plus-outline' : 'information-outline'}
-            size={22}
-            color="#fff"
-          />
-          <Text style={styles.inlayBtnText}>
-            {uomLabel ? `${qty} ${uomLabel}` : String(qty)}
-          </Text>
-        </Pressable>
-        {cardBusy ? (
-          <ActivityIndicator color={theme.primary} size="small" style={styles.tileSpinner} />
-        ) : null}
+          <View style={styles.qtyFooter}>
+            {storerooms.map((room) => {
+              const qty = roomQty(item, room);
+              return (
+                <Text key={room.id} style={[styles.qtyLine, qtyLineStyle(qty)]} numberOfLines={1}>
+                  {room.label} Qty {formatQty(qty)}
+                </Text>
+              );
+            })}
+            <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={1}>
+              Total {formatQty(grand)}
+            </Text>
+          </View>
+        </View>
       </Pressable>
     );
   };
 
-  const hasSearch = Boolean(String(search || '').trim());
-
   return (
     <View style={styles.root}>
+      <View style={styles.listHeader}>
+        <Text style={styles.listHeaderTitle}>Storerooms</Text>
+        <Text style={styles.listHeaderMeta}>
+          {filtered.length} item{filtered.length === 1 ? '' : 's'}
+          {storerooms.length ? ` · ${storerooms.map((r) => r.label).join(', ')}` : ''}
+        </Text>
+      </View>
       <TextInput
         style={styles.searchInput}
-        placeholder={`Search Storeroom ${storeroomIndex} material, SKU, or UOM…`}
+        placeholder="Search storeroom product or SKU…"
         placeholderTextColor={theme.textMuted}
         value={search}
         onChangeText={setSearch}
         autoCorrect={false}
         autoCapitalize="none"
-        clearButtonMode="while-editing"
       />
       {loading && materials.length === 0 ? (
         <ActivityIndicator color={theme.primary} style={{ marginVertical: 16 }} />
@@ -267,17 +268,17 @@ export default function WarehouseStoreroomScreen({ route }) {
         style={styles.list}
         data={filtered}
         keyExtractor={(item) => String(item.assembly_id || item.id)}
+        numColumns={2}
+        columnWrapperStyle={styles.gridRow}
         refreshing={refreshing}
         onRefresh={() => loadMaterials({ fromPull: true })}
-        contentContainerStyle={filtered.length === 0 ? styles.listEmpty : styles.gridContent}
-        renderItem={renderMaterialCard}
+        contentContainerStyle={filtered.length === 0 ? styles.listEmpty : styles.listContent}
+        renderItem={renderCard}
         keyboardShouldPersistTaps="handled"
         ListEmptyComponent={
           !loading && !error ? (
             <Text style={styles.emptyText}>
-              {hasSearch
-                ? 'No matching storeroom materials.'
-                : `No materials in Storeroom ${storeroomIndex}.`}
+              {search.trim() ? 'No matching storeroom products.' : 'No storeroom products yet.'}
             </Text>
           ) : null
         }
@@ -286,113 +287,73 @@ export default function WarehouseStoreroomScreen({ route }) {
       <Modal visible={Boolean(selectedMaterial)} transparent animationType="fade" onRequestClose={closeModal}>
         <Pressable style={styles.modalBackdrop} onPress={closeModal}>
           <Pressable style={styles.inlayCard} onPress={(e) => e.stopPropagation()}>
-            {selectedMaterial ? (() => {
-              const id = String(selectedMaterial.assembly_id || selectedMaterial.id);
-              const qty = Number(selectedMaterial.quantity) || 0;
-              const uomLabel = String(selectedMaterial.uom || '').trim();
-              const rowImage = resolveProductImageUrl(selectedMaterial.image_url);
-              const isPhotoBusy = photoBusyId === id;
-              const isStockBusy = busyId === id;
-              const draftVal = qtyDraftById[id] !== undefined ? String(qtyDraftById[id]) : '';
-              const thumbContent = isPhotoBusy ? (
-                <View style={styles.inlayThumbPlaceholder}>
-                  <ActivityIndicator size="small" color={theme.primary} />
-                </View>
-              ) : rowImage ? (
-                <Image source={{ uri: rowImage }} style={styles.inlayThumb} resizeMode="cover" />
-              ) : (
-                <View style={styles.inlayThumbPlaceholder}>
-                  <MaterialCommunityIcons
-                    name={canUploadPhoto ? 'image-plus-outline' : 'cube-outline'}
-                    size={24}
-                    color={canUploadPhoto ? theme.primary : theme.textMuted}
-                  />
-                </View>
-              );
-
-              return (
-                <View>
-                  <Text style={styles.modalTitle}>{selectedMaterial.name}</Text>
-                  <Text style={styles.modalSub}>
-                    Storeroom {storeroomIndex}
-                    {uomLabel ? ` · UOM: ${uomLabel}` : ''}
-                    {selectedMaterial.family_sku ? ` · SKU: ${selectedMaterial.family_sku}` : ''}
-                  </Text>
-                  <View style={styles.inlayRow}>
-                    <View style={styles.inlayRowTop}>
-                      {canUploadPhoto ? (
-                        <Pressable
-                          onPress={() => pickAndUploadPhoto(id)}
-                          disabled={Boolean(busyId || photoBusyId)}
-                          hitSlop={8}
-                          style={styles.inlayThumbBtn}
-                        >
-                          {thumbContent}
-                        </Pressable>
-                      ) : (
-                        thumbContent
-                      )}
-                      <View style={styles.inlayInfo}>
-                        <Text style={styles.inlayProductName}>{selectedMaterial.name}</Text>
-                        <Text style={styles.inlaySku}>
-                          UOM: {uomLabel || '—'}
-                        </Text>
-                        {canUploadPhoto ? (
+            <Text style={styles.modalTitle}>{selectedMaterial?.name || 'Storeroom product'}</Text>
+            <Text style={styles.modalSub}>
+              Qty is per storeroom. Total is the sum across every storeroom for this SKU.
+            </Text>
+            {selectedMaterial ? (
+              <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
+                {canUploadPhoto ? (
+                  <Pressable
+                    style={styles.photoBtn}
+                    onPress={() => pickAndUploadPhoto(selectedMaterial.assembly_id || selectedMaterial.id)}
+                    disabled={Boolean(photoBusyId)}
+                  >
+                    <Text style={styles.photoBtnText}>
+                      {photoBusyId ? 'Uploading photo…' : 'Change photo'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {storerooms.map((room) => {
+                  const aid = String(selectedMaterial.assembly_id || selectedMaterial.id);
+                  const draftKey = `${aid}:${room.id}`;
+                  const qty = roomQty(selectedMaterial, room);
+                  const isStockBusy = busyKey === draftKey;
+                  const draftVal = qtyDraftByKey[draftKey] !== undefined ? String(qtyDraftByKey[draftKey]) : '';
+                  return (
+                    <View key={room.id} style={styles.roomRow}>
+                      <View style={styles.roomHead}>
+                        <Text style={styles.roomName}>{room.label}</Text>
+                        <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{formatQty(qty)}</Text>
+                      </View>
+                      {canIncreaseStock ? (
+                        <View style={styles.stockActionRow}>
                           <Pressable
-                            onPress={() => pickAndUploadPhoto(id)}
-                            disabled={Boolean(busyId || photoBusyId)}
-                            style={{ marginTop: 4 }}
+                            style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || qty <= 0) && styles.btnDisabled]}
+                            disabled={Boolean(busyKey || photoBusyId || qty <= 0)}
+                            onPress={() => handleAdjustQty(selectedMaterial, room, -1)}
                           >
-                            <Text style={{ color: theme.primary, fontSize: 13, fontWeight: '700' }}>
-                              {isPhotoBusy ? 'Uploading photo…' : 'Import / change photo'}
-                            </Text>
+                            <Text style={styles.stepBtnMinusText}>−</Text>
                           </Pressable>
-                        ) : null}
-                      </View>
-                      <Text style={styles.inlayQtyRight}>
-                        {qty} {uomLabel}
-                      </Text>
+                          <TextInput
+                            style={styles.qtyInput}
+                            keyboardType="decimal-pad"
+                            value={draftVal}
+                            editable={!isStockBusy}
+                            onChangeText={(txt) =>
+                              setQtyDraftByKey((prev) => ({ ...prev, [draftKey]: txt.replace(/[^0-9.]/g, '') }))
+                            }
+                            placeholder="1"
+                            placeholderTextColor={theme.textMuted}
+                          />
+                          <Pressable
+                            style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
+                            disabled={Boolean(busyKey || photoBusyId)}
+                            onPress={() => handleAdjustQty(selectedMaterial, room, 1)}
+                          >
+                            <Text style={styles.stepBtnPlusText}>+</Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
                     </View>
-                    {canIncreaseStock ? (
-                      <View style={styles.stockActionRow}>
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || qty <= 0) && styles.btnDisabled]}
-                          disabled={Boolean(busyId || photoBusyId || qty <= 0)}
-                          onPress={() => handleAdjustQty(selectedMaterial, -1)}
-                          accessibilityLabel={`Decrease stock for ${selectedMaterial.name}`}
-                        >
-                          <Text style={styles.stepBtnMinusText}>−</Text>
-                        </Pressable>
-                        <TextInput
-                          style={styles.qtyInput}
-                          keyboardType="decimal-pad"
-                          value={draftVal}
-                          editable={!isStockBusy}
-                          onChangeText={(txt) =>
-                            setQtyDraftById((prev) => ({ ...prev, [id]: txt.replace(/[^0-9.]/g, '') }))
-                          }
-                          placeholder=""
-                          placeholderTextColor={theme.textMuted}
-                        />
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
-                          disabled={Boolean(busyId || photoBusyId)}
-                          onPress={() => handleAdjustQty(selectedMaterial, 1)}
-                          accessibilityLabel={`Increase stock for ${selectedMaterial.name}`}
-                        >
-                          <Text style={styles.stepBtnPlusText}>+</Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-              );
-            })() : null}
-            <Pressable
-              style={styles.closeBtn}
-              onPress={closeModal}
-              disabled={Boolean(busyId || photoBusyId)}
-            >
+                  );
+                })}
+                <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(selectedMaterial.grand_qty)]}>
+                  Total {formatQty(selectedMaterial.grand_qty)}
+                </Text>
+              </ScrollView>
+            ) : null}
+            <Pressable style={styles.closeBtn} onPress={closeModal} disabled={Boolean(busyKey || photoBusyId)}>
               <Text style={styles.closeBtnText}>Close</Text>
             </Pressable>
           </Pressable>
@@ -403,13 +364,12 @@ export default function WarehouseStoreroomScreen({ route }) {
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: theme.bg,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-  },
+  root: { flex: 1, backgroundColor: theme.bg },
+  listHeader: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 4 },
+  listHeaderTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
+  listHeaderMeta: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
   searchInput: {
+    marginHorizontal: 12,
     backgroundColor: theme.surface,
     borderColor: theme.border,
     borderWidth: 1,
@@ -418,229 +378,121 @@ const styles = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    marginBottom: 12,
+    marginBottom: 8,
   },
-  errorText: {
-    color: theme.danger,
-    marginBottom: 10,
-    fontWeight: '600',
-  },
+  errorText: { color: theme.danger, marginHorizontal: 12, marginBottom: 10, fontWeight: '600' },
   list: { flex: 1 },
   listEmpty: { flexGrow: 1, justifyContent: 'center' },
-  gridContent: { paddingBottom: 24 },
-  emptyText: {
-    color: theme.textMuted,
-    textAlign: 'center',
-    marginTop: 24,
-    fontSize: 15,
-  },
-  tile: {
-    width: '100%',
-    aspectRatio: 1,
-    minHeight: CARD_MIN_SIZE,
-    marginBottom: CARD_GAP,
+  listContent: { paddingHorizontal: 10, paddingBottom: 24 },
+  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridCard: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    maxWidth: '48%',
+    minWidth: 0,
+    minHeight: 328,
+    backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    backgroundColor: theme.card,
     overflow: 'hidden',
   },
-  tileImage: {
-    ...StyleSheet.absoluteFillObject,
+  cardPressed: { opacity: 0.92 },
+  cardPress: { flex: 1, padding: 8, paddingBottom: 6, justifyContent: 'space-between' },
+  cardMain: { flexGrow: 1 },
+  thumbWrap: { position: 'relative' },
+  thumb: { width: '100%', aspectRatio: 1, borderRadius: 8, backgroundColor: '#ffffff' },
+  thumbEmpty: {
     width: '100%',
-    height: '100%',
-  },
-  tileImagePlaceholder: {
-    ...StyleSheet.absoluteFillObject,
+    aspectRatio: 1,
+    borderRadius: 8,
     backgroundColor: theme.surface,
   },
-  tileNoImageCenter: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 56,
-    bottom: 0,
+  cardTitle: { color: theme.text, fontSize: 14, fontWeight: '700', marginTop: 8 },
+  cardSku: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
+  qtyFooter: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
     alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 1,
+    width: '100%',
   },
-  tileOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-  },
-  tilePressed: { opacity: 0.92, borderColor: theme.primary },
-  tileBusy: { opacity: 0.65 },
-  tileNameBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    paddingTop: 14,
-    paddingHorizontal: 52,
-    zIndex: 1,
-    alignItems: 'center',
-  },
-  tileName: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: theme.text,
-    lineHeight: 26,
-    textAlign: 'center',
-  },
-  tileUomSub: {
-    marginTop: 4,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#e2e8f0',
-  },
-  inlayBtn: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    zIndex: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: theme.primary,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    minHeight: 44,
-  },
-  inlayBtnText: {
-    color: '#fff',
-    fontSize: 17,
+  qtyLine: {
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '800',
-  },
-  tileSpinner: {
-    position: 'absolute',
-    bottom: 12,
-    alignSelf: 'center',
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  inlayCard: {
-    backgroundColor: theme.surfaceElevated,
-    borderRadius: theme.radius,
-    borderWidth: 1,
-    borderColor: theme.border,
-    padding: 20,
-  },
-  modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 4, color: theme.text },
-  modalSub: { fontSize: 13, color: theme.textMuted, marginBottom: 14 },
-  inlayRow: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.border,
-    gap: 12,
-  },
-  inlayRowTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  inlayInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  inlayProductName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: theme.text,
-  },
-  inlaySku: {
-    fontSize: 13,
-    color: theme.textMuted,
+    textAlign: 'center',
+    width: '100%',
     marginTop: 2,
   },
-  inlayThumbBtn: {
-    borderRadius: 8,
-  },
-  inlayThumb: {
-    width: 56,
-    height: 56,
-    borderRadius: 8,
-    backgroundColor: theme.surface,
-  },
-  inlayThumbPlaceholder: {
-    width: 56,
-    height: 56,
-    borderRadius: 8,
-    backgroundColor: theme.surface,
-    alignItems: 'center',
+  qtyTotal: { marginTop: 6 },
+  qtyPositive: { color: '#069506' },
+  qtyZero: { color: '#B30707' },
+  emptyText: { color: theme.textMuted, textAlign: 'center', padding: 24 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.62)',
     justifyContent: 'center',
+    padding: 18,
   },
-  inlayQtyRight: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: theme.primary,
-  },
-  stockActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 10,
-  },
-  qtyInput: {
-    width: 90,
+  inlayCard: {
     backgroundColor: theme.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.border,
+    padding: 16,
+    maxHeight: '82%',
+  },
+  modalTitle: { color: theme.text, fontSize: 18, fontWeight: '800' },
+  modalSub: { color: theme.textMuted, fontSize: 13, marginTop: 6, marginBottom: 10 },
+  inlayScroll: { maxHeight: 420 },
+  photoBtn: {
+    alignSelf: 'flex-start',
+    marginBottom: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  photoBtnText: { color: theme.primary, fontWeight: '700' },
+  roomRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
+    paddingVertical: 10,
+  },
+  roomHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  roomName: { color: theme.text, fontWeight: '700', fontSize: 15 },
+  roomQty: { fontSize: 16, fontWeight: '800' },
+  stockActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+  stepBtn: { width: 40, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  stepBtnMinus: { backgroundColor: '#334155' },
+  stepBtnPlus: { backgroundColor: theme.primary },
+  stepBtnMinusText: { color: '#f8fafc', fontSize: 22, fontWeight: '800' },
+  stepBtnPlusText: { color: '#0f172a', fontSize: 22, fontWeight: '800' },
+  qtyInput: {
+    flex: 1,
+    maxWidth: 88,
+    backgroundColor: theme.bg,
     borderColor: theme.border,
     borderWidth: 1,
     borderRadius: 8,
     color: theme.text,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
-  stepBtn: {
-    width: 46,
-    height: 42,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepBtnMinus: {
-    backgroundColor: theme.surface,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  stepBtnMinusText: {
-    color: theme.text,
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 24,
-  },
-  stepBtnPlus: {
-    backgroundColor: theme.primary,
-  },
-  stepBtnPlusText: {
-    color: '#0f172a',
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 24,
-  },
-  btnDisabled: {
-    opacity: 0.45,
-  },
+  btnDisabled: { opacity: 0.45 },
   closeBtn: {
-    marginTop: 14,
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 8,
+    marginTop: 12,
     paddingVertical: 12,
+    borderRadius: 8,
+    backgroundColor: '#334155',
     alignItems: 'center',
   },
-  closeBtnText: {
-    color: theme.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
+  closeBtnText: { color: '#f8fafc', fontWeight: '700' },
 });

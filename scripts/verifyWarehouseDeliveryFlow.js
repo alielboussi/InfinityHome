@@ -363,7 +363,8 @@ import { printGroupsFromQuoteLines, whatsAppProductGroupsFromPrintGroups } from 
 import { buildDeliveryNotePrintHtml } from './src/utils/buildDeliveryNotePrintHtml.js';
 import { buildWarehouseDeliveryWhatsAppMessage } from './src/utils/buildWarehouseDeliveryWhatsAppMessage.js';
 const quoteGroups = printGroupsFromQuoteLines([{
-  name: 'wardrobe (bedroom)',
+  name: '4pcs Nesting Tables',
+  name_override: 'wardrobe (bedroom)',
   quantity: 1,
   wood: 'Mukwa',
   color_code: 'LAG890',

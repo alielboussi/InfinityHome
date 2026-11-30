@@ -49,6 +49,7 @@ import {
   isCatalogLocationPhotoUploadAllowed,
   isCatalogLocationStockIncreaseAllowed,
   isMobileScreenAccessAllowed,
+  isStoreroomsCatalogPageAllowed,
   isWarehouseCatalogAddProductAllowed,
   isWarehouseCatalogLabelPrintAllowed,
   isWarehouseFloor2CreateProductAllowed,
@@ -61,7 +62,7 @@ import {
   isWarehouseProductTurkishSyncAllowed,
   isWorkshopOrDeliveryScreenAllowed,
 } from '../../src/mobile/mobileAccessManifest.js';
-import { canManageCatalog } from '../../src/accessControl.js';
+import { canManageCatalog, isHassanAwadUser } from '../../src/accessControl.js';
 import {
   buildProductionItemName,
   extractProductionBaseName,
@@ -100,7 +101,8 @@ import {
   sanitizeDeliveryNotePrintGroups,
   whatsAppProductGroupsFromPrintGroups,
 } from '../../src/utils/warehouseDeliveryPrintGroups.js';
-import { buildProductionLineSummaryRow } from '../../src/utils/quoteProductionItemFields.js';
+import { buildProductionLineSummaryRow, quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
+import { loadQuoteOrderDisplayLines } from '../lib/quoteOrderDisplayName.js';
 import {
   isWarehouseSetDeliveryGroup,
   resolveSetComponentsForDelivery,
@@ -235,15 +237,17 @@ async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId } =
   if (!key) throw new Error('SKU is required');
 
   const [{ data: assemblies }, { data: packets }, { data: products }] = await Promise.all([
-    sb.from('warehouse_assemblies').select('id, name, family_sku'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata'),
     sb.from('warehouse_packets').select('id, name, sku'),
     sb.from('products').select('id, name, sku'),
   ]);
 
-  const productClash = (assemblies || []).find(
-    (r) => normalizeWarehouseSkuKey(r.family_sku) === key
-      && String(r.id) !== String(excludeAssemblyId || ''),
-  );
+  const productClash = (assemblies || []).find((r) => {
+    const meta = r?.metadata && typeof r.metadata === 'object' ? r.metadata : {};
+    if (meta.farm_catalog === true || meta.farm_warehouse_product === true) return false;
+    return normalizeWarehouseSkuKey(r.family_sku) === key
+      && String(r.id) !== String(excludeAssemblyId || '');
+  });
   if (productClash) {
     throw new Error(`SKU already used by warehouse product "${productClash.name}".`);
   }
@@ -600,7 +604,29 @@ function storeroomScreenIdForIndex(index) {
   if (n === 1) return 'warehouse_storeroom_1';
   if (n === 2) return 'warehouse_storeroom_2';
   if (n === 3) return 'warehouse_storeroom_3';
+  if (n > 3) return 'warehouse_storerooms';
   return '';
+}
+
+async function assertStoreroomsCatalogUser(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
+    return mobileAccessGrantForUser(user);
+  }
+  const grant = await mobileAccessGrantForUser(user);
+  if (isStoreroomsCatalogPageAllowed(grant)) return grant;
+  const err = new Error('You do not have access to this page in User Access.');
+  err.status = 403;
+  throw err;
+}
+
+function isStoreroomLocationStockAllowed(grant, screenId, email) {
+  return isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', email)
+    || isCatalogLocationStockIncreaseAllowed(grant, screenId, email);
+}
+
+function isStoreroomLocationPhotoAllowed(grant, screenId, email) {
+  return isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storerooms', email)
+    || isCatalogLocationPhotoUploadAllowed(grant, screenId, email);
 }
 
 async function assertCatalogScreenViewUser(user, screenId) {
@@ -1248,7 +1274,9 @@ async function purgeFloor2WipStorageObjects(assemblyId) {
 }
 
 async function opCatalogFarmList(user) {
-  await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (!isHassanAwadUser(user)) {
+    await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  }
   const { catalogFarmList } = await import('../lib/farmWarehouseDelivery.js');
   return catalogFarmList(getService());
 }
@@ -1269,6 +1297,27 @@ async function opCatalogFarmStockAdjust(body, user) {
   const quantity = body.quantity;
   const { adjustFarmStock } = await import('../lib/farmWarehouseDelivery.js');
   return adjustFarmStock(getService(), { assemblyId, delta, quantity });
+}
+
+async function opCatalogFarmCreate(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Creating farm products is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { createFarmCatalogProduct } = await import('../lib/farmWarehouseDelivery.js');
+  return createFarmCatalogProduct(getService(), {
+    name: body.name,
+    sku: body.sku || body.family_sku || body.familySku,
+    quantity: body.quantity ?? body.farm_qty ?? 0,
+    imageUrl: body.image_url || body.imageUrl,
+    categoryId: body.category_id || body.categoryId,
+  });
 }
 
 async function assertFarmDeliveryAccess(user) {
@@ -1403,18 +1452,14 @@ async function opCatalogFloor2PhotoRemove(body, user, { carpentryWorkshop = fals
   };
 }
 
-async function opCatalogStoreroomList(body, user) {
-  const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
-  const screenId = storeroomScreenIdForIndex(storeroomIndex);
-  if (!screenId) throw new Error('storeroom_index must be 1, 2, or 3.');
-  await assertCatalogScreenViewUser(user, screenId);
-
-  const { CARPENTRY_WAREHOUSE_NAMES, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
+async function opCatalogStoreroomsCombinedList(user) {
+  await assertStoreroomsCatalogUser(user);
+  const { listStoreroomLocations } = await import('../../src/constants/carpentryWarehouses.js');
   const { parseStoreroomMaterialMeta } = await import('../../src/utils/productionPortalCatalog.js');
   const { readWarehouseFloor2WipImageUrl } = await import('../../src/utils/warehouseFloor2WipImage.js');
   const { assemblyImageUrlFromRow } = await import('../../src/utils/warehouseSeaterSetCoverImage.js');
+  const { normalizeWarehouseSkuKey } = await import('../../src/utils/warehouseScanResolver.js');
 
-  const locationName = CARPENTRY_WAREHOUSE_NAMES[storeroomIndex - 1];
   const sb = getService();
   const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }] = await Promise.all([
     sb.from('locations').select('id, name'),
@@ -1423,7 +1468,89 @@ async function opCatalogStoreroomList(body, user) {
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
   if (aErr) throw new Error(aErr.message || 'Failed to load materials');
 
-  const loc = (locs || []).find((l) => String(l.name || '').trim() === locationName);
+  const storerooms = listStoreroomLocations(locs || []);
+  if (!storerooms.length) {
+    return { storerooms: [], materials: [] };
+  }
+  const locIds = storerooms.map((s) => s.id);
+  const { data: invRows, error: invErr } = await sb
+    .from('warehouse_assembly_inventory')
+    .select('assembly_id, quantity, location_id')
+    .in('location_id', locIds);
+  if (invErr) throw new Error(invErr.message || 'Failed to load storeroom stock');
+
+  const qtyByAssemblyLoc = new Map();
+  (invRows || []).forEach((row) => {
+    const aid = String(row.assembly_id || '');
+    const lid = String(row.location_id || '');
+    if (!aid || !lid) return;
+    const key = `${aid}::${lid}`;
+    qtyByAssemblyLoc.set(key, (qtyByAssemblyLoc.get(key) || 0) + Math.max(0, Number(row.quantity) || 0));
+  });
+
+  const groups = new Map();
+  for (const asm of assemblies || []) {
+    if (!asm?.id) continue;
+    const isMaterial = asm?.metadata?.storeroom?.is_storeroom_material === true;
+    const qtyByLocation = {};
+    let grand = 0;
+    for (const room of storerooms) {
+      const qty = qtyByAssemblyLoc.get(`${String(asm.id)}::${room.id}`) || 0;
+      qtyByLocation[room.id] = qty;
+      grand += qty;
+    }
+    if (!isMaterial && grand <= 0) continue;
+    const skuKey = normalizeWarehouseSkuKey(asm.family_sku) || `id:${asm.id}`;
+    const image = String(asm?.metadata?.storeroom?.image_url || '').trim()
+      || readWarehouseFloor2WipImageUrl(asm)
+      || assemblyImageUrlFromRow(asm)
+      || '';
+    const existing = groups.get(skuKey);
+    if (existing) {
+      for (const room of storerooms) {
+        existing.qty_by_location[room.id] = (existing.qty_by_location[room.id] || 0)
+          + (qtyByLocation[room.id] || 0);
+      }
+      existing.grand_qty = storerooms.reduce((sum, room) => sum + (existing.qty_by_location[room.id] || 0), 0);
+      if (!existing.image_url && image) existing.image_url = image;
+      continue;
+    }
+    groups.set(skuKey, {
+      id: String(asm.id),
+      assembly_id: String(asm.id),
+      name: String(asm.name || asm.id).trim(),
+      family_sku: String(asm.family_sku || '').trim(),
+      uom: parseStoreroomMaterialMeta(asm).default_uom || '',
+      image_url: image,
+      qty_by_location: qtyByLocation,
+      grand_qty: grand,
+    });
+  }
+
+  const materials = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return { storerooms, materials };
+}
+
+async function opCatalogStoreroomList(body, user) {
+  const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
+  const screenId = storeroomScreenIdForIndex(storeroomIndex);
+  if (!screenId) throw new Error('storeroom_index must be a positive storeroom number.');
+  await assertStoreroomsCatalogUser(user);
+
+  const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
+  const { parseStoreroomMaterialMeta } = await import('../../src/utils/productionPortalCatalog.js');
+  const { readWarehouseFloor2WipImageUrl } = await import('../../src/utils/warehouseFloor2WipImage.js');
+  const { assemblyImageUrlFromRow } = await import('../../src/utils/warehouseSeaterSetCoverImage.js');
+
+  const sb = getService();
+  const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }] = await Promise.all([
+    sb.from('locations').select('id, name'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata, image_url, thumbnail_url, cover_image_url, photo_url'),
+  ]);
+  if (locErr) throw new Error(locErr.message || 'Failed to load locations');
+  if (aErr) throw new Error(aErr.message || 'Failed to load materials');
+
+  const loc = listStoreroomLocations(locs || []).find((row) => row.storeroom_index === storeroomIndex);
   if (!loc?.id) {
     return {
       storeroom_index: storeroomIndex,
@@ -1478,9 +1605,9 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error('storeroom_index must be 1, 2, or 3.');
-  const grant = await assertCatalogScreenViewUser(user, screenId);
+  const grant = await assertStoreroomsCatalogUser(user);
   if (
-    !isCatalogLocationStockIncreaseAllowed(grant, screenId, user?.email)
+    !isStoreroomLocationStockAllowed(grant, screenId, user?.email)
     && !canManageCatalog(user)
     && !isLoginAccessAdmin(user?.email)
   ) {
@@ -1496,14 +1623,15 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     throw new Error('Enter a non-zero quantity to add or decrease.');
   }
 
-  const { CARPENTRY_WAREHOUSE_NAMES } = await import('../../src/constants/carpentryWarehouses.js');
+  const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
   const { receiveStoreroomMaterial, setStoreroomMaterialStockQty } = await import('../../src/utils/storeroomStockMutations.js');
-  const locationName = CARPENTRY_WAREHOUSE_NAMES[storeroomIndex - 1];
   const sb = getService();
   const { data: locs, error: locErr } = await sb.from('locations').select('id, name');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
-  const loc = (locs || []).find((l) => String(l.name || '').trim() === locationName);
-  if (!loc?.id) throw new Error(`Location "${locationName}" not found.`);
+  const loc = listStoreroomLocations(locs || []).find((row) => row.storeroom_index === storeroomIndex);
+  if (!loc?.id) {
+    throw new Error(`Location "${storeroomLabelForWarehouseIndex(storeroomIndex) || `Storeroom ${storeroomIndex}`}" not found.`);
+  }
   const locId = String(loc.id);
 
   if (delta > 0) {
@@ -1532,10 +1660,10 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 async function opCatalogStoreroomPhotoUpload(body, user) {
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
-  if (!screenId) throw new Error('storeroom_index must be 1, 2, or 3.');
-  const grant = await assertCatalogScreenViewUser(user, screenId);
+  if (!screenId) throw new Error('storeroom_index must be a positive storeroom number.');
+  const grant = await assertStoreroomsCatalogUser(user);
   if (
-    !isCatalogLocationPhotoUploadAllowed(grant, screenId, user?.email)
+    !isStoreroomLocationPhotoAllowed(grant, screenId, user?.email)
     && !canManageCatalog(user)
     && !isLoginAccessAdmin(user?.email)
   ) {
@@ -4233,7 +4361,9 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
       const orderDisplayName = String(
         group.assembly_name || orderStaging?.assembly_name || '',
       ).trim();
-      const entryName = orderStaging && orderDisplayName ? orderDisplayName : assembly.name;
+      const entryName = (orderStaging || group.quote_id || group.quoteId)
+        ? (orderDisplayName || assembly.name)
+        : assembly.name;
       entries.push({
         id: newUuid(),
         session_id: sessionId,
@@ -4710,9 +4840,23 @@ async function loadQuoteLinesForDeliveryNote(sb, { quoteId, quoteNumber, fallbac
       .select('*')
       .eq('quotation_id', qid)
       .order('sort_order');
-    if (items?.length) return items.map((it) => buildProductionLineSummaryRow(it));
+    if (items?.length) {
+      const display = await loadQuoteOrderDisplayLines(sb, qid);
+      const namedById = new Map((display.lines || []).map((line) => [String(line.id), line]));
+      return items.map((it) => {
+        const row = buildProductionLineSummaryRow(it);
+        const named = namedById.get(String(it.id));
+        return {
+          ...row,
+          name: named?.name || quoteLineOrderDisplayName(it),
+        };
+      });
+    }
   }
-  return Array.isArray(fallbackLines) ? fallbackLines : [];
+  return (Array.isArray(fallbackLines) ? fallbackLines : []).map((line) => ({
+    ...line,
+    name: quoteLineOrderDisplayName(line),
+  }));
 }
 
 async function resolveSentDeliveryPrintGroups(sb, session, entries, nameFormatter) {
@@ -5483,6 +5627,12 @@ export default async function handler(req, res) {
           return opOrdersShowroomFloor2List(sb);
         });
         break;
+      case 'orders-farm-list':
+        result = await withOrdersApp(user, async (sb) => {
+          const { opOrdersFarmList } = await import('../lib/ordersAppMobile.js');
+          return opOrdersFarmList(sb);
+        });
+        break;
       case 'orders-showroom-create':
         result = await withOrdersApp(user, async (sb) => {
           const { opOrdersShowroomCreate } = await import('../lib/ordersAppMobile.js');
@@ -5602,6 +5752,9 @@ export default async function handler(req, res) {
       case 'catalog-farm-stock-adjust':
         result = await opCatalogFarmStockAdjust(body, user);
         break;
+      case 'catalog-farm-create':
+        result = await opCatalogFarmCreate(body, user);
+        break;
       case 'farm-send-catalog':
       case 'farm-delivery-catalog':
         result = await opFarmDeliveryCatalog(user);
@@ -5623,6 +5776,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-storeroom-list':
         result = await opCatalogStoreroomList(body, user);
+        break;
+      case 'catalog-storerooms-list':
+        result = await opCatalogStoreroomsCombinedList(user);
         break;
       case 'catalog-storeroom-stock-increase':
         result = await opCatalogStoreroomStockIncrease(body, user);

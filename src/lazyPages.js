@@ -121,6 +121,7 @@ export const QuotesBoard = lazyRoute(() => import('./QuotesBoard.js'));
 export const ShowroomOrdersBoard = lazyRoute(() => import('./ShowroomOrdersBoard.js'));
 export const ShowroomOrderCreate = lazyRoute(() => import('./ShowroomOrderCreate.js'));
 export const HassanFloor2Page = lazyRoute(() => import('./HassanFloor2Page.js'));
+export const HassanFarmPage = lazyRoute(() => import('./HassanFarmPage.js'));
 export const HassanOrderCreatePage = lazyRoute(() => import('./HassanOrderCreatePage.js'));
 export const UserActivityLog = lazyRoute(() => import('./UserActivityLog'));
 export const UserAccessManagement = lazyRoute(() => import('./UserAccessManagement'));
@@ -167,6 +168,7 @@ export const routePreloadByPath = {
   '/showroom-orders': () => ShowroomOrdersBoard.preload(),
   '/showroom-orders/create': () => ShowroomOrderCreate.preload(),
   '/hassan-floor-2': () => HassanFloor2Page.preload(),
+  '/hassan-farm': () => HassanFarmPage.preload(),
   '/ledger-mobile': () => LedgerMobile.preload(),
   '/products-list': () => ProductsListPage.preload(),
   '/stock-history': () => StockHistoryPage.preload(),

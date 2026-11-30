@@ -572,11 +572,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </Text>
           </View>
           <View style={styles.qtyFooter}>
-            <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={1}>
+            <Text style={[styles.floorQtyLine, Number(buildableQty) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
               Floor 1 Qty {formatQty(buildableQty)}
             </Text>
-            <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={1}>
+            <Text style={[styles.floorQtyLine, Number(assemblyFloor2Qty[setId] ?? 0) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
               Floor 2 Qty {formatQty(assemblyFloor2Qty[setId] ?? 0)}
+            </Text>
+            <Text style={[styles.floorQtyLine, (Number(buildableQty) + Number(assemblyFloor2Qty[setId] ?? 0)) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
+              Total {formatQty(Number(buildableQty) + Number(assemblyFloor2Qty[setId] ?? 0))}
             </Text>
             {canEditSetStock ? (
               <View style={styles.setStockActionRow}>
@@ -758,11 +761,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Text>
             ) : (
               <>
-                <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={1}>
+                <Text style={[styles.floorQtyLine, Number(displayQty) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
                   Floor 1 Qty {formatQty(displayQty)}
                 </Text>
-                <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={1}>
+                <Text style={[styles.floorQtyLine, Number(assemblyFloor2Qty[id] ?? 0) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
                   Floor 2 Qty {formatQty(assemblyFloor2Qty[id] ?? 0)}
+                </Text>
+                <Text style={[styles.floorQtyLine, (Number(displayQty) + Number(assemblyFloor2Qty[id] ?? 0)) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
+                  Total {formatQty(Number(displayQty) + Number(assemblyFloor2Qty[id] ?? 0))}
                 </Text>
               </>
             )}
@@ -1271,7 +1277,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingTop: 8,
     paddingBottom: 4,
-    minHeight: 56,
+    minHeight: 78,
     flexShrink: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,

@@ -39,12 +39,15 @@ export function createWarehouseDeliveryNameFormatter(catalogSlice = {}) {
     displayName(rawName, assemblyId) {
       const id = String(assemblyId || '').trim();
       const asm = id ? assemblyById.get(id) : null;
-      const base = String(rawName || asm?.name || '').trim() || 'Product';
+      const provided = String(rawName || '').trim();
+      const base = provided || String(asm?.name || '').trim();
+      if (!base) return '';
       const colorRecords = id ? (colorsByAssembly.get(id) || []) : [];
-      return formatWarehouseDeliveryAssemblyLine(
+      const color = formatWarehouseProductionLabelColor(
         asm || { name: base, has_color_variants: colorRecords.length > 0 },
         colorRecords,
       );
+      return formatWarehouseDeliveryDisplayName(base, color);
     },
   };
 }
@@ -59,7 +62,7 @@ export function warehouseDeliveryColorContextFromCatalog(catalog) {
 }
 
 export function deliveryDisplayNameWithFormatter(formatter, rawName, assemblyId) {
-  const raw = String(rawName || '').trim() || 'Product';
+  const raw = String(rawName || '').trim();
   if (!formatter?.displayName) return raw;
   return formatter.displayName(raw, assemblyId);
 }

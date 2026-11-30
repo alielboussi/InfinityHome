@@ -4,12 +4,12 @@ import {
   deliveryEntrySentToCustomer,
 } from './warehouseDelivery.js';
 import { buildSetDeliveryPrintGroupsFromEntries } from './warehouseDeliverySetPrint.js';
-import { formatQuoteItemDeliveryNoteFieldLines } from './quoteProductionItemFields.js';
+import { formatQuoteItemDeliveryNoteFieldLines, quoteLineOrderDisplayName } from './quoteProductionItemFields.js';
 
 function assemblyDisplayName(nameFormatter, rawName, assemblyId) {
-  const raw = String(rawName || '').trim() || 'Product';
+  const raw = String(rawName || '').trim();
   if (nameFormatter?.displayName) {
-    return nameFormatter.displayName(raw, assemblyId);
+    return String(nameFormatter.displayName(raw, assemblyId) || '').trim();
   }
   return raw;
 }
@@ -58,9 +58,10 @@ export function buildDeliveryPrintGroupsFromEntries(entries, nameFormatter = nul
 
     const assemblyName = assemblyDisplayName(
       nameFormatter,
-      meta.assembly_name || row.name || 'Product',
+      meta.assembly_name || row.name,
       meta.assembly_id,
     );
+    if (!assemblyName) continue;
     const assemblyId = String(meta.assembly_id || assemblyName);
     const units = Math.max(1, Number(meta.units) || Number(row.quantity) || 1);
     const key = assemblyId;
@@ -146,7 +147,7 @@ export function sanitizeDeliveryNotePrintGroups(groups) {
 export function printGroupsFromQuoteLines(lines) {
   return sanitizeDeliveryNotePrintGroups(
     (Array.isArray(lines) ? lines : []).map((line) => ({
-      assembly_name: line?.name || line?.name_override || line?.assembly_name,
+      assembly_name: quoteLineOrderDisplayName(line),
       units: line?.quantity ?? line?.units,
       lines: formatQuoteItemDeliveryNoteFieldLines(line).map((name) => ({
         name,

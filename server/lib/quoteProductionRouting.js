@@ -854,7 +854,11 @@ export async function completeQuoteProductionOrder(sb, {
   }
 
   let labelJobId = null;
-  if (dest === 'floor1' || dest === 'labels') {
+  const progressMap = routeMeta.line_progress && typeof routeMeta.line_progress === 'object'
+    ? routeMeta.line_progress
+    : {};
+  const hadLineSlices = Object.values(progressMap).some((entry) => Array.isArray(entry?.slices) && entry.slices.length);
+  if (!hadLineSlices && (dest === 'floor1' || dest === 'labels' || dest === 'delivery')) {
     try {
       const metaLines = Array.isArray(routeMeta.lines) ? routeMeta.lines : [];
       const labelLines = (summaryLines || []).length ? summaryLines : metaLines;
@@ -872,10 +876,6 @@ export async function completeQuoteProductionOrder(sb, {
   }
 
   const routeName = String(routingRow?.route || run.metadata?.route || '').toLowerCase();
-  const progressMap = routeMeta.line_progress && typeof routeMeta.line_progress === 'object'
-    ? routeMeta.line_progress
-    : {};
-  const hadLineSlices = Object.values(progressMap).some((entry) => Array.isArray(entry?.slices) && entry.slices.length);
   if ((routeName === 'upholstery' || routeName === 'carpentry') && !hadLineSlices) {
     try {
       const alias = producedBy || (await (async () => {

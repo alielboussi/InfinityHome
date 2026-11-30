@@ -1,4 +1,4 @@
-/** On-farm stock — same assemblies / WIP photos as Floor 2, separate inventory rows. */
+/** On-farm stock — separate product list from Floor 1 / Floor 2; SKUs may match. */
 export const FARM_WAREHOUSE_1_LOCATION_NAME = 'Farm Warehouse 1';
 
 export function isFarmWarehouseLocation(location) {

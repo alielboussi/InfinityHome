@@ -9,10 +9,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import CatalogCategoryChips from '../components/CatalogCategoryChips';
 import OrdersScreenShell from '../components/OrdersScreenShell';
 import { kiosk } from '../components/kioskStyles';
 import { useProductionKioskLocale } from '../hooks/useProductionKioskLocale';
 import { tUi } from '../lib/productionKioskI18n';
+import { rowMatchesCatalogFilters, rowOnHandQty } from '../lib/catalogCategoryFilter';
 import { theme } from '../shared/theme';
 import { fetchOrdersShowroomFloor2 } from '../services/ordersApi';
 
@@ -27,6 +29,7 @@ export default function Floor2Screen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
 
   const load = useCallback(async () => {
     if (!allowed) return;
@@ -45,14 +48,7 @@ export default function Floor2Screen({
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  const q = search.trim().toLowerCase();
-  const filtered = !q
-    ? rows
-    : rows.filter((r) => {
-      const name = String(r.name || '').toLowerCase();
-      const sku = String(r.family_sku || '').toLowerCase();
-      return name.includes(q) || sku.includes(q);
-    });
+  const filtered = rows.filter((r) => rowMatchesCatalogFilters(r, search, categoryFilter));
 
   return (
     <OrdersScreenShell
@@ -71,6 +67,13 @@ export default function Floor2Screen({
         placeholder={tUi('search', locale)}
         placeholderTextColor={theme.textDim}
         style={[kiosk.input, { marginBottom: 10 }]}
+      />
+      <CatalogCategoryChips
+        rows={rows}
+        value={categoryFilter}
+        onChange={setCategoryFilter}
+        allLabel={tUi('categoryAll', locale)}
+        uncategorizedLabel={tUi('categoryUncategorized', locale)}
       />
       {error ? <Text style={kiosk.noticeErr}>{error}</Text> : null}
       {loading ? <ActivityIndicator color={theme.primary} /> : (
@@ -92,7 +95,10 @@ export default function Floor2Screen({
                   <Text style={styles.sku}>{item.family_sku || '—'}</Text>
                   <Text style={styles.name}>{item.name}</Text>
                   <Text style={kiosk.hint}>
-                    {tUi('showroomStockLabel', locale)}: {Math.max(0, Number(item.quantity) || 0)}
+                    {item.category_name || tUi('categoryUncategorized', locale)}
+                  </Text>
+                  <Text style={kiosk.hint}>
+                    {tUi('showroomStockLabel', locale)}: {rowOnHandQty(item)}
                   </Text>
                 </View>
               </View>

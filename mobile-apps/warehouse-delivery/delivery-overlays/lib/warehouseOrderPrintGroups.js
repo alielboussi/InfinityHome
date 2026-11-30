@@ -1,4 +1,4 @@
-import { formatQuoteItemDeliveryNoteFieldLines } from './quoteProductionItemFields.js';
+import { formatQuoteItemDeliveryNoteFieldLines, quoteLineOrderDisplayName } from './quoteProductionItemFields.js';
 
 function compactDefined(obj) {
   const out = {};
@@ -51,7 +51,7 @@ export function sanitizeDeliveryNotePrintGroups(groups) {
 export function printGroupsFromQuoteLines(lines) {
   return sanitizeDeliveryNotePrintGroups(
     (Array.isArray(lines) ? lines : []).map((line) => ({
-      assembly_name: line?.name || line?.name_override || line?.assembly_name,
+      assembly_name: quoteLineOrderDisplayName(line),
       units: line?.quantity ?? line?.units,
       lines: formatQuoteItemDeliveryNoteFieldLines(line).map((name) => ({
         name,

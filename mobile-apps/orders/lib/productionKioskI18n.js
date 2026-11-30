@@ -33,6 +33,7 @@ const UI_STRINGS = {
   tileNewShowroomOrder: { en: 'Showroom Orders', ar: 'طلبات الصالة' },
   tileShowroomOrders: { en: 'Showroom Orders', ar: 'طلبات الصالة' },
   tileFloor2: { en: 'Floor 2', ar: 'الطابق 2' },
+  tileFarm: { en: 'Farm', ar: 'المزرعة' },
   tileDeliveries: { en: 'Deliveries', ar: 'التوصيل' },
   tileRepairs: { en: 'Repairs', ar: 'الإصلاحات' },
   tileStorage: { en: 'Storage', ar: 'التخزين' },
@@ -43,6 +44,9 @@ const UI_STRINGS = {
   saving: { en: 'Saving…', ar: 'جاري الحفظ…' },
   add: { en: 'Add', ar: 'إضافة' },
   search: { en: 'Search', ar: 'بحث' },
+  categoryAll: { en: 'All categories', ar: 'كل الفئات' },
+  categoryUncategorized: { en: 'Uncategorized', ar: 'بدون فئة' },
+  filterCategory: { en: 'Category', ar: 'الفئة' },
   name: { en: 'Name', ar: 'الاسم' },
   phone: { en: 'Phone', ar: 'الهاتف' },
   price: { en: 'Price', ar: 'السعر' },
@@ -145,6 +149,10 @@ const UI_STRINGS = {
   floor2ReadOnlyHint: {
     en: 'Photo, SKU, product, and stock on hand (latest counts — read-only).',
     ar: 'الصورة والرمز والمنتج والمخزون (أحدث الكميات — للعرض فقط).',
+  },
+  farmReadOnlyHint: {
+    en: 'Farm products with photos and stock on hand — read-only (no edit or delete).',
+    ar: 'منتجات المزرعة مع الصور والمخزون — للعرض فقط (بدون تعديل أو حذف).',
   },
   warehouseDeliveriesIntro: {
     en: 'Tick products and packets, then accept delivery into Kitwe (Customer / Showroom orders).',

@@ -86,34 +86,41 @@ function MainStack() {
         )}
       </Stack.Screen>
       <Stack.Screen
-        name="WarehouseStoreroom1"
-        options={{ title: 'Storeroom 1' }}
-        initialParams={{ storeroomIndex: 1 }}
+        name="WarehouseStorerooms"
+        options={{ title: 'Storerooms' }}
       >
         {(props) => (
-          <MobileScreenGate screenId="warehouse_storeroom_1" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="warehouse_storerooms" grant={grant} navigation={props.navigation}>
+            <WarehouseStoreroomScreen {...props} />
+          </MobileScreenGate>
+        )}
+      </Stack.Screen>
+      <Stack.Screen
+        name="WarehouseStoreroom1"
+        options={{ title: 'Storerooms' }}
+      >
+        {(props) => (
+          <MobileScreenGate screenId="warehouse_storerooms" grant={grant} navigation={props.navigation}>
             <WarehouseStoreroomScreen {...props} />
           </MobileScreenGate>
         )}
       </Stack.Screen>
       <Stack.Screen
         name="WarehouseStoreroom2"
-        options={{ title: 'Storeroom 2' }}
-        initialParams={{ storeroomIndex: 2 }}
+        options={{ title: 'Storerooms' }}
       >
         {(props) => (
-          <MobileScreenGate screenId="warehouse_storeroom_2" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="warehouse_storerooms" grant={grant} navigation={props.navigation}>
             <WarehouseStoreroomScreen {...props} />
           </MobileScreenGate>
         )}
       </Stack.Screen>
       <Stack.Screen
         name="WarehouseStoreroom3"
-        options={{ title: 'Storeroom 3' }}
-        initialParams={{ storeroomIndex: 3 }}
+        options={{ title: 'Storerooms' }}
       >
         {(props) => (
-          <MobileScreenGate screenId="warehouse_storeroom_3" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="warehouse_storerooms" grant={grant} navigation={props.navigation}>
             <WarehouseStoreroomScreen {...props} />
           </MobileScreenGate>
         )}

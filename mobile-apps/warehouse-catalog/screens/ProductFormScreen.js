@@ -69,12 +69,14 @@ export default function ProductFormScreen({ route, navigation }) {
   const bomEditMode = Boolean(editAssemblyId);
   const editFromComplete = Boolean(route.params?.editFromComplete);
   const existing = Boolean(route.params?.existing && prefill.id);
+  const createPortal = String(route.params?.createPortal || route.params?.create_portal || '').trim();
+  const isFarmPortal = createPortal === 'warehouse-farm-1';
   const [catalog, setCatalog] = useState(route.params?.catalogSnapshot || null);
   const [name, setName] = useState(prefill.name || '');
   const [turkishName, setTurkishName] = useState('');
   const [unitsPerCarton, setUnitsPerCarton] = useState('1');
   const [familySku, setFamilySku] = useState(prefill.family_sku || '');
-  const [finishedOnly, setFinishedOnly] = useState(false);
+  const [finishedOnly, setFinishedOnly] = useState(isFarmPortal);
   const [packetCount, setPacketCount] = useState(prefill.packet_count || '');
   const [categoryId, setCategoryId] = useState(prefill.category_id || '');
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -95,6 +97,7 @@ export default function ProductFormScreen({ route, navigation }) {
   const [productPhoto, setProductPhoto] = useState(null);
   const productPhotoRef = useRef(null);
   productPhotoRef.current = productPhoto;
+  const farmSkuAutoRef = useRef(false);
   const skuInputRef = useRef(null);
   const nameInputRef = useRef(null);
   const turkishNameInputRef = useRef(null);
@@ -441,6 +444,25 @@ export default function ProductFormScreen({ route, navigation }) {
     }
   };
 
+  useEffect(() => {
+    if (!isFarmPortal || existing || bomEditMode || farmSkuAutoRef.current) return;
+    if (String(familySku || '').trim()) {
+      farmSkuAutoRef.current = true;
+      return;
+    }
+    farmSkuAutoRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { sku: generated } = await warehouseMobileRequest('generate-unique-sku', {});
+        if (!cancelled && generated) setFamilySku(String(generated).toUpperCase());
+      } catch {
+        farmSkuAutoRef.current = false;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [bomEditMode, existing, familySku, isFarmPortal]);
+
   const onPacketSearchSubmit = () => {
     const value = packetSearchRef.current || packetSearch;
     if (tryAddPacketFromScan(value, { allowPrefixMatch: true })) return;
@@ -485,6 +507,10 @@ export default function ProductFormScreen({ route, navigation }) {
         turkish_name: turkishName.trim() || null,
         units_per_carton: finishedOnly ? unitsPerCarton : '1',
       };
+      if (isFarmPortal) {
+        payload.create_portal = 'warehouse-farm-1';
+        payload.farm_qty = 0;
+      }
       if (bomEditMode) {
         payload.id = editAssemblyId;
       }
@@ -548,8 +574,8 @@ export default function ProductFormScreen({ route, navigation }) {
         setNotice(bom.isComplete ? 'BOM complete — product moved to Products.' : 'Packet links saved.');
         setTimeout(() => navigateAfterSave(target), 600);
       } else {
-        setNotice('Product created.');
-        setTimeout(() => navigateAfterSave('WarehouseProducts'), 600);
+        setNotice(isFarmPortal ? 'Farm product created.' : 'Product created.');
+        setTimeout(() => navigateAfterSave(isFarmPortal ? 'FarmWarehouse' : 'WarehouseProducts'), 600);
       }
     } catch (err) {
       setError(formatWarehouseMobileApiError(err?.message, 'Save failed.'));
@@ -558,17 +584,18 @@ export default function ProductFormScreen({ route, navigation }) {
     }
   };
 
-  const dismissFinishedQtyPrompt = useCallback((listScreen = 'WarehouseProducts') => {
+  const dismissFinishedQtyPrompt = useCallback((listScreen) => {
+    const target = listScreen || (isFarmPortal ? 'FarmWarehouse' : 'WarehouseProducts');
     setFinishedQtyPrompt(null);
     try {
-      returnToCatalogListScreen(navigation, listScreen);
+      returnToCatalogListScreen(navigation, target);
     } catch {
       navigation.goBack();
     }
-  }, [navigation]);
+  }, [isFarmPortal, navigation]);
 
   const submitFinishedQtyPrompt = useCallback(async () => {
-    if (!finishedQtyPrompt?.assemblyId || !warehouseLocationId) {
+    if (!finishedQtyPrompt?.assemblyId || (!isFarmPortal && !warehouseLocationId)) {
       dismissFinishedQtyPrompt();
       return;
     }
@@ -601,11 +628,16 @@ export default function ProductFormScreen({ route, navigation }) {
     };
 
     try {
-      const result = await warehouseMobileRequest('assembly-product-quantity-set', {
-        assembly_id: finishedQtyPrompt.assemblyId,
-        warehouse_location_id: warehouseLocationId,
-        quantity: qty,
-      });
+      const result = isFarmPortal
+        ? await warehouseMobileRequest('catalog-farm-stock-adjust', {
+          assembly_id: finishedQtyPrompt.assemblyId,
+          quantity: qty,
+        })
+        : await warehouseMobileRequest('assembly-product-quantity-set', {
+          assembly_id: finishedQtyPrompt.assemblyId,
+          warehouse_location_id: warehouseLocationId,
+          quantity: qty,
+        });
       const patch = applySavedQtyPatch(result);
       setFinishedQtyPrompt(null);
       try {
@@ -649,6 +681,7 @@ export default function ProductFormScreen({ route, navigation }) {
     dismissFinishedQtyPrompt,
     finishedQtyPrompt,
     finishedQtyValue,
+    isFarmPortal,
     navigation,
     patchCatalog,
     refreshGlobalCatalog,

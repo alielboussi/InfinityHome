@@ -25,6 +25,7 @@ import TrackingScreen from './screens/TrackingScreen';
 import ShowroomOrderCreateScreen from './screens/ShowroomOrderCreateScreen';
 import ShowroomOrdersScreen from './screens/ShowroomOrdersScreen';
 import Floor2Screen from './screens/Floor2Screen';
+import FarmScreen from './screens/FarmScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -80,6 +81,7 @@ function MainStack() {
       <Stack.Screen name="ShowroomOrderCreate" options={{ headerShown: false }} component={page(ShowroomOrderCreateScreen)} />
       <Stack.Screen name="ShowroomOrders" options={{ headerShown: false }} component={page(ShowroomOrdersScreen)} />
       <Stack.Screen name="Floor2" options={{ headerShown: false }} component={page(Floor2Screen)} />
+      <Stack.Screen name="Farm" options={{ headerShown: false }} component={page(FarmScreen)} />
       <Stack.Screen name="OrderDetail" options={{ headerShown: false }} component={page(OrderDetailScreen)} />
       <Stack.Screen name="Deliveries" options={{ headerShown: false }} component={page(DeliveriesScreen)} />
       <Stack.Screen name="Repairs" options={{ headerShown: false }} component={page(RepairsScreen)} />

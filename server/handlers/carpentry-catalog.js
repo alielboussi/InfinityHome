@@ -209,6 +209,17 @@ export default async function handler(req, res) {
       return;
     }
 
+    if (op === 'create-farm-product') {
+      const { createFarmCatalogProduct } = await import('../lib/farmWarehouseDelivery.js');
+      const result = await createFarmCatalogProduct(db, {
+        name: body.name,
+        sku: body.sku || body.family_sku || body.familySku,
+        quantity: body.quantity ?? body.farm_qty ?? 0,
+      });
+      res.status(200).json({ ok: true, ...result });
+      return;
+    }
+
     res.status(400).json({ ok: false, error: `Unknown op: ${op}` });
   } catch (err) {
     const status = err.status || 500;

@@ -125,6 +125,11 @@ for (const row of ORDERS_APP_DASHBOARD_PARITY) {
 
 const floor2Row = ORDERS_APP_DASHBOARD_PARITY.find((r) => r.screenId === 'orders_floor2');
 assert(floor2Row?.navGroup === 'warehouse' && floor2Row?.webLabel === 'Floor 2', 'Floor 2 belongs in Warehouse nav');
+const farmRow = ORDERS_APP_DASHBOARD_PARITY.find((r) => r.screenId === 'orders_farm');
+assert(farmRow?.navGroup === 'warehouse' && farmRow?.webLabel === 'Farm' && farmRow?.webRoute === '/hassan-farm', 'Farm belongs in Warehouse nav below Floor 2');
+assert(mobile.includes("'orders-farm-list'"), 'warehouse-mobile must expose orders-farm-list');
+assert(fs.existsSync(path.join(root, 'src/HassanFarmPage.js')), 'HassanFarmPage must exist');
+assert(fs.existsSync(path.join(root, 'mobile-apps/orders/screens/FarmScreen.js')), 'Orders FarmScreen must exist');
 
 for (const allowed of HASSAN_AWAD.allowedRoutes) {
   assert(

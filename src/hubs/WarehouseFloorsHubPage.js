@@ -5,7 +5,10 @@ import WarehouseCatalogViewToggle from '../components/WarehouseCatalogViewToggle
 import WarehouseCatalogCreateActions from '../components/WarehouseCatalogCreateActions';
 import { canManageCatalog, getCurrentUser } from '../accessControl';
 import { useAuthProfileMobileGrant } from '../hooks/useAuthProfileMobileGrant';
-import { isWarehouseCatalogAddProductAllowed } from '../mobile/mobileAccessManifest';
+import {
+  isCatalogLocationStockIncreaseAllowed,
+  isWarehouseCatalogAddProductAllowed,
+} from '../mobile/mobileAccessManifest';
 import { usePortalHubView } from '../hooks/usePortalHubView';
 import { warehouseCatalogViewFromPath } from '../utils/routeSuspenseKey';
 import WarehouseProductsPage from '../WarehouseProductsPage';
@@ -27,6 +30,11 @@ export default function WarehouseFloorsHubPage() {
   const canManage = useMemo(() => canManageCatalog(sessionUser), [sessionUser]);
   const { grant } = useAuthProfileMobileGrant();
   const canAddProduct = canManage || isWarehouseCatalogAddProductAllowed(grant);
+  const canAddFarmProduct = canManage || isCatalogLocationStockIncreaseAllowed(
+    grant,
+    'warehouse_farm_1',
+    sessionUser?.email,
+  );
 
   if (floor === '1') {
     return (
@@ -93,7 +101,16 @@ export default function WarehouseFloorsHubPage() {
             viewValue={floor}
             viewOptions={FLOOR_OPTIONS}
             onViewChange={setFloor}
-          />
+          >
+            <WarehouseCatalogCreateActions
+              canManage={canManage}
+              canAddProduct={canAddFarmProduct}
+              createPortal="warehouse-farm-1"
+              returnTo="/warehouse-floors?floor=farm"
+              floor="farm"
+              productOnly
+            />
+          </PortalHubBar>
         </div>
         <FarmWarehouse1Page embedInHub />
       </div>

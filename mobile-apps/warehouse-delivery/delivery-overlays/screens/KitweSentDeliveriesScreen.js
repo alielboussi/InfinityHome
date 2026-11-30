@@ -31,6 +31,9 @@ function sentKindLabel(documentKind, locale) {
   if (dk === 'repair_delivery') return tUi('sentDeliveryKindRepair', locale);
   if (dk === 'order_delivery') return tUi('sentDeliveryKindOrder', locale);
   if (dk === 'sold_delivery') return tUi('sentDeliveryKindSold', locale);
+  if (dk === 'showroom_delivery') return tUi('sentDeliveryKindShowroom', locale);
+  if (dk === 'farm_delivery') return tUi('sentDeliveryKindFarm', locale);
+  if (dk === 'farm_return') return tUi('sentDeliveryKindFarmReturn', locale);
   return tUi('sentDeliveryKindFloor1', locale);
 }
 

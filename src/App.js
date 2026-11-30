@@ -29,6 +29,7 @@ import {
   QuotesBoard,
   ShowroomOrderCreate,
   HassanFloor2Page,
+  HassanFarmPage,
   HassanOrderCreatePage,
   Reversal,
   SalesReportMobile,
@@ -383,6 +384,7 @@ function App() {
           <Route path="/showroom-orders" element={<ShowroomOrdersListRedirect />} />
           <Route path="/showroom-orders/create" element={<ShowroomOrderCreate />} />
           <Route path="/hassan-floor-2" element={<HassanFloor2Page />} />
+          <Route path="/hassan-farm" element={<HassanFarmPage />} />
           <Route path="/QuotationsList" element={<Navigate to="/quotes-board" replace />} />
           <Route path="/layby-management" element={<LaybyManagement />} />
           <Route path="/layby-management-mobile" element={<LaybyManagementMobile />} />

@@ -253,6 +253,16 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/verifyWorkshopTuiKeys.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[workshop-tui-keys:fail] verifyWorkshopTuiKeys.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyWorkshopUnifiedOrdersHub.js', {
     cwd: process.cwd(),
     stdio: 'inherit',

@@ -6,6 +6,7 @@ import {
 } from '../../src/utils/warehouseDeliveryAdminQueue.js';
 import { WAREHOUSE_RETURN_STATUSES } from '../../src/utils/warehouseReturnOrder.js';
 import { loadQuoteOrderDisplayLines, loadQuoteOrderDisplayLinesByIds } from './quoteOrderDisplayName.js';
+import { quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
 import {
   WAREHOUSE_FROM_LOCATION_ID,
   WAREHOUSE_TO_LOCATION_ID,
@@ -429,7 +430,7 @@ export async function registerProductionJobAwaitingDriver(sb, {
 function quoteRoutingLineItems(meta) {
   const raw = Array.isArray(meta?.lines) ? meta.lines : [];
   return raw.map((line) => {
-    const name = String(line?.name_override || line?.name || '').trim();
+    const name = quoteLineOrderDisplayName(line);
     if (!name) return null;
     return {
       ...line,

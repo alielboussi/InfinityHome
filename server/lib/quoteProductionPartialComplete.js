@@ -315,8 +315,8 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
 
   const items = await loadQuoteItems(sb, qid);
   const raw = findQuoteLine(items, itemId);
-  const name = String(raw?.name_override || raw?.name || 'Product').trim();
   const summary = buildProductionLineSummaryRow(raw, meta);
+  const name = String(summary?.name || '').trim();
   const { data: quoteRow } = await sb.from('quotations').select('quote_number').eq('id', qid).maybeSingle();
 
   const nextMetaTagged = tagLastLineSliceDisposition(meta, itemId, 'delivery');
@@ -373,6 +373,24 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
     updated_at: now,
   }).eq('quote_id', qid);
   if (error) throw new Error(error.message || 'Failed to register partial delivery');
+
+  try {
+    const { printQuoteOrderLineLabels } = await import('./quoteProductionRouting.js');
+    await printQuoteOrderLineLabels(sb, {
+      lines: [{
+        ...raw,
+        name,
+        quantity: sliceQty,
+      }],
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      qtyFallback: sliceQty,
+      printedBy: 'Production complete',
+    });
+  } catch (labelErr) {
+    console.warn('[handoffQuoteLinePartialToDelivery] label print failed:', labelErr?.message || labelErr);
+  }
 
   try {
     const { notifyDeliveryOrderReadyForDriver } = await import('./productionExpoPush.js');

@@ -10,6 +10,7 @@ export default function WarehouseCatalogCreateActions({
   createPortal = 'warehouse-products',
   returnTo = '',
   floor = '1',
+  productOnly = false,
   onAccessoryCreated,
 } = {}) {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ export default function WarehouseCatalogCreateActions({
 
   return (
     <div className="warehouse-catalog-header-actions" role="group" aria-label="Create catalog items">
-      {canAddProduct ? (
+      {canAddProduct && !productOnly ? (
         <button
           type="button"
           className="warehouse-catalog-action-btn"
@@ -49,7 +50,7 @@ export default function WarehouseCatalogCreateActions({
           <span>Product</span>
         </button>
       ) : null}
-      {canAddProduct ? (
+      {canAddProduct && !productOnly ? (
         <button
           type="button"
           className="warehouse-catalog-action-btn"
@@ -65,7 +66,7 @@ export default function WarehouseCatalogCreateActions({
         onClose={() => setAccessoryOpen(false)}
         onCreated={() => onAccessoryCreated?.()}
       />
-      {canManage ? (
+      {canManage && !productOnly ? (
         <button
           type="button"
           className="warehouse-catalog-action-btn"
