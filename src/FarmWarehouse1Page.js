@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
@@ -93,7 +93,12 @@ export default function FarmWarehouse1Page({
     canManage || isWarehouseCatalogLabelPrintAllowed(grant, sessionUser?.email)
   );
   const showFarmActions = !readOnly && (canIncreaseFarmStock || canPrintLabels);
+  const canRenameFarmProduct = canIncreaseFarmStock;
   const [labelPrintItem, setLabelPrintItem] = useState(null);
+  const [nameEdit, setNameEdit] = useState(null);
+  const nameInputRef = useRef(null);
+  const nameDraftRef = useRef('');
+  const nameSaveLockRef = useRef(false);
 
   const packetsByAssembly = useMemo(() => {
     const snap = getCachedProductionPortalSnapshot();
@@ -284,6 +289,67 @@ export default function FarmWarehouse1Page({
     load();
   }, [load]);
 
+  useEffect(() => {
+    const el = nameInputRef.current;
+    const aid = nameEdit?.aid;
+    if (!aid || !el) return;
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+  }, [nameEdit?.aid]);
+
+  const cancelNameEdit = useCallback(() => {
+    setNameEdit(null);
+    nameDraftRef.current = '';
+  }, []);
+
+  const startNameEdit = useCallback((aid, currentName) => {
+    if (!canRenameFarmProduct) return;
+    const draft = String(currentName || '').trim();
+    nameDraftRef.current = draft;
+    setNameEdit({ aid: String(aid), draft });
+  }, [canRenameFarmProduct]);
+
+  const saveFarmProductName = useCallback(async (aid, draftValue) => {
+    if (nameSaveLockRef.current) return;
+    const id = String(aid || '').trim();
+    if (!id) return;
+    const trimmed = String(draftValue || '').trim();
+    if (!trimmed) {
+      window.alert('Product name cannot be empty.');
+      return;
+    }
+    const asm = assemblyById.get(id);
+    if (!asm) return;
+    const currentDisplay = String(asm.name || '').trim();
+    if (trimmed === currentDisplay) {
+      cancelNameEdit();
+      return;
+    }
+    nameSaveLockRef.current = true;
+    setBusyId(`name-${id}`);
+    setError('');
+    try {
+      const { error: updateErr } = await db
+        .from('warehouse_assemblies')
+        .update({ name: trimmed, updated_at: new Date().toISOString() })
+        .eq('id', id);
+      if (updateErr) throw updateErr;
+      setAssemblyById((prev) => {
+        const next = new Map(prev);
+        const existing = next.get(id) || { id };
+        next.set(id, { ...existing, name: trimmed });
+        return next;
+      });
+      cancelNameEdit();
+    } catch (err) {
+      setError(err?.message || 'Failed to save product name');
+    } finally {
+      nameSaveLockRef.current = false;
+      setBusyId('');
+    }
+  }, [assemblyById, cancelNameEdit]);
+
   const handleDeleteFarmProduct = async (assemblyId) => {
     if (!canIncreaseFarmStock) return;
     const id = String(assemblyId || '').trim();
@@ -442,6 +508,9 @@ export default function FarmWarehouse1Page({
               const asm = assemblyById.get(aid);
               const sku = asm?.family_sku || '—';
               const farmQty = farmQtyByAssembly.get(aid) ?? farmOnHandQty(row);
+              const displayName = String(asm?.name || group.familyBase || '').trim() || aid;
+              const nameEditing = nameEdit?.aid === aid;
+              const nameSaving = busyId === `name-${aid}`;
               return (
                 <article
                   key={group.key}
@@ -464,7 +533,53 @@ export default function FarmWarehouse1Page({
                   </div>
                   <div className="kitwe-catalog-product-row__sku">{sku}</div>
                   <div className="kitwe-catalog-product-row__name">
-                    <strong>{group.familyBase}</strong>
+                    {nameEditing ? (
+                      <input
+                        ref={nameInputRef}
+                        type="text"
+                        className="kitwe-catalog-inline-name-input"
+                        value={nameEdit.draft}
+                        disabled={nameSaving}
+                        onChange={(e) => {
+                          nameDraftRef.current = e.target.value;
+                          setNameEdit((prev) => (prev ? { ...prev, draft: e.target.value } : prev));
+                        }}
+                        onKeyDown={async (e) => {
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            cancelNameEdit();
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            await saveFarmProductName(aid, nameDraftRef.current);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (nameSaveLockRef.current) return;
+                          if (!nameEdit || nameEdit.aid !== aid) return;
+                          cancelNameEdit();
+                        }}
+                        title="Press Enter to save, Escape to cancel"
+                        aria-label={`Edit name for ${displayName}`}
+                      />
+                    ) : (
+                      <strong
+                        className={canRenameFarmProduct ? 'kitwe-catalog-product-row__name-btn' : undefined}
+                        role={canRenameFarmProduct ? 'button' : undefined}
+                        tabIndex={canRenameFarmProduct ? 0 : undefined}
+                        title={canRenameFarmProduct ? 'Click to edit product name' : undefined}
+                        onClick={() => startNameEdit(aid, displayName)}
+                        onKeyDown={(e) => {
+                          if (!canRenameFarmProduct) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            startNameEdit(aid, displayName);
+                          }
+                        }}
+                      >
+                        {displayName}
+                      </strong>
+                    )}
                   </div>
                   <div className="kitwe-catalog-product-row__category">
                     <span className="kitwe-catalog-product-row__category-label">
