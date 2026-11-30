@@ -40,7 +40,15 @@ async function main() {
     !serverArabic.includes('gemini-2.0-flash-lite'),
     'Arabic translate fallbacks must not use retired gemini-2.0-flash-lite',
   );
-  assert(serverArabic.includes('gemini-3.5-flash-lite'), 'Arabic translate fallbacks must include gemini-3.5-flash-lite');
+  assert(
+    !serverArabic.includes("'gemini-2.5-flash'"),
+    'Arabic translate must not default to deprecated gemini-2.5-flash',
+  );
+  assert(serverArabic.includes('gemini-3.8-flash'), 'Arabic translate must use current gemini-3.8-flash');
+  assert(serverArabic.includes("['gemini-3.8-flash', 'gemini-3.6-flash']"), 'Arabic translate must prefer accurate 3.8/3.6 over lite');
+
+  const photoModels = fs.readFileSync(path.join(root, 'server/lib/productionPhotoGeminiModels.js'), 'utf8');
+  assert(!photoModels.includes('gemini-2.0-flash-preview-image-generation'), 'production photo must not use shut-down Gemini 2.0 image models');
 
   const i18n = fs.readFileSync(
     path.join(root, 'mobile-apps/carpentry-workshop/lib/productionKioskI18n.js'),

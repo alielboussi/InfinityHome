@@ -5,8 +5,7 @@
  * paid per image on the Developer API — there is no “free image output” tier on those SKUs.
  *
  * With a Google AI Studio API key (free to create), you still get generous **rate limits**
- * on the API; preview / 2.0 image-generation models are tried first when
- * GEMINI_PRODUCTION_PHOTO_PREFER_FREE=true (default) to minimize cost.
+ * on the API. Retired Gemini 2.0 image-generation models are not used.
  *
  * Override order entirely with GEMINI_PRODUCTION_PHOTO_MODEL (single model, no fallbacks)
  * or GEMINI_PRODUCTION_PHOTO_MODELS=comma,separated,list
@@ -17,10 +16,8 @@ const PAID_FALLBACK_MODELS = Object.freeze([
   'gemini-2.5-flash-image-preview',
 ]);
 
-/** Lower-cost / preview models — try first when preferring free-tier-friendly usage. */
+/** Current image-output models (Gemini 2.0 image generation is shut down). */
 const FREE_FIRST_MODELS = Object.freeze([
-  'gemini-2.0-flash-preview-image-generation',
-  'gemini-2.0-flash-exp-image-generation',
   ...PAID_FALLBACK_MODELS,
 ]);
 

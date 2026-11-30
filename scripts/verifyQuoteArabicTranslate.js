@@ -36,6 +36,14 @@ if (!factoryPdf.includes('translateQuoteStringsToArabicComplete')) {
   console.error('[verifyQuoteArabicTranslate] factory PDF must use complete Arabic translation');
   process.exit(1);
 }
+if (!factoryPdf.includes('requireComplete: true')) {
+  console.error('[verifyQuoteArabicTranslate] factory PDF must wait for complete Arabic before send');
+  process.exit(1);
+}
+if (!factoryPdf.includes('assertArabicTranslationsForPhrases')) {
+  console.error('[verifyQuoteArabicTranslate] factory PDF must assert full Arabic before send');
+  process.exit(1);
+}
 
 const catalog = readFileSync(path.join(root, 'server/lib/quoteQuotationProductArabicCatalog.js'), 'utf8');
 if (!catalog.includes('getQuotationProductArabicMap')) {

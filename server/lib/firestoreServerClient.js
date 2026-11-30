@@ -767,7 +767,10 @@ export function createFirestoreServerClient() {
   const db = getFirestore();
   if (!db) return null;
 
-  return {
+  const client = {
+    schema() {
+      return client;
+    },
     from(table) {
       return {
         select: (columns, opts) => new FirestoreSelectQuery(db, table).select(columns, opts),
@@ -778,4 +781,5 @@ export function createFirestoreServerClient() {
       };
     },
   };
+  return client;
 }

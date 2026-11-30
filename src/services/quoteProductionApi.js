@@ -188,7 +188,7 @@ export async function translateQuoteStringsToArabic(texts = []) {
  * Fetch Arabic map from server (static + Gemini). When requireComplete, throws if any phrase is still English.
  */
 const ARABIC_TRANSLATE_CHUNK = 36;
-const ARABIC_TRANSLATE_MAX_REQUESTS = 16;
+const ARABIC_TRANSLATE_MAX_REQUESTS = 24;
 
 export async function translateQuoteStringsToArabicComplete(texts = [], { requireComplete = true, maxRounds = 3 } = {}) {
   const list = [...new Set((texts || []).map((t) => String(t ?? '').trim()).filter(Boolean))].slice(0, 120);
@@ -214,7 +214,7 @@ export async function translateQuoteStringsToArabicComplete(texts = [], { requir
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'translate-arabic', texts: chunk }),
-      }, { requireAuth: true, apiLabel: 'Arabic translation API', timeoutMs: 35000 });
+      }, { requireAuth: true, apiLabel: 'Arabic translation API', timeoutMs: 50000 });
       const payload = await readJsonOrThrow(resp, 'Arabic translation failed');
       if (payload.translations && typeof payload.translations === 'object') {
         map = { ...map, ...payload.translations };
@@ -256,6 +256,8 @@ export async function sendFactoryOrderWhatsApp({
   quote_id: quoteId,
   illustrationImageUrl,
   drawing_url: drawingUrl,
+  targetKinds,
+  skipIllustration,
 } = {}) {
   const url = String(pdfUrl || '').trim();
   const b64 = String(pdfBase64 || '').replace(/\s+/g, '');
@@ -268,6 +270,8 @@ export async function sendFactoryOrderWhatsApp({
     factory_order_pdf_built: true,
     illustrationImageUrl: illustrationImageUrl || drawingUrl,
     drawing_url: drawingUrl || illustrationImageUrl,
+    targetKinds: Array.isArray(targetKinds) ? targetKinds : undefined,
+    skipIllustration: Boolean(skipIllustration),
   };
   if (url) {
     payload.pdfUrl = url;

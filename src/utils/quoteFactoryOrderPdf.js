@@ -13,9 +13,12 @@ import {
   translateQtyUnitLabel,
   expandArabicPhraseVariants,
   fillFactoryOrderArabicMapGaps,
+  assertArabicTranslationsForPhrases,
   collectFactoryOrderArabicCheckPhrases,
   translateProductLineNameToArabic,
   translateSlashDimensionDescriptionToArabic,
+  fallbackTranslatePhraseToArabic,
+  phraseStillHasEnglishWords,
 } from './quoteArabicTranslate';
 
 export { ARABIC_TERMS, translateTermToArabic };
@@ -145,6 +148,19 @@ function getLogoUrl(company) {
   return '';
 }
 
+function factoryArabicLine(english, map) {
+  const en = String(english || '').trim();
+  if (!en) return '';
+  return (
+    translateProductLineNameToArabic(en, map)
+    || translateSlashDimensionDescriptionToArabic(en, map)
+    || translateTermToArabic(en, map)
+    || String(map[en] || '').trim()
+    || fallbackTranslatePhraseToArabic(en)
+    || en
+  );
+}
+
 function buildBilingualDimensionsLines(fields) {
   const cleanDim = (v) => String(v).replace(/\s*cm$/i, '').trim();
   const enParts = [];
@@ -188,10 +204,11 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
   const serverTranslations = fillFactoryOrderArabicMapGaps(
     checkPhrases,
     await translateQuoteStringsToArabicComplete(phraseList, {
-      requireComplete: false,
-      maxRounds: 2,
+      requireComplete: true,
+      maxRounds: 6,
     }),
   );
+  assertArabicTranslationsForPhrases(checkPhrases, serverTranslations);
 
   const routeKey = String(route || '').trim().toLowerCase();
   const deptLabel = routeKey === 'carpentry'
@@ -212,17 +229,16 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
         it.name_override || it.name || it.product_name || it.quote_product_name || it.description || '-',
       ).trim();
       const nameEn = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-      const nameAr = translateProductLineNameToArabic(nameEn, serverTranslations)
-        || translateTermToArabic(nameEn, serverTranslations);
-      if (!nameAr) {
-        throw new Error(`Arabic product name missing for: ${nameEn}`);
+      const nameAr = factoryArabicLine(nameEn, serverTranslations);
+      if (!nameAr || phraseStillHasEnglishWords(nameAr)) {
+        throw new Error(`Arabic translation is not ready for: ${nameEn}`);
       }
 
       const fields = pickQuoteItemProductionFields(it);
       const specBlocks = [];
 
       if (fields.wood) {
-        const woodAr = translateTermToArabic(fields.wood, serverTranslations);
+        const woodAr = factoryArabicLine(fields.wood, serverTranslations);
         specBlocks.push(`
           <div class="bilingual-row">
             <div class="en-col" dir="ltr">-${escapeHtml(fields.wood)}</div>
@@ -260,7 +276,7 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
       }
 
       if (fields.foam_type) {
-        const foamAr = translateTermToArabic(fields.foam_type, serverTranslations);
+        const foamAr = factoryArabicLine(fields.foam_type, serverTranslations);
         specBlocks.push(`
           <div class="bilingual-row">
             <div class="en-col" dir="ltr">-Foam Type: ${escapeHtml(fields.foam_type)}</div>
@@ -281,12 +297,10 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
       const desc = cleanDescriptionText(it.description);
       if (desc) {
         const descRaw = String(it.description || '').trim();
-        const descAr = translateSlashDimensionDescriptionToArabic(descRaw, serverTranslations)
-          || translateSlashDimensionDescriptionToArabic(desc, serverTranslations)
-          || translateTermToArabic(descRaw, serverTranslations)
-          || translateTermToArabic(desc, serverTranslations);
-        if (!descAr) {
-          throw new Error(`Arabic description missing for: ${desc}`);
+        const descAr = factoryArabicLine(descRaw, serverTranslations)
+          || factoryArabicLine(desc, serverTranslations);
+        if (!descAr || phraseStillHasEnglishWords(descAr)) {
+          throw new Error(`Arabic translation is not ready for: ${desc}`);
         }
         specBlocks.push(`
           <div class="bilingual-row desc-pair">
@@ -299,7 +313,7 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
       if (fields.accessories?.length) {
         const accEn = fields.accessories.join(', ');
         const accAr = fields.accessories
-          .map((a) => translateTermToArabic(a, serverTranslations))
+          .map((a) => factoryArabicLine(a, serverTranslations))
           .join(' ، ');
         specBlocks.push(`
           <div class="bilingual-row acc-pair">

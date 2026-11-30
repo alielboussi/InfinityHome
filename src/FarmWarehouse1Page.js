@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
 import { canManageCatalog, getCurrentUser } from './accessControl';
@@ -9,8 +10,14 @@ import {
 } from './mobile/mobileAccessManifest';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
-import { fetchCarpentryCatalog, getCachedCarpentryCatalog } from './services/carpentryCatalogApi';
-import { postSetFarmProductStock } from './services/carpentryCatalogApi';
+import { farmImageUrl, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import {
+  fetchCarpentryCatalog,
+  fetchFarmCatalogList,
+  getCachedCarpentryCatalog,
+  postSetFarmProductStock,
+} from './services/carpentryCatalogApi';
+import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import { resolveFarmWarehouse1Location } from './constants/farmWarehouseLocations';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import { buildFarmWarehouseCandidates } from './utils/farmWarehouseCatalogView';
@@ -22,6 +29,19 @@ import WarehouseProductionLabelPrintDialog, {
 import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
 import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
+
+const UNCATEGORIZED_FILTER = '__uncategorized__';
+
+function assemblyMatchesCategoryFilter(asm, categoryFilter) {
+  if (!categoryFilter) return true;
+  const id = String(asm?.category_id || '').trim();
+  if (categoryFilter === UNCATEGORIZED_FILTER) return !id;
+  return id === String(categoryFilter);
+}
+
+function farmOnHandQty(row) {
+  return Math.max(0, Math.floor(Number(row?.farm_qty ?? row?.quantity) || 0));
+}
 
 function buildAssemblyMapFromCatalog(catalog) {
   const map = new Map();
@@ -37,31 +57,42 @@ function buildAssemblyMapFromCatalog(catalog) {
 
 export default function FarmWarehouse1Page({
   pageTitle = 'Farm',
-  pageSubtitle = 'Same SKUs and Floor 2 WIP photos as Floor 2 — independent farm on-hand quantities.',
+  pageSubtitle = 'Farm has its own product list. You can reuse Floor 1 / Floor 2 SKUs. Delivery sends farm stock to Floor 2 (credit existing SKU or create it).',
   embedInHub = false,
+  readOnly = false,
 } = {}) {
+  const navigate = useNavigate();
   const initialCatalog = useMemo(() => getCachedCarpentryCatalog(), []);
   const [loading, setLoading] = useState(!initialCatalog);
   const [error, setError] = useState('');
   const [rows, setRows] = useState([]);
   const [assemblyById, setAssemblyById] = useState(() => buildAssemblyMapFromCatalog(initialCatalog));
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
   const [stockEditById, setStockEditById] = useState({});
   const [busyId, setBusyId] = useState('');
   const sessionUser = useMemo(() => getCurrentUser(), []);
   const canManage = useMemo(() => canManageCatalog(sessionUser), [sessionUser]);
   const { grant } = useAuthProfileMobileGrant();
-  const canIncreaseFarmStock = canManage || isCatalogLocationStockIncreaseAllowed(
-    grant,
-    'warehouse_farm_1',
-    sessionUser?.email,
+  const canIncreaseFarmStock = !readOnly && (
+    canManage || isCatalogLocationStockIncreaseAllowed(
+      grant,
+      'warehouse_farm_1',
+      sessionUser?.email,
+    )
   );
-  const canEditWipPhoto = canManage || isCatalogLocationPhotoUploadAllowed(
-    grant,
-    'warehouse_farm_1',
-    sessionUser?.email,
+  const canEditWipPhoto = !readOnly && (
+    canManage || isCatalogLocationPhotoUploadAllowed(
+      grant,
+      'warehouse_farm_1',
+      sessionUser?.email,
+    )
   );
-  const canPrintLabels = canManage || isWarehouseCatalogLabelPrintAllowed(grant, sessionUser?.email);
+  const canPrintLabels = !readOnly && (
+    canManage || isWarehouseCatalogLabelPrintAllowed(grant, sessionUser?.email)
+  );
+  const showFarmActions = !readOnly && (canIncreaseFarmStock || canPrintLabels);
   const [labelPrintItem, setLabelPrintItem] = useState(null);
 
   const packetsByAssembly = useMemo(() => {
@@ -88,7 +119,7 @@ export default function FarmWarehouse1Page({
     const map = new Map();
     rows.forEach((row) => {
       const aid = String(row.assembly_id || row.id || '');
-      if (aid) map.set(aid, Math.max(0, Math.floor(Number(row.farm_qty) || 0)));
+      if (aid) map.set(aid, farmOnHandQty(row));
     });
     return map;
   }, [rows]);
@@ -96,10 +127,27 @@ export default function FarmWarehouse1Page({
   const farmStockRows = useMemo(
     () => rows.map((row) => ({
       assembly_id: row.assembly_id || row.id,
-      quantity: Math.max(0, Math.floor(Number(row.farm_qty) || 0)),
+      quantity: farmOnHandQty(row),
+      farm_qty: farmOnHandQty(row),
     })),
     [rows],
   );
+
+  const sortedCategories = useMemo(
+    () => [...(categories || [])]
+      .map((c) => ({ id: String(c.id), name: String(c.name || '').trim() }))
+      .filter((c) => c.name)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [categories],
+  );
+
+  const categoryName = useMemo(() => {
+    const map = new Map((categories || []).map((c) => [String(c.id), c.name]));
+    return (id) => {
+      if (id == null || id === '') return 'Uncategorized';
+      return map.get(String(id)) || 'Uncategorized';
+    };
+  }, [categories]);
 
   const stockFamilyGroups = useMemo(
     () => floor2StockAsFlatGroups(farmStockRows, assemblyById),
@@ -108,18 +156,18 @@ export default function FarmWarehouse1Page({
 
   const filteredStockFamilyGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return stockFamilyGroups;
     return stockFamilyGroups.filter((group) => {
+      const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
+      const asm = assemblyById.get(aid);
+      if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
+      if (!q) return true;
       if (String(group.familyBase || '').toLowerCase().includes(q)) return true;
-      return (group.rows || []).some((row) => {
-        const aid = String(row.assembly_id || '');
-        const asm = assemblyById.get(aid);
-        const name = String(asm?.name || '').toLowerCase();
-        const sku = String(asm?.family_sku || '').toLowerCase();
-        return name.includes(q) || sku.includes(q);
-      });
+      const name = String(asm?.name || '').toLowerCase();
+      const sku = String(asm?.family_sku || '').toLowerCase();
+      const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
+      return name.includes(q) || sku.includes(q) || cat.includes(q);
     });
-  }, [stockFamilyGroups, search, assemblyById]);
+  }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName]);
 
   const handleAssemblyImageUpdated = useCallback((assemblyId, imageUrl) => {
     const id = String(assemblyId || '');
@@ -128,7 +176,7 @@ export default function FarmWarehouse1Page({
       const next = new Map(prev);
       const existing = next.get(id) || { id };
       const metadata = mergeWarehouseFloor2WipImageMetadata(existing.metadata, imageUrl);
-      next.set(id, { ...existing, metadata });
+      next.set(id, { ...existing, metadata, image_url: existing.image_url || imageUrl });
       return next;
     });
   }, []);
@@ -137,10 +185,31 @@ export default function FarmWarehouse1Page({
     if (forceFresh || !getCachedCarpentryCatalog()) setLoading(true);
     setError('');
     try {
-      const catalog = await fetchCarpentryCatalog({ forceFresh }).catch(() => ({ candidates: [] }));
+      const catalog = await fetchCarpentryCatalog({ forceFresh }).catch(() => ({ candidates: [], categories: [] }));
+      setCategories(
+        (catalog.categories || [])
+          .map((c) => ({ id: String(c.id), name: String(c.name || '').trim() }))
+          .filter((c) => c.name),
+      );
       const baseMap = buildAssemblyMapFromCatalog(catalog);
-      const snap = getCachedProductionPortalSnapshot();
-      const assemblies = snap?.assemblies || [];
+      let candidates = [];
+      try {
+        const payload = await fetchFarmCatalogList();
+        candidates = Array.isArray(payload?.products) ? payload.products : [];
+      } catch {
+        candidates = [];
+      }
+      const { data: assemblyRows, error: asmErr } = await db
+        .from('warehouse_assemblies')
+        .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height');
+      if (asmErr) throw new Error(asmErr.message || 'Failed to load farm products');
+      const assemblies = assemblyRows || [];
+      assemblies.forEach((a) => {
+        if (a?.id) {
+          const prev = baseMap.get(String(a.id)) || {};
+          baseMap.set(String(a.id), { ...prev, ...a });
+        }
+      });
       const { data: locRows } = await db.from('locations').select('id, name');
       const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
       const farmLoc = resolveFarmWarehouse1Location(locRows || []);
@@ -153,22 +222,49 @@ export default function FarmWarehouse1Page({
         .select('assembly_id, quantity, location_id')
         .in('location_id', locIds);
       if (invErr) throw new Error(invErr.message || 'Failed to load stock');
-
       const floor2Inv = (invRows || []).filter((r) => String(r.location_id) === String(floor2Loc?.id || ''));
       const farmInv = (invRows || []).filter((r) => String(r.location_id) === String(farmLoc.id));
-      const candidates = buildFarmWarehouseCandidates(
+      const localFarmRows = buildFarmWarehouseCandidates(
         assemblies,
         floor2Inv,
         farmInv,
         floor2Loc?.id,
         farmLoc.id,
       );
+      const merged = new Map();
+      [...localFarmRows, ...(candidates || [])].forEach((row) => {
+        const id = String(row?.assembly_id || row?.id || '');
+        if (!id) return;
+        merged.set(id, { ...row, id, assembly_id: id, farm_catalog: true });
+      });
+      candidates = [...merged.values()];
+      candidates = (candidates || []).filter((c) => {
+        const id = String(c.assembly_id || c.id || '');
+        const asm = baseMap.get(id) || c;
+        return c.farm_catalog === true || isFarmCatalogAssembly(asm);
+      });
+      candidates.forEach((c) => {
+        const id = String(c.assembly_id || c.id || '');
+        if (!id) return;
+        const prev = baseMap.get(id) || { id };
+        const qty = farmOnHandQty(c);
+        baseMap.set(id, {
+          ...prev,
+          id,
+          name: c.name || prev.name,
+          family_sku: c.family_sku || prev.family_sku,
+          category_id: c.category_id ?? prev.category_id,
+          image_url: c.image_url || farmImageUrl(prev) || prev.image_url,
+        });
+        c.farm_qty = qty;
+        c.quantity = qty;
+      });
       setRows(candidates);
       const ids = candidates.map((c) => String(c.assembly_id || c.id)).filter(Boolean);
       if (ids.length) {
         const { data: photoRows } = await db
           .from('warehouse_assemblies')
-          .select('id, name, family_sku, metadata, dim_length, dim_width, dim_height')
+          .select('id, name, family_sku, metadata, category_id, dim_length, dim_width, dim_height')
           .in('id', ids);
         (photoRows || []).forEach((a) => {
           const id = String(a.id);
@@ -187,6 +283,25 @@ export default function FarmWarehouse1Page({
   useEffect(() => {
     load();
   }, [load]);
+
+  const handleDeleteFarmProduct = async (assemblyId) => {
+    if (!canIncreaseFarmStock) return;
+    const id = String(assemblyId || '').trim();
+    if (!id) return;
+    const asm = assemblyById.get(id);
+    const name = asm?.name || id;
+    if (!window.confirm(`Delete farm product "${name}"?`)) return;
+    setBusyId(`del-${id}`);
+    setError('');
+    try {
+      await deleteWarehouseAssembly(id);
+      await load({ forceFresh: true });
+    } catch (err) {
+      setError(err?.message || 'Failed to delete farm product');
+    } finally {
+      setBusyId('');
+    }
+  };
 
   const handleSaveStockOnHand = async (assemblyId) => {
     const id = String(assemblyId || '').trim();
@@ -213,7 +328,11 @@ export default function FarmWarehouse1Page({
 
   const renderStockEditor = (aid, rowQty) => {
     if (!canIncreaseFarmStock) {
-      return <span>{Math.max(0, Number(rowQty) || 0)}</span>;
+      return (
+        <span className="kitwe-catalog-product-row__stock-readonly">
+          {Math.max(0, Number(rowQty) || 0)}
+        </span>
+      );
     }
     const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : rowQty;
     const isSaving = busyId === `stock-${aid}`;
@@ -254,31 +373,41 @@ export default function FarmWarehouse1Page({
       </p>
       {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
 
-      <div className="kitwe-catalog-add-toolbar kitwe-catalog-add-toolbar--inline-row">
-        <div className="carpentry-add-search-wrap kitwe-catalog-add-toolbar__search">
-          <input
-            type="search"
-            className="kitwe-search-input carpentry-add-search-input kitwe-catalog-search"
-            style={{ width: '100%' }}
-            placeholder="Search farm products by name or SKU…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
+      <div className="warehouse-catalog-filter-row warehouse-catalog-filter-row--flat">
+        <input
+          type="search"
+          className="warehouse-catalog-filter-control warehouse-catalog-search products-search-bar"
+          placeholder="Search farm products by name or SKU…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          className="warehouse-catalog-filter-control warehouse-catalog-category-select"
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="Filter by category"
+        >
+          <option value="">All categories</option>
+          <option value={UNCATEGORIZED_FILTER}>Uncategorized</option>
+          {sortedCategories.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
       </div>
 
       {loading ? <p>Loading…</p> : null}
 
-      {!loading && search.trim() && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
+      {!loading && (search.trim() || categoryFilter) && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
-          No farm products match your search.
+          No farm products match your search or category.
         </p>
       ) : null}
 
-      {!loading && !search.trim() && stockFamilyGroups.length === 0 ? (
+      {!loading && !search.trim() && !categoryFilter && stockFamilyGroups.length === 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
-          No products on the farm list yet. Farm rows follow the same Floor 2 WIP catalog — set farm stock when units
-          arrive at the farm.
+          {readOnly
+            ? 'No farm products yet.'
+            : 'No farm products yet. Use Product to add one (Random SKU and photo like Floor 1). SKU may match Floor 1 or Floor 2.'}
         </p>
       ) : null}
 
@@ -288,20 +417,23 @@ export default function FarmWarehouse1Page({
             Current stock at Farm
             {canEditWipPhoto ? (
               <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: '#64748b', marginTop: 4 }}>
-                WIP photos are shared with Floor 2. Adjust farm on-hand in the Stock on hand column.
+                Farm catalog is separate from Floor 1 / Floor 2. Same SKU credits Floor 2 on delivery.
               </span>
             ) : null}
           </h2>
           <div className="kitwe-catalog-product-rows" role="list">
             <div
-              className="kitwe-catalog-product-rows__header kitwe-catalog-product-rows__header--floor2-farm"
+              className={`kitwe-catalog-product-rows__header kitwe-catalog-product-rows__header--floor2${
+                showFarmActions ? '' : ' kitwe-catalog-product-rows__header--floor2-readonly'
+              }`}
               aria-hidden
             >
               <span>Photo</span>
               <span>SKU</span>
               <span>Product</span>
+              <span>Category</span>
               <span>Stock on hand</span>
-              <span>Actions</span>
+              {showFarmActions ? <span>Actions</span> : null}
             </div>
             {filteredStockFamilyGroups.map((group) => {
               const row = (group.rows || [])[0];
@@ -309,39 +441,70 @@ export default function FarmWarehouse1Page({
               const aid = String(row.assembly_id);
               const asm = assemblyById.get(aid);
               const sku = asm?.family_sku || '—';
-              const farmQty = farmQtyByAssembly.get(aid) ?? row.quantity;
+              const farmQty = farmQtyByAssembly.get(aid) ?? farmOnHandQty(row);
               return (
                 <article
                   key={group.key}
-                  className="kitwe-catalog-product-row kitwe-catalog-product-row--floor2-farm"
+                  className={`kitwe-catalog-product-row kitwe-catalog-product-row--floor2${
+                    showFarmActions ? '' : ' kitwe-catalog-product-row--floor2-readonly'
+                  }`}
                   role="listitem"
                 >
                   <div className="kitwe-catalog-product-row__wip">
                     <WarehouseFloor2WipThumbnail
-                      assembly={asm || { id: aid, name: group.familyBase, metadata: {} }}
+                      assembly={{
+                        ...(asm || { id: aid, name: group.familyBase }),
+                        image_url: farmImageUrl(asm) || asm?.image_url || '',
+                      }}
                       canEdit={canEditWipPhoto}
-                      compactLabel="WIP"
+                      compactLabel="Photo"
                       onUpdated={handleAssemblyImageUpdated}
-                      onError={(msg) => setError(msg || 'Failed to update WIP photo')}
+                      onError={(msg) => setError(msg || 'Failed to update photo')}
                     />
                   </div>
                   <div className="kitwe-catalog-product-row__sku">{sku}</div>
                   <div className="kitwe-catalog-product-row__name">
                     <strong>{group.familyBase}</strong>
                   </div>
-                  <div className="kitwe-catalog-product-row__meta">
+                  <div className="kitwe-catalog-product-row__category">
+                    <span className="kitwe-catalog-product-row__category-label">
+                      {categoryName(asm?.category_id)}
+                    </span>
+                  </div>
+                  <div className="kitwe-catalog-product-row__meta kitwe-catalog-product-row__stock-qty">
                     {renderStockEditor(aid, farmQty)}
                   </div>
-                  <div className="kitwe-catalog-product-row__actions">
-                    {canPrintLabels && asm ? (
-                      <WarehouseLabelPrintIconButton
-                        title="Print warehouse label"
-                        onClick={() => openRowLabelPrint(asm, farmQty)}
-                      />
-                    ) : (
-                      <span style={{ fontSize: 13, color: 'var(--kitwe-muted, #64748b)' }}>—</span>
-                    )}
-                  </div>
+                  {showFarmActions ? (
+                    <div className="kitwe-catalog-product-row__actions">
+                      {canIncreaseFarmStock ? (
+                        <button
+                          type="button"
+                          className="kitwe-btn kitwe-btn-secondary kitwe-btn-compact"
+                          onClick={() => navigate(
+                            `/warehouse-products/${aid}/edit?portal=warehouse-farm-1&return=${encodeURIComponent('/warehouse-floors?floor=farm')}`,
+                          )}
+                        >
+                          Edit
+                        </button>
+                      ) : null}
+                      {canIncreaseFarmStock ? (
+                        <button
+                          type="button"
+                          className="kitwe-btn-secondary kitwe-btn-compact kitwe-btn-danger"
+                          disabled={busyId === `del-${aid}`}
+                          onClick={() => handleDeleteFarmProduct(aid)}
+                        >
+                          {busyId === `del-${aid}` ? '…' : 'Delete'}
+                        </button>
+                      ) : null}
+                      {canPrintLabels && asm ? (
+                        <WarehouseLabelPrintIconButton
+                          title="Print warehouse label"
+                          onClick={() => openRowLabelPrint(asm, farmQty)}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
                 </article>
               );
             })}

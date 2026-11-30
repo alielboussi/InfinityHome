@@ -492,7 +492,7 @@ export function factoryOrderDepartmentArabic(route) {
 }
 
 const ARABIC_BATCH_SIZE = 32;
-const GEMINI_TRANSLATE_MAX_MS = 28000;
+const GEMINI_TRANSLATE_MAX_MS = 45000;
 
 function parseGeminiTranslateModelsCsv(raw) {
   return String(raw || '')
@@ -501,13 +501,23 @@ function parseGeminiTranslateModelsCsv(raw) {
     .filter(Boolean);
 }
 
-/** Prefer stable flash models; override with GEMINI_TRANSLATE_MODEL or GEMINI_TRANSLATE_MODELS. */
+function isRetiredGeminiTextModel(name) {
+  const n = String(name || '').trim();
+  if (!n) return true;
+  if (/^gemini-2\.0/i.test(n) || /^gemini-1\.5/i.test(n)) return true;
+  if (/^gemini-2\.5-flash$/i.test(n)) return true;
+  return false;
+}
+
+/** Current Google AI Studio flash models — skip retired 2.0 / deprecated 2.5-flash. */
 function geminiTranslateModelOrder() {
+  const defaults = ['gemini-3.8-flash', 'gemini-3.6-flash'];
   const forced = String(process.env.GEMINI_TRANSLATE_MODEL || '').trim();
-  if (forced) return [forced];
-  const csv = parseGeminiTranslateModelsCsv(process.env.GEMINI_TRANSLATE_MODELS);
+  if (forced && !isRetiredGeminiTextModel(forced)) return [forced];
+  const csv = parseGeminiTranslateModelsCsv(process.env.GEMINI_TRANSLATE_MODELS)
+    .filter((name) => !isRetiredGeminiTextModel(name));
   if (csv.length) return csv;
-  return ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash'];
+  return defaults;
 }
 
 let listedGeminiTranslateModelsCache = { at: 0, models: [] };
@@ -525,7 +535,8 @@ async function listLiveGeminiFlashTranslateModels(apiKey) {
   const models = (payload.models || [])
     .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
     .map((m) => String(m.name || '').replace(/^models\//, ''))
-    .filter((name) => /flash/i.test(name) && !/embed|image|tts|audio|veo/i.test(name));
+    .filter((name) => /flash/i.test(name) && !/embed|image|tts|audio|veo/i.test(name))
+    .filter((name) => !isRetiredGeminiTextModel(name));
   listedGeminiTranslateModelsCache = { at: now, models };
   return models;
 }
@@ -534,8 +545,8 @@ async function resolveGeminiTranslateModels(apiKey) {
   const preferred = geminiTranslateModelOrder();
   try {
     const live = await listLiveGeminiFlashTranslateModels(apiKey);
-    const extra = live.filter((m) => !preferred.includes(m));
-    extra.sort((a, b) => Number(/lite/i.test(b)) - Number(/lite/i.test(a)) || a.localeCompare(b));
+    const extra = live.filter((m) => !preferred.includes(m) && !isRetiredGeminiTextModel(m));
+    extra.sort((a, b) => Number(/lite/i.test(a)) - Number(/lite/i.test(b)) || a.localeCompare(b));
     return extra.length ? [...preferred, ...extra] : preferred;
   } catch {
     return preferred;
@@ -559,7 +570,7 @@ function humanizeGeminiTranslateError(message) {
   if (/high demand|try again later/i.test(raw)) {
     return 'Google Arabic translation is busy (high demand). Wait about 30 seconds and tap Send Order again.';
   }
-  if (/no longer available|gemini-2\.0/i.test(raw)) {
+  if (/no longer available|gemini-2\.0|gemini-2\.5-flash/i.test(raw)) {
     return 'Google Arabic translation model was updated. Deploy the latest API build and try Send Order again.';
   }
   return raw;
@@ -601,22 +612,22 @@ function parseGeminiTranslationJson(raw) {
 }
 
 async function geminiTranslateBatchWithModel(apiKey, model, batch, signal) {
-  const prompt = [
+        const prompt = [
     'Translate each English furniture / workshop production phrase into natural Arabic for factory staff.',
     'Return ONLY JSON: { "translations": { "<exact English input>": "<Arabic output>" } }',
     'Use the English strings below as JSON keys exactly (case and punctuation).',
     'Arabic values must be fully Arabic — no leftover English words except: RAL, MDF, HD, USB, LED, HDMI, CPU, cm.',
     'Keep numbers, color codes, and leather codes as in the original when they are codes.',
     JSON.stringify(batch),
-  ].join('\n');
+        ].join('\n');
 
-  const res = await fetch(
+        const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
       }),
       signal,
@@ -629,8 +640,8 @@ async function geminiTranslateBatchWithModel(apiKey, model, batch, signal) {
     e.status = res.status;
     throw e;
   }
-  const payload = await res.json().catch(() => ({}));
-  const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const payload = await res.json().catch(() => ({}));
+          const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text || '';
   return parseGeminiTranslationJson(rawText);
 }
 
@@ -686,9 +697,9 @@ async function geminiTranslatePhrasesToArabic(phrases) {
       }
     }
     return out;
-  } finally {
-    clearTimeout(timeout);
-  }
+      } finally {
+        clearTimeout(timeout);
+      }
 }
 
 /**

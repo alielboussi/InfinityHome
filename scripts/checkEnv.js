@@ -512,6 +512,16 @@ try {
   process.exit(1);
 }
 
+try {
+  require('child_process').execSync('node scripts/verifyMonthlyBalanceDues.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[monthly-balance-dues:fail] verifyMonthlyBalanceDues.js failed.');
+  process.exit(1);
+}
+
 for (const script of [
   'scripts/verifyStocktakeVarianceLedger.js',
   'scripts/verifyStocktakeTransferVariance.js',

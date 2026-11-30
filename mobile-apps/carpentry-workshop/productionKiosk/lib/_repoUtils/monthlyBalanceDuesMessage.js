@@ -69,6 +69,8 @@ export function laybyRowsToBalanceDueRows(laybyRows = []) {
   (laybyRows || []).forEach((row) => {
     const customerName = String(row.customer?.name || '').trim();
     if (!row?.customerId || isExcludedFromMonthlyBalanceDue(row.customerId, customerName)) return;
+    if (row?.placeholderHold) return;
+    if (row?.accountClosed) return;
     if (laybyCustomerRowHasLusakaSale(row)) return;
     const totals = displayTotalsByCurrency(row);
     const balances = Object.entries(totals)
@@ -76,7 +78,7 @@ export function laybyRowsToBalanceDueRows(laybyRows = []) {
         currency,
         outstanding: Math.max(0, Number(vals?.due || 0)),
       }))
-      .filter((entry) => entry.outstanding >= BALANCE_THRESHOLD);
+      .filter((entry) => entry.outstanding > 0.009);
     if (!balances.length) return;
     const laybyId = row.primaryLayby?.id || row.laybys?.[0]?.id || null;
     rows.push({

@@ -1,6 +1,6 @@
 import db from '../dataClient';
 import { normalizeQuotationItemRow } from '../utils/quotationDisplay';
-import { buildFactoryOrderWhatsAppMessage } from '../utils/quoteFactoryOrderPdf';
+import { buildFactoryOrderWhatsAppMessage, generateFactoryOrderBilingualPdf } from '../utils/quoteFactoryOrderPdf';
 import generateQuotePdf from '../quotespdf';
 import {
   fetchQuoteProductionRouting,
@@ -44,10 +44,9 @@ function titleCaseWords(text) {
 /**
  * Full "Send Order" action from `/quotes-board` (and Quotationer list view):
  * 1. Loads quote, items, units, customer contact, and routing (`upholstery` | `carpentry`).
- * 2. Sends the quote order to the Upholstery or Carpentry mobile app (`sendQuoteToWarehouseProduction`).
- * 3. Builds the priced customer quotation PDF (same as Hassan’s quote PDF) and sends it with the
- *    template message to Factory New plus Upholstery / Carpentry production groups,
- *    or Aluminum Production when route is aluminum.
+ * 2. Completes English/Arabic factory PDF (blocks until every line is Arabic).
+ * 3. Then sends to the workshop app, Factory New WhatsApp (no-price PDF), and
+ *    Carpentry Production (priced PDF only).
  */
 export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', route: presetRoute = '' } = {}) {
   const quoteId = typeof quoteRowOrId === 'object' ? quoteRowOrId?.id : quoteRowOrId;
@@ -112,12 +111,6 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     };
   });
 
-  try {
-    await sendQuoteToWarehouseProduction(qid);
-  } catch (prodErr) {
-    throw new Error(`Production app: ${prodErr?.message || prodErr}`);
-  }
-
   const message = buildFactoryOrderWhatsAppMessage({
     route,
     customerName,
@@ -128,27 +121,34 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     items: enrichedItems,
   });
 
-  const blob = await generateQuotePdf(
-    {
-      ...quoteRow,
-      customer_name: customerName,
-      customer_phone: customerPhone,
-    },
-    enrichedItems,
-    { mode: 'blob' },
-  );
-
   const safeQuoteNum = String(quoteRow.quote_number || qid).replace(/[^a-zA-Z0-9#_-]/g, '_');
-  const safeCust = (customerName || 'Customer').replace(/[^a-zA-Z0-9_-]/g, '_') || 'Customer';
-  const pdfFilename = `${safeCust}_Quote_${safeQuoteNum}.pdf`;
+  const pdfFilename = `Factory_Order_${safeQuoteNum}.pdf`;
 
   let pdfBase64 = '';
   try {
-    pdfBase64 = await blobToBase64(blob);
-  } catch (readErr) {
-    throw new Error(`PDF: ${readErr?.message || readErr}`);
+    const pdf = await generateFactoryOrderBilingualPdf(
+      {
+        ...quoteRow,
+        customer_name: customerName,
+        customer_phone: customerPhone,
+      },
+      enrichedItems,
+      { route },
+    );
+    pdfBase64 = String(pdf?.base64 || '').replace(/\s+/g, '');
+    if (!pdfBase64 && pdf?.blob) {
+      pdfBase64 = await blobToBase64(pdf.blob);
+    }
+  } catch (pdfErr) {
+    throw new Error(`Factory order PDF: ${pdfErr?.message || pdfErr}`);
   }
-  if (!pdfBase64) throw new Error('PDF: empty quotation document');
+  if (!pdfBase64) throw new Error('Factory order PDF: empty document');
+
+  try {
+    await sendQuoteToWarehouseProduction(qid);
+  } catch (prodErr) {
+    throw new Error(`Production app: ${prodErr?.message || prodErr}`);
+  }
 
   try {
     await sendFactoryOrderWhatsApp({
@@ -160,6 +160,39 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     });
   } catch (waErr) {
     throw new Error(`Factory group: ${waErr?.message || waErr}`);
+  }
+
+  if (route === 'carpentry') {
+    let pricedBase64 = '';
+    try {
+      const pricedBlob = await generateQuotePdf(
+        {
+          ...quoteRow,
+          customer_name: customerName,
+          customer_phone: customerPhone,
+        },
+        enrichedItems,
+        { mode: 'blob' },
+      );
+      pricedBase64 = await blobToBase64(pricedBlob);
+    } catch (pricedErr) {
+      throw new Error(`Carpentry quote PDF: ${pricedErr?.message || pricedErr}`);
+    }
+    if (!pricedBase64) throw new Error('Carpentry quote PDF: empty document');
+    const safeCust = (customerName || 'Customer').replace(/[^a-zA-Z0-9_-]/g, '_') || 'Customer';
+    try {
+      await sendFactoryOrderWhatsApp({
+        message,
+        pdfBase64: pricedBase64,
+        pdfFilename: `${safeCust}_Quote_${safeQuoteNum}.pdf`,
+        route,
+        quote_id: qid,
+        targetKinds: ['productionCarpentry'],
+        skipIllustration: true,
+      });
+    } catch (waErr) {
+      throw new Error(`Carpentry production group: ${waErr?.message || waErr}`);
+    }
   }
 
   return {

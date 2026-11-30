@@ -110,11 +110,12 @@ export default async function handler(req, res) {
         });
       }
 
+      const skipIllustration = Boolean(body.skipIllustration || body.skip_illustration);
       const illustrationImageUrl = String(
         body.illustrationImageUrl || body.illustration_image_url || body.drawing_url || '',
       ).trim();
-      let resolvedIllustration = illustrationImageUrl;
-      if (!resolvedIllustration && body.quote_id) {
+      let resolvedIllustration = skipIllustration ? '' : illustrationImageUrl;
+      if (!resolvedIllustration && !skipIllustration && body.quote_id) {
         const routing = await getQuoteProductionRouting(db, body.quote_id);
         const meta = routing?.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
         resolvedIllustration = String(meta.drawing_url || '').trim();
@@ -128,6 +129,8 @@ export default async function handler(req, res) {
         quote_id: quoteIdForWa || undefined,
         route: body.route || body.production_route || body.productionRoute,
         illustrationImageUrl: resolvedIllustration,
+        targetKinds: body.targetKinds || body.target_kinds || body.whatsappKinds,
+        skipIllustration: body.skipIllustration || body.skip_illustration,
       });
       res.status(200).json({ ok: true, ...result });
       return;

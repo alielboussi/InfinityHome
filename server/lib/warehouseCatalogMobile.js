@@ -18,6 +18,8 @@ import {
   isWarehouseSetRecipeLocation,
   warehouseCatalogAllowsSetCreate,
 } from '../../src/constants/warehouseShowroomLocations.js';
+import { resolveFarmWarehouse1Location } from '../../src/constants/farmWarehouseLocations.js';
+import { farmCatalogMetadata } from '../../src/utils/farmWarehouseCatalogView.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import {
   validateSetComponentAssembly,
@@ -258,7 +260,10 @@ export async function fetchCatalogForMobile(sb, options = {}) {
     throwIfDatastoreError(colorsResult.error, 'Failed to load variant colors');
   }
 
-  const assemblies = assembliesResult.data;
+  const assemblies = (assembliesResult.data || []).filter((row) => {
+    const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    return meta.farm_catalog !== true && meta.farm_warehouse_product !== true;
+  });
   const assemblyPackets = assemblyPacketsResult.data;
   const packets = await loadMobileCatalogPackets(sb, assemblyPackets, packetLoad);
 
@@ -338,37 +343,48 @@ export async function findOrCreateWarehouseColorServer(sb, displayName) {
   return created;
 }
 
-async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPacketIds } = {}) {
+async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPacketIds, farmCatalog = false } = {}) {
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error('SKU is required');
 
   const [{ data: assemblies }, { data: packets }, { data: legacyProducts }] = await Promise.all([
-    sb.from(ASSEMBLIES).select('id, name, family_sku'),
+    sb.from(ASSEMBLIES).select('id, name, family_sku, metadata'),
     sb.from(PACKETS).select('id, name, sku'),
     sb.from('products').select('id, name, sku'),
   ]);
 
-  const productClash = (assemblies || []).find(
-    (row) => normalizeWarehouseSkuKey(row.family_sku) === key
-      && String(row.id) !== String(excludeAssemblyId || ''),
-  );
+  const isFarmMeta = (row) => {
+    const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    return meta.farm_catalog === true || meta.farm_warehouse_product === true;
+  };
+  const productClash = (assemblies || []).find((row) => {
+    if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
+    return normalizeWarehouseSkuKey(row.family_sku) === key
+      && String(row.id) !== String(excludeAssemblyId || '');
+  });
   if (productClash) {
-    throw new Error(`SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`);
+    throw new Error(
+      farmCatalog
+        ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".`
+        : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`,
+    );
   }
 
-  const packetClash = (packets || []).find(
-    (row) => normalizeWarehouseSkuKey(row.sku) === key
-      && !(linkedPacketIds || []).some((pid) => String(pid) === String(row.id)),
-  );
-  if (packetClash) {
-    throw new Error(`SKU already used by warehouse packet "${packetClash.name || packetClash.sku}".`);
-  }
+  if (!farmCatalog) {
+    const packetClash = (packets || []).find(
+      (row) => normalizeWarehouseSkuKey(row.sku) === key
+        && !(linkedPacketIds || []).some((pid) => String(pid) === String(row.id)),
+    );
+    if (packetClash) {
+      throw new Error(`SKU already used by warehouse packet "${packetClash.name || packetClash.sku}".`);
+    }
 
-  const legacyClash = (legacyProducts || []).find(
-    (row) => normalizeWarehouseSkuKey(row.sku) === key,
-  );
-  if (legacyClash) {
-    throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
+    const legacyClash = (legacyProducts || []).find(
+      (row) => normalizeWarehouseSkuKey(row.sku) === key,
+    );
+    if (legacyClash) {
+      throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
+    }
   }
 }
 
@@ -700,7 +716,12 @@ export async function saveAssemblyForMobile(sb, payload) {
   const categoryId = payload?.category_id || null;
   const locationIds = payload?.location_ids || [];
   const packetLinks = payload?.packet_links;
-  const warehouseLocationId = payload?.warehouse_location_id;
+  const isFarmPortal = createPortal === 'warehouse-farm-1';
+  let warehouseLocationId = payload?.warehouse_location_id;
+  if (isFarmPortal && !String(warehouseLocationId || '').trim()) {
+    const { data: locRows } = await sb.from('locations').select('id, name');
+    warehouseLocationId = resolveFarmWarehouse1Location(locRows || [])?.id || '';
+  }
   const inventoryMode = payload?.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED
     ? WAREHOUSE_INVENTORY_MODE.FINISHED
     : WAREHOUSE_INVENTORY_MODE.PACKETS;
@@ -741,7 +762,7 @@ export async function saveAssemblyForMobile(sb, payload) {
 
   const packetLinkRows = normalizePacketLinks(packetLinks);
   const linkedPacketIds = packetLinkRows.map((link) => link.packet_id);
-  await assertUniqueWarehouseSku(sb, familySku, { linkedPacketIds });
+  await assertUniqueWarehouseSku(sb, familySku, { linkedPacketIds, farmCatalog: isFarmPortal });
 
   const now = new Date().toISOString();
   const id = newUuid();
@@ -762,6 +783,7 @@ export async function saveAssemblyForMobile(sb, payload) {
     dim_height: dimHeight,
     created_at: now,
     updated_at: now,
+    ...(isFarmPortal ? { metadata: farmCatalogMetadata({}) } : {}),
   };
   const { error } = await sb.from(ASSEMBLIES).insert(row);
   if (error) throw new Error(error.message || 'Failed to create product');
@@ -771,6 +793,27 @@ export async function saveAssemblyForMobile(sb, payload) {
   await syncAssemblyPackets(sb, id, packetLinkRows, warehouseLocationId);
   if (inventoryMode === WAREHOUSE_INVENTORY_MODE.PACKETS && packetCount != null) {
     await validateAssemblyPacketNumbers(sb, id, packetCount);
+  }
+
+  if (isFarmPortal) {
+    const { data: existingMeta } = await sb.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+    await sb.from(ASSEMBLIES).update({
+      metadata: farmCatalogMetadata(
+        existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {},
+      ),
+      updated_at: now,
+    }).eq('id', id);
+    const { data: locRows } = await sb.from('locations').select('id, name');
+    const farmId = resolveFarmWarehouse1Location(locRows || [])?.id || warehouseLocationId;
+    const farmQty = Math.max(0, Math.floor(Number(payload?.farm_qty ?? payload?.quantity ?? 0) || 0));
+    if (farmId) {
+      await sb.from('warehouse_assembly_inventory').upsert({
+        assembly_id: id,
+        location_id: farmId,
+        quantity: farmQty,
+        updated_at: now,
+      }, { onConflict: 'assembly_id,location_id' });
+    }
   }
 
   return row;

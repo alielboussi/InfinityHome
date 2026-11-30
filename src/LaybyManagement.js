@@ -1374,7 +1374,8 @@ export default function LaybyManagement() {
 
   async function handleSendMonthlyBalanceWhatsApp() {
     if (monthlyBalanceBusy || bulkExportBusy) return;
-    const kitweRows = await filterKitweLaybyRowsForMonthlyBalance(rows);
+    const outstandingRows = (rows || []).filter((row) => !isRowClosed(row));
+    const kitweRows = await filterKitweLaybyRowsForMonthlyBalance(outstandingRows);
     const balanceRows = laybyRowsToBalanceDueRows(kitweRows);
     if (!balanceRows.length) {
       setError('No Kitwe layby customers with an outstanding balance to include.');
@@ -1482,13 +1483,14 @@ export default function LaybyManagement() {
           {!readOnly && (
             <button
               type="button"
-              className="layby-mgmt-download-btn layby-mgmt-download-btn--whatsapp"
-              title={monthlyBalanceBusy ? 'Sending monthly balance...' : 'Send Kitwe layby monthly balance due to WhatsApp group'}
-              aria-label="Send Kitwe layby monthly balance due to WhatsApp"
+              className="layby-mgmt-download-btn layby-mgmt-download-btn--whatsapp layby-mgmt-download-btn--label"
+              title={monthlyBalanceBusy ? 'Sending outstanding balances…' : 'Send current outstanding Kitwe laybys to the Lay-Buys WhatsApp group'}
+              aria-label="Send current outstanding Kitwe laybys to the Lay-Buys WhatsApp group"
               onClick={handleSendMonthlyBalanceWhatsApp}
-              disabled={bulkExportBusy || monthlyBalanceBusy || !rows.length}
+              disabled={bulkExportBusy || monthlyBalanceBusy || !rows.some((row) => !isRowClosed(row))}
             >
               <FaWhatsapp aria-hidden="true" />
+              <span>{monthlyBalanceBusy ? 'Sending…' : 'Send due to Lay-Buys'}</span>
             </button>
           )}
           {!readOnly && (

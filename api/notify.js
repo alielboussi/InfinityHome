@@ -3902,7 +3902,7 @@ export async function deliverWarehouseDeliveryGroupMessage(body) {
 export function resolveFactoryOrderWhatsAppKinds(route) {
   const r = String(route || '').trim().toLowerCase();
   if (r === 'aluminum') return ['productionAluminum'];
-  if (r === 'carpentry') return ['factoryNew', 'productionCarpentry'];
+  if (r === 'carpentry') return ['factoryNew'];
   if (r === 'upholstery') return ['factoryNew', 'production'];
   return ['factoryNew'];
 }
@@ -3938,9 +3938,15 @@ async function handleWhatsAppFactoryOrder(body) {
     throw err;
   }
 
-  const whatsappKinds = resolveFactoryOrderWhatsAppKinds(
-    body.route || body.production_route || body.productionRoute,
-  );
+  const overrideKinds = []
+    .concat(body.targetKinds || body.target_kinds || body.whatsappKinds || [])
+    .map((kind) => String(kind || '').trim())
+    .filter(Boolean);
+  const whatsappKinds = overrideKinds.length
+    ? overrideKinds
+    : resolveFactoryOrderWhatsAppKinds(
+      body.route || body.production_route || body.productionRoute,
+    );
   const mergedTargets = [];
   let routingMode = 'group';
   let routingProvider = 'wasender';

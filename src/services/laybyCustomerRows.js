@@ -1,5 +1,3 @@
-import db from '../dataClient';
-import { fromPublic } from '../dbSchema';
 import { fetchCanonicalFinancials } from '../utils/financials';
 import { normalizeLaybyStatement } from '../utils/laybyStatementNormalize';
 import { computePooledLaybyTotalsByCurrency, filterStatementPaymentsToSaleScope, filterStatementToOutstandingSales, resolveNegotiatedGrossSubtotal } from '../utils/laybyRollup';
@@ -224,20 +222,21 @@ function resolveCustomerLinkedQuote({
   return customerQuotes[0] || null;
 }
 
-export async function fetchLaybyCustomerRows() {
+export async function fetchLaybyCustomerRows(client) {
+  const store = client || (await import('../dataClient.js')).default;
   const [
     { data: laybyRowsSeed, error: laybyErr },
     { data: paymentSeedRows, error: paymentSeedErr },
     { data: salesSeedRows, error: salesSeedErr },
   ] = await Promise.all([
-    db
+    store
       .from('laybys')
       .select('id, sale_id, customer_id, total_amount, paid_amount, status, updated_at, created_at, origin, notes')
       .not('sale_id', 'is', null),
-    fromPublic('layby_payments')
+    store.from('layby_payments')
       .select('customer_id, sale_id')
       .not('customer_id', 'is', null),
-    fromPublic('sales')
+    store.from('sales')
       .select('id, sale_id, customer_id, status, layby_id, sale_date, created_at, currency, total_amount, vat_apply, vat_rate, vat_inclusive, discount, receipt_number')
       .not('customer_id', 'is', null)
       .or(LAYBY_SALE_OR_FILTER),
@@ -290,7 +289,7 @@ export async function fetchLaybyCustomerRows() {
   if (laybySaleIds.length) {
     const chunks = chunkArray(laybySaleIds, 200);
     for (const chunk of chunks) {
-      const { data, error } = await fromPublic('sales')
+      const { data, error } = await store.from('sales')
         .select('id, currency')
         .in('id', chunk);
       if (error) throw error;
@@ -325,7 +324,7 @@ export async function fetchLaybyCustomerRows() {
   if (referencedSaleIds.length) {
     const chunks = chunkArray(referencedSaleIds, 200);
     for (const chunk of chunks) {
-      const { data, error } = await fromPublic('sales')
+      const { data, error } = await store.from('sales')
         .select('id, sale_id, customer_id, status, layby_id, sale_date, created_at, currency, total_amount, vat_apply, vat_rate, vat_inclusive, discount, receipt_number')
         .in('id', chunk);
       if (error) throw error;
@@ -373,7 +372,7 @@ export async function fetchLaybyCustomerRows() {
   if (customersMissingSales.length) {
     const chunks = chunkArray(customersMissingSales, 80);
     for (const chunk of chunks) {
-      const { data, error } = await fromPublic('sales')
+      const { data, error } = await store.from('sales')
         .select('id, sale_id, customer_id, status, layby_id, sale_date, created_at, currency, total_amount, vat_apply, vat_rate, vat_inclusive, discount, receipt_number')
         .in('customer_id', chunk);
       if (error) throw error;
@@ -399,7 +398,7 @@ export async function fetchLaybyCustomerRows() {
     new Set(candidateSales.map((sale) => sale?.id).filter((saleId) => saleId != null))
   );
 
-  const financialsBySale = await fetchCanonicalFinancials(db, candidateSaleIds);
+  const financialsBySale = await fetchCanonicalFinancials(store, candidateSaleIds);
 
   // Ensure customers with an outstanding layby-linked sale are always included.
   candidateSales.forEach((sale) => {
@@ -419,7 +418,7 @@ export async function fetchLaybyCustomerRows() {
   });
 
   try {
-    const { data: startingDueRows } = await fromPublic('customers').select('id, starting_due_balance, starting_due_balance_date');
+    const { data: startingDueRows } = await store.from('customers').select('id, starting_due_balance, starting_due_balance_date');
     (startingDueRows || []).forEach((row) => {
       if (getStartingDueBalance(row) > 0.009) customerIds.add(String(row.id));
     });
@@ -430,7 +429,7 @@ export async function fetchLaybyCustomerRows() {
   const ids = Array.from(customerIds);
   if (!ids.length) return [];
 
-  const { data: customerRows, error: custErr } = await fromPublic('customers')
+  const { data: customerRows, error: custErr } = await store.from('customers')
     .select('id, name, phone, currency, starting_due_balance, starting_due_balance_date')
     .in('id', ids);
   if (custErr) throw custErr;
@@ -439,7 +438,7 @@ export async function fetchLaybyCustomerRows() {
   if (candidateSaleIds.length) {
     const chunks = chunkArray(candidateSaleIds, 200);
     for (const chunk of chunks) {
-      const { data, error } = await fromPublic('sales_items')
+      const { data, error } = await store.from('sales_items')
         .select('sale_id, product_id, display_name, quantity, unit_price, currency, color')
         .in('sale_id', chunk);
       if (error) throw error;
@@ -462,7 +461,7 @@ export async function fetchLaybyCustomerRows() {
   if (candidateSaleIds.length) {
     const chunks = chunkArray(candidateSaleIds, 200);
     for (const chunk of chunks) {
-      const { data, error } = await fetchMergedLaybyPayments({ saleIds: chunk });
+      const { data, error } = await fetchMergedLaybyPayments({ saleIds: chunk, db: store });
       if (error) throw error;
       (data || []).forEach((payment) => {
         let saleId = String(payment?.sale_id || '').trim();
@@ -480,7 +479,7 @@ export async function fetchLaybyCustomerRows() {
   if (ids.length) {
     const customerChunks = chunkArray(ids, 100);
     for (const customerChunk of customerChunks) {
-      const { data, error } = await fromPublic('layby_payments')
+      const { data, error } = await store.from('layby_payments')
         .select('id, sale_id, customer_id, amount, discount_amount, payment_type, payment_date, reference, currency, notes, allocation_batch_uuid')
         .in('customer_id', customerChunk)
         .order('payment_date', { ascending: true });
@@ -535,7 +534,7 @@ export async function fetchLaybyCustomerRows() {
   if (candidateSaleIds.length) {
     const chunks = chunkArray(candidateSaleIds, 200);
     for (const chunk of chunks) {
-      const { data, error } = await db
+      const { data, error } = await store
         .from('quotations')
         .select(quotationSelect)
         .in('sale_id', chunk);
@@ -547,7 +546,7 @@ export async function fetchLaybyCustomerRows() {
   if (laybyIdsAll.length) {
     const chunks = chunkArray(laybyIdsAll, 200);
     for (const chunk of chunks) {
-      const { data, error } = await db
+      const { data, error } = await store
         .from('quotations')
         .select(quotationSelect)
         .in('layby_id', chunk);
@@ -559,7 +558,7 @@ export async function fetchLaybyCustomerRows() {
   if (ids.length) {
     const chunks = chunkArray(ids, 100);
     for (const chunk of chunks) {
-      const { data, error } = await db
+      const { data, error } = await store
         .from('quotations')
         .select(quotationSelect)
         .in('customer_id', chunk)

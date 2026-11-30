@@ -34,8 +34,77 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
+
+const farmView = fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8');
+assert(farmView.includes('isFarmCatalogAssembly'), 'farm catalog must tag farm_catalog assemblies');
+assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match SKUs per farm vs warehouse scope');
+
+const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
+assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm → Floor 2 must credit or create by SKU');
+assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
+assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
+
+const hub = fs.readFileSync(path.join(root, 'src/hubs/WarehouseFloorsHubPage.js'), 'utf8');
+assert(hub.includes('warehouse-farm-1'), 'Farm hub must open Floor 1-style product create');
+assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)');
+const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
+assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
+assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
+
+const {
+  buildFarmWarehouseCandidates,
+  findAssemblyBySkuInScope,
+  isFarmCatalogAssembly,
+} = await import('../src/utils/farmWarehouseCatalogView.js');
+
+const floor2 = { id: 'w1', name: 'Chair', family_sku: 'SKU-1', item_kind: 'product', metadata: {} };
+const farmOnly = {
+  id: 'f1',
+  name: 'Farm Chair',
+  family_sku: 'SKU-1',
+  item_kind: 'product',
+  metadata: { farm_catalog: true },
+};
+assert(isFarmCatalogAssembly(farmOnly));
+assert(!isFarmCatalogAssembly(floor2));
+const farmRows = buildFarmWarehouseCandidates(
+  [floor2, farmOnly],
+  [{ assembly_id: 'w1', location_id: 'L2', quantity: 9 }],
+  [{ assembly_id: 'f1', location_id: 'LF', quantity: 2 }],
+  'L2',
+  'LF',
+);
+assert(farmRows.length === 1 && farmRows[0].assembly_id === 'f1', 'farm list must not include Floor 2-only products');
+const farmRowsWithFloorStockOnFarm = buildFarmWarehouseCandidates(
+  [floor2, farmOnly],
+  [{ assembly_id: 'w1', location_id: 'L2', quantity: 9 }],
+  [
+    { assembly_id: 'w1', location_id: 'LF', quantity: 5 },
+    { assembly_id: 'f1', location_id: 'LF', quantity: 2 },
+  ],
+  'L2',
+  'LF',
+);
+assert(
+  farmRowsWithFloorStockOnFarm.length === 1 && farmRowsWithFloorStockOnFarm[0].assembly_id === 'f1',
+  'farm list must never include Floor 1 / Floor 2 products even if they have farm-location qty',
+);
+assert(farmRows[0].quantity === 2 && farmRows[0].farm_qty === 2, 'farm list must expose on-hand qty');
+assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: false })?.id === 'w1');
+assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: true })?.id === 'f1');
+
+const { listStoreroomLocations } = await import('../src/constants/carpentryWarehouses.js');
+const rooms = listStoreroomLocations([
+  { id: 'a', name: 'Carpentry Warehouse 1' },
+  { id: 'b', name: 'Carpentry Warehouse 2' },
+  { id: 'c', name: 'Carpentry Warehouse 3' },
+  { id: 'd', name: 'Carpentry Warehouse 4' },
+  { id: 'e', name: 'Showroom' },
+]);
+assert(rooms.map((r) => r.storeroom_index).join(',') === '1,2,3,4', 'new Carpentry Warehouse N locations must appear without a rebuild');
+assert(rooms[3].label === 'Storeroom 4');
 
 console.log('verifyFarmWarehouse: ok');

@@ -50,11 +50,15 @@ export function dedupeLaybyPaymentRows(rows = [], { strict = false } = {}) {
 
 const mapRows = (rows) => dedupeLaybyPaymentRows(rows, { strict: false });
 
-async function fetchSalesPaymentsBySaleIds(saleIds = []) {
+function fromTable(table, client) {
+  return client && typeof client.from === 'function' ? client.from(table) : fromPublic(table);
+}
+
+async function fetchSalesPaymentsBySaleIds(saleIds = [], client) {
   const ids = Array.isArray(saleIds) ? saleIds.filter((value) => value != null) : [];
   if (!ids.length) return { data: [] };
   try {
-    const { data, error } = await fromPublic('sales_payments')
+    const { data, error } = await fromTable('sales_payments', client)
       .select('id, sale_id, amount, discount_amount, payment_type, payment_date, reference, currency, notes, allocation_batch_uuid, created_at')
       .in('sale_id', ids)
       .order('payment_date', { ascending: true });
@@ -81,12 +85,12 @@ async function fetchSalesPaymentsForCustomer(customerId) {
 }
 
 /** Merge layby_payments + sales_payments + customer-level layby rows (deduped). */
-export async function fetchMergedLaybyPayments({ customerId, saleIds = [] } = {}) {
+export async function fetchMergedLaybyPayments({ customerId, saleIds = [], db: client } = {}) {
   const ids = [...new Set((saleIds || []).filter((value) => value != null))];
   const tasks = [];
   if (ids.length) {
-    tasks.push(fetchLaybyPaymentsBySaleIds(ids));
-    tasks.push(fetchSalesPaymentsBySaleIds(ids));
+    tasks.push(fetchLaybyPaymentsBySaleIds(ids, client));
+    tasks.push(fetchSalesPaymentsBySaleIds(ids, client));
   }
   if (customerId) {
     tasks.push(fetchLaybyPaymentsByCustomerId(customerId));
@@ -111,20 +115,20 @@ export async function fetchMergedLaybyPayments({ customerId, saleIds = [] } = {}
   return { data: dedupeLaybyPaymentRows(merged) };
 }
 
-export async function fetchLaybyPaymentsBySaleIds(saleIds = []) {
+export async function fetchLaybyPaymentsBySaleIds(saleIds = [], client) {
   const ids = Array.isArray(saleIds) ? saleIds.filter(v => v !== null && v !== undefined) : [];
   if (!ids.length) return { data: [] };
   try {
     let data = null;
     let error = null;
-    ({ data, error } = await fromPublic('layby_payments')
+    ({ data, error } = await fromTable('layby_payments', client)
       .select('id, sale_id, amount, discount_amount, payment_type, payment_date, reference, currency, notes, allocation_batch_uuid, created_at')
       .in('sale_id', ids)
       .order('payment_date', { ascending: true }));
     if (error) {
       const message = String(error.message || '').toLowerCase();
       if (message.includes('discount_amount')) {
-        ({ data, error } = await fromPublic('layby_payments')
+        ({ data, error } = await fromTable('layby_payments', client)
           .select('id, sale_id, amount, payment_type, payment_date, reference, currency, notes, allocation_batch_uuid, created_at')
           .in('sale_id', ids)
           .order('payment_date', { ascending: true }));

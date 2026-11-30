@@ -25,7 +25,7 @@ REACT_APP_VERCEL_BYPASS=your-bypass-token
 REACT_APP_FORCE_API=1
 
 # Vercel production only — Gemini Arabic for factory-order PDF (Send Order)
-GEMINI_TRANSLATE_MODELS=gemini-2.5-flash,gemini-3.8-flash,gemini-3.5-flash-lite
+GEMINI_TRANSLATE_MODELS=gemini-3.8-flash,gemini-3.6-flash
 ```
 
 ## Production
