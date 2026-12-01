@@ -135,6 +135,7 @@ export default function FarmWarehouse1Page({
   const nameInputRef = useRef(null);
   const nameDraftRef = useRef('');
   const nameSaveLockRef = useRef(false);
+  const rowSaveLockRef = useRef(false);
 
   const packetsByAssembly = useMemo(() => {
     const snap = getCachedProductionPortalSnapshot();
@@ -283,9 +284,9 @@ export default function FarmWarehouse1Page({
     });
   }, []);
 
-  const load = useCallback(async ({ forceFresh = false } = {}) => {
-    if (forceFresh || !getCachedCarpentryCatalog()) setLoading(true);
-    setError('');
+  const load = useCallback(async ({ forceFresh = false, silent = false } = {}) => {
+    if (!silent && (forceFresh || !getCachedCarpentryCatalog())) setLoading(true);
+    if (!silent) setError('');
     try {
       const catalog = await fetchCarpentryCatalog({ forceFresh }).catch(() => ({ candidates: [], categories: [] }));
       setCategories(
@@ -510,65 +511,67 @@ export default function FarmWarehouse1Page({
     }
   };
 
-  const handleSaveCatalogNumber = async (assemblyId, asm, row) => {
-    const id = String(assemblyId || '').trim();
-    if (!id || !canIncreaseFarmStock) return;
-    const next = normalizeFarmCatalogNumber(
-      catalogEditById[id] ?? readFarmCatalogNumber({ ...asm, ...row }),
-    );
-    setBusyId(`cat-${id}`);
-    setError('');
-    try {
-      const metadata = {
-        ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
-        farm_catalog_number: next || null,
-      };
-      const { error: updErr } = await db
-        .from('warehouse_assemblies')
-        .update({ metadata, updated_at: new Date().toISOString() })
-        .eq('id', id);
-      if (updErr) throw updErr;
-      setAssemblyById((prev) => {
-        const map = new Map(prev);
-        const cur = map.get(id);
-        if (cur) map.set(id, { ...cur, metadata });
-        return map;
-      });
-      setRows((prev) => prev.map((row) => (
-        String(row.assembly_id || row.id) === id ? { ...row, catalog_number: next } : row
-      )));
-    } catch (err) {
-      setError(err?.message || 'Failed to save catalog number');
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  const handleSaveStockOnHand = async (assemblyId) => {
+  const handleSaveFarmRow = async (assemblyId, asm, row) => {
     const id = String(assemblyId || '').trim();
     const locId = String(activeWarehouse.id || '').trim();
-    if (!id || !locId || !canIncreaseFarmStock) return;
-    const current = locationQtyByAssembly.get(id) ?? 0;
-    const raw = stockEditById[id] !== undefined ? stockEditById[id] : current;
-    const nextQty = Math.max(0, Math.floor(Number(raw) || 0));
-    setBusyId(`stock-${id}`);
+    if (!id || !locId || !canIncreaseFarmStock || rowSaveLockRef.current) return;
+    const isBoard = isFarmBoardCatalogCategory(categoryName(asm?.category_id));
+    const nextColor = normalizeFarmCatalogNumber(
+      catalogEditById[id] ?? readFarmCatalogNumber({ ...asm, ...row }),
+    );
+    const currentQty = locationQtyByAssembly.get(id) ?? 0;
+    const rawQty = stockEditById[id] !== undefined ? stockEditById[id] : currentQty;
+    const nextQty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    rowSaveLockRef.current = true;
+    setBusyId(`row-${id}`);
     setError('');
     try {
+      if (isBoard) {
+        const metadata = {
+          ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
+          farm_catalog_number: nextColor || null,
+        };
+        const { error: updErr } = await db
+          .from('warehouse_assemblies')
+          .update({ metadata, updated_at: new Date().toISOString() })
+          .eq('id', id);
+        if (updErr) throw updErr;
+        setAssemblyById((prev) => {
+          const map = new Map(prev);
+          const cur = map.get(id);
+          if (cur) map.set(id, { ...cur, metadata });
+          return map;
+        });
+        setRows((prev) => prev.map((item) => (
+          String(item.assembly_id || item.id) === id ? { ...item, catalog_number: nextColor } : item
+        )));
+        setCatalogEditById((prev) => {
+          const copy = { ...prev };
+          delete copy[id];
+          return copy;
+        });
+      }
       await postSetFarmProductStock(id, nextQty, locId);
       setStockEditById((prev) => {
         const copy = { ...prev };
         delete copy[id];
         return copy;
       });
-      await load({ forceFresh: true });
+      setRows((prev) => prev.map((item) => {
+        if (String(item.assembly_id || item.id) !== id) return item;
+        const qty_by_location = { ...(item.qty_by_location || {}), [locId]: nextQty };
+        return { ...item, qty_by_location, farm_qty: nextQty, quantity: nextQty };
+      }));
+      await load({ forceFresh: true, silent: true });
     } catch (err) {
-      setError(err?.message || 'Failed to update warehouse stock on hand');
+      setError(err?.message || 'Failed to save Color # and stock on hand');
     } finally {
+      rowSaveLockRef.current = false;
       setBusyId('');
     }
   };
 
-  const renderStockEditor = (aid, rowQty) => {
+  const renderStockEditor = (aid, rowQty, asm, source) => {
     if (!canIncreaseFarmStock) {
       return (
         <span className="kitwe-catalog-product-row__stock-readonly">
@@ -577,21 +580,19 @@ export default function FarmWarehouse1Page({
       );
     }
     const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : rowQty;
-    const isSaving = busyId === `stock-${aid}`;
-    const asm = assemblyById.get(aid);
+    const isSaving = busyId === `row-${aid}`;
     return (
-      <div className="floor2-stock-editor">
+      <div className="floor2-stock-editor farm-stock-on-hand">
         <input
           type="number"
           min="0"
           step="1"
-          className="kitwe-cell-input"
-          style={{ textAlign: 'center' }}
+          className="kitwe-cell-input farm-stock-on-hand-input"
           value={draftVal}
-          disabled={isSaving || !activeWarehouse.id}
+          disabled={!activeWarehouse.id}
           onChange={(e) => setStockEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') handleSaveStockOnHand(aid);
+            if (e.key === 'Enter') handleSaveFarmRow(aid, asm, source);
           }}
           aria-label={`${activeWarehouse.label} stock for ${asm?.name || aid}`}
         />
@@ -599,9 +600,9 @@ export default function FarmWarehouse1Page({
           type="button"
           className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
           disabled={isSaving || !activeWarehouse.id}
-          onClick={() => handleSaveStockOnHand(aid)}
+          onClick={() => handleSaveFarmRow(aid, asm, source)}
         >
-          {isSaving ? 'Saving…' : 'Save'}
+          Save
         </button>
       </div>
     );
@@ -680,7 +681,7 @@ export default function FarmWarehouse1Page({
               <span>SKU</span>
               <span>Product</span>
               <span>Category</span>
-              <span>Cat. #</span>
+              <span>Color #</span>
               <span>Stock on hand</span>
               {showFarmActions ? <span>Actions</span> : null}
             </div>
@@ -772,35 +773,32 @@ export default function FarmWarehouse1Page({
                     </span>
                   </div>
                   <div className="kitwe-catalog-product-row__catalog">
-                    {isFarmBoardCatalogCategory(categoryName(asm?.category_id)) ? (
-                      <div className="floor2-stock-editor farm-catalog-editor">
-                        <input
-                          type="text"
-                          className="kitwe-cell-input"
-                          value={catalogEditById[aid] !== undefined
-                            ? catalogEditById[aid]
-                            : readFarmCatalogNumber({ ...asm, ...source })}
-                          disabled={!canIncreaseFarmStock || busyId === `cat-${aid}`}
-                          onChange={(e) => setCatalogEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
-                          aria-label={`Catalog number for ${displayName}`}
-                        />
-                        {canIncreaseFarmStock ? (
-                          <button
-                            type="button"
-                            className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-                            disabled={busyId === `cat-${aid}`}
-                            onClick={() => handleSaveCatalogNumber(aid, asm, source)}
-                          >
-                            {busyId === `cat-${aid}` ? '…' : 'Save #'}
-                          </button>
-                        ) : null}
-                      </div>
+                    {isFarmBoardCatalogCategory(categoryName(asm?.category_id)) && canIncreaseFarmStock ? (
+                      <input
+                        type="text"
+                        className="farm-color-number-input"
+                        value={catalogEditById[aid] !== undefined
+                          ? catalogEditById[aid]
+                          : readFarmCatalogNumber({ ...asm, ...source })}
+                        onChange={(e) => setCatalogEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveFarmRow(aid, asm, source);
+                          }
+                        }}
+                        aria-label={`Color number for ${displayName}`}
+                      />
                     ) : (
-                      <span className="kitwe-catalog-product-row__stock-readonly">—</span>
+                      <span className={`kitwe-catalog-product-row__category-label${readOnly ? ' farm-color-number-display' : ''}`}>
+                        {isFarmBoardCatalogCategory(categoryName(asm?.category_id))
+                          ? (readFarmCatalogNumber({ ...asm, ...source }) || '—')
+                          : '—'}
+                      </span>
                     )}
                   </div>
                   <div className="kitwe-catalog-product-row__meta kitwe-catalog-product-row__stock-qty">
-                    {renderStockEditor(aid, locQty)}
+                    {renderStockEditor(aid, locQty, asm, source)}
                   </div>
                   {showFarmActions ? (
                     <div className="kitwe-catalog-product-row__actions">
@@ -848,7 +846,7 @@ export default function FarmWarehouse1Page({
         open={bulkLabelOpen}
         rows={farmBulkLabelRows}
         busy={bulkLabelBusy}
-        hint="All farm products in this list. Set print qty per product. Cat. # prints on Melamine / MDF 16mm labels when assigned."
+        hint="All farm products in this list. Set print qty per product. Color # prints on Melamine / MDF 16mm labels when assigned."
         onClose={() => setBulkLabelOpen(false)}
         onPrint={handleFarmBulkLabelPrint}
       />

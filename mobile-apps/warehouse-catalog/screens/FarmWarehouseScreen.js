@@ -14,14 +14,13 @@ import {
   View,
 } from 'react-native';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
-import { isCatalogLocationStockIncreaseAllowed, isWarehouseCatalogLabelPrintAllowed } from '../shared/mobileAccessManifest';
+import { isCatalogLocationStockIncreaseAllowed } from '../shared/mobileAccessManifest';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { FARM_GROUP_WAREHOUSE_DEFS } from '../shared/repoSrc/constants/farmWarehouseLocations';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
-import FarmBulkLabelModal from './FarmBulkLabelModal';
 import { isFarmBoardCatalogCategory, readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import { theme } from '../shared/theme';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
@@ -84,7 +83,9 @@ function farmQty(item) {
 function productCardImageUrl(item) {
   const catalog = String(item?.image_url || '').trim();
   const wip = String(item?.floor2_image_url || '').trim();
-  return resolveProductImageUrl(catalog) || resolveProductImageUrl(wip) || '';
+  // Same as web Farm photo: WIP swatch first. Catalog image_url can be a
+  // letterboxed portrait (Black Cherry) while WIP is the full square board.
+  return resolveProductImageUrl(wip) || resolveProductImageUrl(catalog) || '';
 }
 
 /** One Floor 2 card per product (no family merge or shared cover). */
@@ -214,7 +215,7 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
           {isFarmBoardCatalogCategory(product?.category_name) ? (
             <Text style={farmCardStyles.cardCat} numberOfLines={1}>
-              Cat. # {readFarmCatalogNumber(product) || '—'}
+              Color # {readFarmCatalogNumber(product) || '—'}
             </Text>
           ) : null}
         </View>
@@ -274,8 +275,6 @@ export default function FarmWarehouseScreen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
-  const canPrintLabels = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
-  const [bulkPrintOpen, setBulkPrintOpen] = useState(false);
   const [catalogDraftById, setCatalogDraftById] = useState({});
 
   const [loading, setLoading] = useState(true);
@@ -564,15 +563,6 @@ export default function FarmWarehouseScreen() {
               color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
             />
           </Pressable>
-          {canPrintLabels ? (
-            <Pressable
-              style={styles.filterBtn}
-              onPress={() => setBulkPrintOpen(true)}
-              accessibilityLabel="Bulk print farm labels"
-            >
-              <MaterialCommunityIcons name="printer" size={22} color="#94a3b8" />
-            </Pressable>
-          ) : null}
           {canIncreaseStock ? (
             <Pressable
               onPress={openNewFarmProduct}
@@ -703,7 +693,7 @@ export default function FarmWarehouseScreen() {
                               value={catalogDraftById[id] !== undefined ? String(catalogDraftById[id]) : readFarmCatalogNumber(item)}
                               editable={canIncreaseStock && busyId !== `cat-${id}`}
                               autoCapitalize="characters"
-                              placeholder="Cat. #"
+                              placeholder="Color #"
                               placeholderTextColor={theme.textMuted}
                               onChangeText={(txt) => setCatalogDraftById((prev) => ({ ...prev, [id]: txt }))}
                               accessibilityLabel="Farm catalog number"
@@ -864,12 +854,6 @@ export default function FarmWarehouseScreen() {
           </View>
         </Pressable>
       </Modal>
-
-      <FarmBulkLabelModal
-        visible={bulkPrintOpen}
-        products={products}
-        onClose={() => setBulkPrintOpen(false)}
-      />
 
       <CatalogProductPhotoZoomModal
         visible={Boolean(photoPreview?.uri)}
@@ -1249,8 +1233,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   qtyInput: {
-    flex: 1,
-    minWidth: 40,
+    width: 52,
+    flexGrow: 0,
+    flexShrink: 0,
+    minWidth: 52,
+    maxWidth: 52,
+    height: 36,
     backgroundColor: theme.bg,
     borderColor: theme.border,
     borderWidth: 1,
@@ -1259,8 +1247,8 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 2,
   },
   stepBtn: {
     width: 36,

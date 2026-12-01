@@ -90,7 +90,7 @@ export default function WarehouseCatalogBulkLabelDialog({
             <tr>
               <th>Product</th>
               <th>SKU</th>
-              <th>Cat. #</th>
+              <th>Color #</th>
               <th>Labels to print</th>
             </tr>
           </thead>

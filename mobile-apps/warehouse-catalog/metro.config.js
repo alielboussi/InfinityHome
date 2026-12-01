@@ -128,10 +128,14 @@ config.resolver.blockList = [
 const priorResolve = config.resolver.resolveRequest;
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // Only for app/shared/src files. Never intercept react-native ./Platform
+  // or Metro will pick Platform.js over Platform.android.js and crash:
+  // Cannot read property 'constants' of undefined (checkVersions).
   if (
     typeof moduleName === 'string'
     && moduleName.startsWith('.')
     && context.originModulePath
+    && (isSharedFile(context.originModulePath) || isRepoSrcFile(context.originModulePath))
   ) {
     const originDir = path.dirname(context.originModulePath);
     const absNoExt = path.normalize(path.join(originDir, moduleName));
@@ -144,6 +148,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
         return finishResolve({ type: 'sourceFile', filePath });
       }
+    }
+  }
+
+  if (moduleName === 'react-native/react-private-interface' && rnRoot) {
+    const filePath = path.join(rnRoot, 'Libraries', 'ReactPrivate', 'ReactNativePrivateInterface.js');
+    if (fs.existsSync(filePath)) {
+      return finishResolve({ type: 'sourceFile', filePath });
     }
   }
 

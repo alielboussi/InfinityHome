@@ -512,11 +512,6 @@ export default function WarehouseFloor2Page({
         <div className="kitwe-catalog-table-wrap" style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: 16, margin: '8px 0 12px', padding: '0 10px' }}>
             Current Unfinished Stock on Floor 2
-            {canManage ? (
-              <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: '#64748b', marginTop: 4 }}>
-                Add or change WIP photos on each row; use Remove to clear Floor 2-only images (Floor 1 catalog unchanged).
-              </span>
-            ) : null}
           </h2>
           <div className="kitwe-catalog-product-rows" role="list">
             <div

@@ -40,10 +40,10 @@ const mustInclude = [
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'roomGrid'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'handleSaveInlayQty'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', '!locationFilterId'],
-  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'FarmBulkLabelModal'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-set-catalog-number'],
   ['src/utils/farmBoardCatalogNumber.js', 'Melamine Boards 16mm'],
-  ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', "contentFit=\"contain\""],
+  ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'Image.getSize'],
+  ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'resizeMode="stretch"'],
 ];
 
 for (const [rel, needle] of mustInclude) {

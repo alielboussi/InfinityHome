@@ -151,7 +151,6 @@ export default function WarehouseFloor2WipThumbnail({
             className={`warehouse-assembly-thumb warehouse-assembly-thumb--preview${displayUrl ? ' has-image' : ''}`}
             role="img"
             aria-label={label}
-            title={displayUrl ? label : undefined}
             tabIndex={displayUrl ? 0 : undefined}
           >
             {displayUrl ? (
@@ -174,7 +173,6 @@ export default function WarehouseFloor2WipThumbnail({
             onClick={openPicker}
             disabled={busy}
             aria-label={label}
-            title={label}
           >
             {displayUrl ? (
               <img

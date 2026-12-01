@@ -73,7 +73,6 @@ module.exports = {
     plugins: [
       'expo-font',
       'expo-asset',
-      'expo-image',
       [
         'expo-camera',
         {

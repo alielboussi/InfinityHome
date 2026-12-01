@@ -1370,8 +1370,12 @@ body.enterprise-theme .kitwe-catalog-product-row__wip button.warehouse-assembly-
 
 .kitwe-catalog-product-row__category {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   min-width: 0;
+}
+
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__category {
+  justify-content: center;
 }
 
 .kitwe-catalog-product-row__category-label {
@@ -1419,13 +1423,52 @@ body.enterprise-theme .kitwe-catalog-product-row__wip button.warehouse-assembly-
     minmax(92px, 0.85fr)
     minmax(160px, 1.2fr)
     minmax(110px, 0.7fr)
-    minmax(132px, 0.65fr)
-    minmax(132px, 0.65fr)
+    minmax(64px, 0.35fr)
+    minmax(118px, 0.45fr)
     minmax(168px, auto);
 }
 
 .kitwe-catalog-product-row.kitwe-catalog-product-row--floor2.kitwe-catalog-product-row--farm-cat {
   border-color: #e2e8f0;
+}
+
+.kitwe-catalog-product-rows__header--farm-cat > span {
+  text-align: center;
+  width: 100%;
+}
+
+.kitwe-catalog-product-row--farm-cat {
+  justify-items: stretch;
+  align-items: center;
+  text-align: center;
+}
+
+.kitwe-catalog-product-row--farm-cat > * {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__sku,
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__name,
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__category,
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__catalog,
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__stock-qty {
+  align-items: center;
+  justify-content: center;
+}
+
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.kitwe-catalog-product-row--farm-cat .farm-stock-on-hand {
+  justify-content: center;
 }
 
 .kitwe-catalog-product-rows__header--farm-cat.kitwe-catalog-product-rows__header--floor2-readonly,
@@ -1444,24 +1487,76 @@ body.enterprise-theme .kitwe-catalog-product-row__wip button.warehouse-assembly-
   min-width: 0;
   overflow: hidden;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
 }
 
-.farm-catalog-editor,
-.kitwe-catalog-product-row--farm-cat .floor2-stock-editor {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  width: 100%;
+.farm-color-number-input,
+body.enterprise-theme .farm-color-number-input {
+  width: auto !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  font-family: inherit !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: #475569 !important;
+  line-height: 1.35 !important;
+  text-align: center !important;
+}
+
+.farm-color-number-input:focus,
+body.enterprise-theme .farm-color-number-input:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+.farm-color-number-display,
+.kitwe-catalog-product-row--farm-cat.kitwe-catalog-product-row--floor2-readonly .farm-color-number-display {
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+.farm-stock-on-hand {
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 6px;
+  width: auto;
+  flex-direction: row;
 }
 
-.farm-catalog-editor .kitwe-cell-input,
-.kitwe-catalog-product-row--farm-cat .floor2-stock-editor .kitwe-cell-input {
-  width: 100%;
-  max-width: 100%;
+.farm-stock-on-hand-input,
+body.enterprise-theme .kitwe-catalog-product-row--farm-cat .farm-stock-on-hand-input {
+  width: 52px !important;
+  min-width: 52px !important;
+  max-width: 52px !important;
+  flex: 0 0 52px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 2px 4px !important;
+  margin: 0 !important;
   text-align: center;
+  font-size: 13px !important;
+  font-weight: 700;
   box-sizing: border-box;
+}
+
+.farm-stock-on-hand .kitwe-btn-compact,
+body.enterprise-theme .farm-stock-on-hand .kitwe-btn-compact {
+  min-height: 32px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  white-space: nowrap;
 }
 
 .farm-stock-heading {

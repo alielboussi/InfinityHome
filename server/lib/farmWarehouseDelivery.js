@@ -576,7 +576,7 @@ export async function catalogFarmList(sb) {
       farm_catalog: true,
       floor2_qty: row.floor2_qty,
       floor2_image_url: wipImage,
-      image_url: catalogImage || wipImage,
+      image_url: wipImage || catalogImage,
       dim_length: asm?.dim_length ?? row.dim_length,
       dim_width: asm?.dim_width ?? row.dim_width,
       dim_height: asm?.dim_height ?? row.dim_height,
