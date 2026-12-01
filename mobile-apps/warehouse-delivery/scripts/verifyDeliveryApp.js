@@ -381,14 +381,16 @@ try {
     'utf8',
   );
   assert(farmHome.includes('deliveryFarmContinue'), 'Farm home Continue button must be labeled Continue');
-  assert(farmHome.includes('deliveryFarmDestFloor2'), 'Farm destination must be Floor 2');
+  assert(farmHome.includes('deliveryFarmDestWarehouse'), 'Farm destination must be Warehouse (Factory)');
   assert(farmHome.includes('deliveryFarmDestKitwe'), 'Farm destination must be Kitwe');
+  assert(farmHome.includes("setCreditDestination('warehouse')"), 'Farm warehouse chip credits Factory');
 
   const deliveryOnlyI18nKeys = [
     'dashFloor1Deliveries',
     'dashFarmDeliveries',
     'deliveryFarmContinue',
     'deliveryFarmSend',
+    'deliveryFarmDestWarehouse',
     'deliveryFarmDestFloor2',
     'filterCarpentry',
     'filterUpholstery',

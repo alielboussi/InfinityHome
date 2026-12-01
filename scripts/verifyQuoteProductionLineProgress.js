@@ -21,6 +21,21 @@ async function main() {
   );
   assert.strictEqual(line.production_remaining_qty, 3);
   assert.strictEqual(line.quantity, 3);
+  assert.strictEqual(
+    mod.quoteLineUnlabeledQty({ id: 'line-1', quantity: 10 }, patch),
+    10,
+    'ready-only slices must still print on full delivery complete',
+  );
+  const labeled = {
+    line_progress: {
+      'line-1': {
+        ordered_qty: 10,
+        completed_qty: 10,
+        slices: [{ qty: 4, disposition: 'delivery' }, { qty: 6 }],
+      },
+    },
+  };
+  assert.strictEqual(mod.quoteLineUnlabeledQty({ id: 'line-1', quantity: 10 }, labeled), 6);
 
   const pdfSrc = fs.readFileSync(path.join(root, 'src/utils/quoteFactoryOrderPdf.js'), 'utf8');
   assert(pdfSrc.includes('prod-title-row'), 'factory PDF must use bilingual title row');

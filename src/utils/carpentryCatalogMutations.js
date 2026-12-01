@@ -1,7 +1,7 @@
 import { normalizeCarpentryUom } from '../constants/carpentryUom.js';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../constants/warehouseShowroomLocations.js';
 import { resolveWarehouseFloor2Location } from '../constants/warehouseFloorLocations.js';
-import { resolveFarmWarehouse1Location } from '../constants/farmWarehouseLocations.js';
+import { resolveFarmGroupStockLocation } from '../constants/farmWarehouseLocations.js';
 import { loadMaterialUomAllowedSet } from './materialUomMutations.js';
 import { isWarehouseSetAssembly } from './warehouseSetMath.js';
 import { isStoreroomMaterialAssembly } from './warehouseCatalogProductCompleteness.js';
@@ -307,6 +307,7 @@ export async function setFloor2ProductStockQtyLocal(sb, {
 export async function setFarmProductStockQtyLocal(sb, {
   assemblyId,
   quantity,
+  locationId,
 }) {
   const productId = String(assemblyId || '').trim();
   const nextQty = Math.max(0, Math.floor(Number(quantity) || 0));
@@ -314,13 +315,13 @@ export async function setFarmProductStockQtyLocal(sb, {
 
   const [{ data: row, error: readErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, item_kind').eq('id', productId).maybeSingle(),
-    sb.from(LOCATIONS).select('id, name'),
+    sb.from(LOCATIONS).select('id, name, metadata'),
   ]);
   if (readErr) throw new Error(readErr.message || 'Failed to read product');
   if (!row?.id) throw new Error('Product not found');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
 
-  const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+  const farmLoc = resolveFarmGroupStockLocation(locRows || [], locationId);
   if (!farmLoc?.id) {
     throw new Error('Farm Warehouse 1 location is not configured. Run node scripts/ensureFarmWarehouseLocation.js');
   }

@@ -62,6 +62,16 @@ if (!/\(dest === 'floor1' \|\| dest === 'delivery'\)[\s\S]*printQuoteOrderLabels
   failed += 1;
 }
 
+const quoteRouting = read('server/lib/quoteProductionRouting.js');
+if (/if \(!hadLineSlices && \(dest === 'floor1'/.test(quoteRouting)) {
+  console.error('[verifyProductionFloor1JobPolicy] quote complete must print Zebra labels even after line-ready slices');
+  failed += 1;
+}
+if (!/quoteLineUnlabeledQty/.test(quoteRouting) || !/skipLabelsForPaintingHandoff/.test(quoteRouting)) {
+  console.error('[verifyProductionFloor1JobPolicy] quote complete must print unlabeled qty (skip only painting handoff)');
+  failed += 1;
+}
+
 if (!/finishPaintingProductionJob[\s\S]*registerProductionJobAwaitingDriver/.test(paintingJobs)) {
   console.error('[verifyProductionFloor1JobPolicy] painting job finish must register delivery admin queue');
   failed += 1;

@@ -1,6 +1,6 @@
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
-import { resolveFarmWarehouse1Location } from '../../src/constants/farmWarehouseLocations.js';
+import { resolveFarmGroupStockLocation } from '../../src/constants/farmWarehouseLocations.js';
 import { requireWarehouseFloor2Location } from './productionFloor1StockPolicy.js';
 import { newUuid } from './uuid.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
@@ -416,6 +416,7 @@ export async function setFloor2ProductStockQty(sb, {
 export async function setFarmProductStockQty(sb, {
   assemblyId,
   quantity,
+  locationId,
 }) {
   const productId = String(assemblyId || '').trim();
   const nextQty = Math.max(0, Math.floor(Number(quantity) || 0));
@@ -423,13 +424,13 @@ export async function setFarmProductStockQty(sb, {
 
   const [{ data: assembly, error: aErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from(ASSEMBLIES).select('id').eq('id', productId).maybeSingle(),
-    sb.from(LOCATIONS).select('id, name'),
+    sb.from(LOCATIONS).select('id, name, metadata'),
   ]);
   if (aErr) throw new Error(aErr.message || 'Failed to load product');
   if (!assembly?.id) throw new Error('Product not found');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
 
-  const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+  const farmLoc = resolveFarmGroupStockLocation(locRows || [], locationId);
   if (!farmLoc?.id) {
     throw new Error('Farm Warehouse 1 location is not configured. Run node scripts/ensureFarmWarehouseLocation.js');
   }

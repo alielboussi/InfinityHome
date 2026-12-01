@@ -225,7 +225,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return;
     }
-    if (creditDestination !== 'floor2' && creditDestination !== 'kitwe') {
+    if (creditDestination !== 'warehouse' && creditDestination !== 'kitwe' && creditDestination !== 'floor2') {
       Alert.alert(
         tUi('deliveryFarmDestTitle', locale),
         tUi('deliveryFarmDestRequired', locale),
@@ -357,16 +357,16 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
           <Pressable
             style={[
               styles.destChip,
-              creditDestination === 'floor2' ? styles.destChipOn : null,
+              creditDestination === 'warehouse' || creditDestination === 'floor2' ? styles.destChipOn : null,
             ]}
-            onPress={() => setCreditDestination('floor2')}
+            onPress={() => setCreditDestination('warehouse')}
           >
             <Text style={[
               styles.destChipText,
-              creditDestination === 'floor2' ? styles.destChipTextOn : null,
+              creditDestination === 'warehouse' || creditDestination === 'floor2' ? styles.destChipTextOn : null,
             ]}
             >
-              {tUi('deliveryFarmDestFloor2', locale)}
+              {tUi('deliveryFarmDestWarehouse', locale)}
             </Text>
           </Pressable>
           <Pressable

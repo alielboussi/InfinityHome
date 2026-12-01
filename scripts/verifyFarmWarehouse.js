@@ -10,6 +10,12 @@ const mustInclude = [
   ['src/mobile/mobileAccessManifest.js', 'delivery_farm'],
   ['src/constants/farmWarehouseLocations.js', 'Farm Warehouse 1'],
   ['src/constants/farmWarehouseLocations.js', 'listFarmWarehouseLocations'],
+  ['src/constants/farmWarehouseLocations.js', 'listFarmGroupWarehouseLocations'],
+  ['src/constants/farmWarehouseLocations.js', "name: 'PEP'"],
+  ['src/constants/farmWarehouseLocations.js', "name: 'Lubambe'"],
+  ['src/constants/farmWarehouseLocations.js', "name: 'Factory'"],
+  ['mobile-apps/warehouse-catalog/App.js', "title: 'Warehouses'"],
+  ['src/mobile/mobileAccessManifest.js', "label: 'Warehouses'"],
   ['server/lib/farmWarehouseDelivery.js', 'farm_locations'],
   ['server/lib/farmWarehouseDelivery.js', 'fetchCatalogForFarmDelivery'],
   ['server/lib/ensureFarmWarehouseLocation.js', 'ensureFarmWarehouseLocation'],
@@ -25,7 +31,19 @@ const mustInclude = [
   ['mobile-apps/warehouse-delivery/deliveryKit/screens/WarehouseFromFarmHomeScreen.js', 'DeliveryWarehouseProductGrid'],
   ['mobile-apps/warehouse-delivery/deliveryKit/screens/WarehouseFromFarmHomeScreen.js', 'remainingQty'],
   ['mobile-apps/warehouse-delivery/deliveryKit/components/DeliveryWarehouseProductGrid.js', 'numColumns={2}'],
-  ['src/hubs/WarehouseFloorsHubPage.js', "label: 'Farm'"],
+  ['src/hubs/WarehouseFloorsHubPage.js', 'FARM_GROUP_WAREHOUSE_DEFS'],
+  ['src/hubs/WarehouseFloorsHubPage.js', 'warehouseKey'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'locationFilterId'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'selectedCategoryIds'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'Categories in Warehouses'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'mergeWarehouseSlots'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'roomGrid'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'handleSaveInlayQty'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', '!locationFilterId'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'FarmBulkLabelModal'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-set-catalog-number'],
+  ['src/utils/farmBoardCatalogNumber.js', 'Melamine Boards 16mm'],
+  ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', "contentFit=\"contain\""],
 ];
 
 for (const [rel, needle] of mustInclude) {
@@ -34,7 +52,7 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 
@@ -43,8 +61,13 @@ assert(farmView.includes('isFarmCatalogAssembly'), 'farm catalog must tag farm_c
 assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match SKUs per farm vs warehouse scope');
 
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
-assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm → Floor 2 must credit or create by SKU');
+assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
+assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
+assert(farmDel.includes('isFarmWarehouseDest'), 'farm warehouse dest aliases warehouse/factory/floor2');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
+assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory');
+assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
+assert(farmDel.includes('qty_by_location'), 'warehouses page must expose qty per location');
 assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
 
 const hub = fs.readFileSync(path.join(root, 'src/hubs/WarehouseFloorsHubPage.js'), 'utf8');
@@ -53,6 +76,9 @@ assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)
 const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
+assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
+assert(farmPage.includes('listFarmGroupWarehouseLocations'), 'web farm page must load farm group warehouses');
+assert(farmPage.includes('warehouseKey'), 'web farm page must open one warehouse at a time');
 
 const {
   buildFarmWarehouseCandidates,

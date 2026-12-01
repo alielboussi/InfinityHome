@@ -356,7 +356,7 @@ export async function postCreateFarmProduct({ name, sku, quantity }) {
   });
 }
 
-export async function postSetFarmProductStock(assemblyId, quantity) {
+export async function postSetFarmProductStock(assemblyId, quantity, locationId) {
   invalidateProductionPortalSnapshotCache();
   try {
     const user = getCurrentUser();
@@ -364,6 +364,7 @@ export async function postSetFarmProductStock(assemblyId, quantity) {
       const result = await setFarmProductStockQtyLocal(db, {
         assemblyId,
         quantity,
+        locationId,
       });
       return { ok: true, ...result };
     }
@@ -374,6 +375,7 @@ export async function postSetFarmProductStock(assemblyId, quantity) {
     op: 'set-farm-stock',
     assembly_id: assemblyId,
     quantity,
+    location_id: locationId,
   });
 }
 

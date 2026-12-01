@@ -12,12 +12,14 @@ dotenv.config({ path: path.join(__dirname, '..', '.env.local') });
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
 import { getDataClient } from '../server/lib/getDataClient.js';
-import { ensureFarmWarehouseLocation } from '../server/lib/ensureFarmWarehouseLocation.js';
+import { ensureFarmGroupWarehouses } from '../server/lib/ensureFarmWarehouseLocation.js';
 
 async function main() {
   const db = getDataClient();
-  const row = await ensureFarmWarehouseLocation(db);
-  console.log('ensureFarmWarehouseLocation: ok', row.id);
+  const rows = await ensureFarmGroupWarehouses(db);
+  for (const row of rows) {
+    console.log(`ensureFarmWarehouseLocation: ${row.label} ${row.id}`);
+  }
 }
 
 main().catch((err) => {

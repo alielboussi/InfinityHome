@@ -280,7 +280,7 @@ export async function fetchProductionLabelPreview({
     box_units_per_carton: per > 1 ? per : undefined,
     ...productionLabelDimBody({ dimLength, dimWidth, dimHeight }),
     ...(photoFloor ? { photo_floor: photoFloor } : {}),
-    ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),
+    ...(catalogNumber ? { catalog_number: catalogNumber } : {}),
   });
 }
 
@@ -299,7 +299,7 @@ export async function printWarehouseProductionLabel({
       client_source: photoFloor === 'floor2' ? 'warehouse_floor2_portal' : 'warehouse_catalog_portal',
       ...productionLabelDimBody({ dimLength, dimWidth, dimHeight }),
       ...(photoFloor ? { photo_floor: photoFloor } : {}),
-      ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),
+      ...(catalogNumber ? { catalog_number: catalogNumber } : {}),
     });
     return {
       labelPrintWarning: payload?.label_print_warning || null,

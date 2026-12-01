@@ -257,8 +257,8 @@ export const MOBILE_SCREENS = Object.freeze([
   },
   {
     id: 'warehouse_farm_1',
-    label: 'Farm',
-    description: 'Farm warehouse — own product list; SKUs may match Floor 1 / Floor 2',
+    label: 'Warehouses',
+    description: 'Farm, PEP, Lubambe, and Factory stock — same catalog; grand total sums the SKU',
     permissionMatrix: true,
     supportsLocationStockAndPhoto: true,
   },

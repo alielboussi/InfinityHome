@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -31,6 +30,7 @@ import { pickCatalogProductPhotoFromLibrary } from '../lib/pickCatalogProductPho
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
 import { isMattressCatalogProductName } from '../shared/repoSrc/utils/isMattressCatalogProductName.js';
 import { floor1CatalogImageUri } from '../shared/floor1CatalogImageUri';
+import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { useWarehouseCatalog } from '../shared/WarehouseCatalogContext';
 import { catalogStockMaps } from '../shared/warehouseCatalogStockMaps';
@@ -91,18 +91,7 @@ function assemblyCategoryKey(assembly, categoryIndex) {
 }
 
 function ProductThumbnail({ assembly }) {
-  const uri = floor1CatalogImageUri(assembly);
-  if (uri) {
-    return (
-      <Image
-        source={{ uri }}
-        style={styles.thumb}
-        resizeMode="contain"
-        accessibilityLabel=""
-      />
-    );
-  }
-  return <View style={styles.thumbEmpty} />;
+  return <CatalogUniformThumb uri={floor1CatalogImageUri(assembly)} />;
 }
 
 export default function WarehouseProductsScreen({ navigation, route }) {

@@ -257,8 +257,8 @@ export const MOBILE_SCREENS = Object.freeze([
   },
   {
     id: 'warehouse_farm_1',
-    label: 'Farm',
-    description: 'Farm warehouse — own product list; SKUs may match Floor 1 / Floor 2',
+    label: 'Warehouses',
+    description: 'Farm, PEP, Lubambe, and Factory stock — same catalog; grand total sums the SKU',
     permissionMatrix: true,
     supportsLocationStockAndPhoto: true,
   },
@@ -556,7 +556,7 @@ export const DELIVERY_APP_SCREENS = Object.freeze([
   {
     id: 'delivery_farm',
     label: 'Farm deliveries',
-    description: 'Send farm warehouse stock to Floor 2 WIP or Kitwe (driver, signature, A4 PDF, WhatsApp)',
+    description: 'Send farm warehouse stock to Factory warehouse or Kitwe (driver, signature, A4 PDF, WhatsApp)',
   },
   {
     id: 'delivery_sent_list',

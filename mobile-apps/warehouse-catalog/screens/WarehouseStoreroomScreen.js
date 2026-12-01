@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -22,6 +21,8 @@ import {
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
+import CatalogUniformThumb from '../shared/CatalogUniformThumb';
+import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { theme } from '../shared/theme';
 
 function formatQty(value) {
@@ -58,6 +59,7 @@ export default function WarehouseStoreroomScreen() {
   const [photoBusyId, setPhotoBusyId] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [qtyDraftByKey, setQtyDraftByKey] = useState({});
+  const [photoPreview, setPhotoPreview] = useState(null);
 
   const loadMaterials = useCallback(async ({ fromPull = false } = {}) => {
     const hasCached = materialsRef.current.length > 0;
@@ -175,7 +177,7 @@ export default function WarehouseStoreroomScreen() {
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.9,
-        allowsEditing: true,
+        allowsEditing: false,
         aspect: [1, 1],
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
@@ -215,10 +217,16 @@ export default function WarehouseStoreroomScreen() {
         <View style={styles.cardPress}>
           <View style={styles.cardMain}>
             <View style={styles.thumbWrap}>
-              {cardImage ? (
-                <Image source={{ uri: cardImage }} style={styles.thumb} resizeMode="contain" />
+              {cardImage && !canIncreaseStock ? (
+                <Pressable
+                  onPress={() => setPhotoPreview({ uri: cardImage, title: item.name })}
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel={`Enlarge photo for ${item.name}`}
+                >
+                  <CatalogUniformThumb uri={cardImage} />
+                </Pressable>
               ) : (
-                <View style={styles.thumbEmpty} />
+                <CatalogUniformThumb uri={cardImage} />
               )}
             </View>
             <Text style={styles.cardTitle} numberOfLines={2}>{item.name}</Text>
@@ -359,6 +367,13 @@ export default function WarehouseStoreroomScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <CatalogProductPhotoZoomModal
+        visible={Boolean(photoPreview?.uri)}
+        uri={photoPreview?.uri}
+        title={photoPreview?.title}
+        onClose={() => setPhotoPreview(null)}
+      />
     </View>
   );
 }
@@ -391,7 +406,6 @@ const styles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 328,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,

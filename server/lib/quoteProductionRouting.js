@@ -24,6 +24,7 @@ import {
   productionCardListKey,
 } from '../../src/utils/quoteProductionLineSet.js';
 import { readQuoteItemFloor2AssemblyId } from '../../src/utils/quoteShowroomOrder.js';
+import { quoteLineUnlabeledQty } from '../../src/utils/quoteProductionLineProgress.js';
 
 const ROUTING = 'quote_production_routing';
 const RUNS = 'carpentry_production_runs';
@@ -858,18 +859,27 @@ export async function completeQuoteProductionOrder(sb, {
     ? routeMeta.line_progress
     : {};
   const hadLineSlices = Object.values(progressMap).some((entry) => Array.isArray(entry?.slices) && entry.slices.length);
-  if (!hadLineSlices && (dest === 'floor1' || dest === 'labels' || dest === 'delivery')) {
+  const skipLabelsForPaintingHandoff = skipDeliveryQueue && dest === 'delivery';
+  if (!skipLabelsForPaintingHandoff && (dest === 'floor1' || dest === 'labels' || dest === 'delivery')) {
     try {
       const metaLines = Array.isArray(routeMeta.lines) ? routeMeta.lines : [];
-      const labelLines = (summaryLines || []).length ? summaryLines : metaLines;
-      labelJobId = await printQuoteOrderLineLabels(sb, {
-        lines: labelLines,
-        quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
-        customerName: routeMeta.customer_name,
-        customerPhone: routeMeta.customer_phone,
-        qtyFallback: finishQty,
-        printedBy: dest === 'floor1' ? 'Floor 1 stock' : 'Production complete',
-      });
+      const sourceLines = (summaryLines || []).length ? summaryLines : metaLines;
+      const labelLines = sourceLines
+        .map((line) => {
+          const qty = quoteLineUnlabeledQty(line, routeMeta);
+          return { ...line, quantity: qty, qty };
+        })
+        .filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);
+      if (labelLines.length) {
+        labelJobId = await printQuoteOrderLineLabels(sb, {
+          lines: labelLines,
+          quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
+          customerName: routeMeta.customer_name,
+          customerPhone: routeMeta.customer_phone,
+          qtyFallback: finishQty,
+          printedBy: dest === 'floor1' ? 'Floor 1 stock' : 'Production complete',
+        });
+      }
     } catch (labelErr) {
       console.warn('[completeQuoteProductionOrder] label print failed:', labelErr?.message || labelErr);
     }

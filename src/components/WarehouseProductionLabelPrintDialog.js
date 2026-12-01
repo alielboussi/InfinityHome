@@ -26,6 +26,7 @@ export default function WarehouseProductionLabelPrintDialog({
   const dimWidth = item?.dimWidth ?? item?.dim_width ?? '';
   const dimHeight = item?.dimHeight ?? item?.dim_height ?? '';
   const dimensionsDisplay = String(item?.dimensionsDisplay || '').trim();
+  const catalogNumber = String(item?.catalogNumber || item?.catalog_number || '').trim().toUpperCase();
   const [copies, setCopies] = useState(1);
   const [copiesInput, setCopiesInput] = useState('1');
   const [busy, setBusy] = useState(false);
@@ -70,6 +71,7 @@ export default function WarehouseProductionLabelPrintDialog({
     dimWidth,
     dimHeight,
     photoFloor,
+    catalogNumber,
   });
 
   const safePdfFilename = () => {
@@ -169,6 +171,11 @@ export default function WarehouseProductionLabelPrintDialog({
         {dimensionsDisplay ? (
           <p className="warehouse-label-print-modal__color">
             Dimensions: <strong>{dimensionsDisplay}</strong>
+          </p>
+        ) : null}
+        {catalogNumber ? (
+          <p className="warehouse-label-print-modal__color">
+            Cat. #: <strong>{catalogNumber}</strong>
           </p>
         ) : null}
 

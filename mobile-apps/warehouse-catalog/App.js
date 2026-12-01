@@ -77,7 +77,7 @@ function MainStack() {
       </Stack.Screen>
       <Stack.Screen
         name="FarmWarehouse"
-        options={{ title: 'Farm' }}
+        options={{ title: 'Warehouses' }}
       >
         {(props) => (
           <MobileScreenGate screenId="warehouse_farm_1" grant={grant} navigation={props.navigation}>

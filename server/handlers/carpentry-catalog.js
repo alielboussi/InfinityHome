@@ -204,6 +204,7 @@ export default async function handler(req, res) {
       const result = await setFarmProductStockQty(db, {
         assemblyId: body.assembly_id || body.assemblyId,
         quantity: body.quantity ?? body.product_qty ?? body.productQty ?? 0,
+        locationId: body.location_id || body.locationId || body.warehouse_id,
       });
       res.status(200).json({ ok: true, ...result });
       return;

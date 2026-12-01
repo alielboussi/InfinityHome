@@ -1,5 +1,6 @@
 import { isReclinerCatalogProduct } from './isReclinerCatalogProduct.js';
 import { resolveWarehouseCategoryName } from './warehouseCategoryLookup.js';
+import { readFloor1CatalogImageUrl } from './warehouseFloor1CatalogImage.js';
 
 const SEATER_PRODUCT_PRESETS = ['3 Seater', '2 Seater', 'Single Seater', 'Lounge Chair'];
 
@@ -28,18 +29,9 @@ const SEATER_PRESET_SUFFIXES = new Set([
   'Lounge Chair',
 ]);
 
-function readFloor2WipImageUrl(assembly) {
-  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
-  return String(meta.floor2_wip_image_url || '').trim();
-}
-
-/** Floor 1 catalog only — never treat Floor 2 WIP URLs as catalog photos. */
 export function assemblyImageUrlFromRow(assembly) {
-  const catalogUrl = String(assembly?.image_url || '').trim();
-  if (catalogUrl) {
-    const wip = readFloor2WipImageUrl(assembly);
-    if (!wip || wip !== catalogUrl) return catalogUrl;
-  }
+  const catalog = readFloor1CatalogImageUrl(assembly);
+  if (catalog) return catalog;
   const candidates = [
     assembly?.thumbnail_url,
     assembly?.cover_image_url,

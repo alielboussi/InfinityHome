@@ -1,6 +1,7 @@
 import { formatWarehouseProductionLabelColor } from './warehouseProductionLabelColor';
 import { resolveWarehouseLabelPrintPlan } from './warehouseBulkLabelPrint';
 import { formatAssemblyDimensions } from './warehouseAssemblySpecs';
+import { readFarmCatalogNumber } from './farmBoardCatalogNumber';
 
 /** Floor 2 / Farm row — same Zebra label plan as /warehouse-products (qty at this location). */
 export function warehouseLabelPrintItemFromRow(assembly, qty, {
@@ -34,5 +35,6 @@ export function warehouseLabelPrintItemFromRow(assembly, qty, {
     dimHeight: assembly?.dim_height,
     dimensionsDisplay,
     photoFloor,
+    catalogNumber: readFarmCatalogNumber(assembly),
   };
 }

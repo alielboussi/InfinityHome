@@ -36,6 +36,7 @@ import { resolveWarehouseCategoryNameFromList } from '../shared/warehouseCategor
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { assemblyDimsDraftFromItem, formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
+import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import ProductionProductListRow, { productionProductRowPressableStyle } from '../shared/components/ProductionProductListRow';
 
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
@@ -450,7 +451,7 @@ export default function WarehouseFloor2Screen() {
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.9,
-        allowsEditing: true,
+        allowsEditing: false,
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
       setPhotoBusyId(aid);
@@ -486,7 +487,7 @@ export default function WarehouseFloor2Screen() {
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.9,
-        allowsEditing: true,
+        allowsEditing: false,
       });
       if (picked.canceled || !picked.assets?.[0]?.uri) return;
       onPicked(picked.assets[0].uri);
@@ -717,7 +718,7 @@ export default function WarehouseFloor2Screen() {
                     <ActivityIndicator size="small" color={theme.primary} />
                   </View>
                 ) : rowImage ? (
-                  <Image source={{ uri: rowImage }} style={styles.inlayThumb} resizeMode="contain" />
+                  <CatalogUniformThumb uri={rowImage} style={styles.inlayThumb} />
                 ) : (
                   <View style={styles.inlayThumbPlaceholder}>
                     <MaterialCommunityIcons

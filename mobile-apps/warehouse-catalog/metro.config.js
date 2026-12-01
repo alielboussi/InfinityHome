@@ -128,6 +128,25 @@ config.resolver.blockList = [
 const priorResolve = config.resolver.resolveRequest;
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (
+    typeof moduleName === 'string'
+    && moduleName.startsWith('.')
+    && context.originModulePath
+  ) {
+    const originDir = path.dirname(context.originModulePath);
+    const absNoExt = path.normalize(path.join(originDir, moduleName));
+    const candidates = [
+      absNoExt,
+      absNoExt.endsWith('.js') ? absNoExt : `${absNoExt}.js`,
+      path.join(absNoExt, 'index.js'),
+    ];
+    for (const filePath of candidates) {
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        return finishResolve({ type: 'sourceFile', filePath });
+      }
+    }
+  }
+
   const isBare = !moduleName.startsWith('.') && !moduleName.startsWith('\0');
   const singletonEntry = isBare ? resolveSingletonEntry(moduleName) : null;
   if (singletonEntry) {

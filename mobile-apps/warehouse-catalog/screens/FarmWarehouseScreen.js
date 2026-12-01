@@ -1,10 +1,9 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   PixelRatio,
   Pressable,
@@ -14,14 +13,31 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
-import { isCatalogLocationStockIncreaseAllowed } from '../shared/mobileAccessManifest';
+import { isCatalogLocationStockIncreaseAllowed, isWarehouseCatalogLabelPrintAllowed } from '../shared/mobileAccessManifest';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
+import { FARM_GROUP_WAREHOUSE_DEFS } from '../shared/repoSrc/constants/farmWarehouseLocations';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import CatalogUniformThumb from '../shared/CatalogUniformThumb';
+import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
+import FarmBulkLabelModal from './FarmBulkLabelModal';
+import { isFarmBoardCatalogCategory, readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import { theme } from '../shared/theme';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
+const UNCATEGORIZED_KEY = '__uncategorized__';
+
+function productCategoryKey(item) {
+  const id = String(item?.category_id || '').trim();
+  return id || UNCATEGORIZED_KEY;
+}
+
+function productCategoryName(item) {
+  const name = String(item?.category_name || '').trim();
+  if (name) return name;
+  return productCategoryKey(item) === UNCATEGORIZED_KEY ? 'Uncategorized' : 'Category';
+}
 
 const PRESET_SUFFIXES = [
   '3 Seater Recliner',
@@ -82,7 +98,8 @@ function floor2ProductsAsFlatCards(products) {
         key: id,
         displayName: name,
         items: [item],
-        totalFarm: farmQty(item),
+        totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
+        qtyByLocation: item.qty_by_location || {},
         imageUrl: productCardImageUrl(item),
       };
     })
@@ -96,15 +113,80 @@ function formatQty(value) {
   return String(Math.max(0, Math.floor(n)));
 }
 
-const FarmGroupListRow = memo(function FarmGroupListRow({ group, busyId, onOpen }) {
+function qtyLineStyle(qty) {
+  return qty > 0 ? farmCardStyles.qtyPositive : farmCardStyles.qtyZero;
+}
+
+function isFarmWarehouseSlot(wh, farmLocationId) {
+  const id = String(wh?.id || '');
+  const key = String(wh?.key || '').toLowerCase();
+  const label = String(wh?.label || '').toLowerCase();
+  return key === 'farm'
+    || label === 'farm'
+    || id === 'farm'
+    || (farmLocationId && id === String(farmLocationId));
+}
+
+function mergeWarehouseSlots(apiList, farmLocationId) {
+  const rows = Array.isArray(apiList) ? apiList : [];
+  return FARM_GROUP_WAREHOUSE_DEFS.map((d) => {
+    const hit = rows.find((w) => {
+      const key = String(w.key || '').toLowerCase();
+      const label = String(w.label || w.name || '').toLowerCase();
+      return key === d.key || label === d.label.toLowerCase() || (d.key === 'farm' && String(w.id) === String(farmLocationId));
+    });
+    return {
+      id: String(hit?.id || (d.key === 'farm' ? farmLocationId : '') || d.key),
+      key: d.key,
+      label: d.label,
+      name: d.name,
+    };
+  });
+}
+
+function qtyForWarehouseSlot(item, wh, farmLocationId) {
+  const by = item?.qty_by_location || {};
+  const mapped = Math.max(0, Math.floor(Number(by[wh?.id]) || 0));
+  if (mapped > 0) return mapped;
+  if (isFarmWarehouseSlot(wh, farmLocationId)) {
+    return Math.max(0, Math.floor(Number(item?.farm_qty) || 0));
+  }
+  return mapped;
+}
+
+const FarmGroupListRow = memo(function FarmGroupListRow({
+  group,
+  busyId,
+  onOpen,
+  warehouses,
+  canIncreaseStock,
+  onPreviewImage,
+  farmLocationId,
+  locationFilterId,
+}) {
   const product = group.items?.[0];
   const cardImage = group.imageUrl || productCardImageUrl(product);
   const cardBusy = group.items.some(
     (row) => busyId === String(row.assembly_id || row.id),
   );
   const sku = String(product?.family_sku || '').trim();
-  const qty = Math.max(0, Math.floor(Number(group.totalFarm) || 0));
-  const qtyStyle = qty > 0 ? farmCardStyles.qtyPositive : farmCardStyles.qtyZero;
+  const allRooms = Array.isArray(warehouses) && warehouses.length
+    ? warehouses
+    : [{ id: farmLocationId || 'farm', label: 'Farm', key: 'farm' }];
+  const rooms = locationFilterId
+    ? allRooms.filter((wh) => String(wh.id) === String(locationFilterId))
+    : allRooms;
+  const productWithQty = {
+    ...product,
+    qty_by_location: group.qtyByLocation || product?.qty_by_location || {},
+    farm_qty: product?.farm_qty ?? product?.quantity,
+  };
+  const grandFromRooms = allRooms.reduce(
+    (sum, wh) => sum + qtyForWarehouseSlot(productWithQty, wh, farmLocationId),
+    0,
+  );
+  const grand = grandFromRooms
+    || Math.max(0, Math.floor(Number(group.totalFarm ?? product?.grand_qty ?? product?.farm_qty ?? product?.quantity) || 0));
   return (
     <Pressable
       style={({ pressed }) => [
@@ -117,21 +199,39 @@ const FarmGroupListRow = memo(function FarmGroupListRow({ group, busyId, onOpen 
     >
       <View style={farmCardStyles.cardPress}>
         <View>
-          {cardImage ? (
-            <Image source={{ uri: cardImage }} style={farmCardStyles.thumb} resizeMode="contain" />
+          {cardImage && !canIncreaseStock ? (
+            <Pressable
+              onPress={() => onPreviewImage?.(cardImage, group.displayName)}
+              accessibilityRole="imagebutton"
+              accessibilityLabel={`Enlarge photo for ${group.displayName}`}
+            >
+              <CatalogUniformThumb uri={cardImage} />
+            </Pressable>
           ) : (
-            <View style={farmCardStyles.thumbEmpty} />
+            <CatalogUniformThumb uri={cardImage} />
           )}
           <Text style={farmCardStyles.cardTitle} numberOfLines={2}>{group.displayName}</Text>
           <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
+          {isFarmBoardCatalogCategory(product?.category_name) ? (
+            <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+              Cat. # {readFarmCatalogNumber(product) || '—'}
+            </Text>
+          ) : null}
         </View>
         <View style={farmCardStyles.qtyFooter}>
-          <Text style={[farmCardStyles.qtyLine, qtyStyle]} numberOfLines={1}>
-            Farm Qty {formatQty(qty)}
-          </Text>
-          <Text style={[farmCardStyles.qtyLine, qtyStyle]} numberOfLines={1}>
-            Total {formatQty(qty)}
-          </Text>
+          {rooms.map((wh) => {
+            const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
+            return (
+              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]} numberOfLines={1}>
+                {wh.label} Qty {formatQty(qty)}
+              </Text>
+            );
+          })}
+          {!locationFilterId ? (
+            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={1}>
+              Total {formatQty(grand)}
+            </Text>
+          ) : null}
         </View>
       </View>
     </Pressable>
@@ -145,33 +245,26 @@ const farmCardStyles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 328,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    overflow: 'hidden',
   },
   cardPressed: { opacity: 0.92 },
   cardBusy: { opacity: 0.7 },
-  cardPress: { flex: 1, padding: 8, paddingBottom: 6, justifyContent: 'space-between' },
-  thumb: { width: '100%', aspectRatio: 1, borderRadius: 8, backgroundColor: '#ffffff' },
-  thumbEmpty: {
-    width: '100%',
-    aspectRatio: 1,
-    borderRadius: 8,
-    backgroundColor: theme.surface,
-  },
-  cardTitle: { color: theme.text, fontSize: 14, fontWeight: '700', marginTop: 8 },
-  cardSku: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
+  cardPress: { flex: 1, padding: 6, paddingBottom: 4 },
+  qtyTotal: { marginTop: 2 },
+  cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
+  cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1 },
+  cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2 },
   qtyFooter: {
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 4,
+    paddingTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
   },
-  qtyLine: { fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', width: '100%', marginTop: 2 },
+  qtyLine: { fontSize: 13, lineHeight: 16, fontWeight: '800', textAlign: 'center', width: '100%' },
   qtyPositive: { color: '#069506' },
   qtyZero: { color: '#B30707' },
 });
@@ -181,6 +274,9 @@ export default function FarmWarehouseScreen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
+  const canPrintLabels = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
+  const [bulkPrintOpen, setBulkPrintOpen] = useState(false);
+  const [catalogDraftById, setCatalogDraftById] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -193,6 +289,11 @@ export default function FarmWarehouseScreen() {
   const [inlayGroupKey, setInlayGroupKey] = useState('');
   const [qtyDraftById, setQtyDraftById] = useState({});
   const [farmLocationId, setFarmLocationId] = useState('');
+  const [warehouses, setWarehouses] = useState(() => mergeWarehouseSlots([], ''));
+  const [photoPreview, setPhotoPreview] = useState(null);
+  const [locationFilterId, setLocationFilterId] = useState('');
+  const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
 
   const loadProducts = useCallback(async ({ fromPull = false } = {}) => {
     const hasCached = productsRef.current.length > 0;
@@ -203,9 +304,11 @@ export default function FarmWarehouseScreen() {
       const res = await warehouseMobileRequest('catalog-farm-list', {});
       const list = Array.isArray(res?.products) ? res.products : [];
       setProducts(list.filter((row) => row?.farm_catalog === true || row?.farm_warehouse_product === true));
-      setFarmLocationId(String(res?.farm_location_id || '').trim());
+      const farmId = String(res?.farm_location_id || '').trim();
+      setFarmLocationId(farmId);
+      setWarehouses(mergeWarehouseSlots(res?.warehouses, farmId));
     } catch (e) {
-      setError(e?.message || 'Failed to load Farm warehouse products');
+      setError(e?.message || 'Failed to load warehouse products');
       if (!hasCached) setProducts([]);
     } finally {
       setLoading(false);
@@ -225,22 +328,99 @@ export default function FarmWarehouseScreen() {
     [allGroups, inlayGroupKey],
   );
 
+  const categoryOptions = useMemo(() => {
+    const counts = new Map();
+    const names = new Map();
+    products.forEach((item) => {
+      const key = productCategoryKey(item);
+      counts.set(key, (counts.get(key) || 0) + 1);
+      if (!names.has(key)) names.set(key, productCategoryName(item));
+    });
+    const options = [...counts.entries()].map(([id, count]) => ({
+      id,
+      name: names.get(id) || 'Uncategorized',
+      count,
+    }));
+    options.sort((a, b) => {
+      if (a.id === UNCATEGORIZED_KEY) return 1;
+      if (b.id === UNCATEGORIZED_KEY) return -1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+    return options;
+  }, [products]);
+
+  useEffect(() => {
+    const valid = new Set(categoryOptions.map((o) => o.id));
+    setSelectedCategoryIds((prev) => {
+      if (!prev.size) return prev;
+      const next = new Set([...prev].filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [categoryOptions]);
+
+  const categoryFilterActive = selectedCategoryIds.size > 0;
+
   const groups = useMemo(() => {
     const q = String(search || '').trim().toLowerCase();
-    if (!q) return allGroups;
     return allGroups.filter((group) => {
+      if (selectedCategoryIds.size > 0) {
+        const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
+        if (!inCat) return false;
+      }
+      if (!q) return true;
       if (group.displayName.toLowerCase().includes(q)) return true;
       return group.items.some(
         (item) => String(item.name || '').toLowerCase().includes(q)
           || String(item.family_sku || '').toLowerCase().includes(q),
       );
     });
-  }, [allGroups, search]);
+  }, [
+    allGroups,
+    search,
+    selectedCategoryIds,
+  ]);
+
+  const toggleCategoryFilterId = useCallback((id) => {
+    setSelectedCategoryIds((prev) => {
+      const next = new Set(prev);
+      const key = String(id);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const clearCategoryFilter = useCallback(() => {
+    setSelectedCategoryIds(new Set());
+  }, []);
+
+  const openPhotoPreview = useCallback((uri, title) => {
+    const src = String(uri || '').trim();
+    if (!src) return;
+    setPhotoPreview({ uri: src, title: String(title || '').trim() });
+  }, []);
 
   const openInlay = useCallback((group) => {
     if (busyId || !group?.items?.length) return;
+    const rooms = warehouses.length
+      ? warehouses
+      : [{ id: farmLocationId || 'farm', label: 'Farm' }];
+    const drafts = {};
+    (group.items || []).forEach((item) => {
+      const id = String(item.assembly_id || item.id || '');
+      rooms.forEach((wh) => {
+        drafts[`${id}:${wh.id}`] = String(qtyForWarehouseSlot(item, wh, farmLocationId));
+      });
+    });
+    setQtyDraftById(drafts);
+    const cats = {};
+    (group.items || []).forEach((item) => {
+      const id = String(item.assembly_id || item.id || '');
+      if (id) cats[id] = readFarmCatalogNumber(item);
+    });
+    setCatalogDraftById(cats);
     setInlayGroupKey(group.key);
-  }, [busyId]);
+  }, [busyId, farmLocationId, warehouses]);
 
   const closeInlay = useCallback(() => {
     if (busyId) return;
@@ -254,46 +434,85 @@ export default function FarmWarehouseScreen() {
       existing: false,
       createPortal: 'warehouse-farm-1',
       warehouseLocationId: farmLocationId || undefined,
-      warehouseLocationName: 'Farm',
+      warehouseLocationName: 'Warehouses',
     });
   }, [canIncreaseStock, farmLocationId, navigation]);
 
-  const handleAdjustQty = async (item, direction) => {
+  const bumpDraftQty = (item, warehouse, direction) => {
     if (!canIncreaseStock || busyId) return;
     const aid = String(item.assembly_id || item.id || '').trim();
+    const locId = String(warehouse?.id || '').trim();
+    if (!aid || !locId) return;
+    const draftKey = `${aid}:${locId}`;
+    const current = qtyForWarehouseSlot(item, warehouse, farmLocationId);
+    setQtyDraftById((prev) => {
+      const raw = String(prev[draftKey] ?? current).trim();
+      const n = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0) + direction);
+      return { ...prev, [draftKey]: String(n) };
+    });
+  };
+
+  const handleSaveFarmCatalogNumber = async (item) => {
+    if (!canIncreaseStock || busyId) return;
+    const aid = String(item?.assembly_id || item?.id || '').trim();
     if (!aid) return;
-    const rawDraft = String(qtyDraftById[aid] ?? '').trim();
-    const amount = rawDraft === '' ? 1 : Math.floor(Number(rawDraft) || 0);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      Alert.alert('Enter quantity', 'Enter a positive quantity or leave empty to adjust by 1.');
-      return;
-    }
-    const sign = direction < 0 ? -1 : 1;
-    const delta = sign * amount;
-    setBusyId(aid);
+    const next = String(catalogDraftById[aid] ?? '').trim().toUpperCase();
+    setBusyId(`cat-${aid}`);
     setError('');
     try {
-      const res = await warehouseMobileRequest('catalog-farm-stock-adjust', {
+      const res = await warehouseMobileRequest('catalog-farm-set-catalog-number', {
         assembly_id: aid,
-        delta,
+        catalog_number: next,
       });
-      const nextQty = Number(res?.quantity);
-      if (Number.isFinite(nextQty)) {
-        setProducts((prev) =>
-          prev.map((row) => {
-            const rid = String(row.assembly_id || row.id || '');
-            return rid === aid ? { ...row, quantity: nextQty, farm_qty: nextQty } : row;
-          }),
-        );
-      }
-      setQtyDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-      await loadProducts();
+      setProducts((prev) => prev.map((row) => (
+        String(row.assembly_id || row.id) === aid
+          ? { ...row, catalog_number: res?.catalog_number || next }
+          : row
+      )));
     } catch (e) {
-      Alert.alert('Stock update failed', e?.message || 'Could not update Farm stock.');
+      Alert.alert('Catalog number', e?.message || 'Could not save catalog number.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleSaveInlayQty = async () => {
+    if (!canIncreaseStock || busyId || !inlayGroup?.items?.length) return;
+    const rooms = warehouses.length
+      ? warehouses
+      : [{ id: farmLocationId || 'farm', label: 'Farm' }];
+    const missingLoc = rooms.some((wh) => !/^[0-9a-f-]{36}$/i.test(String(wh.id || '')));
+    if (missingLoc) {
+      Alert.alert(
+        'Warehouses not ready',
+        'PEP, Lubambe, and Factory ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
+      );
+      return;
+    }
+    setBusyId('save-inlay');
+    setError('');
+    try {
+      for (const item of inlayGroup.items) {
+        const aid = String(item.assembly_id || item.id || '').trim();
+        if (!aid) continue;
+        for (const wh of rooms) {
+          const locId = String(wh.id || '').trim();
+          const draftKey = `${aid}:${locId}`;
+          const current = qtyForWarehouseSlot(item, wh, farmLocationId);
+          const raw = String(qtyDraftById[draftKey] ?? current).trim();
+          const nextQty = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0));
+          if (nextQty === current) continue;
+          await warehouseMobileRequest('catalog-farm-stock-adjust', {
+            assembly_id: aid,
+            location_id: locId,
+            quantity: nextQty,
+          });
+        }
+      }
+      await loadProducts();
+      setInlayGroupKey('');
+    } catch (e) {
+      Alert.alert('Stock update failed', e?.message || 'Could not update warehouse stock.');
     } finally {
       setBusyId('');
     }
@@ -305,12 +524,18 @@ export default function FarmWarehouseScreen() {
         group={group}
         busyId={busyId}
         onOpen={openInlay}
+        warehouses={warehouses}
+        canIncreaseStock={canIncreaseStock}
+        onPreviewImage={openPhotoPreview}
+        farmLocationId={farmLocationId}
+        locationFilterId={locationFilterId}
       />
     ),
-    [busyId, openInlay],
+    [busyId, canIncreaseStock, farmLocationId, locationFilterId, openInlay, openPhotoPreview, warehouses],
   );
 
   const hasSearch = Boolean(String(search || '').trim());
+  const hasFilters = hasSearch || Boolean(locationFilterId) || categoryFilterActive;
 
   return (
     <View style={styles.root}>
@@ -318,7 +543,7 @@ export default function FarmWarehouseScreen() {
         <View style={styles.searchRow}>
           <TextInput
             style={styles.searchInput}
-            placeholder="Search Farm warehouse product or SKU…"
+            placeholder="Search warehouse product or SKU…"
             placeholderTextColor={theme.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -326,16 +551,75 @@ export default function FarmWarehouseScreen() {
             autoCapitalize="none"
             clearButtonMode="while-editing"
           />
+          <Pressable
+            style={[styles.filterBtn, categoryFilterActive && styles.filterBtnActive]}
+            onPress={() => setCategoryFilterOpen(true)}
+            accessibilityLabel={categoryFilterActive
+              ? `Category filter active (${selectedCategoryIds.size} selected)`
+              : 'Filter by category'}
+          >
+            <MaterialCommunityIcons
+              name="filter-outline"
+              size={22}
+              color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
+            />
+          </Pressable>
+          {canPrintLabels ? (
+            <Pressable
+              style={styles.filterBtn}
+              onPress={() => setBulkPrintOpen(true)}
+              accessibilityLabel="Bulk print farm labels"
+            >
+              <MaterialCommunityIcons name="printer" size={22} color="#94a3b8" />
+            </Pressable>
+          ) : null}
           {canIncreaseStock ? (
             <Pressable
               onPress={openNewFarmProduct}
               style={({ pressed }) => [styles.plusFab, pressed && styles.plusCreateBtnPressed]}
-              accessibilityLabel="Add farm product"
+              accessibilityLabel="Add warehouse product"
             >
               <Text style={styles.plusFabText}>+</Text>
             </Pressable>
           ) : null}
         </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.locationChipRow}
+        >
+          <Pressable
+            style={[styles.locationChip, !locationFilterId && styles.locationChipActive]}
+            onPress={() => setLocationFilterId('')}
+            accessibilityRole="button"
+            accessibilityState={{ selected: !locationFilterId }}
+            accessibilityLabel="All warehouse locations"
+          >
+            <Text style={[styles.locationChipText, !locationFilterId && styles.locationChipTextActive]}>
+              All
+            </Text>
+          </Pressable>
+          {(warehouses.length
+            ? warehouses
+            : [{ id: farmLocationId || 'farm', label: 'Farm' }]
+          ).map((wh) => {
+            const selected = String(locationFilterId) === String(wh.id);
+            return (
+              <Pressable
+                key={wh.id}
+                style={[styles.locationChip, selected && styles.locationChipActive]}
+                onPress={() => setLocationFilterId(selected ? '' : String(wh.id))}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`Filter by ${wh.label}`}
+              >
+                <Text style={[styles.locationChipText, selected && styles.locationChipTextActive]}>
+                  {wh.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
       {loading && products.length === 0 ? (
@@ -360,9 +644,9 @@ export default function FarmWarehouseScreen() {
         ListEmptyComponent={
           !loading && !error ? (
             <Text style={styles.emptyText}>
-              {hasSearch
-                ? 'No matching farm products.'
-                : 'No farm products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.'}
+              {hasFilters
+                ? 'No warehouse products match this search or filter.'
+                : 'No warehouse products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.'}
             </Text>
           ) : null
         }
@@ -370,33 +654,41 @@ export default function FarmWarehouseScreen() {
 
       {/* Variant / Stock Inlay Modal */}
       <Modal visible={Boolean(inlayGroup)} transparent animationType="fade" onRequestClose={closeInlay}>
-        <Pressable style={styles.modalBackdrop} onPress={closeInlay}>
-          <Pressable style={styles.inlayCard} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.modalTitle}>{inlayGroup?.displayName || 'Farm product'}</Text>
+        <View style={styles.modalBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeInlay} accessibilityLabel="Close product" />
+          <View style={styles.inlayCard}>
+            <Text style={styles.modalTitle}>{inlayGroup?.displayName || 'Warehouse product'}</Text>
             <Text style={styles.modalSub}>
-              {canIncreaseStock
-                ? 'Farm catalog is separate from Floor 1 / 2. Adjust farm on-hand with − / +.'
-                : 'Farm catalog is separate from Floor 1 / 2.'}
+              Qty is per warehouse (Farm, PEP, Lubambe, Factory). Total is the sum of the same SKU.
             </Text>
-            <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              style={styles.inlayScroll}
+              contentContainerStyle={styles.inlayScrollContent}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              showsVerticalScrollIndicator
+            >
               {(inlayGroup?.items || []).map((item) => {
                 const id = String(item.assembly_id || item.id);
-                const qty = farmQty(item);
                 const rowImage = productCardImageUrl(item);
-                const isStockBusy = busyId === id;
-                const draftVal = qtyDraftById[id] !== undefined ? String(qtyDraftById[id]) : '';
-                const thumbContent = rowImage ? (
-                  <Image source={{ uri: rowImage }} style={styles.inlayThumb} resizeMode="contain" />
-                ) : (
-                  <View style={styles.inlayThumbPlaceholder}>
-                    <MaterialCommunityIcons name="sofa-outline" size={22} color={theme.textMuted} />
-                  </View>
-                );
-
+                const grand = Math.max(0, Math.floor(Number(item.grand_qty ?? item.quantity) || 0));
+                const rooms = warehouses.length
+                  ? warehouses
+                  : [{ id: farmLocationId || 'farm', label: 'Farm' }];
                 return (
                   <View key={id} style={styles.inlayRow}>
                     <View style={styles.inlayRowTop}>
-                      {thumbContent}
+                      {rowImage && !canIncreaseStock ? (
+                        <Pressable
+                          onPress={() => openPhotoPreview(rowImage, item.raw_name || item.name)}
+                          accessibilityRole="imagebutton"
+                          accessibilityLabel={`Enlarge photo for ${item.raw_name || item.name || 'product'}`}
+                        >
+                          <CatalogUniformThumb uri={rowImage} style={styles.inlayThumb} />
+                        </Pressable>
+                      ) : (
+                        <CatalogUniformThumb uri={rowImage} style={styles.inlayThumb} />
+                      )}
                       <View style={styles.inlayInfo}>
                         <Text style={styles.inlayProductName} numberOfLines={2}>
                           {item.raw_name || item.name || '—'}
@@ -404,54 +696,187 @@ export default function FarmWarehouseScreen() {
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
                         ) : null}
+                        {isFarmBoardCatalogCategory(item.category_name) ? (
+                          <View style={styles.catalogEditRow}>
+                            <TextInput
+                              style={styles.catalogInput}
+                              value={catalogDraftById[id] !== undefined ? String(catalogDraftById[id]) : readFarmCatalogNumber(item)}
+                              editable={canIncreaseStock && busyId !== `cat-${id}`}
+                              autoCapitalize="characters"
+                              placeholder="Cat. #"
+                              placeholderTextColor={theme.textMuted}
+                              onChangeText={(txt) => setCatalogDraftById((prev) => ({ ...prev, [id]: txt }))}
+                              accessibilityLabel="Farm catalog number"
+                            />
+                            {canIncreaseStock ? (
+                              <Pressable
+                                style={styles.catalogSave}
+                                disabled={Boolean(busyId)}
+                                onPress={() => handleSaveFarmCatalogNumber(item)}
+                              >
+                                <Text style={styles.catalogSaveText}>
+                                  {busyId === `cat-${id}` ? '…' : 'Save #'}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        ) : null}
                       </View>
-                      <Text style={styles.inlayQtyRight}>On hand: {qty}</Text>
+                      <Text style={styles.inlayQtyRight}>Total: {grand}</Text>
                     </View>
-                    {canIncreaseStock ? (
-                      <View style={styles.stockActionRow}>
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || qty <= 0) && styles.btnDisabled]}
-                          disabled={Boolean(busyId || qty <= 0)}
-                          onPress={() => handleAdjustQty(item, -1)}
-                          accessibilityLabel={`Decrease stock for ${item.name}`}
-                        >
-                          <Text style={styles.stepBtnMinusText}>−</Text>
-                        </Pressable>
-                        <TextInput
-                          style={styles.qtyInput}
-                          keyboardType="number-pad"
-                          value={draftVal}
-                          editable={!isStockBusy}
-                          onChangeText={(txt) =>
-                            setQtyDraftById((prev) => ({ ...prev, [id]: txt.replace(/[^0-9]/g, '') }))
-                          }
-                          placeholder=""
-                          placeholderTextColor={theme.textMuted}
-                        />
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
-                          disabled={Boolean(busyId)}
-                          onPress={() => handleAdjustQty(item, 1)}
-                          accessibilityLabel={`Increase stock for ${item.name}`}
-                        >
-                          <Text style={styles.stepBtnPlusText}>+</Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
+                    <View style={styles.roomGrid}>
+                      {rooms.map((wh) => {
+                        const draftKey = `${id}:${wh.id}`;
+                        const qty = qtyForWarehouseSlot(item, wh, farmLocationId);
+                        const isStockBusy = busyId === 'save-inlay';
+                        const draftVal = qtyDraftById[draftKey] !== undefined ? String(qtyDraftById[draftKey]) : String(qty);
+                        const draftN = Math.max(0, Math.floor(Number(draftVal === '' ? qty : draftVal) || 0));
+                        return (
+                          <View key={wh.id} style={styles.roomCell}>
+                            <View style={styles.roomHead}>
+                              <Text style={styles.roomName} numberOfLines={1}>{wh.label}</Text>
+                              <Text style={[styles.roomQty, qtyLineStyle(draftN)]}>{formatQty(draftN)}</Text>
+                            </View>
+                            {canIncreaseStock ? (
+                              <View style={styles.stockActionRow}>
+                                <Pressable
+                                  style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || draftN <= 0) && styles.btnDisabled]}
+                                  disabled={Boolean(busyId || draftN <= 0)}
+                                  onPress={() => bumpDraftQty(item, wh, -1)}
+                                  accessibilityLabel={`Decrease ${wh.label} stock for ${item.name}`}
+                                >
+                                  <Text style={styles.stepBtnMinusText}>−</Text>
+                                </Pressable>
+                                <TextInput
+                                  style={styles.qtyInput}
+                                  keyboardType="number-pad"
+                                  value={draftVal}
+                                  editable={!isStockBusy}
+                                  onChangeText={(txt) =>
+                                    setQtyDraftById((prev) => ({ ...prev, [draftKey]: txt.replace(/[^0-9]/g, '') }))
+                                  }
+                                  placeholder=""
+                                  placeholderTextColor={theme.textMuted}
+                                />
+                                <Pressable
+                                  style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
+                                  disabled={Boolean(busyId)}
+                                  onPress={() => bumpDraftQty(item, wh, 1)}
+                                  accessibilityLabel={`Increase ${wh.label} stock for ${item.name}`}
+                                >
+                                  <Text style={styles.stepBtnPlusText}>+</Text>
+                                </Pressable>
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
+                    </View>
                   </View>
                 );
               })}
             </ScrollView>
+            <View style={styles.modalFooterBtns}>
+              {canIncreaseStock ? (
+                <Pressable
+                  style={[styles.primarySaveBtn, { flex: 1 }, Boolean(busyId) && styles.btnDisabled]}
+                  onPress={handleSaveInlayQty}
+                  disabled={Boolean(busyId)}
+                  accessibilityLabel="Save warehouse quantities"
+                >
+                  <Text style={styles.primarySaveBtnText}>
+                    {busyId === 'save-inlay' ? 'Saving…' : 'Save'}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                style={[styles.closeBtn, canIncreaseStock ? { flex: 1, marginTop: 0 } : { flex: 1 }]}
+                onPress={closeInlay}
+                disabled={Boolean(busyId)}
+              >
+                <Text style={styles.closeBtnText}>Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={categoryFilterOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCategoryFilterOpen(false)}
+      >
+        <Pressable style={styles.categoryModalBackdrop} onPress={() => setCategoryFilterOpen(false)}>
+          <View style={styles.categoryPickerSheet} onStartShouldSetResponder={() => true}>
+            <View style={styles.categoryPickerHeader}>
+              <Text style={styles.categoryPickerTitle}>Categories in Warehouses</Text>
+              {categoryFilterActive ? (
+                <Pressable
+                  onPress={clearCategoryFilter}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear category filter"
+                >
+                  <Text style={styles.categoryPickerClear}>Clear</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Text style={styles.categoryPickerHint}>
+              Only categories used by Farm, PEP, Lubambe, and Factory products. Leave none selected to show all.
+            </Text>
+            {categoryOptions.length === 0 ? (
+              <Text style={styles.categoryPickerEmpty}>No products to filter yet.</Text>
+            ) : (
+              <ScrollView style={styles.categoryPickerList} keyboardShouldPersistTaps="handled">
+                {categoryOptions.map((opt) => {
+                  const checked = selectedCategoryIds.has(opt.id);
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      style={[styles.categoryPickerRow, checked && styles.categoryPickerRowActive]}
+                      onPress={() => toggleCategoryFilterId(opt.id)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={`${opt.name}, ${opt.count} product${opt.count === 1 ? '' : 's'}`}
+                    >
+                      <MaterialCommunityIcons
+                        name={checked ? 'checkbox-marked' : 'checkbox-blank-outline'}
+                        size={22}
+                        color={checked ? '#38bdf8' : '#64748b'}
+                      />
+                      <Text style={styles.categoryPickerRowText} numberOfLines={2}>
+                        {opt.name}
+                      </Text>
+                      <Text style={styles.categoryPickerCount}>{opt.count}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
             <Pressable
-              style={styles.closeBtn}
-              onPress={closeInlay}
-              disabled={Boolean(busyId)}
+              style={styles.categoryPickerDone}
+              onPress={() => setCategoryFilterOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Done filtering categories"
             >
-              <Text style={styles.closeBtnText}>Close</Text>
+              <Text style={styles.categoryPickerDoneText}>Done</Text>
             </Pressable>
-          </Pressable>
+          </View>
         </Pressable>
       </Modal>
+
+      <FarmBulkLabelModal
+        visible={bulkPrintOpen}
+        products={products}
+        onClose={() => setBulkPrintOpen(false)}
+      />
+
+      <CatalogProductPhotoZoomModal
+        visible={Boolean(photoPreview?.uri)}
+        uri={photoPreview?.uri}
+        title={photoPreview?.title}
+        onClose={() => setPhotoPreview(null)}
+      />
     </View>
   );
 }
@@ -500,6 +925,100 @@ const styles = StyleSheet.create({
   plusCreateBtnPressed: {
     opacity: 0.85,
   },
+  filterBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: theme.radiusSm,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBtnActive: {
+    borderColor: '#38bdf8',
+    backgroundColor: 'rgba(12, 74, 110, 0.45)',
+  },
+  locationChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  locationChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  locationChipActive: {
+    borderColor: '#38bdf8',
+    backgroundColor: 'rgba(12, 74, 110, 0.45)',
+  },
+  locationChipText: {
+    color: theme.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  locationChipTextActive: {
+    color: '#e0f2fe',
+  },
+  categoryModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    justifyContent: 'flex-end',
+  },
+  categoryPickerSheet: {
+    backgroundColor: theme.surfaceElevated,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 20,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  categoryPickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  categoryPickerTitle: { color: theme.text, fontSize: 16, fontWeight: '700', flex: 1 },
+  categoryPickerClear: { color: '#38bdf8', fontSize: 14, fontWeight: '600', paddingVertical: 4, paddingLeft: 12 },
+  categoryPickerHint: {
+    color: theme.textMuted,
+    fontSize: 13,
+    marginBottom: 10,
+    lineHeight: 18,
+  },
+  categoryPickerEmpty: {
+    color: theme.textMuted,
+    fontSize: 14,
+    paddingVertical: 16,
+  },
+  categoryPickerList: { maxHeight: 360 },
+  categoryPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+  },
+  categoryPickerRowActive: { backgroundColor: 'rgba(12, 74, 110, 0.35)' },
+  categoryPickerRowText: { color: theme.text, fontSize: 15, flex: 1 },
+  categoryPickerCount: { color: theme.textMuted, fontSize: 13, fontWeight: '600', minWidth: 28, textAlign: 'right' },
+  categoryPickerDone: {
+    marginTop: 10,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  categoryPickerDoneText: { color: '#f8fafc', fontWeight: '700', fontSize: 15 },
   errorText: {
     color: theme.danger,
     marginBottom: 10,
@@ -602,22 +1121,24 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.85)',
     justifyContent: 'center',
-    padding: 20,
+    padding: 12,
   },
   inlayCard: {
     backgroundColor: theme.surfaceElevated,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    padding: 20,
+    padding: 12,
     maxHeight: '88%',
+    zIndex: 1,
   },
   modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 6, color: theme.text },
   modalSub: { fontSize: 13, color: theme.textMuted, marginBottom: 12 },
-  inlayScroll: { maxHeight: 460 },
+  inlayScroll: { maxHeight: 520 },
+  inlayScrollContent: { paddingBottom: 8, flexGrow: 1 },
   inlayRow: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 0,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.border,
     gap: 10,
@@ -641,6 +1162,32 @@ const styles = StyleSheet.create({
     color: theme.textMuted,
     marginTop: 2,
   },
+  catalogEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+  catalogInput: {
+    flex: 1,
+    minWidth: 72,
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 8,
+    color: theme.text,
+    fontWeight: '800',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    fontSize: 13,
+  },
+  catalogSave: {
+    backgroundColor: theme.primary,
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  catalogSaveText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
   inlayThumbCol: {
     alignItems: 'center',
     gap: 4,
@@ -670,28 +1217,54 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: theme.primary,
   },
+  roomGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  roomCell: {
+    flexBasis: '47%',
+    flexGrow: 1,
+    maxWidth: '48.5%',
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
+    padding: 8,
+  },
+  roomHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+    gap: 6,
+  },
+  roomName: { color: theme.text, fontWeight: '700', fontSize: 13, flex: 1 },
+  roomQty: { fontWeight: '800', fontSize: 14 },
   stockActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 10,
+    justifyContent: 'center',
+    gap: 6,
   },
   qtyInput: {
-    width: 84,
-    backgroundColor: theme.surface,
+    flex: 1,
+    minWidth: 40,
+    backgroundColor: theme.bg,
     borderColor: theme.border,
     borderWidth: 1,
     borderRadius: 8,
     color: theme.text,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     textAlign: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
   },
   stepBtn: {
-    width: 46,
-    height: 42,
+    width: 36,
+    height: 36,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',

@@ -14,12 +14,15 @@ import { warehouseCatalogViewFromPath } from '../utils/routeSuspenseKey';
 import WarehouseProductsPage from '../WarehouseProductsPage';
 import WarehouseFloor2Page from '../WarehouseFloor2Page';
 import FarmWarehouse1Page from '../FarmWarehouse1Page';
+import { FARM_GROUP_WAREHOUSE_DEFS } from '../constants/farmWarehouseLocations';
 
 const FLOOR_OPTIONS = [
   { value: '1', label: 'Floor 1' },
   { value: '2', label: 'Floor 2' },
-  { value: 'farm', label: 'Farm' },
+  ...FARM_GROUP_WAREHOUSE_DEFS.map((d) => ({ value: d.key, label: d.label })),
 ];
+
+const FARM_GROUP_FLOOR_KEYS = new Set(FARM_GROUP_WAREHOUSE_DEFS.map((d) => d.key));
 
 export default function WarehouseFloorsHubPage() {
   const [floor, setFloor] = usePortalHubView('floor', FLOOR_OPTIONS, '1');
@@ -42,7 +45,7 @@ export default function WarehouseFloorsHubPage() {
         <div className="portal-hub-page__chrome page-header-row">
           <PortalHubBar
             title="Warehouses"
-            viewLabel="Floor"
+            viewLabel="View"
             viewValue={floor}
             viewOptions={FLOOR_OPTIONS}
             onViewChange={setFloor}
@@ -72,7 +75,7 @@ export default function WarehouseFloorsHubPage() {
         <div className="portal-hub-page__chrome page-header-row">
           <PortalHubBar
             title="Warehouses"
-            viewLabel="Floor"
+            viewLabel="View"
             viewValue={floor}
             viewOptions={FLOOR_OPTIONS}
             onViewChange={setFloor}
@@ -91,13 +94,14 @@ export default function WarehouseFloorsHubPage() {
     );
   }
 
-  if (floor === 'farm') {
+  if (FARM_GROUP_FLOOR_KEYS.has(floor)) {
+    const warehouseLabel = FARM_GROUP_WAREHOUSE_DEFS.find((d) => d.key === floor)?.label || 'Farm';
     return (
       <div className="portal-hub-page">
         <div className="portal-hub-page__chrome page-header-row">
           <PortalHubBar
             title="Warehouses"
-            viewLabel="Floor"
+            viewLabel="View"
             viewValue={floor}
             viewOptions={FLOOR_OPTIONS}
             onViewChange={setFloor}
@@ -106,13 +110,18 @@ export default function WarehouseFloorsHubPage() {
               canManage={canManage}
               canAddProduct={canAddFarmProduct}
               createPortal="warehouse-farm-1"
-              returnTo="/warehouse-floors?floor=farm"
+              returnTo={`/warehouse-floors?floor=${encodeURIComponent(floor)}`}
               floor="farm"
               productOnly
             />
           </PortalHubBar>
         </div>
-        <FarmWarehouse1Page embedInHub />
+        <FarmWarehouse1Page
+          embedInHub
+          warehouseKey={floor}
+          pageTitle={warehouseLabel}
+          pageSubtitle={`${warehouseLabel} uses the same products and SKUs as Farm, PEP, Lubambe, and Factory. Quantity here is this warehouse only.`}
+        />
       </div>
     );
   }

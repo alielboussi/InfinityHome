@@ -9,6 +9,7 @@ export default function WarehouseCatalogBulkLabelDialog({
   onClose,
   onPrint,
   busy,
+  hint,
 }) {
   const [qtyById, setQtyById] = useState({});
   const [dialogPage, setDialogPage] = useState(1);
@@ -53,6 +54,8 @@ export default function WarehouseCatalogBulkLabelDialog({
           copies,
           color: row.color,
           boxUnitsPerCarton: row.boxUnitsPerCarton,
+          catalogNumber: row.catalogNumber,
+          photoFloor: row.photoFloor,
         };
       })
       .filter(Boolean);
@@ -79,7 +82,7 @@ export default function WarehouseCatalogBulkLabelDialog({
           Bulk print labels
         </h2>
         <p className="warehouse-field-hint" style={{ marginTop: 0 }}>
-          Default quantity is warehouse stock at this location. Adjust copies per product, then print.
+          {hint || 'Default quantity is warehouse stock at this location. Adjust copies per product, then print.'}
         </p>
 
         <table className="pos-table warehouse-bulk-label-dialog__table">
@@ -87,16 +90,18 @@ export default function WarehouseCatalogBulkLabelDialog({
             <tr>
               <th>Product</th>
               <th>SKU</th>
+              <th>Cat. #</th>
               <th>Labels to print</th>
             </tr>
           </thead>
           <tbody>
             {pagination.items.length === 0 ? (
-              <tr><td colSpan={3}>No products selected.</td></tr>
+              <tr><td colSpan={4}>No products selected.</td></tr>
             ) : pagination.items.map((row) => (
               <tr key={row.assemblyId}>
                 <td>{row.name}</td>
                 <td><code>{row.sku}</code></td>
+                <td>{row.catalogNumber ? <code>{row.catalogNumber}</code> : '—'}</td>
                 <td>
                   <input
                     type="number"

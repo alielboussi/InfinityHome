@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { theme } from '../theme';
+import CatalogUniformThumb from '../CatalogUniformThumb';
 import ProductionProductImagePreviewModal from './ProductionProductImagePreviewModal';
 
 /** Pressable wrapper styles for a full-width list row (add marginBottom via listGap). */
@@ -82,7 +83,7 @@ export default function ProductionProductListRow({
           accessibilityRole="button"
           accessibilityLabel={`View enlarged photo for ${label}`}
         >
-          <Image source={{ uri: imageUrl }} style={productionProductRowStyles.thumb} resizeMode="contain" />
+          <CatalogUniformThumb uri={imageUrl} style={productionProductRowStyles.thumb} />
         </TouchableOpacity>
       ) : (
         <View style={productionProductRowStyles.thumbPlaceholder}>

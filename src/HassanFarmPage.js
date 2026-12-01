@@ -5,6 +5,7 @@ export default function HassanFarmPage() {
   return (
     <FarmWarehouse1Page
       readOnly
+      warehouseKey="farm"
       pageTitle="Farm"
       pageSubtitle="Farm products with photos and stock on hand — read-only (no edit or delete)."
     />
