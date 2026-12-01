@@ -62,6 +62,10 @@ async function main() {
   if (farm.catalogBadgeLeftMm < farm.imageQrLeftMm + farm.qrFootprintMm) {
     throw new Error('Catalog badge must sit to the right of the photo QR');
   }
+  const farmQrBottom = Number(farm.qrBlockYMm) + Number(farm.qrFootprintMm);
+  if (farm.dateRowMm < farmQrBottom + 2.5) {
+    throw new Error(`Farm date overlaps QR: dateY=${farm.dateRowMm.toFixed(2)} qrBottom=${farmQrBottom.toFixed(2)}`);
+  }
 
   console.log('verifyWarehouseProductionLabelLayout: ok', cases.length + 3, 'cases');
 }

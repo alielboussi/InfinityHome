@@ -72,6 +72,7 @@ export async function sendWarehouseProductionLabelToZebra({
   dimHeight,
   dimensionsLine,
   photoFloor,
+  catalogNumber,
 }) {
   const at = printedAt ? new Date(printedAt) : new Date();
   const cleanSku = String(sku || '').trim();
@@ -88,6 +89,7 @@ export async function sendWarehouseProductionLabelToZebra({
     dimHeight,
     dimensionsLine,
     photoFloor,
+    catalogNumber,
   });
   return sendZplToZebraPrinter({ zpl });
 }

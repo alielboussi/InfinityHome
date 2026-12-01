@@ -45,7 +45,9 @@ export const MAX_QR_FOOTPRINT_MM = 34;
 export const MIN_QR_FOOTPRINT_MM = 24;
 /** Photo QR sits after Name (and optional rows), Date/Time below the QR. */
 export const GAP_BEFORE_QR_MM = 1.2;
-export const GAP_AFTER_QR_MM = 1.45;
+export const GAP_AFTER_QR_MM = 3.4;
+/** Extra reserved space so Zebra ^BQ quiet zone never covers Date. */
+export const QR_DATE_SLACK_MM = 2.4;
 /** Zebra ^BQ draws a 4-module quiet zone on each side; layout must reserve it. */
 export const QR_QUIET_ZONE_MODULES = 4;
 
@@ -158,13 +160,19 @@ export function computeProductionLabelLayout({
   }
 
   const qrDataLen = Math.max(1, Math.floor(Number(imageQrDataLength) || DEFAULT_QR_PAYLOAD_LENGTH));
-  const footerMm = rowTextMm * 2 + blockGapMm + 0.35;
+  const timeRowMm = heightMm - marginMm - rowTextMm;
+  const dateRowMm = timeRowMm - blockGapMm - rowTextMm;
+  const qrMaxBottomMm = dateRowMm - Math.max(GAP_AFTER_QR_MM, QR_DATE_SLACK_MM);
   const qrBlockYMm = y + Math.max(HEADER_CLEARANCE_MM, GAP_BEFORE_QR_MM);
-  const remainingMm = heightMm - marginMm - qrBlockYMm - footerMm - GAP_AFTER_QR_MM;
-  const capMm = Math.min(MAX_QR_FOOTPRINT_MM, Math.max(16, remainingMm));
-  const mag = zebraQrMagnification(mmToDots(capMm, dpi), qrDataLen);
+  const remainingMm = qrMaxBottomMm - qrBlockYMm;
+  const capMm = Math.min(MAX_QR_FOOTPRINT_MM, Math.max(14, remainingMm));
   const symbolModules = zebraQrSymbolModules(qrDataLen);
-  const qrFootprintMm = (symbolModules * mag * 25.4) / Number(dpi);
+  let mag = zebraQrMagnification(mmToDots(capMm, dpi), qrDataLen);
+  let qrFootprintMm = (symbolModules * mag * 25.4) / Number(dpi);
+  while (mag > 2 && qrFootprintMm > remainingMm) {
+    mag -= 1;
+    qrFootprintMm = (symbolModules * mag * 25.4) / Number(dpi);
+  }
   const showCatalogBadge = Boolean(includeCatalogBadge);
   const catalogBadgeSizeMm = CATALOG_BADGE_SIZE_MM;
   let imageQrCenterMm = centerXMm;
@@ -180,12 +188,6 @@ export function computeProductionLabelLayout({
     catalogBadgeTopMm = qrBlockYMm + Math.max(0, (qrFootprintMm - catalogBadgeSizeMm) / 2);
   }
 
-  y = qrBlockYMm + qrFootprintMm + Math.max(blockGapMm, GAP_AFTER_QR_MM);
-  block = advanceBlock(y, rowTextMm, blockGapMm);
-  const dateRowMm = block.rowY;
-  y = block.nextY;
-  block = advanceBlock(y, rowTextMm, blockGapMm);
-  const timeRowMm = block.rowY;
 
   const zplFont = Math.round(FONT_PT * (dpi / 72));
   const companyFont = Math.round(COMPANY_FONT_PT * (dpi / 72));

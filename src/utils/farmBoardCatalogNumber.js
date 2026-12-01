@@ -16,10 +16,15 @@ export function isFarmBoardCatalogCategory(name) {
 
 export function readFarmCatalogNumber(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const nested = row?.assembly && typeof row.assembly === 'object' ? row.assembly : null;
+  const nestedMeta = nested?.metadata && typeof nested.metadata === 'object' ? nested.metadata : {};
   return String(
     row?.catalog_number
     || row?.farm_catalog_number
     || meta.farm_catalog_number
+    || nested?.catalog_number
+    || nested?.farm_catalog_number
+    || nestedMeta.farm_catalog_number
     || '',
   ).trim();
 }

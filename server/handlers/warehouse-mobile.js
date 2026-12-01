@@ -1281,6 +1281,24 @@ async function opCatalogFarmList(user) {
   return catalogFarmList(getService());
 }
 
+async function opCatalogFarmSetCatalogNumber(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Assigning farm catalog numbers is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { setFarmCatalogNumber } = await import('../lib/farmWarehouseDelivery.js');
+  return setFarmCatalogNumber(getService(), {
+    assemblyId: body.assembly_id || body.assemblyId,
+    catalogNumber: body.catalog_number || body.catalogNumber,
+  });
+}
+
 async function opCatalogFarmStockAdjust(body, user) {
   const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
   if (
@@ -1296,7 +1314,12 @@ async function opCatalogFarmStockAdjust(body, user) {
   const delta = body.delta ?? body.quantity_delta;
   const quantity = body.quantity;
   const { adjustFarmStock } = await import('../lib/farmWarehouseDelivery.js');
-  return adjustFarmStock(getService(), { assemblyId, delta, quantity });
+  return adjustFarmStock(getService(), {
+    assemblyId,
+    delta,
+    quantity,
+    locationId: body.location_id || body.locationId || body.warehouse_id,
+  });
 }
 
 async function opCatalogFarmCreate(body, user) {
@@ -3126,12 +3149,12 @@ function productionLabelPhotoFloorArgs(body = {}) {
 
 async function buildProductionLabelPreviewPayload({
   name, sku, printedAt, color, boxUnitsPerCarton, skipPng = false,
-  dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor,
+  dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor, catalogNumber,
 }) {
   const at = printedAt ? new Date(printedAt) : new Date();
   const label = buildProductionLabelMeta({
     name, sku, printedAt: at, color, boxUnitsPerCarton,
-    dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor,
+    dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor, catalogNumber,
   });
   let label_preview_png_base64 = null;
   if (!skipPng) {
@@ -3147,12 +3170,24 @@ async function buildProductionLabelPreviewPayload({
         dimHeight,
         dimensionsLine,
         photoFloor,
+        catalogNumber,
       });
     } catch (err) {
       console.warn('[warehouse-mobile] label preview png failed:', err?.message || err);
     }
   }
   return { label, label_preview_png_base64, printed_at: label.printed_at };
+}
+
+async function resolveProductionLabelCatalogNumber(sb, body, sku) {
+  const fromBody = String(body.catalog_number || body.catalogNumber || '').trim();
+  if (fromBody) return fromBody.toUpperCase();
+  try {
+    const { lookupFarmCatalogNumberBySku } = await import('../lib/farmWarehouseDelivery.js');
+    return await lookupFarmCatalogNumberBySku(sb, sku);
+  } catch {
+    return '';
+  }
 }
 
 async function opProductionLabelPreview(body, user) {
@@ -3170,8 +3205,10 @@ async function opProductionLabelPreview(body, user) {
     0,
     Math.floor(Number(body.box_units_per_carton ?? body.boxUnitsPerCarton) || 0),
   );
+  const catalogNumber = await resolveProductionLabelCatalogNumber(sb, body, sku);
   return buildProductionLabelPreviewPayload({
     name, sku, printedAt, color, boxUnitsPerCarton,
+    catalogNumber,
     ...productionLabelDimArgs(body),
     ...productionLabelPhotoFloorArgs(body),
   });
@@ -3195,6 +3232,7 @@ async function opProductionLabelPrint(body, user) {
     0,
     Math.floor(Number(body.box_units_per_carton ?? body.boxUnitsPerCarton) || 0),
   );
+  const catalogNumber = await resolveProductionLabelCatalogNumber(sb, body, sku);
   let labelJobId = null;
   let labelPrintWarning = null;
   try {
@@ -3207,6 +3245,7 @@ async function opProductionLabelPrint(body, user) {
       printedAt,
       color,
       boxUnitsPerCarton,
+      catalogNumber,
       ...productionLabelDimArgs(body),
       ...productionLabelPhotoFloorArgs({ ...body, client_source: printSource }),
     });
@@ -3220,6 +3259,7 @@ async function opProductionLabelPrint(body, user) {
   }
   const preview = await buildProductionLabelPreviewPayload({
     name, sku, printedAt, color, boxUnitsPerCarton, skipPng: false,
+    catalogNumber,
     ...productionLabelDimArgs(body),
     ...productionLabelPhotoFloorArgs({ ...body, client_source: printSource }),
   });
@@ -5751,6 +5791,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-stock-adjust':
         result = await opCatalogFarmStockAdjust(body, user);
+        break;
+      case 'catalog-farm-set-catalog-number':
+        result = await opCatalogFarmSetCatalogNumber(body, user);
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);

@@ -27,6 +27,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
   dimHeight,
   dimensionsLine,
   photoFloor: photoFloorInput,
+  catalogNumber: catalogNumberInput,
   customerName: customerNameInput,
   customerPhone: customerPhoneInput,
   quoteNumber: quoteNumberInput,
@@ -84,6 +85,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     clientSource: source,
   });
   const imageQrUrl = buildProductPhotoQrUrl(labelSku, { photoFloor });
+  const catalogNumber = String(catalogNumberInput || '').trim().toUpperCase();
 
   const preferCloudOnly = String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || 'true').trim().toLowerCase() !== 'false';
 
@@ -103,6 +105,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
         dimHeight,
         dimensionsLine,
         photoFloor,
+        catalogNumber,
       });
       return 'zebra-weblink';
     } catch (err) {
@@ -130,6 +133,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     dimHeight,
     dimensionsLine,
     photoFloor,
+    catalogNumber,
     copies: 1,
   });
 

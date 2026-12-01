@@ -269,6 +269,7 @@ function productionLabelDimBody({ dimLength, dimWidth, dimHeight } = {}) {
 
 export async function fetchProductionLabelPreview({
   name, sku, printedAt, color = '', boxUnitsPerCarton = 0, dimLength, dimWidth, dimHeight, photoFloor,
+  catalogNumber,
 }) {
   const per = Math.max(0, Math.floor(Number(boxUnitsPerCarton) || 0));
   return productionOp('production-label-preview', {
@@ -279,11 +280,13 @@ export async function fetchProductionLabelPreview({
     box_units_per_carton: per > 1 ? per : undefined,
     ...productionLabelDimBody({ dimLength, dimWidth, dimHeight }),
     ...(photoFloor ? { photo_floor: photoFloor } : {}),
+    ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),
   });
 }
 
 export async function printWarehouseProductionLabel({
   name, sku, copies = 1, color = '', boxUnitsPerCarton = 0, dimLength, dimWidth, dimHeight, photoFloor,
+  catalogNumber,
 }) {
   try {
     const per = Math.max(0, Math.floor(Number(boxUnitsPerCarton) || 0));
@@ -296,6 +299,7 @@ export async function printWarehouseProductionLabel({
       client_source: photoFloor === 'floor2' ? 'warehouse_floor2_portal' : 'warehouse_catalog_portal',
       ...productionLabelDimBody({ dimLength, dimWidth, dimHeight }),
       ...(photoFloor ? { photo_floor: photoFloor } : {}),
+      ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),
     });
     return {
       labelPrintWarning: payload?.label_print_warning || null,

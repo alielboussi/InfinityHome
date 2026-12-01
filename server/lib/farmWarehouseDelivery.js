@@ -1,5 +1,6 @@
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import {
+  listFarmGroupWarehouseLocations,
   listFarmWarehouseLocations,
   resolveFarmWarehouse1Location,
 } from '../../src/constants/farmWarehouseLocations.js';
@@ -19,8 +20,13 @@ import { adjustAssemblyStock, getAssemblyStockQty } from './warehouseReturnStock
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
 import { newUuid } from './uuid.js';
 import { generateRandomWarehouseSku16 } from '../../src/utils/warehouseRandomSku.js';
-import { ensureFarmWarehouseLocation } from './ensureFarmWarehouseLocation.js';
+import { ensureFarmGroupWarehouses, ensureFarmWarehouseLocation } from './ensureFarmWarehouseLocation.js';
 import { KITWE_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import {
+  isFarmBoardCatalogCategory,
+  normalizeFarmCatalogNumber,
+  readFarmCatalogNumber,
+} from '../../src/utils/farmBoardCatalogNumber.js';
 
 export async function resolveFarmWarehouseIds(sb) {
   const { data: locRows, error } = await sb.from('locations').select('id, name, metadata');
@@ -29,10 +35,16 @@ export async function resolveFarmWarehouseIds(sb) {
   let farmLocations = listFarmWarehouseLocations(locRows || []);
   let farmLoc = resolveFarmWarehouse1Location(farmLocations.length ? farmLocations : locRows || []);
   if (!floor2Loc?.id) throw new Error('Warehouse Floor 2 location is not configured.');
-  if (!farmLoc?.id) {
-    const created = await ensureFarmWarehouseLocation(sb);
-    farmLoc = { id: created.id, name: created.name };
-    farmLocations = [{ id: created.id, name: created.name }];
+  let farmGroupLocations = listFarmGroupWarehouseLocations(locRows || []);
+  if (!farmLoc?.id || farmGroupLocations.length < 4) {
+    farmGroupLocations = await ensureFarmGroupWarehouses(sb);
+    if (!farmLoc?.id) {
+      const created = farmGroupLocations.find((l) => l.key === 'farm') || await ensureFarmWarehouseLocation(sb);
+      farmLoc = { id: created.id, name: created.name };
+    }
+    farmLocations = farmLocations.length
+      ? farmLocations
+      : [{ id: farmLoc.id, name: farmLoc.name }];
   }
   return {
     floor2Id: String(floor2Loc.id),
@@ -41,6 +53,12 @@ export async function resolveFarmWarehouseIds(sb) {
     farmLocations: farmLocations.map((l) => ({
       id: String(l.id),
       name: String(l.name || '').trim() || 'Farm',
+    })),
+    farmGroupLocations: farmGroupLocations.map((l) => ({
+      id: String(l.id),
+      name: String(l.name || '').trim() || l.label || 'Warehouse',
+      label: l.label || l.name || 'Warehouse',
+      key: l.key || '',
     })),
   };
 }
@@ -123,6 +141,59 @@ async function findOrCreateFarmAssemblyFromWarehouse(sb, warehouseAsm, line) {
   });
 }
 
+export async function setFarmCatalogNumber(sb, { assemblyId, catalogNumber }) {
+  const aid = String(assemblyId || '').trim();
+  if (!aid) throw new Error('assembly_id is required.');
+  const { data: asm, error } = await sb
+    .from('warehouse_assemblies')
+    .select('id, name, metadata, category_id')
+    .eq('id', aid)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load farm product');
+  if (!asm) throw new Error('Farm product not found.');
+  if (!isFarmCatalogAssembly(asm)) throw new Error('Catalog numbers are only for farm warehouse products.');
+  const { data: cat } = await sb
+    .from('categories')
+    .select('id, name')
+    .eq('id', asm.category_id)
+    .maybeSingle();
+  const catName = String(cat?.name || '').trim();
+  if (!isFarmBoardCatalogCategory(catName)) {
+    throw new Error('Catalog numbers are only for Melamine Boards 16mm and MDF Boards 16mm.');
+  }
+  const next = normalizeFarmCatalogNumber(catalogNumber);
+  const metadata = {
+    ...(asm.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
+    farm_catalog_number: next || null,
+  };
+  const { error: updErr } = await sb
+    .from('warehouse_assemblies')
+    .update({ metadata, updated_at: new Date().toISOString() })
+    .eq('id', aid);
+  if (updErr) throw new Error(updErr.message || 'Failed to save catalog number');
+  return { assembly_id: aid, catalog_number: next };
+}
+
+export async function lookupFarmCatalogNumberBySku(sb, sku) {
+  const clean = normalizeWarehouseProductSku(sku);
+  if (!clean) return '';
+  const variants = Array.from(new Set([clean, String(sku || '').trim(), clean.toUpperCase(), clean.toLowerCase()]))
+    .filter(Boolean);
+  for (const candidate of variants) {
+    const { data, error } = await sb
+      .from('warehouse_assemblies')
+      .select('id, family_sku, metadata, item_kind')
+      .eq('family_sku', candidate)
+      .limit(40);
+    if (error || !Array.isArray(data) || !data.length) continue;
+    for (const row of data) {
+      const n = normalizeFarmCatalogNumber(readFarmCatalogNumber(row));
+      if (n) return n;
+    }
+  }
+  return '';
+}
+
 export async function createFarmCatalogProduct(sb, {
   name,
   sku,
@@ -174,6 +245,14 @@ function pickFarmLocation(ids, requestedId) {
   const hit = (ids.farmLocations || []).find((l) => l.id === want);
   if (hit) return hit;
   return { id: ids.farmId, name: ids.farmName };
+}
+
+function pickFarmGroupLocation(ids, requestedId) {
+  const want = String(requestedId || '').trim();
+  const group = ids.farmGroupLocations || [];
+  const hit = group.find((l) => l.id === want);
+  if (hit) return hit;
+  return { id: ids.farmId, name: ids.farmName, label: 'Farm', key: 'farm' };
 }
 
 export async function creditFarmStockFromDeliveryEntries(sb, entries, farmId) {
@@ -433,11 +512,15 @@ export async function submitFarmDeliverySimple(sb, body, user) {
 }
 
 export async function catalogFarmList(sb) {
-  const { floor2Id, farmId } = await resolveFarmWarehouseIds(sb);
+  const { floor2Id, farmId, farmGroupLocations } = await resolveFarmWarehouseIds(sb);
+  const warehouses = Array.isArray(farmGroupLocations) && farmGroupLocations.length
+    ? farmGroupLocations
+    : [{ id: farmId, name: 'Farm Warehouse 1', label: 'Farm', key: 'farm' }];
+  const locIds = [...new Set([floor2Id, ...warehouses.map((w) => w.id)].filter(Boolean))];
   const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, { data: catRows }] = await Promise.all([
     sb.from('warehouse_assemblies').select('id, name, family_sku, item_kind, metadata, category_id, image_url, thumbnail_url, dim_length, dim_width, dim_height'),
     sb.from('warehouse_assembly_inventory').select('assembly_id, quantity, location_id')
-      .in('location_id', [floor2Id, farmId]),
+      .in('location_id', locIds),
     sb.from('categories').select('id, name'),
   ]);
   if (aErr) throw new Error(aErr.message || 'Failed to load catalog');
@@ -446,6 +529,16 @@ export async function catalogFarmList(sb) {
   const { buildFarmWarehouseCandidates } = await import('../../src/utils/farmWarehouseCatalogView.js');
   const floor2Inv = (invRows || []).filter((r) => String(r.location_id) === floor2Id);
   const farmInv = (invRows || []).filter((r) => String(r.location_id) === farmId);
+  const qtyAt = (assemblyId, locationId) => {
+    const aid = String(assemblyId || '');
+    const lid = String(locationId || '');
+    let total = 0;
+    for (const row of invRows || []) {
+      if (String(row.assembly_id) !== aid || String(row.location_id) !== lid) continue;
+      total += Math.max(0, Math.floor(Number(row.quantity) || 0));
+    }
+    return total;
+  };
   const asmById = new Map((assemblies || []).map((row) => [String(row.id), row]));
   const categoryNameById = new Map((catRows || []).map((c) => [String(c.id), String(c.name || '').trim()]));
   const candidates = buildFarmWarehouseCandidates(assemblies, floor2Inv, farmInv, floor2Id, farmId)
@@ -453,22 +546,33 @@ export async function catalogFarmList(sb) {
       const asm = asmById.get(String(row.assembly_id || row.id));
       return isFarmCatalogAssembly(asm || row) || row.farm_catalog === true;
     });
-  const products = candidates.map((row) => {
+  const products = [];
+  const bySku = new Map();
+  for (const row of candidates) {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
     const catalogImage = farmImageUrl(asm || row);
     const wipImage = readWarehouseFloor2WipImageUrl(asm || row);
     const categoryId = asm?.category_id || row.category_id || null;
-    const farmQty = Math.max(0, Math.floor(Number(row.farm_qty ?? row.quantity) || 0));
-    return {
+    const qty_by_location = {};
+    for (const wh of warehouses) {
+      qty_by_location[wh.id] = qtyAt(aid, wh.id);
+    }
+    const grandQty = Object.values(qty_by_location).reduce((sum, n) => sum + n, 0);
+    const farmQty = qty_by_location[farmId] || 0;
+    const skuKey = String(row.family_sku || '').trim().toUpperCase() || aid;
+    const product = {
       id: aid,
       assembly_id: aid,
       name: row.name,
       family_sku: row.family_sku,
       category_id: categoryId,
       category_name: categoryId ? (categoryNameById.get(String(categoryId)) || '') : '',
-      quantity: farmQty,
+      catalog_number: readFarmCatalogNumber(asm || row),
+      quantity: grandQty,
       farm_qty: farmQty,
+      grand_qty: grandQty,
+      qty_by_location,
       farm_catalog: true,
       floor2_qty: row.floor2_qty,
       floor2_image_url: wipImage,
@@ -477,8 +581,25 @@ export async function catalogFarmList(sb) {
       dim_width: asm?.dim_width ?? row.dim_width,
       dim_height: asm?.dim_height ?? row.dim_height,
     };
-  });
-  return { products, farm_location_id: farmId, floor2_location_id: floor2Id };
+    const existing = bySku.get(skuKey);
+    if (!existing) {
+      bySku.set(skuKey, product);
+      products.push(product);
+      continue;
+    }
+    for (const wh of warehouses) {
+      existing.qty_by_location[wh.id] = (existing.qty_by_location[wh.id] || 0) + (qty_by_location[wh.id] || 0);
+    }
+    existing.grand_qty = Object.values(existing.qty_by_location).reduce((sum, n) => sum + n, 0);
+    existing.farm_qty = existing.qty_by_location[farmId] || 0;
+    existing.quantity = existing.grand_qty;
+  }
+  return {
+    products,
+    farm_location_id: farmId,
+    floor2_location_id: floor2Id,
+    warehouses,
+  };
 }
 
 export async function farmReturnCatalog(sb, { farmLocationId } = {}) {
@@ -593,8 +714,18 @@ export async function openFarmReturnSession(sb, user, email, { farmLocationId } 
   };
 }
 
+function farmGroupLocationId(ids, key) {
+  const hit = (ids?.farmGroupLocations || []).find((l) => String(l.key || '').toLowerCase() === String(key || '').toLowerCase());
+  return hit?.id ? String(hit.id) : '';
+}
+
+function isFarmWarehouseDest(destRaw) {
+  const d = String(destRaw || '').trim().toLowerCase();
+  return d === 'warehouse' || d === 'factory' || d === 'floor2';
+}
+
 /**
- * Farm → Floor 2 WIP (auto credit) or Farm → Kitwe (credit on Hassan accept).
+ * Farm → Factory warehouse (same SKU, debit Farm / credit Factory) or Farm → Kitwe (credit on Hassan accept).
  * Driver + signature required. A4 PDF + WhatsApp share from the app.
  */
 export async function submitFarmReturnDelivery(sb, body, user) {
@@ -606,10 +737,12 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   const signatureBase64 = String(body.signature_png_base64 || body.signaturePngBase64 || '').trim();
   if (!signatureUrl && !signatureBase64) throw new Error('Driver signature is required.');
   const destRaw = String(body.credit_destination || body.destination || '').trim().toLowerCase();
-  if (destRaw !== 'floor2' && destRaw !== 'kitwe') {
-    throw new Error('Choose Floor 2 WIP or Kitwe as the destination.');
-  }
   const toKitwe = destRaw === 'kitwe';
+  const toWarehouse = isFarmWarehouseDest(destRaw);
+  if (!toKitwe && !toWarehouse) {
+    throw new Error('Choose Warehouse (Factory) or Kitwe as the destination.');
+  }
+  const destKey = toKitwe ? 'kitwe' : 'warehouse';
 
   const { data: session, error: sErr } = await sb
     .from('warehouse_delivery_sessions')
@@ -627,12 +760,21 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     ? fromLoc
     : pickFarmLocation(ids, body.farm_location_id || body.farmLocationId).id;
   const floor2Id = ids.floor2Id;
-  const creditLocationId = toKitwe ? KITWE_LOCATION_ID : floor2Id;
+  const factoryId = farmGroupLocationId(ids, 'factory');
+  if (toWarehouse && !factoryId) {
+    throw new Error('Factory warehouse location is missing.');
+  }
+  const creditLocationId = toKitwe ? KITWE_LOCATION_ID : factoryId;
   if (!farmIds.has(String(session.from_location || '')) && String(session.from_location) !== farmId) {
     throw new Error('Not a Farm Warehouse transfer session.');
   }
   const sessionTo = String(session.to_location || '');
-  if (sessionTo && sessionTo !== floor2Id && sessionTo !== KITWE_LOCATION_ID) {
+  if (
+    sessionTo
+    && sessionTo !== floor2Id
+    && sessionTo !== KITWE_LOCATION_ID
+    && sessionTo !== factoryId
+  ) {
     throw new Error('Not a Farm → Warehouse transfer session.');
   }
 
@@ -666,11 +808,9 @@ export async function submitFarmReturnDelivery(sb, body, user) {
       .eq('id', line.assembly_id)
       .maybeSingle();
     await adjustAssemblyStock(sb, line.assembly_id, farmId, -line.quantity);
-    let creditAssemblyId = line.assembly_id;
-    if (!toKitwe) {
-      const floor2Asm = await findOrCreateFloor2AssemblyFromFarm(sb, farmAsm, line);
-      creditAssemblyId = String(floor2Asm.id);
-      await adjustAssemblyStock(sb, creditAssemblyId, floor2Id, line.quantity);
+    const creditAssemblyId = line.assembly_id;
+    if (toWarehouse) {
+      await adjustAssemblyStock(sb, creditAssemblyId, factoryId, line.quantity);
     }
     totalQty += line.quantity;
     const entryId = newUuid();
@@ -693,7 +833,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         source_stock_deducted_at: now,
         stock_deduct_location_id: farmId,
         stock_credit_location_id: creditLocationId,
-        credit_destination: destRaw,
+        credit_destination: destKey,
       },
     });
     shareGroups.push({
@@ -704,7 +844,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   }
 
   const recomputeIds = [farmId];
-  if (!toKitwe) recomputeIds.push(floor2Id);
+  if (toWarehouse) recomputeIds.push(factoryId);
   await Promise.all(recomputeIds.map((loc) => recomputeWarehouseLocationStockServer(sb, loc)));
 
   const { error: entErr } = await sb.from('warehouse_delivery_entries').insert(entries);
@@ -730,8 +870,9 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     document_kind: 'farm_return',
     delivery_flow: 'farm_return',
     farm_to_kitwe: toKitwe,
-    farm_to_floor2: !toKitwe,
-    credit_destination: destRaw,
+    farm_to_floor2: false,
+    farm_to_factory: toWarehouse,
+    credit_destination: destKey,
     driver_name: driverName,
     driver_signature_url: resolvedSignatureUrl,
     dispatched_by_name: dispatchedBy,
@@ -758,9 +899,8 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   if (updErr) throw new Error(updErr.message || 'Failed to submit farm return');
 
   let labelJobIds = [];
-  if (!toKitwe) {
+  if (toWarehouse) {
     const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
-    const { LABEL_PHOTO_FLOOR2 } = await import('./warehouseLabelPhotoFloor.js');
     for (const line of lines) {
       const sku = String(line.sku || '').trim();
       const name = String(line.name || sku).trim();
@@ -771,13 +911,12 @@ export async function submitFarmReturnDelivery(sb, body, user) {
           sku,
           qty: line.quantity,
           printedBy: dispatchedBy || 'Farm delivery',
-          source: 'farm_to_floor2',
+          source: 'farm_to_factory',
           printedAt: now,
-          photoFloor: LABEL_PHOTO_FLOOR2,
         });
         if (id) labelJobIds.push(id);
       } catch (labelErr) {
-        console.warn('[farmWarehouseDelivery] Floor 2 label failed:', labelErr?.message || labelErr);
+        console.warn('[farmWarehouseDelivery] Factory label failed:', labelErr?.message || labelErr);
       }
     }
   }
@@ -793,31 +932,38 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     driver_signature_url: resolvedSignatureUrl,
     submitted_at: now,
     document_kind: 'farm_return',
-    credit_destination: destRaw,
+    credit_destination: destKey,
     label_job_ids: labelJobIds,
-    labels_printed: !toKitwe,
+    labels_printed: toWarehouse,
   };
 }
 
-export async function adjustFarmStock(sb, { assemblyId, delta, quantity }) {
-  const { farmId } = await resolveFarmWarehouseIds(sb);
+export async function adjustFarmStock(sb, { assemblyId, delta, quantity, locationId }) {
+  const ids = await resolveFarmWarehouseIds(sb);
   const aid = String(assemblyId || '').trim();
   if (!aid) throw new Error('assembly_id is required.');
+  const loc = pickFarmGroupLocation(ids, locationId);
+  const locId = loc.id;
   let nextQty;
   if (quantity !== undefined && quantity !== null && String(quantity).trim() !== '') {
     nextQty = Math.max(0, Math.floor(Number(quantity) || 0));
   } else {
     const deltaInt = Math.floor(Number(delta) || 0);
     if (!deltaInt) throw new Error('Enter a non-zero quantity change.');
-    const current = await getAssemblyStockQty(sb, aid, farmId);
+    const current = await getAssemblyStockQty(sb, aid, locId);
     nextQty = Math.max(0, current + deltaInt);
   }
   const { upsertFinishedAssemblyInventoryQuantity } = await import('./warehouseCatalogMobile.js');
   await upsertFinishedAssemblyInventoryQuantity(sb, {
     assemblyId: aid,
-    locationId: farmId,
+    locationId: locId,
     quantity: nextQty,
   });
-  await recomputeWarehouseLocationStockServer(sb, farmId);
-  return { quantity: nextQty, farm_location_id: farmId };
+  await recomputeWarehouseLocationStockServer(sb, locId);
+  return {
+    quantity: nextQty,
+    farm_location_id: ids.farmId,
+    location_id: locId,
+    location_name: loc.label || loc.name,
+  };
 }

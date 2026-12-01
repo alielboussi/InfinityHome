@@ -125,8 +125,9 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
         ? Math.floor(s * 0.38)
         : Math.floor(s * 0.28);
     const numY = y + Math.max(0, Math.floor((s - numFont) / 2));
+    const round = Math.floor(s / 2);
     return [
-      `^FO${x},${y}^GC${s},${thick},B^FS`,
+      `^FO${x},${y}^GB${s},${s},${thick},B,${round}^FS`,
       `^FO${x},${numY}^A0N,${numFont},${numFont}^FB${s},1,0,C,0^FD${catalogText}^FS`,
     ];
   };
