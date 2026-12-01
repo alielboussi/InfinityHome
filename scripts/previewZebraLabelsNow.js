@@ -21,6 +21,12 @@ async function main() {
       printedAt: PRINTED_AT,
       photoFloor: 'floor2',
     })],
+    ['01b-farm-catalog-badge.png', await buildWarehouseProductionLabelPngBuffer({
+      name: 'Black Cherry Peen Finish Melamine Board 16mm',
+      sku: 'XZLLC5CAYKKQYQ15',
+      catalogNumber: '1',
+      printedAt: PRINTED_AT,
+    })],
     ['02-production-color-box-dims.png', await buildWarehouseProductionLabelPngBuffer({
       name: 'Amara 3 Seater Recliner',
       sku: 'WHF2-AMARA-3S',

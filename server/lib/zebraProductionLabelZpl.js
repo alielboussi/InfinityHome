@@ -27,6 +27,7 @@ import {
   formatProductionLabelDimensionsLine,
   productionLabelIncludesDimensionsRow,
 } from './warehouseProductionLabelDimensions.js';
+import { productionLabelIncludesCatalogRow } from '../../src/utils/farmBoardCatalogNumber.js';
 
 function zplEscape(value) {
   return String(value || '')
@@ -76,6 +77,8 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
     dimHeight: opts.dimHeight ?? opts.dim_height,
   });
   const dimensionsText = zplEscape(dimensionsRaw);
+  const catalogRaw = String(opts.catalogNumber || opts.catalog_number || '').trim().toUpperCase();
+  const catalogText = zplEscape(catalogRaw);
   const photoQrUrl = String(opts.imageQrUrl || '').trim()
     || buildProductPhotoQrUrl(String(opts.sku || '').trim(), {
       photoFloor: opts.photoFloor ?? opts.photo_floor,
@@ -90,6 +93,7 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
     heightMm,
     marginMm,
     dpi,
+    includeCatalogBadge: productionLabelIncludesCatalogRow(catalogRaw),
     includeColorRow: productionLabelIncludesColorRow(colorRaw),
     includeBoxRow: productionLabelIncludesBoxRow(boxRaw),
     includeDimensionsRow: productionLabelIncludesDimensionsRow(dimensionsRaw),
@@ -107,8 +111,25 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
     `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`
   );
   const valueField = (y, text, maxLines = 1) => (
-    `^FO0,${y}^A0N,${vf},${vf}^FB${d.labelWidth},${maxLines},0,C,0^FD${text}^FS`
+    `^FO${d.nameValueX},${y}^A0N,${vf},${vf}^FB${d.nameValueWidth},${maxLines},0,L,0^FD${text}^FS`
   );
+  const catalogBadgeLines = () => {
+    if (!catalogText || d.catalogBadgeX == null) return [];
+    const s = d.catalogBadgeSize;
+    const x = d.catalogBadgeX;
+    const y = d.catalogBadgeY;
+    const thick = Math.max(3, Math.floor(s * 0.08));
+    const numFont = catalogText.length <= 2
+      ? Math.floor(s * 0.52)
+      : catalogText.length <= 4
+        ? Math.floor(s * 0.38)
+        : Math.floor(s * 0.28);
+    const numY = y + Math.max(0, Math.floor((s - numFont) / 2));
+    return [
+      `^FO${x},${y}^GC${s},${thick},B^FS`,
+      `^FO${x},${numY}^A0N,${numFont},${numFont}^FB${s},1,0,C,0^FD${catalogText}^FS`,
+    ];
+  };
 
   const barcodeH = d.barcodeHeight;
   const barcodeModule = zebraCode128ModuleDots(skuText, d.barcodeWidth);
@@ -126,8 +147,9 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
     labelField(d.skuRowY, FIELD_LABELS.sku),
     valueField(d.skuRowY, skuText),
     labelField(d.nameBlockTop, FIELD_LABELS.name),
-    `^FO0,${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.labelWidth},${nameMaxLines},${Math.max(1, Math.floor(d.valueFont * 0.9))},C,0^FD${nameText}^FS`,
+    `^FO${d.nameValueX},${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.nameValueWidth},${nameMaxLines},0,L,0^FD${nameText}^FS`,
     `^FO${d.imageQrX},${d.qrBlockY}^BQN,2,${imageMag}^FDMA,${imageQr}^FS`,
+    ...catalogBadgeLines(),
     ...(colorRaw && d.colorRowY != null
       ? [
         labelField(d.colorRowY, FIELD_LABELS.color),

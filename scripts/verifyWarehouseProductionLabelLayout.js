@@ -48,7 +48,22 @@ async function main() {
   });
   assertProductionLabelFits(worst, LABEL_HEIGHT_MM, LABEL_MARGIN_MM);
 
-  console.log('verifyWarehouseProductionLabelLayout: ok', cases.length + 2, 'cases');
+  const farm = computeProductionLabelLayout({
+    includeCatalogBadge: true,
+    imageQrDataLength: qrLen,
+  });
+  assertProductionLabelFits(farm, LABEL_HEIGHT_MM, LABEL_MARGIN_MM);
+  if (!farm.includeCatalogBadge || farm.catalogBadgeLeftMm == null) {
+    throw new Error('Farm catalog badge missing from layout');
+  }
+  if (farm.nameValueMaxLines < 2) {
+    throw new Error('Name must wrap onto a second line');
+  }
+  if (farm.catalogBadgeLeftMm < farm.imageQrLeftMm + farm.qrFootprintMm) {
+    throw new Error('Catalog badge must sit to the right of the photo QR');
+  }
+
+  console.log('verifyWarehouseProductionLabelLayout: ok', cases.length + 3, 'cases');
 }
 
 main().catch((err) => {

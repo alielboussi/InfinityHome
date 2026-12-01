@@ -31,9 +31,13 @@ export const COMPANY_TEXT_HEIGHT_MM = 3.2;
 export const GAP_AFTER_COMPANY_MM = 1.15;
 export const GAP_AFTER_BARCODE_MM = 1.15;
 export const ROW_TEXT_MM = 3.4;
-export const NAME_LINE_HEIGHT_MM = 3.4;
+export const NAME_LINE_HEIGHT_MM = 3.2;
 export const NAME_VALUE_MAX_LINES = 2;
-export const GAP_AFTER_NAME_BLOCK_MM = 1.55;
+/** Value block starts after the Name: header so long names never cover it. */
+export const NAME_VALUE_LEFT_MM = 15.5;
+export const CATALOG_BADGE_SIZE_MM = 16;
+export const CATALOG_BADGE_GAP_MM = 2.4;
+export const GAP_AFTER_NAME_BLOCK_MM = 1.2;
 export const BLOCK_GAP_MM = 1.15;
 /** Clearance between header rows so 10pt glyphs never overlap. */
 export const HEADER_CLEARANCE_MM = 1.15;
@@ -41,12 +45,13 @@ export const MAX_QR_FOOTPRINT_MM = 34;
 export const MIN_QR_FOOTPRINT_MM = 24;
 /** Photo QR sits after Name (and optional rows), Date/Time below the QR. */
 export const GAP_BEFORE_QR_MM = 1.2;
-export const GAP_AFTER_QR_MM = 2.0;
+export const GAP_AFTER_QR_MM = 1.45;
 /** Zebra ^BQ draws a 4-module quiet zone on each side; layout must reserve it. */
 export const QR_QUIET_ZONE_MODULES = 4;
 
 export const FIELD_LABELS = {
   sku: 'SKU:',
+  catalog: 'Cat. #:',
   name: 'Name:',
   color: 'Color:',
   pack: 'Pack:',
@@ -95,6 +100,8 @@ export function computeProductionLabelLayout({
   heightMm = LABEL_HEIGHT_MM,
   marginMm = LABEL_MARGIN_MM,
   dpi = 203,
+  includeCatalogRow = false,
+  includeCatalogBadge = false,
   includeColorRow = false,
   includeBoxRow = false,
   includeDimensionsRow = false,
@@ -113,7 +120,14 @@ export function computeProductionLabelLayout({
   const skuRowMm = block.rowY;
   y = block.nextY;
 
-  const nameValueMaxLines = 1;
+  let catalogRowMm = null;
+  if (includeCatalogRow) {
+    block = advanceBlock(y, ROW_TEXT_MM, Math.max(BLOCK_GAP_MM, HEADER_CLEARANCE_MM));
+    catalogRowMm = block.rowY;
+    y = block.nextY;
+  }
+
+  const nameValueMaxLines = NAME_VALUE_MAX_LINES;
   const gapAfterNameMm = Math.max(GAP_AFTER_NAME_BLOCK_MM, HEADER_CLEARANCE_MM);
   const rowTextMm = ROW_TEXT_MM;
   const blockGapMm = Math.max(BLOCK_GAP_MM, HEADER_CLEARANCE_MM);
@@ -151,8 +165,20 @@ export function computeProductionLabelLayout({
   const mag = zebraQrMagnification(mmToDots(capMm, dpi), qrDataLen);
   const symbolModules = zebraQrSymbolModules(qrDataLen);
   const qrFootprintMm = (symbolModules * mag * 25.4) / Number(dpi);
-  const imageQrCenterMm = centerXMm;
-  const imageQrLeftMm = centerXMm - qrFootprintMm / 2;
+  const showCatalogBadge = Boolean(includeCatalogBadge);
+  const catalogBadgeSizeMm = CATALOG_BADGE_SIZE_MM;
+  let imageQrCenterMm = centerXMm;
+  let imageQrLeftMm = centerXMm - qrFootprintMm / 2;
+  let catalogBadgeLeftMm = null;
+  let catalogBadgeTopMm = null;
+  if (showCatalogBadge) {
+    const pairWidth = qrFootprintMm + CATALOG_BADGE_GAP_MM + catalogBadgeSizeMm;
+    const pairLeft = Math.max(marginMm + 1, (LABEL_WIDTH_MM - pairWidth) / 2);
+    imageQrLeftMm = pairLeft;
+    imageQrCenterMm = pairLeft + qrFootprintMm / 2;
+    catalogBadgeLeftMm = pairLeft + qrFootprintMm + CATALOG_BADGE_GAP_MM;
+    catalogBadgeTopMm = qrBlockYMm + Math.max(0, (qrFootprintMm - catalogBadgeSizeMm) / 2);
+  }
 
   y = qrBlockYMm + qrFootprintMm + Math.max(blockGapMm, GAP_AFTER_QR_MM);
   block = advanceBlock(y, rowTextMm, blockGapMm);
@@ -179,6 +205,13 @@ export function computeProductionLabelLayout({
     barcodeHeightMm: BARCODE_HEIGHT_MM,
     companyTextTopMm,
     skuRowMm,
+    catalogRowMm,
+    includeCatalogRow: Boolean(includeCatalogRow),
+    includeCatalogBadge: showCatalogBadge,
+    catalogBadgeLeftMm,
+    catalogBadgeTopMm,
+    catalogBadgeSizeMm,
+    nameValueLeftMm: NAME_VALUE_LEFT_MM,
     nameBlockTopMm,
     nameBlockHeightMm,
     nameValueMaxLines,
@@ -208,6 +241,12 @@ export function computeProductionLabelLayout({
       barcodeHeight: toDots(BARCODE_HEIGHT_MM),
       companyTextTop: toDots(companyTextTopMm),
       skuRowY: textTopDots(skuRowMm),
+      catalogRowY: catalogRowMm != null ? textTopDots(catalogRowMm) : null,
+      catalogBadgeX: catalogBadgeLeftMm != null ? toDots(catalogBadgeLeftMm) : null,
+      catalogBadgeY: catalogBadgeTopMm != null ? toDots(catalogBadgeTopMm) : null,
+      catalogBadgeSize: toDots(catalogBadgeSizeMm),
+      nameValueX: toDots(NAME_VALUE_LEFT_MM),
+      nameValueWidth: toDots(LABEL_WIDTH_MM - NAME_VALUE_LEFT_MM - marginMm),
       nameBlockTop: textTopDots(nameBlockTopMm),
       nameValueHeight: toDots(nameBlockHeightMm),
       qrBlockY: toDots(qrBlockYMm),
