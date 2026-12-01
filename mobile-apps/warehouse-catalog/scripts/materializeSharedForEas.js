@@ -166,7 +166,7 @@ function mergeCatalogSharedFromUploadSnapshot() {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const src = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name === 'node_modules' || entry.name === 'repoSrc') continue;
+        if (entry.name === 'node_modules') continue;
         stack.push(src);
         continue;
       }
@@ -365,8 +365,16 @@ function fixVendoredRelativeImports(vendorRoot) {
   }
 }
 
-if (!fs.existsSync(portalSrcRoot) && repoSrcLooksVendored() && keepUploadedMaterializedShared()) {
-  process.exit(0);
+const onEasWorker = !fs.existsSync(portalSrcRoot);
+if (onEasWorker) {
+  mergeCatalogSharedFromUploadSnapshot();
+  if (repoSrcLooksVendored()) {
+    assertNoExternalSrcImports(listCatalogJsFiles());
+    console.log('[materializeSharedForEas] EAS worker: keep uploaded shared/repoSrc');
+    process.exit(0);
+  }
+  console.error('[materializeSharedForEas] EAS archive missing shared/repoSrc/utils/isMattressCatalogProductName.js');
+  process.exit(1);
 }
 
 if (!fs.existsSync(sharedSource)) {

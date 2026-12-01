@@ -27,6 +27,7 @@ Each staff app uses the same template (only **that app folder** + `mobile-apps/s
 | Delivery | `mobile-apps/warehouse-delivery` | `npm run eas:build:android` |
 | Carpentry | `mobile-apps/carpentry-workshop` | `npm run eas:build:android` |
 | Upholstery | `mobile-apps/warehouse-upholstery` | `npm run eas:build:android` |
+| Catalog | `mobile-apps/warehouse-catalog` | `npm run eas:build:android` |
 | Painting | `mobile-apps/painting-workshop` | `npm run eas:build:android` |
 
 `eas:build:android` runs `ensureEasignoreFor.js` first. Regenerate all `.easignore` files after editing `mobile-apps/shared/renderEasignoreContent.js`:
