@@ -16,7 +16,7 @@ import {
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import { isCatalogLocationStockIncreaseAllowed } from '../shared/mobileAccessManifest';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
-import { FARM_GROUP_WAREHOUSE_DEFS } from '../shared/repoSrc/constants/farmWarehouseLocations';
+import { FARM_GROUP_WAREHOUSE_DEFS } from '../vendor/repoSrc/constants/farmWarehouseLocations.js';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';

@@ -12,6 +12,24 @@ const sharedSource = path.resolve(catalogRoot, '..', 'shared');
 const repoRoot = path.resolve(catalogRoot, '../..');
 const portalSrcRoot = path.join(repoRoot, 'src');
 const repoSrcVendorRoot = path.join(sharedPath, 'repoSrc');
+
+/**
+ * EAS workers already have git-uploaded warehouse-catalog/shared/repoSrc.
+ * Copying mobile-apps/shared over that folder deletes isMattressCatalogProductName
+ * and Metro then fails. Never rewrite shared/ on the worker.
+ */
+if (
+  String(process.env.EAS_BUILD || '').toLowerCase() === 'true'
+  || String(process.env.EAS_BUILD_ID || '').trim()
+) {
+  const mattress = path.join(repoSrcVendorRoot, 'utils', 'isMattressCatalogProductName.js');
+  if (!fs.existsSync(mattress)) {
+    console.error('[materializeSharedForEas] EAS_BUILD but missing', mattress);
+    process.exit(1);
+  }
+  console.log('[materializeSharedForEas] skip on EAS_BUILD; keep uploaded shared/repoSrc');
+  process.exit(0);
+}
 /** Tarball shared/ snapshot — EAS preview sets EAS_NO_VCS so git merge cannot run. */
 const catalogSharedUploadSnapshot = path.join(catalogRoot, '.catalog-shared-upload-snapshot');
 

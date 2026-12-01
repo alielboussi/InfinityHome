@@ -28,7 +28,7 @@ import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal
 import { attachCatalogProductPhoto } from '../shared/catalogPhotoApi';
 import { pickCatalogProductPhotoFromLibrary } from '../lib/pickCatalogProductPhoto';
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
-import { isMattressCatalogProductName } from '../shared/repoSrc/utils/isMattressCatalogProductName.js';
+import { isMattressCatalogProductName } from '../vendor/repoSrc/utils/isMattressCatalogProductName.js';
 import { floor1CatalogImageUri } from '../shared/floor1CatalogImageUri';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
