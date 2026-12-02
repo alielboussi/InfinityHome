@@ -305,10 +305,6 @@ export default function AppChrome() {
   if (isLogin || isPublicCount || isKioskStock || !user) return null;
 
   const title = titleForPath(path, user, location.search);
-  const go = (route, search = '') => {
-    if (search) navigate({ pathname: route, search });
-    else navigate(route);
-  };
 
   const navItemTo = (item) => {
     const routeSpec = String(item.route || '');
