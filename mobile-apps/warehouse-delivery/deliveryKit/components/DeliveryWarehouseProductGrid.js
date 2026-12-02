@@ -16,6 +16,7 @@ export function DeliveryWarehouseGridCard({
 }) {
   const id = deliveryWarehouseGridKey(item);
   const name = String(item?.name || item?.assembly_name || id);
+  const catalogNumber = String(item?.catalog_number || item?.farm_catalog_number || '').trim();
   const imageUrl = typeof getImageUrl === 'function' ? getImageUrl(item) : '';
   const qtyText = typeof getQtyLabel === 'function'
     ? getQtyLabel(item)
@@ -44,7 +45,12 @@ export function DeliveryWarehouseGridCard({
           </View>
         ) : null}
       </View>
-      <Text style={styles.name} numberOfLines={2}>{name}</Text>
+      <View style={styles.caption}>
+        <Text style={styles.name} numberOfLines={2}>{name}</Text>
+        {catalogNumber ? (
+          <Text style={styles.catNo} numberOfLines={1}>{`Cat. # ${catalogNumber}`}</Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -84,13 +90,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.82)',
   },
   qtyText: { color: '#ffffff', fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  caption: { paddingHorizontal: 10, paddingVertical: 10 },
   name: {
-    paddingHorizontal: 10,
-    paddingVertical: 10,
     fontSize: 14,
     fontWeight: '800',
     color: theme.text,
     lineHeight: 18,
+  },
+  catNo: {
+    marginTop: 4,
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.muted || theme.textMuted,
   },
   row: { gap: 8, marginBottom: 8, alignItems: 'flex-start' },
 });

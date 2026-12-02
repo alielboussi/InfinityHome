@@ -271,9 +271,8 @@ export function warehouseDeliverySessionRouteLabel(session, { fromName = 'Factor
   const note = String(session?.delivery_number || '').trim();
   const flow = String(session?.metadata?.delivery_flow || '').trim();
   if (flow === 'farm_return' || String(session?.metadata?.document_kind || '') === 'farm_return') {
-    const dest = String(session?.metadata?.credit_destination || '').toLowerCase() === 'floor2'
-      ? 'Floor 2 WIP'
-      : 'Kitwe';
+    const destRaw = String(session?.metadata?.credit_destination || '').toLowerCase();
+    const dest = destRaw === 'kitwe' ? 'Kitwe' : destRaw === 'floor2' ? 'Floor 2' : 'Factory';
     return `Farm → ${dest}${note ? ` · ${note}` : ''}`;
   }
   if (kind === 'return_shipment') {

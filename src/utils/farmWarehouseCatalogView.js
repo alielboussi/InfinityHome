@@ -1,5 +1,7 @@
 import { isWarehouseSetAssembly } from './warehouseCatalogHierarchy.js';
 import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
+import { readFarmCatalogNumber } from './farmBoardCatalogNumber.js';
+import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
 import { buildCarpentryFinishingCandidates } from './carpentryFinishingView.js';
 import { normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 
@@ -67,6 +69,8 @@ export function buildFarmWarehouseCandidates(assemblies, floor2InventoryRows, fa
       floor2_image_url: image,
       image_url: image,
       farm_catalog: isFarmCatalogAssembly(row),
+      catalog_number: readFarmCatalogNumber(row),
+      farm_delivery_routes: readFarmDeliveryRoutes(row),
     });
   }
   return results.sort((a, b) => String(a.name).localeCompare(String(b.name)));

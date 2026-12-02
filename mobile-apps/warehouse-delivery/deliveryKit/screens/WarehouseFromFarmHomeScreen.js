@@ -20,6 +20,7 @@ import { mapFarmWarehouseSetupError, warehouseMobileRequest } from '../shared/wa
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { theme } from '../shared/theme';
 import { kioskFooterBottomPad } from '../lib/kioskLayout';
+import { farmCartRouteBlockers } from '../lib/farmDeliveryRoutes';
 
 const FARM = {
   bar: '#047857',
@@ -41,7 +42,8 @@ function matchProductByScan(products, raw) {
   return (products || []).find((p) => {
     const sku = normalizeScan(p.family_sku || p.sku);
     const id = normalizeScan(p.assembly_id || p.id);
-    return (sku && sku === key) || (id && id === key);
+    const cat = normalizeScan(p.catalog_number);
+    return (sku && sku === key) || (id && id === key) || (cat && cat === key);
   }) || null;
 }
 
@@ -132,7 +134,8 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
     return list.filter((p) => {
       const name = String(p.name || '').toLowerCase();
       const sku = String(p.family_sku || '').toLowerCase();
-      return name.includes(q) || sku.includes(q);
+      const cat = String(p.catalog_number || '').toLowerCase();
+      return name.includes(q) || sku.includes(q) || cat.includes(q);
     });
   }, [products, search]);
 
@@ -182,6 +185,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
         assembly_id: aid,
         name: product.name || aid,
         family_sku: product.family_sku || '',
+        catalog_number: product.catalog_number || '',
         quantity: qty,
         max_qty: farmMax,
       }];
@@ -225,10 +229,23 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return;
     }
-    if (creditDestination !== 'warehouse' && creditDestination !== 'kitwe' && creditDestination !== 'floor2') {
+    if (creditDestination !== 'factory' && creditDestination !== 'warehouse' && creditDestination !== 'kitwe' && creditDestination !== 'floor2') {
       Alert.alert(
         tUi('deliveryFarmDestTitle', locale),
         tUi('deliveryFarmDestRequired', locale),
+      );
+      return;
+    }
+    const cartProducts = cart.map((line) => (
+      (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
+    ));
+    const blockers = farmCartRouteBlockers(cartProducts, creditDestination);
+    if (blockers.blocked.length) {
+      Alert.alert(
+        tUi('deliveryFarmRouteBlockedTitle', locale),
+        tUi('deliveryFarmRouteBlockedBody', locale)
+          .replace('{names}', blockers.blocked.join(', '))
+          .replace('{dest}', blockers.label),
       );
       return;
     }
@@ -354,36 +371,39 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
           {tUi('deliveryFarmDestTitle', locale)}
         </Text>
         <View style={styles.destRow}>
-          <Pressable
-            style={[
-              styles.destChip,
-              creditDestination === 'warehouse' || creditDestination === 'floor2' ? styles.destChipOn : null,
-            ]}
-            onPress={() => setCreditDestination('warehouse')}
-          >
-            <Text style={[
-              styles.destChipText,
-              creditDestination === 'warehouse' || creditDestination === 'floor2' ? styles.destChipTextOn : null,
-            ]}
-            >
-              {tUi('deliveryFarmDestWarehouse', locale)}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              styles.destChip,
-              creditDestination === 'kitwe' ? styles.destChipOn : null,
-            ]}
-            onPress={() => setCreditDestination('kitwe')}
-          >
-            <Text style={[
-              styles.destChipText,
-              creditDestination === 'kitwe' ? styles.destChipTextOn : null,
-            ]}
-            >
-              {tUi('deliveryFarmDestKitwe', locale)}
-            </Text>
-          </Pressable>
+          {[
+            { key: 'factory', label: tUi('deliveryFarmDestWarehouse', locale) },
+            { key: 'floor2', label: tUi('deliveryFarmDestFloor2', locale) },
+            { key: 'kitwe', label: tUi('deliveryFarmDestKitwe', locale) },
+          ].map((opt) => {
+            const on = creditDestination === opt.key || (opt.key === 'factory' && creditDestination === 'warehouse');
+            return (
+              <Pressable
+                key={opt.key}
+                style={[styles.destChip, on ? styles.destChipOn : null]}
+                onPress={() => {
+                  const cartProducts = cart.map((line) => (
+                    (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
+                  ));
+                  const blockers = farmCartRouteBlockers(cartProducts, opt.key);
+                  if (blockers.blocked.length) {
+                    Alert.alert(
+                      tUi('deliveryFarmRouteBlockedTitle', locale),
+                      tUi('deliveryFarmRouteBlockedBody', locale)
+                        .replace('{names}', blockers.blocked.join(', '))
+                        .replace('{dest}', blockers.label),
+                    );
+                    return;
+                  }
+                  setCreditDestination(opt.key);
+                }}
+              >
+                <Text style={[styles.destChipText, on ? styles.destChipTextOn : null]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
@@ -449,6 +469,11 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
               <Text style={[kiosk.cartProductTitle, { textAlign }]} numberOfLines={3}>
                 {line.name || line.assembly_id}
               </Text>
+              {line.catalog_number ? (
+                <Text style={[kiosk.cartMeta, { textAlign }]} numberOfLines={1}>
+                  {`Cat. # ${line.catalog_number}`}
+                </Text>
+              ) : null}
               {line.family_sku ? (
                 <Text style={[kiosk.cartMeta, { textAlign }]} numberOfLines={1}>
                   {line.family_sku}
@@ -517,7 +542,12 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
         locale={locale}
         textAlign={textAlign}
         productName={scanQtyProduct?.name || ''}
-        productSku={scanQtyProduct?.family_sku || ''}
+        productSku={
+          [
+            scanQtyProduct?.catalog_number ? `Cat. # ${scanQtyProduct.catalog_number}` : '',
+            scanQtyProduct?.family_sku || '',
+          ].filter(Boolean).join(' · ')
+        }
         maxQty={scanQtyProduct ? remainingQty(scanQtyProduct) : 0}
         onClose={() => setScanQtyProduct(null)}
         onConfirm={onScanQtyConfirm}

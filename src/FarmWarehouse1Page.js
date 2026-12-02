@@ -41,6 +41,12 @@ import {
   normalizeFarmCatalogNumber,
   readFarmCatalogNumber,
 } from './utils/farmBoardCatalogNumber';
+import {
+  FARM_DELIVERY_ROUTE_KEYS,
+  FARM_DELIVERY_ROUTE_LABELS,
+  normalizeFarmDeliveryRoutes,
+  readFarmDeliveryRoutes,
+} from './utils/farmDeliveryRoutes';
 
 const UNCATEGORIZED_FILTER = '__uncategorized__';
 
@@ -102,6 +108,7 @@ export default function FarmWarehouse1Page({
   const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
   const [stockEditById, setStockEditById] = useState({});
   const [catalogEditById, setCatalogEditById] = useState({});
+  const [routeEditById, setRouteEditById] = useState({});
   const [busyId, setBusyId] = useState('');
   const sessionUser = useMemo(() => getCurrentUser(), []);
   const canManage = useMemo(() => canManageCatalog(sessionUser), [sessionUser]);
@@ -519,6 +526,9 @@ export default function FarmWarehouse1Page({
     const nextColor = normalizeFarmCatalogNumber(
       catalogEditById[id] ?? readFarmCatalogNumber({ ...asm, ...row }),
     );
+    const nextRoutes = normalizeFarmDeliveryRoutes(
+      routeEditById[id] ?? readFarmDeliveryRoutes({ ...asm, ...row }),
+    );
     const currentQty = locationQtyByAssembly.get(id) ?? 0;
     const rawQty = stockEditById[id] !== undefined ? stockEditById[id] : currentQty;
     const nextQty = Math.max(0, Math.floor(Number(rawQty) || 0));
@@ -526,31 +536,37 @@ export default function FarmWarehouse1Page({
     setBusyId(`row-${id}`);
     setError('');
     try {
-      if (isBoard) {
-        const metadata = {
-          ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
-          farm_catalog_number: nextColor || null,
-        };
-        const { error: updErr } = await db
-          .from('warehouse_assemblies')
-          .update({ metadata, updated_at: new Date().toISOString() })
-          .eq('id', id);
-        if (updErr) throw updErr;
-        setAssemblyById((prev) => {
-          const map = new Map(prev);
-          const cur = map.get(id);
-          if (cur) map.set(id, { ...cur, metadata });
-          return map;
-        });
-        setRows((prev) => prev.map((item) => (
-          String(item.assembly_id || item.id) === id ? { ...item, catalog_number: nextColor } : item
-        )));
-        setCatalogEditById((prev) => {
-          const copy = { ...prev };
-          delete copy[id];
-          return copy;
-        });
-      }
+      const metadata = {
+        ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
+        farm_delivery_routes: nextRoutes,
+      };
+      if (isBoard) metadata.farm_catalog_number = nextColor || null;
+      const { error: updErr } = await db
+        .from('warehouse_assemblies')
+        .update({ metadata, updated_at: new Date().toISOString() })
+        .eq('id', id);
+      if (updErr) throw updErr;
+      setAssemblyById((prev) => {
+        const map = new Map(prev);
+        const cur = map.get(id);
+        if (cur) map.set(id, { ...cur, metadata });
+        return map;
+      });
+      setRows((prev) => prev.map((item) => (
+        String(item.assembly_id || item.id) === id
+          ? { ...item, catalog_number: isBoard ? nextColor : item.catalog_number, farm_delivery_routes: nextRoutes }
+          : item
+      )));
+      setCatalogEditById((prev) => {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
+      setRouteEditById((prev) => {
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
       await postSetFarmProductStock(id, nextQty, locId);
       setStockEditById((prev) => {
         const copy = { ...prev };
@@ -569,6 +585,42 @@ export default function FarmWarehouse1Page({
       rowSaveLockRef.current = false;
       setBusyId('');
     }
+  };
+
+  const renderRouteEditor = (aid, asm, source) => {
+    const current = normalizeFarmDeliveryRoutes(
+      routeEditById[aid] ?? readFarmDeliveryRoutes({ ...asm, ...source }),
+    );
+    if (!canIncreaseFarmStock) {
+      const labels = current.length
+        ? current.map((k) => FARM_DELIVERY_ROUTE_LABELS[k] || k).join(', ')
+        : 'All';
+      return <span className="kitwe-catalog-product-row__category-label">{labels}</span>;
+    }
+    const toggle = (key) => {
+      const set = new Set(current);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      setRouteEditById((prev) => ({ ...prev, [aid]: FARM_DELIVERY_ROUTE_KEYS.filter((k) => set.has(k)) }));
+    };
+    return (
+      <div className="farm-delivery-routes">
+        {FARM_DELIVERY_ROUTE_KEYS.map((key) => {
+          const on = current.includes(key);
+          return (
+            <button
+              key={key}
+              type="button"
+              className={`farm-delivery-route-chip${on ? ' is-on' : ''}`}
+              onClick={() => toggle(key)}
+              aria-pressed={on}
+            >
+              {FARM_DELIVERY_ROUTE_LABELS[key]}
+            </button>
+          );
+        })}
+      </div>
+    );
   };
 
   const renderStockEditor = (aid, rowQty, asm, source) => {
@@ -670,7 +722,7 @@ export default function FarmWarehouse1Page({
               </button>
             ) : null}
           </h2>
-          <div className="kitwe-catalog-product-rows" role="list">
+          <div className="kitwe-catalog-product-rows kitwe-catalog-product-rows--farm" role="list">
             <div
               className={`kitwe-catalog-product-rows__header kitwe-catalog-product-rows__header--floor2 kitwe-catalog-product-rows__header--farm-cat${
                 showFarmActions ? '' : ' kitwe-catalog-product-rows__header--floor2-readonly'
@@ -682,6 +734,7 @@ export default function FarmWarehouse1Page({
               <span>Product</span>
               <span>Category</span>
               <span>Color #</span>
+              <span>Routes</span>
               <span>Stock on hand</span>
               {showFarmActions ? <span>Actions</span> : null}
             </div>
@@ -796,6 +849,9 @@ export default function FarmWarehouse1Page({
                           : '—'}
                       </span>
                     )}
+                  </div>
+                  <div className="kitwe-catalog-product-row__routes">
+                    {renderRouteEditor(aid, asm, source)}
                   </div>
                   <div className="kitwe-catalog-product-row__meta kitwe-catalog-product-row__stock-qty">
                     {renderStockEditor(aid, locQty, asm, source)}

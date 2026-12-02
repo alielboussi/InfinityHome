@@ -52,7 +52,7 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 
@@ -63,7 +63,11 @@ assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match S
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
 assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
-assert(farmDel.includes('isFarmWarehouseDest'), 'farm warehouse dest aliases warehouse/factory/floor2');
+assert(farmDel.includes('isFarmWarehouseDest'), 'farm warehouse dest aliases warehouse/factory');
+assert(farmDel.includes('isFarmFloor2Dest'), 'farm Floor 2 dest credits Floor 2');
+assert(farmDel.includes('farm_delivery_routes'), 'farm products expose assigned delivery routes');
+assert(farmDel.includes('catalog_number'), 'farm return catalog includes Cat. #');
+assert(farmDel.includes('setFarmDeliveryRoutes'), 'farm products can save delivery routes');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
 assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory');
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
@@ -77,6 +81,7 @@ const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), '
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
+assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 2 routes');
 assert(farmPage.includes('listFarmGroupWarehouseLocations'), 'web farm page must load farm group warehouses');
 assert(farmPage.includes('warehouseKey'), 'web farm page must open one warehouse at a time');
 

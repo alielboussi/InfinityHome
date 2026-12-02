@@ -22,6 +22,12 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { isFarmBoardCatalogCategory, readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
+import {
+  FARM_DELIVERY_ROUTE_KEYS,
+  FARM_DELIVERY_ROUTE_LABELS,
+  normalizeFarmDeliveryRoutes,
+  readFarmDeliveryRoutes,
+} from '../shared/farmDeliveryRoutes';
 import { theme } from '../shared/theme';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
@@ -276,6 +282,7 @@ export default function FarmWarehouseScreen() {
   const userEmail = useSharedMobileAccessUserEmail();
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
   const [catalogDraftById, setCatalogDraftById] = useState({});
+  const [routeDraftById, setRouteDraftById] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -449,6 +456,37 @@ export default function FarmWarehouseScreen() {
       const n = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0) + direction);
       return { ...prev, [draftKey]: String(n) };
     });
+  };
+
+  const handleSaveFarmDeliveryRoutes = async (item) => {
+    if (!canIncreaseStock || busyId) return;
+    const aid = String(item?.assembly_id || item?.id || '').trim();
+    if (!aid) return;
+    const next = normalizeFarmDeliveryRoutes(
+      routeDraftById[aid] ?? readFarmDeliveryRoutes(item),
+    );
+    setBusyId(`routes-${aid}`);
+    try {
+      const res = await warehouseMobileRequest('catalog-farm-set-delivery-routes', {
+        assembly_id: aid,
+        farm_delivery_routes: next,
+      });
+      const saved = normalizeFarmDeliveryRoutes(res?.farm_delivery_routes || next);
+      setProducts((prev) => prev.map((row) => (
+        String(row.assembly_id || row.id) === aid
+          ? { ...row, farm_delivery_routes: saved }
+          : row
+      )));
+      setRouteDraftById((prev) => {
+        const copy = { ...prev };
+        delete copy[aid];
+        return copy;
+      });
+    } catch (e) {
+      Alert.alert('Delivery routes', e?.message || 'Could not save routes.');
+    } finally {
+      setBusyId('');
+    }
   };
 
   const handleSaveFarmCatalogNumber = async (item) => {
@@ -711,6 +749,46 @@ export default function FarmWarehouseScreen() {
                             ) : null}
                           </View>
                         ) : null}
+                        <Text style={styles.routeHint}>Delivery routes</Text>
+                        <View style={styles.routeRow}>
+                          {FARM_DELIVERY_ROUTE_KEYS.map((key) => {
+                            const current = normalizeFarmDeliveryRoutes(
+                              routeDraftById[id] ?? readFarmDeliveryRoutes(item),
+                            );
+                            const on = current.includes(key);
+                            return (
+                              <Pressable
+                                key={key}
+                                style={[styles.routeChip, on && styles.routeChipOn]}
+                                disabled={!canIncreaseStock}
+                                onPress={() => {
+                                  const set = new Set(current);
+                                  if (set.has(key)) set.delete(key);
+                                  else set.add(key);
+                                  setRouteDraftById((prev) => ({
+                                    ...prev,
+                                    [id]: FARM_DELIVERY_ROUTE_KEYS.filter((k) => set.has(k)),
+                                  }));
+                                }}
+                              >
+                                <Text style={[styles.routeChipText, on && styles.routeChipTextOn]}>
+                                  {FARM_DELIVERY_ROUTE_LABELS[key]}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                          {canIncreaseStock ? (
+                            <Pressable
+                              style={styles.catalogSave}
+                              disabled={Boolean(busyId)}
+                              onPress={() => handleSaveFarmDeliveryRoutes(item)}
+                            >
+                              <Text style={styles.catalogSaveText}>
+                                {busyId === `routes-${id}` ? '…' : 'Save'}
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
                       </View>
                       <Text style={styles.inlayQtyRight}>Total: {grand}</Text>
                     </View>
@@ -1172,6 +1250,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   catalogSaveText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
+  routeHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 8 },
+  routeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 6 },
+  routeChip: {
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 999,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    backgroundColor: theme.surface,
+  },
+  routeChipOn: { backgroundColor: theme.primary, borderColor: theme.primary },
+  routeChipText: { color: theme.textMuted, fontWeight: '800', fontSize: 12 },
+  routeChipTextOn: { color: '#0f172a' },
   inlayThumbCol: {
     alignItems: 'center',
     gap: 4,

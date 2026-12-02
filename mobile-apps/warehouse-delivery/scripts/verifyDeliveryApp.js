@@ -383,7 +383,14 @@ try {
   assert(farmHome.includes('deliveryFarmContinue'), 'Farm home Continue button must be labeled Continue');
   assert(farmHome.includes('deliveryFarmDestWarehouse'), 'Farm destination must be Warehouse (Factory)');
   assert(farmHome.includes('deliveryFarmDestKitwe'), 'Farm destination must be Kitwe');
-  assert(farmHome.includes("setCreditDestination('warehouse')"), 'Farm warehouse chip credits Factory');
+  assert(farmHome.includes("key: 'factory'"), 'Farm destination includes Factory');
+  assert(farmHome.includes("key: 'floor2'"), 'Farm destination includes Floor 2');
+  assert(farmHome.includes('farmCartRouteBlockers'), 'Farm destination must enforce product routes');
+  const farmGrid = fs.readFileSync(
+    path.join(appRoot, 'deliveryKit', 'components', 'DeliveryWarehouseProductGrid.js'),
+    'utf8',
+  );
+  assert(farmGrid.includes('Cat. #'), 'Farm product cards must show Cat. #');
 
   const deliveryOnlyI18nKeys = [
     'dashFloor1Deliveries',

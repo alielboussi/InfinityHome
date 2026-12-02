@@ -1299,6 +1299,24 @@ async function opCatalogFarmSetCatalogNumber(body, user) {
   });
 }
 
+async function opCatalogFarmSetDeliveryRoutes(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Setting farm delivery routes is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { setFarmDeliveryRoutes } = await import('../lib/farmWarehouseDelivery.js');
+  return setFarmDeliveryRoutes(getService(), {
+    assemblyId: body.assembly_id || body.assemblyId,
+    routes: body.farm_delivery_routes || body.routes,
+  });
+}
+
 async function opCatalogFarmStockAdjust(body, user) {
   const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
   if (
@@ -5794,6 +5812,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-set-catalog-number':
         result = await opCatalogFarmSetCatalogNumber(body, user);
+        break;
+      case 'catalog-farm-set-delivery-routes':
+        result = await opCatalogFarmSetDeliveryRoutes(body, user);
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);

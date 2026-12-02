@@ -27,6 +27,12 @@ import {
   normalizeFarmCatalogNumber,
   readFarmCatalogNumber,
 } from '../../src/utils/farmBoardCatalogNumber.js';
+import {
+  farmProductAllowsDeliveryRoute,
+  normalizeFarmDeliveryRouteKey,
+  normalizeFarmDeliveryRoutes,
+  readFarmDeliveryRoutes,
+} from '../../src/utils/farmDeliveryRoutes.js';
 
 export async function resolveFarmWarehouseIds(sb) {
   const { data: locRows, error } = await sb.from('locations').select('id, name, metadata');
@@ -172,6 +178,30 @@ export async function setFarmCatalogNumber(sb, { assemblyId, catalogNumber }) {
     .eq('id', aid);
   if (updErr) throw new Error(updErr.message || 'Failed to save catalog number');
   return { assembly_id: aid, catalog_number: next };
+}
+
+export async function setFarmDeliveryRoutes(sb, { assemblyId, routes }) {
+  const aid = String(assemblyId || '').trim();
+  if (!aid) throw new Error('assembly_id is required.');
+  const next = normalizeFarmDeliveryRoutes(routes);
+  const { data: asm, error } = await sb
+    .from('warehouse_assemblies')
+    .select('id, metadata')
+    .eq('id', aid)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load farm product');
+  if (!asm) throw new Error('Farm product not found.');
+  if (!isFarmCatalogAssembly(asm)) throw new Error('Delivery routes are only for farm warehouse products.');
+  const metadata = {
+    ...(asm.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
+    farm_delivery_routes: next,
+  };
+  const { error: updErr } = await sb
+    .from('warehouse_assemblies')
+    .update({ metadata, updated_at: new Date().toISOString() })
+    .eq('id', aid);
+  if (updErr) throw new Error(updErr.message || 'Failed to save delivery routes');
+  return { assembly_id: aid, farm_delivery_routes: next };
 }
 
 export async function lookupFarmCatalogNumberBySku(sb, sku) {
@@ -569,6 +599,7 @@ export async function catalogFarmList(sb) {
       category_id: categoryId,
       category_name: categoryId ? (categoryNameById.get(String(categoryId)) || '') : '',
       catalog_number: readFarmCatalogNumber(asm || row),
+      farm_delivery_routes: readFarmDeliveryRoutes(asm || row),
       quantity: grandQty,
       farm_qty: farmQty,
       grand_qty: grandQty,
@@ -627,9 +658,11 @@ export async function farmReturnCatalog(sb, { farmLocationId } = {}) {
     name: row.name,
     family_sku: row.family_sku,
     farm_qty: row.farm_qty,
+    catalog_number: row.catalog_number || '',
     floor2_qty: row.floor2_qty,
     floor2_image_url: row.floor2_image_url,
     image_url: row.floor2_image_url,
+    farm_delivery_routes: readFarmDeliveryRoutes(row),
   }));
   return {
     products,
@@ -720,8 +753,11 @@ function farmGroupLocationId(ids, key) {
 }
 
 function isFarmWarehouseDest(destRaw) {
-  const d = String(destRaw || '').trim().toLowerCase();
-  return d === 'warehouse' || d === 'factory' || d === 'floor2';
+  return normalizeFarmDeliveryRouteKey(destRaw) === 'factory';
+}
+
+function isFarmFloor2Dest(destRaw) {
+  return normalizeFarmDeliveryRouteKey(destRaw) === 'floor2';
 }
 
 /**
@@ -737,12 +773,13 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   const signatureBase64 = String(body.signature_png_base64 || body.signaturePngBase64 || '').trim();
   if (!signatureUrl && !signatureBase64) throw new Error('Driver signature is required.');
   const destRaw = String(body.credit_destination || body.destination || '').trim().toLowerCase();
-  const toKitwe = destRaw === 'kitwe';
-  const toWarehouse = isFarmWarehouseDest(destRaw);
-  if (!toKitwe && !toWarehouse) {
-    throw new Error('Choose Warehouse (Factory) or Kitwe as the destination.');
+  const destKey = normalizeFarmDeliveryRouteKey(destRaw);
+  const toKitwe = destKey === 'kitwe';
+  const toWarehouse = destKey === 'factory';
+  const toFloor2 = destKey === 'floor2';
+  if (!toKitwe && !toWarehouse && !toFloor2) {
+    throw new Error('Choose Factory, Floor 2, or Kitwe as the destination.');
   }
-  const destKey = toKitwe ? 'kitwe' : 'warehouse';
 
   const { data: session, error: sErr } = await sb
     .from('warehouse_delivery_sessions')
@@ -764,7 +801,10 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   if (toWarehouse && !factoryId) {
     throw new Error('Factory warehouse location is missing.');
   }
-  const creditLocationId = toKitwe ? KITWE_LOCATION_ID : factoryId;
+  if (toFloor2 && !floor2Id) {
+    throw new Error('Warehouse Floor 2 location is not configured.');
+  }
+  const creditLocationId = toKitwe ? KITWE_LOCATION_ID : (toFloor2 ? floor2Id : factoryId);
   if (!farmIds.has(String(session.from_location || '')) && String(session.from_location) !== farmId) {
     throw new Error('Not a Farm Warehouse transfer session.');
   }
@@ -794,6 +834,18 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     if (have < line.quantity) {
       throw new Error(`Insufficient farm stock for ${line.name || line.assembly_id} (need ${line.quantity}, have ${have}).`);
     }
+    const { data: routeAsm } = await sb
+      .from('warehouse_assemblies')
+      .select('id, name, metadata')
+      .eq('id', line.assembly_id)
+      .maybeSingle();
+    if (!farmProductAllowsDeliveryRoute(routeAsm || line, destKey)) {
+      const allowed = readFarmDeliveryRoutes(routeAsm || line);
+      const names = allowed.length ? allowed.join(', ') : 'any';
+      throw new Error(
+        `${line.name || line.assembly_id} cannot be sent to ${destKey === 'floor2' ? 'Floor 2' : destKey === 'factory' ? 'Factory' : 'Kitwe'}. Allowed route(s): ${names}.`,
+      );
+    }
   }
 
   const now = new Date().toISOString();
@@ -808,9 +860,13 @@ export async function submitFarmReturnDelivery(sb, body, user) {
       .eq('id', line.assembly_id)
       .maybeSingle();
     await adjustAssemblyStock(sb, line.assembly_id, farmId, -line.quantity);
-    const creditAssemblyId = line.assembly_id;
+    let creditAssemblyId = line.assembly_id;
     if (toWarehouse) {
       await adjustAssemblyStock(sb, creditAssemblyId, factoryId, line.quantity);
+    } else if (toFloor2) {
+      const floor2Asm = await findOrCreateFloor2AssemblyFromFarm(sb, farmAsm, line);
+      creditAssemblyId = String(floor2Asm.id);
+      await adjustAssemblyStock(sb, creditAssemblyId, floor2Id, line.quantity);
     }
     totalQty += line.quantity;
     const entryId = newUuid();
@@ -845,6 +901,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
 
   const recomputeIds = [farmId];
   if (toWarehouse) recomputeIds.push(factoryId);
+  if (toFloor2) recomputeIds.push(floor2Id);
   await Promise.all(recomputeIds.map((loc) => recomputeWarehouseLocationStockServer(sb, loc)));
 
   const { error: entErr } = await sb.from('warehouse_delivery_entries').insert(entries);
@@ -870,7 +927,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     document_kind: 'farm_return',
     delivery_flow: 'farm_return',
     farm_to_kitwe: toKitwe,
-    farm_to_floor2: false,
+    farm_to_floor2: toFloor2,
     farm_to_factory: toWarehouse,
     credit_destination: destKey,
     driver_name: driverName,
