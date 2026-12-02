@@ -63,6 +63,8 @@ import {
   warehouseCatalogLabelColorForPrint,
 } from '../shared/warehouseCatalogLabelColor';
 import WarehouseCatalogColorChips from '../shared/WarehouseCatalogColorChips';
+import { formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
+import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import {
   buildWarehouseCatalogSetEntries,
   collectSetComponentAssemblyIds,
@@ -555,6 +557,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </View>
             <Text style={styles.cardTitle} numberOfLines={2}>{setAssembly.name}</Text>
             <Text style={styles.cardSku} numberOfLines={1}>{setAssembly.family_sku}</Text>
+            <Text style={styles.cardSpec} numberOfLines={1}>
+              {formatAssemblyDimensions(setAssembly) || ' '}
+            </Text>
+            <Text style={styles.cardCatNo} numberOfLines={1}>
+              {readFarmCatalogNumber(setAssembly) ? `Cat. # ${readFarmCatalogNumber(setAssembly)}` : ' '}
+            </Text>
             <WarehouseCatalogColorChips colors={assemblyColorList(setAssembly)} />
             <Text style={styles.cardMeta} numberOfLines={2}>
               Set · {cat || '—'} · {componentLines.length} product{componentLines.length === 1 ? '' : 's'}
@@ -735,6 +743,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           </View>
           <Text style={styles.cardTitle} numberOfLines={2}>{assembly.name}</Text>
           <Text style={styles.cardSku} numberOfLines={1}>{assembly.family_sku}</Text>
+          <Text style={styles.cardSpec} numberOfLines={1}>
+            {formatAssemblyDimensions(assembly) || ' '}
+          </Text>
+          <Text style={styles.cardCatNo} numberOfLines={1}>
+            {readFarmCatalogNumber(assembly) ? `Cat. # ${readFarmCatalogNumber(assembly)}` : ' '}
+          </Text>
           <WarehouseCatalogColorChips colors={colorList} />
           {catalogMode === 'incomplete' && bomHint ? (
             <Text style={styles.cardMeta} numberOfLines={2}>{bomHint}</Text>
@@ -1363,7 +1377,14 @@ const styles = StyleSheet.create({
     minHeight: 16,
   },
   cardMeta: { color: '#94a3b8', marginTop: 4, fontSize: 11, lineHeight: 15 },
-  cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14 },
+  cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14, minHeight: 14 },
+  cardCatNo: {
+    color: '#38bdf8',
+    marginTop: 2,
+    fontSize: 11,
+    fontWeight: '700',
+    minHeight: 15,
+  },
   packetList: {
     borderTopWidth: 1,
     borderTopColor: '#334155',

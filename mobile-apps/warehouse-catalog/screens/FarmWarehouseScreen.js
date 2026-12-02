@@ -220,16 +220,12 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           )}
           <Text style={farmCardStyles.cardTitle} numberOfLines={2}>{group.displayName}</Text>
           <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
-          {formatAssemblyDimensions(product) ? (
-            <Text style={farmCardStyles.cardDims} numberOfLines={1}>
-              {formatAssemblyDimensions(product)}
-            </Text>
-          ) : null}
-          {isFarmBoardCatalogCategory(product?.category_name) ? (
-            <Text style={farmCardStyles.cardCat} numberOfLines={1}>
-              Color # {readFarmCatalogNumber(product) || '—'}
-            </Text>
-          ) : null}
+          <Text style={farmCardStyles.cardDims} numberOfLines={1}>
+            {formatAssemblyDimensions(product) || ' '}
+          </Text>
+          <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+            {readFarmCatalogNumber(product) ? `Cat. # ${readFarmCatalogNumber(product)}` : ' '}
+          </Text>
         </View>
         <View style={farmCardStyles.qtyFooter}>
           {rooms.map((wh) => {
@@ -258,6 +254,7 @@ const farmCardStyles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
+    minHeight: 328,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -268,9 +265,9 @@ const farmCardStyles = StyleSheet.create({
   cardPress: { flex: 1, padding: 6, paddingBottom: 4 },
   qtyTotal: { marginTop: 2 },
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
-  cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1 },
-  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
-  cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2 },
+  cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2, minHeight: 15 },
   qtyFooter: {
     marginTop: 4,
     paddingTop: 4,
