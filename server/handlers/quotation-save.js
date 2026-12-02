@@ -163,13 +163,8 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const phoneRaw = body?.phone || null;
       if (phoneRaw) {
-        const { assertZambiaNationalPhone } = await import('../../src/utils/zambiaPhoneDigits.js');
-        try {
-          assertZambiaNationalPhone(phoneRaw, '+260');
-        } catch (phoneErr) {
-          res.status(400).json({ ok: false, error: phoneErr.message || 'Invalid Zambia phone number' });
-          return;
-        }
+        const { coerceZambiaNationalPhone } = await import('../../src/utils/zambiaPhoneDigits.js');
+        coerceZambiaNationalPhone(phoneRaw, '+260');
       }
       const row = {
         name,

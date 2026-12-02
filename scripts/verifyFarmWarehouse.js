@@ -41,6 +41,8 @@ const mustInclude = [
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'handleSaveInlayQty'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', '!locationFilterId'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-set-catalog-number'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-update-dimensions'],
+  ['src/FarmWarehouse1Page.js', 'WarehouseAssemblyInlineSpecs'],
   ['src/utils/farmBoardCatalogNumber.js', 'Melamine Boards 16mm'],
   ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'Image.getSize'],
   ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'resizeMode="stretch"'],
@@ -52,22 +54,33 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-dimensions', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 
 const farmView = fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8');
 assert(farmView.includes('isFarmCatalogAssembly'), 'farm catalog must tag farm_catalog assemblies');
 assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match SKUs per farm vs warehouse scope');
+assert(farmView.includes('copyFloor2IdentityForFarmProduct'), 'farm create must copy identity from matching Floor 2 SKU');
 
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
 assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
+assert(farmDel.includes('debitMatchingSkuAtLocation'), 'farm send must debit all warehouses sharing the SKU');
+assert(farmDel.includes('creditMatchingSkuAtLocation'), 'farm send must credit the matching SKU at the destination warehouse');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
+assert(farmDel.includes('findOrCreateKitweProductsAssemblyFromFarm'), 'farm send to Kitwe must match /kitwe-products SKU');
+assert(farmDel.includes('kitwe-products'), 'farm send to Kitwe must credit /kitwe-products');
+assert(farmDel.includes('farmDeliveryCreditPortal'), 'farm send records credit portal for Factory / Floor 2 / Kitwe');
+assert(farmDel.includes('warehouse-floors?floor=factory'), 'farm send to Factory must credit /warehouse-floors?floor=factory');
+assert(farmDel.includes('warehouse-floors?floor=1'), 'farm send to Floor 1 must credit /warehouse-floors?floor=1');
+assert(farmDel.includes('warehouse-floors?floor=2'), 'farm send to Floor 2 must credit /warehouse-floors?floor=2');
 assert(farmDel.includes('isFarmWarehouseDest'), 'farm warehouse dest aliases warehouse/factory');
+assert(farmDel.includes('isFarmFloor1Dest'), 'farm Floor 1 dest credits Floor 1');
 assert(farmDel.includes('isFarmFloor2Dest'), 'farm Floor 2 dest credits Floor 2');
 assert(farmDel.includes('farm_delivery_routes'), 'farm products expose assigned delivery routes');
 assert(farmDel.includes('catalog_number'), 'farm return catalog includes Cat. #');
 assert(farmDel.includes('setFarmDeliveryRoutes'), 'farm products can save delivery routes');
+assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
 assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory');
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
@@ -81,11 +94,14 @@ const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), '
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
-assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 2 routes');
+assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 1/Floor 2 routes');
+const farmRoutesSrc = fs.readFileSync(path.join(root, 'src/utils/farmDeliveryRoutes.js'), 'utf8');
+assert(farmRoutesSrc.includes("'floor1'"), 'farm routes include Floor 1');
 assert(farmPage.includes('listFarmGroupWarehouseLocations'), 'web farm page must load farm group warehouses');
 assert(farmPage.includes('warehouseKey'), 'web farm page must open one warehouse at a time');
 
 const {
+  assembliesWithMatchingSku,
   buildFarmWarehouseCandidates,
   findAssemblyBySkuInScope,
   isFarmCatalogAssembly,
@@ -126,6 +142,7 @@ assert(
 assert(farmRows[0].quantity === 2 && farmRows[0].farm_qty === 2, 'farm list must expose on-hand qty');
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: false })?.id === 'w1');
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: true })?.id === 'f1');
+assert(assembliesWithMatchingSku([floor2, farmOnly], 'SKU-1').length === 2, 'same SKU must match farm and Floor 2 products');
 
 const { listStoreroomLocations } = await import('../src/constants/carpentryWarehouses.js');
 const rooms = listStoreroomLocations([

@@ -1453,9 +1453,8 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
       if (selectedCustomer?.phone) {
         try {
           assertZambiaNationalPhone(selectedCustomer.phone, '+260');
-        } catch (phoneErr) {
-          alert(phoneErr.message || phoneErr);
-          return;
+        } catch {
+          /* Send/save: coerce on the server; never block on digit-count formatting. */
         }
       }
     }

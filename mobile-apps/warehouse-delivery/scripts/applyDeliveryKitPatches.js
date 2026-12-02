@@ -375,6 +375,7 @@ function patchDeliveryHubI18n(filePath) {
   const extraFarmAndOrders = [
     ["deliveryFarmContinue", "  deliveryFarmContinue: { en: 'Continue', ar: 'متابعة' },"],
     ["deliveryFarmSend", "  deliveryFarmSend: { en: 'Send', ar: 'إرسال' },"],
+    ["deliveryFarmDestFloor1", "  deliveryFarmDestFloor1: { en: 'Floor 1', ar: 'الطابق 1' },"],
     ["deliveryFarmDestFloor2", "  deliveryFarmDestFloor2: { en: 'Floor 2', ar: 'الطابق 2' },"],
     ["deliveryFarmDestWarehouse", "  deliveryFarmDestWarehouse: { en: 'Factory', ar: 'المصنع' },"],
     ["deliveryFarmDestKitwe", "  deliveryFarmDestKitwe: { en: 'Kitwe', ar: 'كيتوي' },"],
@@ -382,7 +383,8 @@ function patchDeliveryHubI18n(filePath) {
     ["deliveryFarmFromFixed", "  deliveryFarmFromFixed: { en: 'From {name}', ar: 'من {name}' },"],
     ["deliveryFarmSourceTitle", "  deliveryFarmSourceTitle: { en: 'Farm', ar: 'المزرعة' },"],
     ["deliveryFarmDestTitle", "  deliveryFarmDestTitle: { en: 'Deliver to', ar: 'التسليم إلى' },"],
-    ["deliveryFarmDestRequired", "  deliveryFarmDestRequired: { en: 'Choose Factory, Floor 2, or Kitwe.', ar: 'اختر المصنع أو الطابق 2 أو كيتوي.' },"],
+    ["deliveryFarmDestPlaceholder", "  deliveryFarmDestPlaceholder: { en: 'Choose destination', ar: 'اختر الوجهة' },"],
+    ["deliveryFarmDestRequired", "  deliveryFarmDestRequired: { en: 'Choose Factory, Floor 1, Floor 2, or Kitwe.', ar: 'اختر المصنع أو الطابق 1 أو الطابق 2 أو كيتوي.' },"],
     ["deliveryFarmRouteBlockedTitle", "  deliveryFarmRouteBlockedTitle: { en: 'Route not allowed', ar: 'المسار غير مسموح' },"],
     ["deliveryFarmRouteBlockedBody", "  deliveryFarmRouteBlockedBody: { en: '{names} cannot be sent to {dest}. Change the destination or remove those products. One route per delivery.', ar: '{names} لا يمكن إرسالها إلى {dest}. غيّر الوجهة أو أزل هذه المنتجات. مسار واحد لكل تسليم.' },"],
     ["deliveryFarmSearchPlaceholder", "  deliveryFarmSearchPlaceholder: { en: 'Search name or SKU…', ar: 'ابحث بالاسم أو SKU…' },"],

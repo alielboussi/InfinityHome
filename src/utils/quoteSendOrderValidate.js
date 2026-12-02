@@ -1,7 +1,7 @@
 /** Guards before Hassan Send Order (web board + factory PDF). */
 
 import { readQuoteItemFloor2AssemblyId } from './quoteShowroomOrder.js';
-import { assertZambiaNationalPhone } from './zambiaPhoneDigits.js';
+import { coerceZambiaNationalPhone } from './zambiaPhoneDigits.js';
 
 export function factoryOrderNamedLines(items = []) {
   return (items || []).filter((line) => {
@@ -62,10 +62,6 @@ export function assertShowroomOrderFloor2Lines(items = []) {
 
 export function assertCustomerOrderZambiaPhone(phone, prefix = '+260') {
   const raw = String(phone || '').trim();
-  if (!raw) {
-    const err = new Error('This customer has no phone number. Add a 9-digit Zambian number, then Send Order.');
-    err.code = 'zambia_phone_digits';
-    throw err;
-  }
-  assertZambiaNationalPhone(raw, prefix);
+  if (!raw) return '';
+  return coerceZambiaNationalPhone(raw, prefix);
 }

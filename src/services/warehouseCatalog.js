@@ -38,7 +38,12 @@ import { applyWarehouseSetQuantityFromRecipe } from '../utils/warehouseSetAssemb
 import { WAREHOUSE_CATALOG_ROLE } from '../utils/warehouseAccessoryCatalog.js';
 import { resolveWarehouseFloor2Location } from '../constants/warehouseFloorLocations.js';
 import { resolveFarmWarehouse1Location } from '../constants/farmWarehouseLocations.js';
-import { farmCatalogMetadata } from '../utils/farmWarehouseCatalogView.js';
+import {
+  copyFloor2IdentityForFarmProduct,
+  farmCatalogMetadata,
+  findAssemblyBySkuInScope,
+  warehouseSkuInsertErrorMessage,
+} from '../utils/farmWarehouseCatalogView.js';
 
 const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
 
@@ -647,6 +652,15 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     farmCatalog: isFarmPortal,
   });
 
+  let farmFloor2Match = null;
+  if (isFarmPortal && !id) {
+    const { data: skuPeers, error: skuPeerErr } = await db
+      .from(ASSEMBLIES)
+      .select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id');
+    if (skuPeerErr) throw new Error(skuPeerErr.message || 'Failed to match Floor 2 SKU');
+    farmFloor2Match = findAssemblyBySkuInScope(skuPeers || [], familySku, { farmCatalog: false });
+  }
+
   if (!isSet) {
     if (inventoryMode === WAREHOUSE_INVENTORY_MODE.PACKETS) {
       if (!Number.isFinite(packetCount) || packetCount < 1) {
@@ -673,6 +687,15 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     updated_at: new Date().toISOString(),
     ...(isFarmPortal && !id ? { metadata: farmCatalogMetadata({}) } : {}),
   };
+  if (isFarmPortal && !id && farmFloor2Match) {
+    const copied = copyFloor2IdentityForFarmProduct(farmFloor2Match, {
+      name: row.name,
+      category_id: row.category_id,
+    });
+    row.name = copied.name || row.name;
+    row.category_id = copied.category_id || row.category_id;
+    if (copied.image_url) row.image_url = copied.image_url;
+  }
 
   let assemblyId = id;
   if (id) {
@@ -683,7 +706,12 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
       ...row,
       created_at: row.updated_at,
     }).select('*').single();
-    if (error) throw new Error(error.message || 'Failed to create product');
+    if (error) {
+      throw new Error(warehouseSkuInsertErrorMessage(error, {
+        farmCatalog: isFarmPortal,
+        floor2Match: Boolean(farmFloor2Match),
+      }));
+    }
     assemblyId = data.id;
   }
 

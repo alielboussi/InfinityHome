@@ -41,7 +41,9 @@ export async function ensureFarmGroupWarehouses(sb) {
     const hit = existing.find((r) => {
       const mapped = farmGroupWarehouseDefForLocation(r);
       return mapped?.key === def.key;
-    }) || existing.find((r) => String(r.name || '').trim().toLowerCase() === def.name.toLowerCase());
+    }) || (def.key === 'factory'
+      ? null
+      : existing.find((r) => String(r.name || '').trim().toLowerCase() === def.name.toLowerCase()));
     if (hit?.id) {
       out.push({
         id: String(hit.id),

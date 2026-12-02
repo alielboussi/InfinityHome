@@ -48,7 +48,7 @@ import {
 } from './constants/warehouseShowroomLocations';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import { resolveFarmWarehouse1Location } from './constants/farmWarehouseLocations';
-import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import { findAssemblyBySkuInScope, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import db from './dataClient';
 import {
   expandWarehouseSetItemsRows,
@@ -134,8 +134,8 @@ export default function WarehouseProductEditPage() {
   const [categoryAddBusy, setCategoryAddBusy] = useState(false);
   const [formReady, setFormReady] = useState(false);
   const newProductFormInitializedRef = useRef(false);
-  const farmSkuAutoRef = useRef(false);
   const saveInFlightRef = useRef(false);
+  const [farmFloor2SkuHint, setFarmFloor2SkuHint] = useState('');
 
   const applyCatalogSnapshot = useCallback((data) => {
     setAssemblies(data.assemblies || []);
@@ -570,15 +570,6 @@ export default function WarehouseProductEditPage() {
     }
   }, [isFarmPortal, isNew, productId]);
 
-  useEffect(() => {
-    if (!isNew || !isFarmPortal || !formReady || farmSkuAutoRef.current) return;
-    if (String(productForm.family_sku || '').trim()) {
-      farmSkuAutoRef.current = true;
-      return;
-    }
-    farmSkuAutoRef.current = true;
-    handleGenerateProductSku();
-  }, [formReady, handleGenerateProductSku, isFarmPortal, isNew, productForm.family_sku]);
 
   const handleSaveProduct = async (e) => {
     e.preventDefault();
@@ -937,6 +928,23 @@ export default function WarehouseProductEditPage() {
                 if (normalized && normalized !== e.target.value.trim()) {
                   setProductForm((f) => ({ ...f, family_sku: normalized }));
                 }
+                const sku = normalized || String(e.target.value || '').trim();
+                if (!isNew || !isFarmPortal || !sku) {
+                  setFarmFloor2SkuHint('');
+                  return;
+                }
+                const hit = findAssemblyBySkuInScope(assemblies, sku, { farmCatalog: false });
+                if (!hit) {
+                  setFarmFloor2SkuHint('');
+                  return;
+                }
+                setFarmFloor2SkuHint(`Matches Floor 2: ${hit.name || hit.family_sku}`);
+                setProductForm((f) => ({
+                  ...f,
+                  family_sku: sku,
+                  name: String(f.name || '').trim() ? f.name : (hit.name || f.name),
+                  category_id: f.category_id || hit.category_id || '',
+                }));
               }}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter') return;
@@ -960,6 +968,11 @@ export default function WarehouseProductEditPage() {
                 </button>
               </div>
             ) : null}
+            {isFarmPortal ? (
+              <p className="warehouse-field-hint">
+                {farmFloor2SkuHint || 'Type the Floor 2 SKU to link the same product. Farm catalog stays separate.'}
+              </p>
+            ) : null}
           </div>
           {isNew && isFarmPortal && !isSetForm ? (
             <div className="warehouse-field">
@@ -974,7 +987,7 @@ export default function WarehouseProductEditPage() {
                 onChange={(e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value }))}
               />
               <p className="warehouse-field-hint">
-                Saved as Farm Warehouse stock. SKU may match Floor 1 or Floor 2.
+                Saved as Farm / PEP / Lubambe / Factory stock. You may type the same SKU as Floor 2 — catalogs stay separate.
               </p>
             </div>
           ) : null}

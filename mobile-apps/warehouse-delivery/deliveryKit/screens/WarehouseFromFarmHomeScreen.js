@@ -61,6 +61,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
   const [scanOpen, setScanOpen] = useState(false);
   const [scanQtyProduct, setScanQtyProduct] = useState(null);
   const [creditDestination, setCreditDestination] = useState('');
+  const [destMenuOpen, setDestMenuOpen] = useState(false);
   const [farmLocations, setFarmLocations] = useState([]);
   const [farmLocationId, setFarmLocationId] = useState('');
   const [farmLocationName, setFarmLocationName] = useState('');
@@ -221,6 +222,35 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
     }
   }, [addProductToCart, scanQtyProduct]);
 
+  const destOptions = useMemo(() => ([
+    { key: 'factory', label: tUi('deliveryFarmDestWarehouse', locale) },
+    { key: 'floor1', label: tUi('deliveryFarmDestFloor1', locale) },
+    { key: 'floor2', label: tUi('deliveryFarmDestFloor2', locale) },
+    { key: 'kitwe', label: tUi('deliveryFarmDestKitwe', locale) },
+  ]), [locale]);
+
+  const destLabel = destOptions.find((opt) => (
+    creditDestination === opt.key || (opt.key === 'factory' && creditDestination === 'warehouse')
+  ))?.label || tUi('deliveryFarmDestPlaceholder', locale);
+
+  const chooseDest = useCallback((key) => {
+    const cartProducts = cart.map((line) => (
+      (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
+    ));
+    const blockers = farmCartRouteBlockers(cartProducts, key);
+    if (blockers.blocked.length) {
+      Alert.alert(
+        tUi('deliveryFarmRouteBlockedTitle', locale),
+        tUi('deliveryFarmRouteBlockedBody', locale)
+          .replace('{names}', blockers.blocked.join(', '))
+          .replace('{dest}', blockers.label),
+      );
+      return;
+    }
+    setCreditDestination(key);
+    setDestMenuOpen(false);
+  }, [cart, locale, products]);
+
   const goSignature = () => {
     if (!sessionId || !cart.length) {
       Alert.alert(
@@ -229,7 +259,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return;
     }
-    if (creditDestination !== 'factory' && creditDestination !== 'warehouse' && creditDestination !== 'kitwe' && creditDestination !== 'floor2') {
+    if (creditDestination !== 'factory' && creditDestination !== 'warehouse' && creditDestination !== 'kitwe' && creditDestination !== 'floor1' && creditDestination !== 'floor2') {
       Alert.alert(
         tUi('deliveryFarmDestTitle', locale),
         tUi('deliveryFarmDestRequired', locale),
@@ -370,40 +400,52 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
         <Text style={[styles.destLabel, { textAlign }]}>
           {tUi('deliveryFarmDestTitle', locale)}
         </Text>
-        <View style={styles.destRow}>
-          {[
-            { key: 'factory', label: tUi('deliveryFarmDestWarehouse', locale) },
-            { key: 'floor2', label: tUi('deliveryFarmDestFloor2', locale) },
-            { key: 'kitwe', label: tUi('deliveryFarmDestKitwe', locale) },
-          ].map((opt) => {
-            const on = creditDestination === opt.key || (opt.key === 'factory' && creditDestination === 'warehouse');
-            return (
-              <Pressable
-                key={opt.key}
-                style={[styles.destChip, on ? styles.destChipOn : null]}
-                onPress={() => {
-                  const cartProducts = cart.map((line) => (
-                    (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
-                  ));
-                  const blockers = farmCartRouteBlockers(cartProducts, opt.key);
-                  if (blockers.blocked.length) {
-                    Alert.alert(
-                      tUi('deliveryFarmRouteBlockedTitle', locale),
-                      tUi('deliveryFarmRouteBlockedBody', locale)
-                        .replace('{names}', blockers.blocked.join(', '))
-                        .replace('{dest}', blockers.label),
-                    );
-                    return;
-                  }
-                  setCreditDestination(opt.key);
-                }}
-              >
-                <Text style={[styles.destChipText, on ? styles.destChipTextOn : null]}>
-                  {opt.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+        <View style={styles.destDropdown}>
+          <Pressable
+            style={styles.destDropdownBtn}
+            onPress={() => setDestMenuOpen((open) => !open)}
+            accessibilityRole="button"
+            accessibilityLabel={tUi('deliveryFarmDestTitle', locale)}
+          >
+            <Text
+              style={[
+                styles.destDropdownValue,
+                !creditDestination ? styles.destDropdownPlaceholder : null,
+                { textAlign },
+              ]}
+              numberOfLines={1}
+            >
+              {destLabel}
+            </Text>
+            <MaterialCommunityIcons
+              name={destMenuOpen ? 'chevron-up' : 'chevron-down'}
+              size={22}
+              color={FARM.chipText}
+            />
+          </Pressable>
+          {destMenuOpen ? (
+            <View style={styles.destDropdownList}>
+              {destOptions.map((opt) => {
+                const on = creditDestination === opt.key
+                  || (opt.key === 'factory' && creditDestination === 'warehouse');
+                return (
+                  <Pressable
+                    key={opt.key}
+                    style={[styles.destDropdownItem, on ? styles.destDropdownItemOn : null]}
+                    onPress={() => chooseDest(opt.key)}
+                  >
+                    <Text style={[
+                      styles.destDropdownItemText,
+                      on ? styles.destDropdownItemTextOn : null,
+                      { textAlign },
+                    ]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -434,7 +476,11 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       ) : null}
     </>
   ), [
+    chooseDest,
     creditDestination,
+    destLabel,
+    destMenuOpen,
+    destOptions,
     error,
     farmLocationId,
     farmLocationName,
@@ -569,7 +615,41 @@ const styles = StyleSheet.create({
   transferRef: { fontSize: 22, fontWeight: '800', color: theme.text, marginBottom: 4 },
   meta: { fontSize: 14, fontWeight: '600', color: theme.textSecondary, marginBottom: 4 },
   destLabel: { fontSize: 13, fontWeight: '800', color: theme.text, marginTop: 12, marginBottom: 4 },
-  destRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  destDropdown: { marginTop: 4, width: '100%' },
+  destDropdownBtn: {
+    minHeight: 48,
+    borderWidth: 1.5,
+    borderColor: FARM.bar,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: FARM.chip,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  destDropdownValue: { flex: 1, fontWeight: '800', color: '#fff', fontSize: 16 },
+  destDropdownPlaceholder: { color: FARM.chipText, fontWeight: '700' },
+  destDropdownList: {
+    marginTop: 6,
+    borderWidth: 1.5,
+    borderColor: FARM.bar,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: FARM.chip,
+  },
+  destDropdownItem: {
+    minHeight: 48,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(110, 231, 183, 0.25)',
+  },
+  destDropdownItemOn: { backgroundColor: FARM.bar },
+  destDropdownItemText: { fontWeight: '800', color: FARM.chipText, fontSize: 16 },
+  destDropdownItemTextOn: { color: '#fff' },
+  destRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   destChip: {
     flex: 1,
     minHeight: 48,

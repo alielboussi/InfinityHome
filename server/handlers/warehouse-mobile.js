@@ -232,7 +232,7 @@ async function mobileAccessGrantForUser(user) {
   return normalizeMobileAccessGrant(record?.mobile_access || {}, user?.email);
 }
 
-async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId } = {}) {
+async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId, farmCatalog = false } = {}) {
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error('SKU is required');
 
@@ -242,35 +242,47 @@ async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId } =
     sb.from('products').select('id, name, sku'),
   ]);
 
+  const isFarmMeta = (row) => {
+    const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    return meta.farm_catalog === true || meta.farm_warehouse_product === true;
+  };
   const productClash = (assemblies || []).find((r) => {
-    const meta = r?.metadata && typeof r.metadata === 'object' ? r.metadata : {};
-    if (meta.farm_catalog === true || meta.farm_warehouse_product === true) return false;
+    if (farmCatalog ? !isFarmMeta(r) : isFarmMeta(r)) return false;
     return normalizeWarehouseSkuKey(r.family_sku) === key
       && String(r.id) !== String(excludeAssemblyId || '');
   });
   if (productClash) {
-    throw new Error(`SKU already used by warehouse product "${productClash.name}".`);
+    throw new Error(
+      farmCatalog
+        ? `SKU already used by farm product "${productClash.name}".`
+        : `SKU already used by warehouse product "${productClash.name}".`,
+    );
   }
-  const packetClash = (packets || []).find(
-    (r) => normalizeWarehouseSkuKey(r.sku) === key
-      && String(r.id) !== String(excludePacketId || ''),
-  );
-  if (packetClash) {
-    throw new Error(`SKU already used by warehouse packet "${packetClash.name}".`);
-  }
-  const legacyClash = (products || []).find(
-    (r) => normalizeWarehouseSkuKey(r.sku) === key,
-  );
-  if (legacyClash) {
-    throw new Error(`SKU already used by catalog product "${legacyClash.name}".`);
+  if (!farmCatalog) {
+    const packetClash = (packets || []).find(
+      (r) => normalizeWarehouseSkuKey(r.sku) === key
+        && String(r.id) !== String(excludePacketId || ''),
+    );
+    if (packetClash) {
+      throw new Error(`SKU already used by warehouse packet "${packetClash.name}".`);
+    }
+    const legacyClash = (products || []).find(
+      (r) => normalizeWarehouseSkuKey(r.sku) === key,
+    );
+    if (legacyClash) {
+      throw new Error(`SKU already used by catalog product "${legacyClash.name}".`);
+    }
   }
 }
 
 async function opGenerateUniqueSku(body) {
   const sb = getService();
+  const farmCatalog = body.farm_catalog === true || body.farmCatalog === true
+    || String(body.create_portal || body.portal || '') === 'warehouse-farm-1';
   const exclude = {
     excludeAssemblyId: body.exclude_assembly_id || body.excludeAssemblyId,
     excludePacketId: body.exclude_packet_id || body.excludePacketId,
+    farmCatalog,
   };
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const sku = generateRandomWarehouseSku16();
@@ -1296,6 +1308,24 @@ async function opCatalogFarmSetCatalogNumber(body, user) {
   return setFarmCatalogNumber(getService(), {
     assemblyId: body.assembly_id || body.assemblyId,
     catalogNumber: body.catalog_number || body.catalogNumber,
+  });
+}
+
+async function opCatalogFarmUpdateDimensions(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Editing farm product dimensions is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { setFarmProductDimensions } = await import('../lib/farmWarehouseDelivery.js');
+  return setFarmProductDimensions(getService(), {
+    assemblyId: body.assembly_id || body.assemblyId,
+    body,
   });
 }
 
@@ -5815,6 +5845,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-set-delivery-routes':
         result = await opCatalogFarmSetDeliveryRoutes(body, user);
+        break;
+      case 'catalog-farm-update-dimensions':
+        result = await opCatalogFarmUpdateDimensions(body, user);
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);

@@ -71,6 +71,9 @@ export function buildFarmWarehouseCandidates(assemblies, floor2InventoryRows, fa
       farm_catalog: isFarmCatalogAssembly(row),
       catalog_number: readFarmCatalogNumber(row),
       farm_delivery_routes: readFarmDeliveryRoutes(row),
+      dim_length: row.dim_length ?? null,
+      dim_width: row.dim_width ?? null,
+      dim_height: row.dim_height ?? null,
     });
   }
   return results.sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -120,4 +123,46 @@ export function findAssemblyBySkuInScope(assemblies, sku, { farmCatalog = false 
     if (isFarmCatalogAssembly(row) !== Boolean(farmCatalog)) return false;
     return normalizeWarehouseSkuKey(row.family_sku) === key;
   }) || null;
+}
+
+/** All catalog rows that share a SKU (farm + Floor 2 / warehouse). */
+export function assembliesWithMatchingSku(assemblies, sku) {
+  const key = normalizeWarehouseSkuKey(sku);
+  if (!key) return [];
+  return (assemblies || []).filter((row) => normalizeWarehouseSkuKey(row.family_sku) === key);
+}
+
+/** Farm / PEP / Lubambe / Factory product may reuse a Floor 2 SKU without merging catalogs. */
+export function messageForSharedSkuInsertError(error, { farmCatalog = false, floor2Match = false } = {}) {
+  const raw = String(error?.message || error || '');
+  if (!/duplicate|unique|already exists/i.test(raw)) return raw || 'Failed to create product';
+  if (farmCatalog && floor2Match) {
+    return 'This SKU matches Floor 2, but the database still treats SKU as globally unique. Run docs/sql/farm-floor2-shared-sku.sql, then save again.';
+  }
+  if (farmCatalog) {
+    return 'This SKU is already used by another farm product. You can use the same SKU as Floor 2.';
+  }
+  return 'This SKU is already used by a warehouse product. Farm / PEP / Lubambe / Factory may reuse a Floor 2 SKU.';
+}
+
+export function copyFloor2IdentityForFarmProduct(floor2Asm, current = {}) {
+  if (!floor2Asm) return current;
+  const name = String(current.name || '').trim() || String(floor2Asm.name || '').trim();
+  const category_id = current.category_id || floor2Asm.category_id || null;
+  const image_url = String(current.image_url || '').trim()
+    || String(floor2Asm.image_url || floor2Asm.thumbnail_url || '').trim()
+    || null;
+  return {
+    ...current,
+    name,
+    category_id,
+    image_url,
+    dim_length: current.dim_length ?? floor2Asm.dim_length ?? null,
+    dim_width: current.dim_width ?? floor2Asm.dim_width ?? null,
+    dim_height: current.dim_height ?? floor2Asm.dim_height ?? null,
+  };
+}
+
+export function warehouseSkuInsertErrorMessage(error, opts = {}) {
+  return messageForSharedSkuInsertError(error, opts);
 }

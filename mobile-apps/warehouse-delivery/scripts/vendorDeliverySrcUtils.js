@@ -25,6 +25,49 @@ const SKIP_BASENAMES = new Set([
 
 const RELATIVE_FROM = /(?:from|import)\s+['"](\.[^'"]+)['"]/g;
 
+const RETRYABLE_WRITE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN']);
+
+function sleep(ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { /* sync wait — postinstall / EAS materialize only */ }
+}
+
+/** Windows AV/indexer often fails writeFileSync with UNKNOWN; write via tmp + retry. */
+function writeUtf8WithRetry(dest, body) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.vendor-${process.pid}-${Date.now()}.tmp`;
+  const attempt = () => {
+    try {
+      fs.chmodSync(dest, 0o666);
+    } catch { /* dest may not exist yet */ }
+    fs.writeFileSync(tmp, body, 'utf8');
+    if (fs.existsSync(dest)) {
+      try {
+        fs.unlinkSync(dest);
+      } catch {
+        fs.rmSync(dest, { force: true });
+      }
+    }
+    fs.renameSync(tmp, dest);
+  };
+  let lastErr;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      attempt();
+      return;
+    } catch (err) {
+      lastErr = err;
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch { /* ignore */ }
+      const code = String(err?.code || '').toUpperCase();
+      if (!RETRYABLE_WRITE_CODES.has(code) || i >= 7) break;
+      sleep(100 * (i + 1));
+    }
+  }
+  throw lastErr;
+}
+
 function resolveJs(fromFile, spec) {
   if (!spec || spec.startsWith('@') || !spec.startsWith('.')) return null;
   const raw = path.normalize(path.join(path.dirname(fromFile), spec));
@@ -98,7 +141,7 @@ function vendorFromRepo() {
   }
   for (const [src, dest] of destBySrc) {
     const body = rewriteInternalImports(fs.readFileSync(src, 'utf8'), src, destBySrc);
-    fs.writeFileSync(dest, body);
+    writeUtf8WithRetry(dest, body);
   }
   console.log(`[vendorDeliverySrcUtils] wrote ${destBySrc.size} files to src-utils/`);
   return true;
@@ -137,7 +180,7 @@ function rewriteAppImports() {
         return `${q}${rel}${q}`;
       });
       if (next !== text) {
-        fs.writeFileSync(full, next);
+        writeUtf8WithRetry(full, next);
         changed += 1;
       }
     }

@@ -384,8 +384,23 @@ try {
   assert(farmHome.includes('deliveryFarmDestWarehouse'), 'Farm destination must be Warehouse (Factory)');
   assert(farmHome.includes('deliveryFarmDestKitwe'), 'Farm destination must be Kitwe');
   assert(farmHome.includes("key: 'factory'"), 'Farm destination includes Factory');
+  assert(farmHome.includes("key: 'floor1'"), 'Farm destination includes Floor 1');
   assert(farmHome.includes("key: 'floor2'"), 'Farm destination includes Floor 2');
   assert(farmHome.includes('farmCartRouteBlockers'), 'Farm destination must enforce product routes');
+  assert(farmHome.includes('destDropdownList'), 'Farm destination routes must be a dropdown column');
+  const overlayRoutes = fs.readFileSync(
+    path.join(appRoot, 'delivery-overlays', 'lib', 'farmDeliveryRoutes.js'),
+    'utf8',
+  );
+  assert(overlayRoutes.includes("'floor1'"), 'overlay farm routes include Floor 1');
+  assert(
+    fs.existsSync(path.join(appRoot, 'delivery-overlays', 'lib', 'farmDeliveryRoutes.js')),
+    'delivery-overlays/lib/farmDeliveryRoutes.js must survive EAS materialize',
+  );
+  assert(
+    fs.existsSync(path.join(appRoot, 'deliveryKit', 'lib', 'farmDeliveryRoutes.js')),
+    'deliveryKit/lib/farmDeliveryRoutes.js required after patches',
+  );
   const farmGrid = fs.readFileSync(
     path.join(appRoot, 'deliveryKit', 'components', 'DeliveryWarehouseProductGrid.js'),
     'utf8',
@@ -398,6 +413,8 @@ try {
     'deliveryFarmContinue',
     'deliveryFarmSend',
     'deliveryFarmDestWarehouse',
+    'deliveryFarmDestPlaceholder',
+    'deliveryFarmDestFloor1',
     'deliveryFarmDestFloor2',
     'filterCarpentry',
     'filterUpholstery',

@@ -47,6 +47,7 @@ import {
   normalizeFarmDeliveryRoutes,
   readFarmDeliveryRoutes,
 } from './utils/farmDeliveryRoutes';
+import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 
 const UNCATEGORIZED_FILTER = '__uncategorized__';
 
@@ -499,6 +500,20 @@ export default function FarmWarehouse1Page({
     }
   }, [assemblyById, cancelNameEdit]);
 
+  const handleAssemblyDimsUpdated = (assemblyId, patch) => {
+    const id = String(assemblyId || '').trim();
+    if (!id) return;
+    setAssemblyById((prev) => {
+      const next = new Map(prev);
+      const existing = next.get(id) || { id };
+      next.set(id, { ...existing, ...patch });
+      return next;
+    });
+    setRows((prev) => prev.map((item) => (
+      String(item.assembly_id || item.id) === id ? { ...item, ...patch } : item
+    )));
+  };
+
   const handleDeleteFarmProduct = async (assemblyId) => {
     if (!canIncreaseFarmStock) return;
     const id = String(assemblyId || '').trim();
@@ -819,6 +834,12 @@ export default function FarmWarehouse1Page({
                         {displayName}
                       </strong>
                     )}
+                    <WarehouseAssemblyInlineSpecs
+                      assembly={asm || { id: aid, ...(source || {}) }}
+                      canEdit={canIncreaseFarmStock}
+                      onUpdated={handleAssemblyDimsUpdated}
+                      onError={(msg) => setError(msg || 'Failed to save dimensions')}
+                    />
                   </div>
                   <div className="kitwe-catalog-product-row__category">
                     <span className="kitwe-catalog-product-row__category-label">

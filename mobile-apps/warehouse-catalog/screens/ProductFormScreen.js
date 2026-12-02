@@ -76,6 +76,9 @@ export default function ProductFormScreen({ route, navigation }) {
   const [turkishName, setTurkishName] = useState('');
   const [unitsPerCarton, setUnitsPerCarton] = useState('1');
   const [familySku, setFamilySku] = useState(prefill.family_sku || '');
+  const [dimLength, setDimLength] = useState(prefill.dim_length != null ? String(prefill.dim_length) : '');
+  const [dimWidth, setDimWidth] = useState(prefill.dim_width != null ? String(prefill.dim_width) : '');
+  const [dimHeight, setDimHeight] = useState(prefill.dim_height != null ? String(prefill.dim_height) : '');
   const [finishedOnly, setFinishedOnly] = useState(isFarmPortal);
   const [packetCount, setPacketCount] = useState(prefill.packet_count || '');
   const [categoryId, setCategoryId] = useState(prefill.category_id || '');
@@ -97,7 +100,7 @@ export default function ProductFormScreen({ route, navigation }) {
   const [productPhoto, setProductPhoto] = useState(null);
   const productPhotoRef = useRef(null);
   productPhotoRef.current = productPhoto;
-  const farmSkuAutoRef = useRef(false);
+  const [farmFloor2SkuHint, setFarmFloor2SkuHint] = useState('');
   const skuInputRef = useRef(null);
   const nameInputRef = useRef(null);
   const turkishNameInputRef = useRef(null);
@@ -431,7 +434,9 @@ export default function ProductFormScreen({ route, navigation }) {
     setSkuGenBusy(true);
     setError('');
     try {
-      const { sku: generated } = await warehouseMobileRequest('generate-unique-sku', {});
+      const { sku: generated } = await warehouseMobileRequest('generate-unique-sku', {
+        farm_catalog: isFarmPortal,
+      });
       if (generated) {
         setFamilySku(String(generated).toUpperCase());
         setNotice('Random SKU generated — still editable before save.');
@@ -444,24 +449,33 @@ export default function ProductFormScreen({ route, navigation }) {
     }
   };
 
-  useEffect(() => {
-    if (!isFarmPortal || existing || bomEditMode || farmSkuAutoRef.current) return;
-    if (String(familySku || '').trim()) {
-      farmSkuAutoRef.current = true;
+  const applyFarmSkuFloor2Match = useCallback((rawSku) => {
+    if (!isFarmPortal || existing) {
+      setFarmFloor2SkuHint('');
       return;
     }
-    farmSkuAutoRef.current = true;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { sku: generated } = await warehouseMobileRequest('generate-unique-sku', {});
-        if (!cancelled && generated) setFamilySku(String(generated).toUpperCase());
-      } catch {
-        farmSkuAutoRef.current = false;
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [bomEditMode, existing, familySku, isFarmPortal]);
+    const sku = normalizeWarehouseProductSku(rawSku);
+    if (!sku) {
+      setFarmFloor2SkuHint('');
+      return;
+    }
+    const rows = catalog?.assemblies || getWarehouseCatalogCache()?.assemblies || [];
+    const hit = (rows || []).find((row) => {
+      const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      if (meta.farm_catalog === true || meta.farm_warehouse_product === true) return false;
+      return String(row.family_sku || '').trim().toUpperCase() === sku.toUpperCase();
+    });
+    if (!hit) {
+      setFarmFloor2SkuHint('');
+      return;
+    }
+    setFarmFloor2SkuHint(`Matches Floor 2: ${hit.name || hit.family_sku}`);
+    if (!String(name || '').trim() && hit.name) setName(hit.name);
+    if (!categoryId && hit.category_id) setCategoryId(hit.category_id);
+    if (!String(dimLength || '').trim() && hit.dim_length != null) setDimLength(String(hit.dim_length));
+    if (!String(dimWidth || '').trim() && hit.dim_width != null) setDimWidth(String(hit.dim_width));
+    if (!String(dimHeight || '').trim() && hit.dim_height != null) setDimHeight(String(hit.dim_height));
+  }, [catalog?.assemblies, categoryId, dimHeight, dimLength, dimWidth, existing, isFarmPortal, name]);
 
   const onPacketSearchSubmit = () => {
     const value = packetSearchRef.current || packetSearch;
@@ -510,6 +524,9 @@ export default function ProductFormScreen({ route, navigation }) {
       if (isFarmPortal) {
         payload.create_portal = 'warehouse-farm-1';
         payload.farm_qty = 0;
+        payload.dim_length = dimLength;
+        payload.dim_width = dimWidth;
+        payload.dim_height = dimHeight;
       }
       if (bomEditMode) {
         payload.id = editAssemblyId;
@@ -773,7 +790,10 @@ export default function ProductFormScreen({ route, navigation }) {
             value={familySku}
             editable={!existing}
             mono
-            onBlur={wrapSkuBlur(normalizeSkuField)}
+            onBlur={wrapSkuBlur(() => {
+              normalizeSkuField();
+              applyFarmSkuFloor2Match(familySkuRef.current);
+            })}
             inputRef={skuInputRef}
             returnKeyType="done"
             onChangeText={wedgeAwareTextChange(setFamilySku, {
@@ -787,9 +807,37 @@ export default function ProductFormScreen({ route, navigation }) {
             })}
             onSubmitEditing={() => {
               normalizeSkuField();
+              applyFarmSkuFloor2Match(familySkuRef.current);
               onProductSkuSubmit();
             }}
           />
+          {isFarmPortal && !existing ? (
+            <Text style={styles.fieldHint}>
+              {farmFloor2SkuHint || 'Type the Floor 2 SKU to use the same product. Farm catalog stays separate.'}
+            </Text>
+          ) : null}
+          {isFarmPortal ? (
+            <>
+              <Field
+                label="Length (cm)"
+                value={dimLength}
+                onChangeText={setDimLength}
+                keyboardType="decimal-pad"
+              />
+              <Field
+                label="Width (cm)"
+                value={dimWidth}
+                onChangeText={setDimWidth}
+                keyboardType="decimal-pad"
+              />
+              <Field
+                label="Height (cm)"
+                value={dimHeight}
+                onChangeText={setDimHeight}
+                keyboardType="decimal-pad"
+              />
+            </>
+          ) : null}
         </>
       )}
       {showPacketBomFields && (

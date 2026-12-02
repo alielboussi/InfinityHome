@@ -28,6 +28,7 @@ import {
   normalizeFarmDeliveryRoutes,
   readFarmDeliveryRoutes,
 } from '../shared/farmDeliveryRoutes';
+import { assemblyDimsDraftFromItem, formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
@@ -219,6 +220,11 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           )}
           <Text style={farmCardStyles.cardTitle} numberOfLines={2}>{group.displayName}</Text>
           <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
+          {formatAssemblyDimensions(product) ? (
+            <Text style={farmCardStyles.cardDims} numberOfLines={1}>
+              {formatAssemblyDimensions(product)}
+            </Text>
+          ) : null}
           {isFarmBoardCatalogCategory(product?.category_name) ? (
             <Text style={farmCardStyles.cardCat} numberOfLines={1}>
               Color # {readFarmCatalogNumber(product) || '—'}
@@ -263,6 +269,7 @@ const farmCardStyles = StyleSheet.create({
   qtyTotal: { marginTop: 2 },
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
   cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1 },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
   cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2 },
   qtyFooter: {
     marginTop: 4,
@@ -283,6 +290,7 @@ export default function FarmWarehouseScreen() {
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
   const [catalogDraftById, setCatalogDraftById] = useState({});
   const [routeDraftById, setRouteDraftById] = useState({});
+  const [dimsDraftById, setDimsDraftById] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -425,6 +433,12 @@ export default function FarmWarehouseScreen() {
       if (id) cats[id] = readFarmCatalogNumber(item);
     });
     setCatalogDraftById(cats);
+    const dims = {};
+    (group.items || []).forEach((item) => {
+      const id = String(item.assembly_id || item.id || '');
+      if (id) dims[id] = assemblyDimsDraftFromItem(item);
+    });
+    setDimsDraftById(dims);
     setInlayGroupKey(group.key);
   }, [busyId, farmLocationId, warehouses]);
 
@@ -456,6 +470,39 @@ export default function FarmWarehouseScreen() {
       const n = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0) + direction);
       return { ...prev, [draftKey]: String(n) };
     });
+  };
+
+  const handleSaveFarmDimensions = async (item) => {
+    if (!canIncreaseStock || busyId) return;
+    const aid = String(item?.assembly_id || item?.id || '').trim();
+    if (!aid) return;
+    const draft = dimsDraftById[aid] || assemblyDimsDraftFromItem(item);
+    setBusyId(`dims-${aid}`);
+    try {
+      const res = await warehouseMobileRequest('catalog-farm-update-dimensions', {
+        assembly_id: aid,
+        dim_length: draft.dim_length === '' ? null : draft.dim_length,
+        dim_width: draft.dim_width === '' ? null : draft.dim_width,
+        dim_height: draft.dim_height === '' ? null : draft.dim_height,
+      });
+      const patch = {
+        dim_length: res?.dim_length ?? null,
+        dim_width: res?.dim_width ?? null,
+        dim_height: res?.dim_height ?? null,
+      };
+      setProducts((prev) => prev.map((row) => (
+        String(row.assembly_id || row.id) === aid ? { ...row, ...patch } : row
+      )));
+      setDimsDraftById((prev) => {
+        const copy = { ...prev };
+        delete copy[aid];
+        return copy;
+      });
+    } catch (e) {
+      Alert.alert('Dimensions not saved', e?.message || 'Could not save dimensions.');
+    } finally {
+      setBusyId('');
+    }
   };
 
   const handleSaveFarmDeliveryRoutes = async (item) => {
@@ -749,6 +796,76 @@ export default function FarmWarehouseScreen() {
                             ) : null}
                           </View>
                         ) : null}
+                        <Text style={styles.routeHint}>Dimensions (cm)</Text>
+                        <View style={styles.dimEditRow}>
+                          {(() => {
+                            const dimDraft = dimsDraftById[id] || assemblyDimsDraftFromItem(item);
+                            const isDimBusy = busyId === `dims-${id}`;
+                            return (
+                              <>
+                                <Text style={styles.dimLabel}>L</Text>
+                                <TextInput
+                                  style={styles.dimInput}
+                                  keyboardType="decimal-pad"
+                                  value={dimDraft.dim_length}
+                                  editable={canIncreaseStock && !isDimBusy}
+                                  placeholder="—"
+                                  placeholderTextColor={theme.textMuted}
+                                  onChangeText={(txt) =>
+                                    setDimsDraftById((prev) => ({
+                                      ...prev,
+                                      [id]: { ...dimDraft, dim_length: txt.replace(/[^0-9.]/g, '') },
+                                    }))
+                                  }
+                                />
+                                <Text style={styles.dimSep}>×</Text>
+                                <Text style={styles.dimLabel}>W</Text>
+                                <TextInput
+                                  style={styles.dimInput}
+                                  keyboardType="decimal-pad"
+                                  value={dimDraft.dim_width}
+                                  editable={canIncreaseStock && !isDimBusy}
+                                  placeholder="—"
+                                  placeholderTextColor={theme.textMuted}
+                                  onChangeText={(txt) =>
+                                    setDimsDraftById((prev) => ({
+                                      ...prev,
+                                      [id]: { ...dimDraft, dim_width: txt.replace(/[^0-9.]/g, '') },
+                                    }))
+                                  }
+                                />
+                                <Text style={styles.dimSep}>×</Text>
+                                <Text style={styles.dimLabel}>H</Text>
+                                <TextInput
+                                  style={styles.dimInput}
+                                  keyboardType="decimal-pad"
+                                  value={dimDraft.dim_height}
+                                  editable={canIncreaseStock && !isDimBusy}
+                                  placeholder="—"
+                                  placeholderTextColor={theme.textMuted}
+                                  onChangeText={(txt) =>
+                                    setDimsDraftById((prev) => ({
+                                      ...prev,
+                                      [id]: { ...dimDraft, dim_height: txt.replace(/[^0-9.]/g, '') },
+                                    }))
+                                  }
+                                />
+                                <Text style={styles.dimUnit}>cm</Text>
+                                {canIncreaseStock ? (
+                                  <Pressable
+                                    style={styles.catalogSave}
+                                    disabled={Boolean(busyId)}
+                                    onPress={() => handleSaveFarmDimensions(item)}
+                                  >
+                                    <Text style={styles.catalogSaveText}>
+                                      {busyId === `dims-${id}` ? '…' : 'Save'}
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                              </>
+                            );
+                          })()}
+                        </View>
                         <Text style={styles.routeHint}>Delivery routes</Text>
                         <View style={styles.routeRow}>
                           {FARM_DELIVERY_ROUTE_KEYS.map((key) => {
@@ -1250,6 +1367,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   catalogSaveText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
+  dimEditRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  dimLabel: { fontSize: 12, fontWeight: '700', color: theme.textMuted },
+  dimSep: { fontSize: 14, color: theme.textMuted },
+  dimUnit: { fontSize: 12, color: theme.textMuted, marginRight: 4 },
+  dimInput: {
+    width: 52,
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 6,
+    color: theme.text,
+    fontSize: 14,
+    textAlign: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
   routeHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 8 },
   routeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 6 },
   routeChip: {

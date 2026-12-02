@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { assertZambiaNationalPhone } from '../src/utils/zambiaPhoneDigits.js';
+import { assertCustomerOrderZambiaPhone } from '../src/utils/quoteSendOrderValidate.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function read(rel) {
@@ -25,6 +26,10 @@ try {
   assertZambiaNationalPhone('+260966898777', '+260');
   assertZambiaNationalPhone('0966898777', '+260');
   assertZambiaNationalPhone('+2600966898777', '+260');
+  assertZambiaNationalPhone('0966 898 777', '+260');
+  assertZambiaNationalPhone('00260966898777', '+260');
+  assertZambiaNationalPhone('2609668987770', '+260');
+  assertZambiaNationalPhone('+260 096 689 8777', '+260');
   let threw = false;
   try {
     assertZambiaNationalPhone('09712345', '+260');
@@ -32,6 +37,10 @@ try {
     threw = true;
   }
   assert(threw, 'short Zambia numbers must fail');
+
+  assertCustomerOrderZambiaPhone('09668987770', '+260');
+  assertCustomerOrderZambiaPhone('', '+260');
+  assertCustomerOrderZambiaPhone('97', '+260');
 
   const create = read('src/Quotationer.js');
   assert(create.includes('Customer orders can only use products from Quotationer'), 'customer create must block Floor 2 products');
@@ -56,7 +65,10 @@ try {
   assert(send.includes("targetKinds: ['productionCarpentry']"), 'priced PDF must go only to Carpentry Production');
   assert(send.includes('assertCustomerOrderCatalogLines'), 'send order must enforce catalog-only customer lines');
   assert(send.includes('assertShowroomOrderFloor2Lines'), 'send order must enforce Floor 2 showroom lines');
-  assert(send.includes('assertCustomerOrderZambiaPhone'), 'send order must enforce Zambia phone');
+  assert(send.includes('assertCustomerOrderZambiaPhone'), 'send order must coerce Zambia phone');
+  const sendValidate = read('src/utils/quoteSendOrderValidate.js');
+  assert(sendValidate.includes('coerceZambiaNationalPhone'), 'Send Order must coerce messy Zambia phones instead of blocking');
+  assert(!sendValidate.includes('zambiaPhoneErrorMessage'), 'Send Order must not surface the 9-digit Zambia phone error');
 
   const showroom = read('src/components/HassanShowroomOrderForm.js');
   assert(!showroom.includes('Showroom orders can only use products with Floor 2 stock.'), 'showroom must allow qty 0');

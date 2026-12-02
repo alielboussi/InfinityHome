@@ -19,7 +19,12 @@ import {
   warehouseCatalogAllowsSetCreate,
 } from '../../src/constants/warehouseShowroomLocations.js';
 import { resolveFarmWarehouse1Location } from '../../src/constants/farmWarehouseLocations.js';
-import { farmCatalogMetadata } from '../../src/utils/farmWarehouseCatalogView.js';
+import {
+  copyFloor2IdentityForFarmProduct,
+  farmCatalogMetadata,
+  findAssemblyBySkuInScope,
+  messageForSharedSkuInsertError,
+} from '../../src/utils/farmWarehouseCatalogView.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import {
   validateSetComponentAssembly,
@@ -785,8 +790,38 @@ export async function saveAssemblyForMobile(sb, payload) {
     updated_at: now,
     ...(isFarmPortal ? { metadata: farmCatalogMetadata({}) } : {}),
   };
+  if (isFarmPortal) {
+    const { data: skuRows } = await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height');
+    const floor2 = findAssemblyBySkuInScope(skuRows || [], familySku, { farmCatalog: false });
+    const copied = copyFloor2IdentityForFarmProduct(floor2, {
+      name: row.name,
+      category_id: row.category_id,
+      image_url: row.image_url,
+      dim_length: row.dim_length,
+      dim_width: row.dim_width,
+      dim_height: row.dim_height,
+    });
+    row.name = copied.name;
+    row.category_id = copied.category_id;
+    if (copied.image_url) row.image_url = copied.image_url;
+    row.dim_length = copied.dim_length ?? row.dim_length;
+    row.dim_width = copied.dim_width ?? row.dim_width;
+    row.dim_height = copied.dim_height ?? row.dim_height;
+  }
   const { error } = await sb.from(ASSEMBLIES).insert(row);
-  if (error) throw new Error(error.message || 'Failed to create product');
+  if (error) {
+    const floor2 = isFarmPortal
+      ? findAssemblyBySkuInScope(
+        (await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata').eq('family_sku', familySku)).data || [],
+        familySku,
+        { farmCatalog: false },
+      )
+      : null;
+    throw new Error(messageForSharedSkuInsertError(error, {
+      farmCatalog: isFarmPortal,
+      floor2Match: Boolean(floor2),
+    }));
+  }
 
   await syncAssemblyLocations(sb, id, locationIds);
   await syncAssemblyColors(sb, id, colorIds);
