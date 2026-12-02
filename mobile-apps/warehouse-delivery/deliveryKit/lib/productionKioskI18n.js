@@ -1115,6 +1115,8 @@ const UI_STRINGS = {
   deliveryFarmAlertEmptyCartBody: { en: 'Add products before continuing.', ar: 'أضف منتجات قبل المتابعة.' },
   deliveryFarmOnHand: { en: 'On hand: {n}', ar: 'المتوفر: {n}' },
   deliveryFarmQtyLabel: { en: 'Quantity', ar: 'الكمية' },
+  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
+  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
   deliveryFarmQtyMax: { en: 'Max {n}', ar: 'الحد {n}' },
   deliveryFarmAddToCart: { en: 'Add to cart', ar: 'إضافة إلى السلة' },
   deliveryFarmScanTitle: { en: 'Quantity', ar: 'الكمية' },

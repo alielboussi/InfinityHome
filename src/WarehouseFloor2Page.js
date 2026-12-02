@@ -24,7 +24,7 @@ import { useAuthProfileMobileGrant } from './hooks/useAuthProfileMobileGrant';
 import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
 import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
-import { formatAssemblyDimensions } from './utils/warehouseAssemblySpecs';
+import { formatAssemblyDimensions, formatAssemblyVolume } from './utils/warehouseAssemblySpecs';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 import { isWarehouseAccessorySubcategory } from './utils/warehouseAccessoryCatalog';
 
@@ -532,6 +532,8 @@ export default function WarehouseFloor2Page({
               const asm = assemblyById.get(aid);
               const sku = asm?.family_sku || '—';
               const dimensionsText = asm ? formatAssemblyDimensions(asm) : '';
+              const stockQty = Math.max(0, Number(row.quantity) || 0);
+              const volumeText = asm ? formatAssemblyVolume(asm, stockQty) : '';
               const displayName = floor2ProductDisplayName(asm, group.familyBase);
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
@@ -600,8 +602,9 @@ export default function WarehouseFloor2Page({
                       </strong>
                     )}
                     {dimensionsText ? (
-                      <span className="kitwe-catalog-product-row__dims" title="From warehouse catalog (Floor 1)">
+                      <span className="kitwe-catalog-product-row__dims" title="From warehouse catalog (Floor 1). Total m³ = L×W×H × qty in stock.">
                         {dimensionsText}
+                        {volumeText ? ` · ${volumeText}` : ''}
                       </span>
                     ) : null}
                   </div>

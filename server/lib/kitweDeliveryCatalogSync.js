@@ -216,10 +216,12 @@ export function assemblyUnitsFullyReceived(sessionLines) {
     if (!asmLines.every(entryReceived)) continue;
     const kitweLines = asmLines.filter(lineEligibleForKitweRetailCatalog);
     if (!kitweLines.length) continue;
-    const qty = kitweLines.reduce(
-      (sum, line) => sum + deliveryFinishedUnitsFromEntryMetadata(line, [], null),
-      0,
-    );
+    const qty = kitweLines.reduce((sum, line) => {
+      const meta = line?.metadata || {};
+      const storedUnits = Math.max(0, Math.floor(Number(meta.units) || 0));
+      if (meta.kitwe_products_credit === true && storedUnits > 0) return sum + storedUnits;
+      return sum + deliveryFinishedUnitsFromEntryMetadata(line, [], null);
+    }, 0);
     units.set(aid, Math.max(1, qty));
   }
   for (const [aid, asmLines] of byAssembly.entries()) {

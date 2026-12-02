@@ -346,13 +346,16 @@ export async function fetchFarmCatalogList() {
   return payload;
 }
 
-export async function postCreateFarmProduct({ name, sku, quantity }) {
+export async function postCreateFarmProduct({ name, sku, quantity, dim_length, dim_width, dim_height }) {
   invalidateProductionPortalSnapshotCache();
   return postCarpentryCatalog({
     op: 'create-farm-product',
     name,
     sku,
     quantity,
+    dim_length,
+    dim_width,
+    dim_height,
   });
 }
 

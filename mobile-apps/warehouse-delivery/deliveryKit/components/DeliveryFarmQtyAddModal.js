@@ -11,9 +11,12 @@ export default function DeliveryFarmQtyAddModal({
   productName = '',
   productSku = '',
   maxQty = 0,
+  unitsPerCarton = 1,
   onClose,
   onConfirm,
 }) {
+  const per = Math.max(1, Math.floor(Number(unitsPerCarton) || 1));
+  const boxMode = per > 1;
   const [qty, setQty] = useState('1');
 
   useEffect(() => {
@@ -45,8 +48,15 @@ export default function DeliveryFarmQtyAddModal({
             <Text style={[styles.sku, { textAlign }]}>{productSku}</Text>
           ) : null}
           <Text style={[kiosk.label, { textAlign, marginTop: 12 }]}>
-            {tUi('deliveryFarmQtyLabel', locale)}
+            {boxMode
+              ? tUi('deliveryFarmQtyLabelBoxes', locale)
+              : tUi('deliveryFarmQtyLabel', locale)}
           </Text>
+          {boxMode ? (
+            <Text style={[kiosk.metaLine, { textAlign }]}>
+              {tUi('deliveryFarmBoxHint', locale).replace('{n}', String(per))}
+            </Text>
+          ) : null}
           <TextInput
             style={[kiosk.input, { textAlign }]}
             keyboardType="number-pad"

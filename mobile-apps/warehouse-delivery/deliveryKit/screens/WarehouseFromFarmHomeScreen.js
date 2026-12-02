@@ -21,6 +21,12 @@ import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { theme } from '../shared/theme';
 import { kioskFooterBottomPad } from '../lib/kioskLayout';
 import { farmCartRouteBlockers } from '../lib/farmDeliveryRoutes';
+import {
+  farmBoxesToFinishedUnits,
+  farmInventoryFinishedUnits,
+  resolveFarmUnitsPerCarton,
+} from '../shared/farmBoxStock';
+import { boxCountFromFinishedUnits, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
 
 const FARM = {
   bar: '#047857',
@@ -121,12 +127,28 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
     return map;
   }, [cart]);
 
-  const remainingQty = useCallback((product) => {
+  const productUnitsPerCarton = useCallback((product) => (
+    resolveFarmUnitsPerCarton(product, products)
+  ), [products]);
+
+  const productFinishedOnHand = useCallback((product) => {
+    const per = productUnitsPerCarton(product);
+    return farmInventoryFinishedUnits(product?.farm_qty, per);
+  }, [productUnitsPerCarton]);
+
+  const remainingFinishedQty = useCallback((product) => {
     const aid = String(product?.assembly_id || product?.id || '').trim();
-    const farm = Math.max(0, Math.floor(Number(product?.farm_qty) || 0));
+    const farm = productFinishedOnHand(product);
     const used = Math.max(0, Math.floor(Number(cartQtyById[aid]) || 0));
     return Math.max(0, farm - used);
-  }, [cartQtyById]);
+  }, [cartQtyById, productFinishedOnHand]);
+
+  const remainingQty = useCallback((product) => {
+    const remainUnits = remainingFinishedQty(product);
+    const per = productUnitsPerCarton(product);
+    if (per > 1) return boxCountFromFinishedUnits(remainUnits, per);
+    return remainUnits;
+  }, [productUnitsPerCarton, remainingFinishedQty]);
 
   const filtered = useMemo(() => {
     const q = String(search || '').trim().toLowerCase();
@@ -149,10 +171,15 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       return false;
     }
     const aid = String(product.assembly_id || product.id || '').trim();
-    const farmMax = Math.max(0, Math.floor(Number(product.farm_qty) || 0));
-    const used = Math.max(0, Math.floor(Number(cartQtyById[aid]) || 0));
+    const per = productUnitsPerCarton(product);
+    const farmMaxUnits = productFinishedOnHand(product);
+    const farmMax = per > 1 ? boxCountFromFinishedUnits(farmMaxUnits, per) : farmMaxUnits;
+    const usedUnits = Math.max(0, Math.floor(Number(cartQtyById[aid]) || 0));
+    const used = per > 1 ? boxCountFromFinishedUnits(usedUnits, per) : usedUnits;
     const max = Math.max(0, farmMax - used);
-    const qty = Math.max(1, Math.floor(Number(qtyRaw) || 0));
+    const qtyBoxes = Math.max(1, Math.floor(Number(qtyRaw) || 0));
+    const qty = per > 1 ? farmBoxesToFinishedUnits(qtyBoxes, per) : qtyBoxes;
+    const farmMaxCompare = farmMaxUnits;
     if (farmMax < 1 || max < 1) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
@@ -160,7 +187,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return false;
     }
-    if (qty > max) {
+    if (qtyBoxes > max) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
         tUi('deliveryFarmAlertAvailable', locale).replace('{n}', String(max)),
@@ -171,7 +198,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       const existing = prev.find((row) => row.assembly_id === aid);
       if (existing) {
         const nextQty = existing.quantity + qty;
-        if (nextQty > farmMax) {
+        if (nextQty > farmMaxCompare) {
           Alert.alert(
             tUi('deliveryFarmAlertInsufficient', locale),
             tUi('deliveryFarmAlertExceeds', locale).replace('{n}', String(farmMax)),
@@ -188,11 +215,12 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
         family_sku: product.family_sku || '',
         catalog_number: product.catalog_number || '',
         quantity: qty,
-        max_qty: farmMax,
+        max_qty: farmMaxCompare,
+        units_per_carton: per,
       }];
     });
     return true;
-  }, [cartQtyById, locale]);
+  }, [cartQtyById, locale, productFinishedOnHand, productUnitsPerCarton]);
 
   const onScan = useCallback((value) => {
     const hit = matchProductByScan(productsRef.current, value);
@@ -204,7 +232,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return;
     }
-    const farmQty = Math.max(0, Number(hit.farm_qty) || 0);
+    const farmQty = remainingQty(hit);
     if (farmQty < 1) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
@@ -322,15 +350,15 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
   const cartTotal = cart.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
 
   const gridProducts = useMemo(
-    () => (filtered || []).filter((p) => Math.max(0, Number(p.farm_qty) || 0) > 0),
-    [filtered],
+    () => (filtered || []).filter((p) => productFinishedOnHand(p) > 0),
+    [filtered, productFinishedOnHand],
   );
 
   const onGridSelect = useCallback((p) => {
     if (remainingQty(p) < 1) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
-        tUi('deliveryFarmAlertAvailable', locale).replace('{n}', String(Math.max(0, Number(p.farm_qty) || 0))),
+        tUi('deliveryFarmAlertAvailable', locale).replace('{n}', String(remainingQty(p))),
       );
       return;
     }
@@ -343,10 +371,14 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
   );
 
   const gridQtyLabel = useCallback((p) => {
-    const remain = remainingQty(p);
-    const farm = Math.max(0, Number(p.farm_qty) || 0);
-    return tUi('deliveryFarmOnHand', locale).replace('{n}', String(remain === farm ? farm : remain));
-  }, [locale, remainingQty]);
+    const per = productUnitsPerCarton(p);
+    const remainUnits = remainingFinishedQty(p);
+    if (per > 1) {
+      const boxes = boxCountFromFinishedUnits(remainUnits, per);
+      return `${boxes} box${boxes === 1 ? '' : 'es'}`;
+    }
+    return String(remainUnits);
+  }, [productUnitsPerCarton, remainingFinishedQty]);
 
   const gridSku = useCallback((p) => String(p?.family_sku || p?.sku || '').trim(), []);
   const gridDisabled = useCallback((p) => remainingQty(p) < 1, [remainingQty]);
@@ -526,7 +558,9 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
                 </Text>
               ) : null}
               <Text style={[kiosk.cartMeta, { textAlign }]}>
-                {tUi('deliveryQtyShort', locale).replace('{n}', String(line.quantity))}
+                {Number(line.units_per_carton) > 1
+                  ? formatWarehouseBoxAndUnitStock(line.quantity, line.units_per_carton).text
+                  : tUi('deliveryQtyShort', locale).replace('{n}', String(line.quantity))}
               </Text>
             </View>
             <Pressable
@@ -595,6 +629,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
           ].filter(Boolean).join(' · ')
         }
         maxQty={scanQtyProduct ? remainingQty(scanQtyProduct) : 0}
+        unitsPerCarton={scanQtyProduct ? productUnitsPerCarton(scanQtyProduct) : 1}
         onClose={() => setScanQtyProduct(null)}
         onConfirm={onScanQtyConfirm}
       />

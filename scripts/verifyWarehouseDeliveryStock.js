@@ -19,6 +19,13 @@ assert(acceptStock.includes('adjustPacketStock'), 'acceptStock must adjust wareh
 assert(acceptStock.includes('recomputeWarehouseStockForPacketTouch'), 'acceptStock must touch linked assemblies per packet');
 assert(acceptStock.includes('recomputeWarehouseLocationStockServer'), 'acceptStock must full recompute both locations');
 assert(kitweSync.includes('addProductInventoryAtKitwe'), 'Kitwe sync must credit POS inventory at Kitwe');
+assert(kitweSync.includes('deliveryFinishedUnitsFromEntryMetadata'), 'Hassan accept injects finished pieces (boxes × units/box) into Kitwe');
+assert(kitweSync.includes('kitwe_products_credit'), 'farm→Kitwe accept credits metadata.units (pieces)');
+assert(acceptStock.includes('kitwe_products_credit'), 'Kitwe assembly stock on accept uses metadata.units');
+assert(
+  fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8').includes('deliveryTruckBoxesToFinishedUnits'),
+  'Floor 1 delivery submit converts truck boxes to finished pieces',
+);
 assert(accept.includes('readKitweAssemblyInventoryQtyMap'), 'accept must snapshot Kitwe assembly qty before/after BOM recompute');
 assert(accept.includes('kitweQtyBeforeStockAccept'), 'accept must snapshot Kitwe qty before stock move for catalog sync');
 assert(kitweSync.includes('catalogDelta - stockGain'), 'Kitwe sync must not double-count BOM recompute with catalog delta');

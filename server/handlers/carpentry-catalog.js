@@ -216,6 +216,11 @@ export default async function handler(req, res) {
         name: body.name,
         sku: body.sku || body.family_sku || body.familySku,
         quantity: body.quantity ?? body.farm_qty ?? 0,
+        categoryId: body.category_id || body.categoryId,
+        dimLength: body.dim_length ?? body.dimLength,
+        dimWidth: body.dim_width ?? body.dimWidth,
+        dimHeight: body.dim_height ?? body.dimHeight,
+        catalogNumber: body.catalog_number ?? body.catalogNumber ?? body.farm_catalog_number,
       });
       res.status(200).json({ ok: true, ...result });
       return;

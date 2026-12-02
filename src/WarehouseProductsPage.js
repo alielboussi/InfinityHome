@@ -1018,6 +1018,7 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
                       </div>
                       <WarehouseAssemblyInlineSpecs
                         assembly={assembly}
+                        stockQty={complete}
                         canEdit={canManage}
                         onUpdated={handleAssemblyFieldsUpdated}
                         onError={(msg) => setError(msg)}

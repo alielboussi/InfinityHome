@@ -209,7 +209,16 @@ export async function moveAssembliesForDeliveryReceive(sb, lines, {
   for (const line of lines || []) {
     if (!deliveryEntryFinishedUnit(line)) continue;
     const aid = String(line.metadata?.assembly_id || '').trim();
-    const qty = Math.max(0, Number(line.quantity) || 0);
+    const meta = line.metadata || {};
+    const creditedUnits = Math.max(0, Number(meta.units) || 0);
+    const qty = Math.max(
+      0,
+      Number(
+        (meta.kitwe_products_credit === true && creditedUnits > 0)
+          ? creditedUnits
+          : line.quantity,
+      ) || 0,
+    );
     if (!aid || qty < 1) continue;
     if (line.metadata?.admin_queue_delivery === true) {
       continue;

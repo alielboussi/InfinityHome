@@ -37,7 +37,6 @@ import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManife
 import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
 import {
-  isFarmBoardCatalogCategory,
   normalizeFarmCatalogNumber,
   readFarmCatalogNumber,
 } from './utils/farmBoardCatalogNumber';
@@ -48,6 +47,13 @@ import {
   readFarmDeliveryRoutes,
 } from './utils/farmDeliveryRoutes';
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
+import {
+  farmBoxesToFinishedUnits,
+  farmInventoryBoxCount,
+  farmBoxStockLabel,
+  resolveFarmUnitsPerCarton,
+} from './utils/farmBoxStock';
+import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 
 const UNCATEGORIZED_FILTER = '__uncategorized__';
 
@@ -139,6 +145,7 @@ export default function FarmWarehouse1Page({
   const [warehouses, setWarehouses] = useState(() =>
     FARM_GROUP_WAREHOUSE_DEFS.map((d) => ({ id: d.key, name: d.name, label: d.label, key: d.key })),
   );
+  const [categoryDialogAssembly, setCategoryDialogAssembly] = useState(null);
   const [nameEdit, setNameEdit] = useState(null);
   const nameInputRef = useRef(null);
   const nameDraftRef = useRef('');
@@ -314,7 +321,7 @@ export default function FarmWarehouse1Page({
       }
       const { data: assemblyRows, error: asmErr } = await db
         .from('warehouse_assemblies')
-        .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height');
+        .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
       if (asmErr) throw new Error(asmErr.message || 'Failed to load farm products');
       const assemblies = assemblyRows || [];
       assemblies.forEach((a) => {
@@ -419,7 +426,7 @@ export default function FarmWarehouse1Page({
       if (ids.length) {
         const { data: photoRows } = await db
           .from('warehouse_assemblies')
-          .select('id, name, family_sku, metadata, category_id, dim_length, dim_width, dim_height')
+          .select('id, name, family_sku, metadata, category_id, dim_length, dim_width, dim_height, units_per_carton')
           .in('id', ids);
         (photoRows || []).forEach((a) => {
           const id = String(a.id);
@@ -537,7 +544,6 @@ export default function FarmWarehouse1Page({
     const id = String(assemblyId || '').trim();
     const locId = String(activeWarehouse.id || '').trim();
     if (!id || !locId || !canIncreaseFarmStock || rowSaveLockRef.current) return;
-    const isBoard = isFarmBoardCatalogCategory(categoryName(asm?.category_id));
     const nextColor = normalizeFarmCatalogNumber(
       catalogEditById[id] ?? readFarmCatalogNumber({ ...asm, ...row }),
     );
@@ -545,8 +551,13 @@ export default function FarmWarehouse1Page({
       routeEditById[id] ?? readFarmDeliveryRoutes({ ...asm, ...row }),
     );
     const currentQty = locationQtyByAssembly.get(id) ?? 0;
-    const rawQty = stockEditById[id] !== undefined ? stockEditById[id] : currentQty;
-    const nextQty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    const peerList = [...assemblyById.values()];
+    const per = resolveFarmUnitsPerCarton(asm || row, peerList);
+    const rawQty = stockEditById[id] !== undefined
+      ? stockEditById[id]
+      : farmInventoryBoxCount(currentQty, per);
+    const nextBoxes = Math.max(0, Math.floor(Number(rawQty) || 0));
+    const nextQty = farmBoxesToFinishedUnits(nextBoxes, per);
     rowSaveLockRef.current = true;
     setBusyId(`row-${id}`);
     setError('');
@@ -555,7 +566,7 @@ export default function FarmWarehouse1Page({
         ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
         farm_delivery_routes: nextRoutes,
       };
-      if (isBoard) metadata.farm_catalog_number = nextColor || null;
+      metadata.farm_catalog_number = nextColor || null;
       const { error: updErr } = await db
         .from('warehouse_assemblies')
         .update({ metadata, updated_at: new Date().toISOString() })
@@ -569,7 +580,7 @@ export default function FarmWarehouse1Page({
       });
       setRows((prev) => prev.map((item) => (
         String(item.assembly_id || item.id) === id
-          ? { ...item, catalog_number: isBoard ? nextColor : item.catalog_number, farm_delivery_routes: nextRoutes }
+          ? { ...item, catalog_number: nextColor, farm_delivery_routes: nextRoutes }
           : item
       )));
       setCatalogEditById((prev) => {
@@ -639,14 +650,17 @@ export default function FarmWarehouse1Page({
   };
 
   const renderStockEditor = (aid, rowQty, asm, source) => {
+    const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
+    const boxDisplay = farmInventoryBoxCount(rowQty, per);
+    const stockText = farmBoxStockLabel(rowQty, per).text;
     if (!canIncreaseFarmStock) {
       return (
-        <span className="kitwe-catalog-product-row__stock-readonly">
-          {Math.max(0, Number(rowQty) || 0)}
+        <span className="kitwe-catalog-product-row__stock-readonly" title={stockText}>
+          {per > 1 ? stockText : Math.max(0, Number(rowQty) || 0)}
         </span>
       );
     }
-    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : rowQty;
+    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : boxDisplay;
     const isSaving = busyId === `row-${aid}`;
     return (
       <div className="floor2-stock-editor farm-stock-on-hand">
@@ -661,8 +675,12 @@ export default function FarmWarehouse1Page({
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleSaveFarmRow(aid, asm, source);
           }}
-          aria-label={`${activeWarehouse.label} stock for ${asm?.name || aid}`}
+          aria-label={`${activeWarehouse.label} ${per > 1 ? 'boxes' : 'stock'} for ${asm?.name || aid}`}
+          title={per > 1 ? `1 box = ${per} pieces. ${stockText}` : undefined}
         />
+        {per > 1 ? (
+          <span className="farm-stock-box-hint">{per} pcs/box</span>
+        ) : null}
         <button
           type="button"
           className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
@@ -676,7 +694,7 @@ export default function FarmWarehouse1Page({
   };
 
   return (
-    <div className="kitwe-catalog-page">
+    <div className="kitwe-catalog-page farm-warehouse-page">
       {!embedInHub ? <h1 style={{ marginTop: 16 }}>{pageTitle}</h1> : null}
       <p style={{ color: 'var(--kitwe-muted, #64748b)', marginBottom: 16, maxWidth: 720 }}>
         {pageSubtitle}
@@ -836,18 +854,32 @@ export default function FarmWarehouse1Page({
                     )}
                     <WarehouseAssemblyInlineSpecs
                       assembly={asm || { id: aid, ...(source || {}) }}
+                      stockQty={locQty}
                       canEdit={canIncreaseFarmStock}
                       onUpdated={handleAssemblyDimsUpdated}
                       onError={(msg) => setError(msg || 'Failed to save dimensions')}
                     />
                   </div>
                   <div className="kitwe-catalog-product-row__category">
-                    <span className="kitwe-catalog-product-row__category-label">
-                      {categoryName(asm?.category_id)}
-                    </span>
+                    {canIncreaseFarmStock ? (
+                      <button
+                        type="button"
+                        className="kitwe-catalog-product-row__category-link"
+                        onClick={() => setCategoryDialogAssembly(
+                          asm || { id: aid, name: displayName, category_id: null },
+                        )}
+                        title="Assign category"
+                      >
+                        {categoryName(asm?.category_id)}
+                      </button>
+                    ) : (
+                      <span className="kitwe-catalog-product-row__category-label">
+                        {categoryName(asm?.category_id)}
+                      </span>
+                    )}
                   </div>
                   <div className="kitwe-catalog-product-row__catalog">
-                    {isFarmBoardCatalogCategory(categoryName(asm?.category_id)) && canIncreaseFarmStock ? (
+                    {canIncreaseFarmStock ? (
                       <input
                         type="text"
                         className="farm-color-number-input"
@@ -861,13 +893,12 @@ export default function FarmWarehouse1Page({
                             handleSaveFarmRow(aid, asm, source);
                           }
                         }}
-                        aria-label={`Color number for ${displayName}`}
+                        placeholder="Cat. #"
+                        aria-label={`Catalog number for ${displayName}`}
                       />
                     ) : (
                       <span className={`kitwe-catalog-product-row__category-label${readOnly ? ' farm-color-number-display' : ''}`}>
-                        {isFarmBoardCatalogCategory(categoryName(asm?.category_id))
-                          ? (readFarmCatalogNumber({ ...asm, ...source }) || '—')
-                          : '—'}
+                        {readFarmCatalogNumber({ ...asm, ...source }) || '—'}
                       </span>
                     )}
                   </div>
@@ -926,6 +957,15 @@ export default function FarmWarehouse1Page({
         hint="All farm products in this list. Set print qty per product. Color # prints on Melamine / MDF 16mm labels when assigned."
         onClose={() => setBulkLabelOpen(false)}
         onPrint={handleFarmBulkLabelPrint}
+      />
+      <WarehouseAssemblyCategoryDialog
+        open={Boolean(categoryDialogAssembly)}
+        assembly={categoryDialogAssembly}
+        categories={categories}
+        onClose={() => setCategoryDialogAssembly(null)}
+        onCategoriesChange={setCategories}
+        onUpdated={handleAssemblyDimsUpdated}
+        onError={(msg) => setError(msg || 'Failed to save category')}
       />
     </div>
   );

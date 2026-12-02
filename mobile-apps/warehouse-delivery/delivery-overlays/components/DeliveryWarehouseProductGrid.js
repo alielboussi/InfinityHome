@@ -13,10 +13,18 @@ export function DeliveryWarehouseGridCard({
   onSelect,
   getImageUrl,
   getQtyLabel,
+  getSku,
+  disabled = false,
 }) {
   const id = deliveryWarehouseGridKey(item);
   const name = String(item?.name || item?.assembly_name || id);
   const catalogNumber = String(item?.catalog_number || item?.farm_catalog_number || '').trim();
+  const sku = String(
+    (typeof getSku === 'function' ? getSku(item) : '')
+    || item?.family_sku
+    || item?.sku
+    || '',
+  ).trim();
   const dims = [item?.dim_length, item?.dim_width, item?.dim_height].some(
     (v) => v != null && v !== '' && Number.isFinite(Number(v)),
   )
@@ -31,11 +39,13 @@ export function DeliveryWarehouseGridCard({
 
   return (
     <Pressable
+      disabled={disabled}
       onPress={() => typeof onSelect === 'function' && onSelect(item)}
       style={({ pressed }) => [
         styles.card,
         selected && styles.cardSelected,
         pressed && styles.cardPressed,
+        disabled && styles.cardDisabled,
       ]}
     >
       <View style={styles.photoWrap}>
@@ -48,26 +58,35 @@ export function DeliveryWarehouseGridCard({
         )}
         {qtyText ? (
           <View style={styles.qtyBadge}>
-            <Text style={styles.qtyText} numberOfLines={2}>{qtyText}</Text>
+            <Text style={styles.qtyText} numberOfLines={1}>{qtyText}</Text>
           </View>
         ) : null}
       </View>
       <View style={styles.caption}>
         <Text style={styles.name} numberOfLines={2}>{name}</Text>
-        {catalogNumber ? (
-          <Text style={styles.catNo} numberOfLines={1}>{`Cat. # ${catalogNumber}`}</Text>
-        ) : null}
-        {dims ? (
-          <Text style={styles.dims} numberOfLines={1}>{dims}</Text>
-        ) : null}
+        <Text style={styles.sku} numberOfLines={1}>{sku || ' '}</Text>
+        <Text style={styles.meta} numberOfLines={1}>
+          {catalogNumber ? `Cat. # ${catalogNumber}` : (dims || ' ')}
+        </Text>
+        {catalogNumber && dims ? (
+          <Text style={styles.meta} numberOfLines={1}>{dims}</Text>
+        ) : (
+          <Text style={styles.meta} numberOfLines={1}> </Text>
+        )}
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  cell: {
+    width: '50%',
+    paddingHorizontal: 4,
+    marginBottom: 8,
+  },
   card: {
     flex: 1,
+    minHeight: 268,
     backgroundColor: theme.card,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -76,6 +95,7 @@ const styles = StyleSheet.create({
   },
   cardSelected: { borderColor: theme.primary, borderWidth: 2 },
   cardPressed: { opacity: 0.92 },
+  cardDisabled: { opacity: 0.55 },
   photoWrap: {
     width: '100%',
     aspectRatio: 1,
@@ -93,33 +113,41 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 6,
     bottom: 6,
-    maxWidth: '90%',
+    maxWidth: '88%',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
     backgroundColor: 'rgba(15, 23, 42, 0.82)',
   },
   qtyText: { color: '#ffffff', fontSize: 11, fontWeight: '800', textAlign: 'center' },
-  caption: { paddingHorizontal: 10, paddingVertical: 10 },
+  caption: {
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 10,
+    minHeight: 92,
+  },
   name: {
+    height: 36,
     fontSize: 14,
     fontWeight: '800',
     color: theme.text,
     lineHeight: 18,
   },
-  catNo: {
-    marginTop: 4,
-    fontSize: 12,
+  sku: {
+    marginTop: 2,
+    height: 16,
+    fontSize: 11,
     fontWeight: '700',
     color: theme.muted || theme.textMuted,
   },
-  dims: {
+  meta: {
     marginTop: 2,
+    height: 14,
     fontSize: 11,
     fontWeight: '600',
     color: theme.textMuted,
   },
-  row: { gap: 8, marginBottom: 8, alignItems: 'flex-start' },
+  row: { marginHorizontal: -4, alignItems: 'stretch' },
 });
 
 export default function DeliveryWarehouseProductGrid({
@@ -128,23 +156,31 @@ export default function DeliveryWarehouseProductGrid({
   onSelect,
   getImageUrl,
   getQtyLabel,
+  getSku,
+  isItemDisabled,
   ListHeaderComponent,
   ListFooterComponent,
   contentContainerStyle,
+  extraData,
 }) {
   const renderItem = useCallback(({ item }) => {
     const key = deliveryWarehouseGridKey(item);
     const selected = selectedId && key === String(selectedId);
+    const disabled = typeof isItemDisabled === 'function' ? isItemDisabled(item) : false;
     return (
-      <DeliveryWarehouseGridCard
-        item={item}
-        selected={selected}
-        onSelect={onSelect}
-        getImageUrl={getImageUrl}
-        getQtyLabel={getQtyLabel}
-      />
+      <View style={styles.cell}>
+        <DeliveryWarehouseGridCard
+          item={item}
+          selected={selected}
+          disabled={disabled}
+          onSelect={onSelect}
+          getImageUrl={getImageUrl}
+          getQtyLabel={getQtyLabel}
+          getSku={getSku}
+        />
+      </View>
     );
-  }, [getImageUrl, getQtyLabel, onSelect, selectedId]);
+  }, [getImageUrl, getQtyLabel, getSku, isItemDisabled, onSelect, selectedId]);
 
   return (
     <FlatList
@@ -157,7 +193,7 @@ export default function DeliveryWarehouseProductGrid({
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={ListFooterComponent}
       contentContainerStyle={contentContainerStyle}
-      extraData={selectedId}
+      extraData={extraData ?? selectedId}
     />
   );
 }

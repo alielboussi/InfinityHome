@@ -1,5 +1,5 @@
 import React from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FaChevronDown, FaChevronUp } from 'react-icons/fa';
 import {
   getCurrentUser,
@@ -310,6 +310,15 @@ export default function AppChrome() {
     else navigate(route);
   };
 
+  const navItemTo = (item) => {
+    const routeSpec = String(item.route || '');
+    const qIndex = routeSpec.indexOf('?');
+    const pathname = qIndex >= 0 ? routeSpec.slice(0, qIndex) : routeSpec;
+    const fromRoute = qIndex >= 0 ? routeSpec.slice(qIndex) : '';
+    const search = item.search || fromRoute || '';
+    return { pathname, search };
+  };
+
   const isItemActive = (item) => {
     const routeSpec = String(item.route || '');
     const [itemPath, itemQs] = routeSpec.split('?');
@@ -406,20 +415,19 @@ export default function AppChrome() {
             {group.items.map(item => {
               const active = isItemActive(item);
               return (
-                <button
-                  type="button"
+                <Link
                   key={`${item.route}${item.search || ''}`}
+                  to={navItemTo(item)}
                   className={`ent-drawer-link${active ? ' active' : ''}`}
                   onMouseEnter={() => preloadAppRoute(item.route)}
                   onFocus={() => preloadAppRoute(item.route)}
                   onClick={() => {
                     preloadAppRoute(item.route);
-                    go(item.route, item.search || '');
                     closeNavAfterNav();
                   }}
                 >
                   <span>{item.label}</span>
-                </button>
+                </Link>
               );
             })}
           </div>

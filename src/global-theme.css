@@ -16104,7 +16104,7 @@ body.enterprise-theme .ent-drawer-group-title {
 body.enterprise-theme .ent-drawer-group:first-of-type .ent-drawer-group-title {
   border-top: none;
 }
-body.enterprise-theme .ent-drawer button.ent-drawer-link {
+body.enterprise-theme .ent-drawer .ent-drawer-link {
   display: flex;
   align-items: center;
   width: 100%;
@@ -16119,21 +16119,22 @@ body.enterprise-theme .ent-drawer button.ent-drawer-link {
   font-size: var(--portal-btn-font-size, 12px) !important;
   font-weight: var(--portal-btn-font-weight, 700) !important;
   text-align: left;
+  text-decoration: none !important;
   box-shadow: none !important;
   cursor: pointer;
 }
-body.enterprise-theme .ent-drawer button.ent-drawer-link:hover {
+body.enterprise-theme .ent-drawer .ent-drawer-link:hover {
   background: var(--ent-surface-2) !important;
   border-color: transparent !important;
   color: var(--ent-text) !important;
 }
-body.enterprise-theme .ent-drawer button.ent-drawer-link.active {
+body.enterprise-theme .ent-drawer .ent-drawer-link.active {
   background: var(--ent-blue-soft) !important;
   color: var(--ent-blue-dark) !important;
   border-left: 3px solid var(--ent-blue) !important;
 }
 
-body.enterprise-theme.ent-sidebar-pinned .ent-drawer button.ent-drawer-link {
+body.enterprise-theme.ent-sidebar-pinned .ent-drawer .ent-drawer-link {
   padding: 7px 12px !important;
   font-size: var(--portal-btn-font-size, 12px) !important;
 }

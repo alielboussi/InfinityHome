@@ -1388,6 +1388,10 @@ async function opCatalogFarmCreate(body, user) {
     quantity: body.quantity ?? body.farm_qty ?? 0,
     imageUrl: body.image_url || body.imageUrl,
     categoryId: body.category_id || body.categoryId,
+    dimLength: body.dim_length ?? body.dimLength,
+    dimWidth: body.dim_width ?? body.dimWidth,
+    dimHeight: body.dim_height ?? body.dimHeight,
+    catalogNumber: body.catalog_number ?? body.catalogNumber ?? body.farm_catalog_number,
   });
 }
 

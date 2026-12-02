@@ -21,7 +21,7 @@ import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
-import { isFarmBoardCatalogCategory, readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
+import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import {
   FARM_DELIVERY_ROUTE_KEYS,
   FARM_DELIVERY_ROUTE_LABELS,
@@ -768,14 +768,14 @@ export default function FarmWarehouseScreen() {
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
                         ) : null}
-                        {isFarmBoardCatalogCategory(item.category_name) ? (
+                        {(
                           <View style={styles.catalogEditRow}>
                             <TextInput
                               style={styles.catalogInput}
                               value={catalogDraftById[id] !== undefined ? String(catalogDraftById[id]) : readFarmCatalogNumber(item)}
                               editable={canIncreaseStock && busyId !== `cat-${id}`}
                               autoCapitalize="characters"
-                              placeholder="Color #"
+                              placeholder="Cat. #"
                               placeholderTextColor={theme.textMuted}
                               onChangeText={(txt) => setCatalogDraftById((prev) => ({ ...prev, [id]: txt }))}
                               accessibilityLabel="Farm catalog number"
@@ -792,7 +792,7 @@ export default function FarmWarehouseScreen() {
                               </Pressable>
                             ) : null}
                           </View>
-                        ) : null}
+                        )}
                         <Text style={styles.routeHint}>Dimensions (cm)</Text>
                         <View style={styles.dimEditRow}>
                           {(() => {

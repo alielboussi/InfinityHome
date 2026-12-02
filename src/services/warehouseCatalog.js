@@ -44,6 +44,7 @@ import {
   findAssemblyBySkuInScope,
   warehouseSkuInsertErrorMessage,
 } from '../utils/farmWarehouseCatalogView.js';
+import { normalizeFarmCatalogNumber } from '../utils/farmBoardCatalogNumber.js';
 
 const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
 
@@ -656,7 +657,7 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   if (isFarmPortal && !id) {
     const { data: skuPeers, error: skuPeerErr } = await db
       .from(ASSEMBLIES)
-      .select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id');
+      .select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
     if (skuPeerErr) throw new Error(skuPeerErr.message || 'Failed to match Floor 2 SKU');
     farmFloor2Match = findAssemblyBySkuInScope(skuPeers || [], familySku, { farmCatalog: false });
   }
@@ -672,6 +673,20 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   }
 
   const turkishName = String(payload?.turkish_name || '').trim();
+  const farmCatalogNumber = isFarmPortal
+    ? normalizeFarmCatalogNumber(payload?.farm_catalog_number ?? payload?.catalog_number)
+    : '';
+
+  const parseDim = (value) => {
+    const s = String(value ?? '').trim();
+    if (!s) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) throw new Error('Dimensions must be numbers in cm.');
+    return n;
+  };
+  const dimLength = parseDim(payload?.dim_length ?? payload?.dimLength);
+  const dimWidth = parseDim(payload?.dim_width ?? payload?.dimWidth);
+  const dimHeight = parseDim(payload?.dim_height ?? payload?.dimHeight);
 
   const row = {
     name,
@@ -685,16 +700,43 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     units_per_carton: isSet ? null : unitsPerCarton,
     turkish_name: turkishName || null,
     updated_at: new Date().toISOString(),
-    ...(isFarmPortal && !id ? { metadata: farmCatalogMetadata({}) } : {}),
+    ...(isFarmPortal && !id ? {
+      metadata: farmCatalogMetadata(
+        farmCatalogNumber ? { farm_catalog_number: farmCatalogNumber } : {},
+      ),
+    } : {}),
   };
+  if (isFarmPortal && !isSet) {
+    row.dim_length = dimLength;
+    row.dim_width = dimWidth;
+    row.dim_height = dimHeight;
+  }
   if (isFarmPortal && !id && farmFloor2Match) {
     const copied = copyFloor2IdentityForFarmProduct(farmFloor2Match, {
       name: row.name,
       category_id: row.category_id,
+      dim_length: dimLength,
+      dim_width: dimWidth,
+      dim_height: dimHeight,
+      units_per_carton: row.units_per_carton,
     });
     row.name = copied.name || row.name;
     row.category_id = copied.category_id || row.category_id;
     if (copied.image_url) row.image_url = copied.image_url;
+    row.dim_length = copied.dim_length ?? row.dim_length;
+    row.dim_width = copied.dim_width ?? row.dim_width;
+    row.dim_height = copied.dim_height ?? row.dim_height;
+    if (copied.units_per_carton != null) row.units_per_carton = copied.units_per_carton;
+  }
+  if (isFarmPortal && id && !isSet) {
+    const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+    const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === 'object'
+      ? existingMetaRow.metadata
+      : {};
+    row.metadata = farmCatalogMetadata({
+      ...existingMeta,
+      farm_catalog_number: farmCatalogNumber || null,
+    });
   }
 
   let assemblyId = id;

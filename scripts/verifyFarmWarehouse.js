@@ -92,6 +92,15 @@ assert(hub.includes('warehouse-farm-1'), 'Farm hub must open Floor 1-style produ
 assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)');
 const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
+assert(farmPage.includes('kitwe-catalog-product-row__category-link'), 'farm list must assign category');
+assert(farmPage.includes('placeholder="Cat. #"'), 'farm list must allow Cat. # on every product');
+assert(!farmDel.includes('Catalog numbers are only for Melamine'), 'farm Cat. # is not limited to 16mm boards');
+const farmCreatePage = fs.readFileSync(path.join(root, 'src/WarehouseProductEditPage.js'), 'utf8');
+assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes length cm');
+assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');
+assert(farmCreatePage.includes('dim_length'), 'farm create form stores dim_length');
+const farmSave = fs.readFileSync(path.join(root, 'src/services/warehouseCatalog.js'), 'utf8');
+assert(farmSave.includes('row.dim_length = dimLength'), 'farm product save persists dimensions');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
 assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 1/Floor 2 routes');
@@ -99,6 +108,21 @@ const farmRoutesSrc = fs.readFileSync(path.join(root, 'src/utils/farmDeliveryRou
 assert(farmRoutesSrc.includes("'floor1'"), 'farm routes include Floor 1');
 assert(farmPage.includes('listFarmGroupWarehouseLocations'), 'web farm page must load farm group warehouses');
 assert(farmPage.includes('warehouseKey'), 'web farm page must open one warehouse at a time');
+assert(farmPage.includes('farmInventoryBoxCount'), 'farm stock editor uses box qty like Floor 1');
+const farmBox = await import('../src/utils/farmBoxStock.js');
+assert(farmBox.farmInventoryFinishedUnits(48, 36) === 1728, 'legacy 48 boxes → 1728 pieces');
+assert(farmBox.farmInventoryFinishedUnits(1728, 36) === 1728, 'Floor 1-style units stay units');
+assert(farmBox.farmInventoryBoxCount(48, 36) === 48);
+assert(farmBox.farmInventoryBoxCount(1728, 36) === 48);
+assert(farmBox.farmSkuUnitsPerCartonOverride('6973081440031', 'Solar Panels') === 36);
+assert(farmBox.resolveFarmUnitsPerCarton({ family_sku: '6973081440031', name: 'Solar Panels' }) === 36);
+assert(farmBox.farmDeliveryBoxesAndPieces({ family_sku: '6973081440031', name: 'Solar Panels' }, 2).pieces === 72);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 2).pieces === 72);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 72).pieces === 72);
+assert(farmDel.includes('kitwe_products_credit'), 'farm→Kitwe waits for Hassan accept');
+assert(farmDel.includes('units_per_carton: split.unitsPerCarton'), 'farm→Kitwe stores pieces/box for accept');
+const farmSendUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-delivery/deliveryKit/screens/WarehouseFromFarmHomeScreen.js'), 'utf8');
+assert(farmSendUi.includes('formatWarehouseBoxAndUnitStock'), 'farm delivery shows boxes · pieces');
 
 const {
   assembliesWithMatchingSku,

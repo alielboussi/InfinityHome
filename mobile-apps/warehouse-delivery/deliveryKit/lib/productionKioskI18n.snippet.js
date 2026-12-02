@@ -43,6 +43,8 @@ export const DELIVERY_HUB_I18N = {
   deliveryFarmSearchPlaceholder: { en: 'Search name or SKU…', ar: 'ابحث بالاسم أو SKU…' },
   deliveryFarmNoProducts: { en: 'No products at this farm.', ar: 'لا توجد منتجات في هذه المزرعة.' },
   deliveryFarmCartTitle: { en: 'Cart ({n})', ar: 'السلة ({n})' },
+  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
+  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
   filterAll: { en: 'All', ar: 'الكل' },
   filterCarpentry: { en: 'Carpentry', ar: 'النجارة' },
   filterUpholstery: { en: 'Upholstery', ar: 'التنجيد' },

@@ -14,9 +14,9 @@ function volumeSourceAssembly(assembly, dimL, dimW, dimH) {
   return assembly;
 }
 
-function VolumeM3Value({ assembly, dimL, dimW, dimH }) {
+function VolumeM3Value({ assembly, dimL, dimW, dimH, stockQty }) {
   const source = volumeSourceAssembly(assembly, dimL, dimW, dimH);
-  const amount = formatAssemblyVolumeAmount(source);
+  const amount = formatAssemblyVolumeAmount(source, stockQty);
   if (amount == null) return '—';
   return (
     <>
@@ -34,6 +34,7 @@ function numOrEmpty(value) {
 
 export default function WarehouseAssemblyInlineSpecs({
   assembly,
+  stockQty = 0,
   canEdit,
   onUpdated,
   onError,
@@ -73,12 +74,12 @@ export default function WarehouseAssemblyInlineSpecs({
   const dimDisplay = formatAssemblyDimensions(assembly) || '—';
   const volumeTitle = useMemo(() => {
     const src = volumeSourceAssembly(assembly, dimL, dimW, dimH);
-    const amount = formatAssemblyVolumeAmount(src);
+    const amount = formatAssemblyVolumeAmount(src, stockQty);
     if (amount == null) {
-      return 'Enter length, width, and height in cm; volume is calculated in cubic metres (m³)';
+      return 'Enter length, width, and height in cm; total volume is unit size × qty in stock (m³)';
     }
-    return `L × W × H (cm) ÷ 1,000,000 = ${amount} m³`;
-  }, [assembly, dimH, dimL, dimW]);
+    return `L × W × H (cm) × ${stockQty} in stock ÷ 1,000,000 = ${amount} m³`;
+  }, [assembly, dimH, dimL, dimW, stockQty]);
 
   if (!canEdit) {
     return (
@@ -88,9 +89,9 @@ export default function WarehouseAssemblyInlineSpecs({
           <span className="warehouse-inline-spec__value">{dimDisplay}</span>
         </div>
         <div className="warehouse-inline-spec warehouse-inline-spec--locked">
-          <span className="warehouse-inline-spec__label">Volume (m³):</span>
+          <span className="warehouse-inline-spec__label">Total volume (m³):</span>
           <span className="warehouse-inline-spec__value">
-            <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} />
+            <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} stockQty={stockQty} />
           </span>
         </div>
       </div>
@@ -147,12 +148,12 @@ export default function WarehouseAssemblyInlineSpecs({
         </span>
       </div>
       <div className="warehouse-inline-spec warehouse-inline-spec--locked">
-        <span className="warehouse-inline-spec__label">Volume (m³):</span>
+        <span className="warehouse-inline-spec__label">Total volume (m³):</span>
         <span
           className="warehouse-inline-spec__value warehouse-inline-spec__value--calc"
           title={volumeTitle}
         >
-          <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} />
+          <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} stockQty={stockQty} />
         </span>
       </div>
     </div>

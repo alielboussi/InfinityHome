@@ -74,6 +74,7 @@ export function buildFarmWarehouseCandidates(assemblies, floor2InventoryRows, fa
       dim_length: row.dim_length ?? null,
       dim_width: row.dim_width ?? null,
       dim_height: row.dim_height ?? null,
+      units_per_carton: row.units_per_carton ?? null,
     });
   }
   return results.sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -160,6 +161,9 @@ export function copyFloor2IdentityForFarmProduct(floor2Asm, current = {}) {
     dim_length: current.dim_length ?? floor2Asm.dim_length ?? null,
     dim_width: current.dim_width ?? floor2Asm.dim_width ?? null,
     dim_height: current.dim_height ?? floor2Asm.dim_height ?? null,
+    units_per_carton: current.units_per_carton > 1
+      ? current.units_per_carton
+      : (floor2Asm.units_per_carton ?? current.units_per_carton ?? null),
   };
 }
 
