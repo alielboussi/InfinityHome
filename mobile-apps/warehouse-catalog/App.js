@@ -11,20 +11,39 @@ import FirebaseAuthGate from './shared/AuthGate';
 import { MobileAccessGrantProvider } from './shared/MobileAccessGrantContext';
 import { WarehouseCatalogProvider } from './shared/WarehouseCatalogContext';
 import { useMobileAccessGrant } from './shared/useMobileAccessGrant';
-import DashboardScreen from './screens/DashboardScreen';
-import WarehouseProductsScreen from './screens/WarehouseProductsScreen';
-import FarmWarehouseScreen from './screens/FarmWarehouseScreen';
-import WarehouseStoreroomScreen from './screens/WarehouseStoreroomScreen';
-import WarehousePacketsScreen from './screens/WarehousePacketsScreen';
-import WarehouseUnusedPacketsScreen from './screens/WarehouseUnusedPacketsScreen';
-import PacketFormScreen from './screens/PacketFormScreen';
-import ProductFormScreen from './screens/ProductFormScreen';
-import SetFormScreen from './screens/SetFormScreen';
-import WarehouseProductDetailScreen from './screens/WarehouseProductDetailScreen';
-import HassanChecklistScreen from './screens/HassanChecklistScreen';
-import MobileScreenGate from './shared/MobileScreenGate';
+import DashboardScreenMod from './screens/DashboardScreen';
+import WarehouseProductsScreenMod from './screens/WarehouseProductsScreen';
+import FarmWarehouseScreenMod from './screens/FarmWarehouseScreen';
+import WarehouseStoreroomScreenMod from './screens/WarehouseStoreroomScreen';
+import WarehousePacketsScreenMod from './screens/WarehousePacketsScreen';
+import WarehouseUnusedPacketsScreenMod from './screens/WarehouseUnusedPacketsScreen';
+import PacketFormScreenMod from './screens/PacketFormScreen';
+import ProductFormScreenMod from './screens/ProductFormScreen';
+import SetFormScreenMod from './screens/SetFormScreen';
+import WarehouseProductDetailScreenMod from './screens/WarehouseProductDetailScreen';
+import HassanChecklistScreenMod from './screens/HassanChecklistScreen';
+import MobileScreenGateMod from './shared/MobileScreenGate';
 import { MOBILE_APP_DISPLAY_NAME } from './shared/mobileAccessManifest';
 import { stackScreenOptions, theme } from './shared/theme';
+
+/** Metro inlineRequires can hand SceneView a module namespace `{ default: fn }` instead of the component. */
+function unwrapScreen(mod) {
+  if (mod && typeof mod === 'object' && typeof mod.default === 'function') return mod.default;
+  return mod;
+}
+
+const DashboardScreen = unwrapScreen(DashboardScreenMod);
+const WarehouseProductsScreen = unwrapScreen(WarehouseProductsScreenMod);
+const FarmWarehouseScreen = unwrapScreen(FarmWarehouseScreenMod);
+const WarehouseStoreroomScreen = unwrapScreen(WarehouseStoreroomScreenMod);
+const WarehousePacketsScreen = unwrapScreen(WarehousePacketsScreenMod);
+const WarehouseUnusedPacketsScreen = unwrapScreen(WarehouseUnusedPacketsScreenMod);
+const PacketFormScreen = unwrapScreen(PacketFormScreenMod);
+const ProductFormScreen = unwrapScreen(ProductFormScreenMod);
+const SetFormScreen = unwrapScreen(SetFormScreenMod);
+const WarehouseProductDetailScreen = unwrapScreen(WarehouseProductDetailScreenMod);
+const HassanChecklistScreen = unwrapScreen(HassanChecklistScreenMod);
+const MobileScreenGate = unwrapScreen(MobileScreenGateMod);
 
 const Stack = createNativeStackNavigator();
 
@@ -149,11 +168,9 @@ function MainStack() {
           </MobileScreenGate>
         )}
       </Stack.Screen>
-      <Stack.Screen
-        name="WarehouseProductDetail"
-        options={{ title: 'Product info' }}
-        component={WarehouseProductDetailScreen}
-      />
+      <Stack.Screen name="WarehouseProductDetail" options={{ title: 'Product info' }}>
+        {(props) => <WarehouseProductDetailScreen {...props} />}
+      </Stack.Screen>
       <Stack.Screen name="PacketForm" options={{ title: 'Packet' }}>
         {(props) => (
           <MobileScreenGate screenId="warehouse_packet_form" grant={grant} navigation={props.navigation}>
@@ -161,8 +178,12 @@ function MainStack() {
           </MobileScreenGate>
         )}
       </Stack.Screen>
-      <Stack.Screen name="ProductForm" options={{ title: 'Product' }} component={ProductFormScreen} />
-      <Stack.Screen name="SetForm" options={{ title: 'Set' }} component={SetFormScreen} />
+      <Stack.Screen name="ProductForm" options={{ title: 'Product' }}>
+        {(props) => <ProductFormScreen {...props} />}
+      </Stack.Screen>
+      <Stack.Screen name="SetForm" options={{ title: 'Set' }}>
+        {(props) => <SetFormScreen {...props} />}
+      </Stack.Screen>
       <Stack.Screen name="HassanKitweOrders" options={{ title: 'Hassan orders' }}>
         {(props) => (
           <MobileScreenGate screenId="hassan_kitwe_orders" grant={grant} navigation={props.navigation}>

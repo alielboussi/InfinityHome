@@ -18,7 +18,7 @@ import { isCatalogLocationStockIncreaseAllowed } from '../shared/mobileAccessMan
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { FARM_GROUP_WAREHOUSE_DEFS } from '../vendor/repoSrc/constants/farmWarehouseLocations.js';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
