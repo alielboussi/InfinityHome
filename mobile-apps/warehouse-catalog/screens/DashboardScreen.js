@@ -49,7 +49,7 @@ export default function DashboardScreen({ grant, userEmail, userDisplayName, nav
           <Text style={styles.brand}>Infinity Home</Text>
           <Text style={styles.title}>{MOBILE_APP_DISPLAY_NAME}</Text>
           <Text style={styles.sub}>
-            Add products and manage warehouse packet stock from the floor.
+            View warehouse floors, packets, and stock from the floor.
           </Text>
           {items.length === 0 ? (
             <View style={styles.emptyCard}>

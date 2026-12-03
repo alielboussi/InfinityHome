@@ -189,7 +189,6 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                 <th className="mobile-access-matrix__access-col">Access</th>
                 <th className="mobile-access-matrix__access-col">Qty Increase</th>
                 <th className="mobile-access-matrix__access-col">Image Upload</th>
-                <th className="mobile-access-matrix__access-col">+ Prod</th>
                 <th className="mobile-access-matrix__access-col">Print Labels</th>
               </tr>
             </thead>
@@ -200,7 +199,6 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                 const isFloorsScreen = screen.id === 'warehouse_products';
                 const stockIncAllowed = isCatalogLocationStockIncreaseAllowed(grant, screen.id, '');
                 const photoUpAllowed = isCatalogLocationPhotoUploadAllowed(grant, screen.id, '');
-                const floor1AddAllowed = grant.warehouse_catalog_add_product === 'allow';
                 const floor1PhotoAllowed = grant.warehouse_catalog_photo_import === 'allow';
                 const floor1LabelAllowed = grant.warehouse_catalog_label_print === 'allow';
                 return (
@@ -254,24 +252,6 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                           value={photoUpAllowed ? 'yes' : 'no'}
                           onChange={(e) => setLocationPhotoUpload(screen.id, e.target.value === 'yes')}
                           aria-label={`${screen.label} image upload`}
-                        >
-                          <option value="yes">Yes</option>
-                          <option value="no">No</option>
-                        </select>
-                      ) : (
-                        <span style={{ color: 'var(--br-subtle, #64748b)' }}>—</span>
-                      )}
-                    </td>
-                    <td className="mobile-access-matrix__access-col">
-                      {isFloorsScreen ? (
-                        <select
-                          className="mobile-access-yesno"
-                          value={floor1AddAllowed ? 'yes' : 'no'}
-                          onChange={(e) => setGrant((prev) => ({
-                            ...prev,
-                            warehouse_catalog_add_product: e.target.value === 'yes' ? 'allow' : 'deny',
-                          }))}
-                          aria-label="Floors + Prod access"
                         >
                           <option value="yes">Yes</option>
                           <option value="no">No</option>

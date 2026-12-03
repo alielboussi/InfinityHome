@@ -14,9 +14,9 @@ const mustInclude = [
   ['src/constants/farmWarehouseLocations.js', "name: 'PEP'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Lubambe'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Factory'"],
-  ['src/constants/farmWarehouseLocations.js', "name: 'Aluminium Warehouse'"],
+  ['src/constants/farmWarehouseLocations.js', "name: 'Exterior Room'"],
   ['src/constants/farmWarehouseLocations.js', "key: 'aluminium'"],
-  ['mobile-apps/warehouse-catalog/vendor/repoSrc/constants/farmWarehouseLocations.js', "name: 'Aluminium Warehouse'"],
+  ['mobile-apps/warehouse-catalog/vendor/repoSrc/constants/farmWarehouseLocations.js', "name: 'Exterior Room'"],
   ['mobile-apps/warehouse-catalog/App.js', "title: 'Warehouses'"],
   ['src/mobile/mobileAccessManifest.js', "label: 'Warehouses'"],
   ['server/lib/farmWarehouseDelivery.js', 'farm_locations'],
@@ -93,8 +93,8 @@ assert(farmDel.includes('farmCatalogMetadata'), 'saving farm routes must keep fa
 assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
 assert(farmDel.includes('setFarmProductName'), 'farm products can save product name');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
-assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory/Aluminium Warehouse');
-assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures all group warehouses including Aluminium');
+assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory/Exterior Room');
+assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures all group warehouses including Exterior Room');
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
 assert(farmDel.includes('qty_by_location'), 'warehouses page must expose qty per location');
 assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
@@ -151,11 +151,19 @@ assert(
 assert(farmPage.includes('farmDimensionVolumeQty'), 'farm list volume uses box qty when boxed');
 const catalogFarmUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js'), 'utf8');
 assert(catalogFarmUi.includes('formatAssemblyVolumeLine'), 'catalog farm cards show m³');
+const catalogFloor1Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js'), 'utf8');
+const floorListFilter = fs.readFileSync(path.join(root, 'src/utils/warehouseFloorListFilter.js'), 'utf8');
+assert(floorListFilter.includes('isWarehouseFloorProductListed'), 'floor 1/2 list filter helper');
+assert(catalogFloor1Ui.includes('isWarehouseFloorProductListed'), 'catalog floors hide zero-qty on the other floor');
+assert(catalogFloor1Ui.includes("label: 'Floor 1'"), 'catalog floors chips include Floor 1');
+assert(catalogFloor1Ui.includes("label: 'Floor 2'"), 'catalog floors chips include Floor 2');
+assert(catalogFloor1Ui.includes('height: 348'), 'catalog floor cards match warehouse card height');
+assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 lists only on-hand at Floor 1');
+assert(fs.readFileSync(path.join(root, 'src/WarehouseFloor2Page.js'), 'utf8').includes('group.totalQty'), 'web Floor 2 hides zero qty');
 assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
 assert(catalogFarmUi.includes('cardVol'), 'catalog farm cards reserve volume line height');
 const catalogFloor2Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseFloor2Screen.js'), 'utf8');
 assert(catalogFloor2Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 2 rows show m³');
-const catalogFloor1Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js'), 'utf8');
 assert(catalogFloor1Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 1 cards show m³');
 assert(catalogFloor1Ui.includes('cardVol'), 'catalog Floor 1 cards reserve volume line height');
 const catalogSpecs = await import('../mobile-apps/warehouse-catalog/shared/warehouseAssemblySpecs.js');
@@ -174,6 +182,7 @@ const {
   buildFarmWarehouseCandidates,
   findAssemblyBySkuInScope,
   isFarmCatalogAssembly,
+  isFarmProductListedAtWarehouse,
 } = await import('../src/utils/farmWarehouseCatalogView.js');
 
 const floor2 = { id: 'w1', name: 'Chair', family_sku: 'SKU-1', item_kind: 'product', metadata: {} };
@@ -212,6 +221,27 @@ assert(farmRows[0].quantity === 2 && farmRows[0].farm_qty === 2, 'farm list must
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: false })?.id === 'w1');
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: true })?.id === 'f1');
 assert(assembliesWithMatchingSku([floor2, farmOnly], 'SKU-1').length === 2, 'same SKU must match farm and Floor 2 products');
+const sharedSkuStock = {
+  assembly_id: 'f1',
+  qty_by_location: { loc1: 4, loc2: 2, loc3: 0 },
+  grand_qty: 6,
+};
+assert(isFarmProductListedAtWarehouse(sharedSkuStock, 'loc1'), 'show product where location has qty');
+assert(isFarmProductListedAtWarehouse(sharedSkuStock, 'loc2'), 'show product on second location with qty');
+assert(!isFarmProductListedAtWarehouse(sharedSkuStock, 'loc3'), 'hide product where location qty is 0 if other warehouses have stock');
+assert(isFarmProductListedAtWarehouse(sharedSkuStock, ''), 'all-locations view still lists the product');
+assert(
+  !isFarmProductListedAtWarehouse({ qty_by_location: { loc1: 0, loc3: 0 }, grand_qty: 0 }, 'loc3'),
+  'zero-qty product is hidden until Qty 0 filter',
+);
+assert(
+  isFarmProductListedAtWarehouse(sharedSkuStock, 'loc3', '', { qtyZero: true }),
+  'Qty 0 filter lists products with no stock at that warehouse',
+);
+assert(farmPage.includes('isFarmProductListedAtWarehouse'), 'web farm warehouse lists only on-hand at that location');
+assert(catalogFarmUi.includes('locationFilterId'), 'catalog farm chips filter by warehouse');
+assert(catalogFarmUi.includes('qtyZeroFilter'), 'catalog warehouses can list qty 0 products');
+assert(catalogFarmUi.includes('farmGroupScopeQty'), 'catalog warehouses hide empty locations unless Qty 0 is on');
 
 const { listStoreroomLocations } = await import('../src/constants/carpentryWarehouses.js');
 const rooms = listStoreroomLocations([

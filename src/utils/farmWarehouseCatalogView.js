@@ -4,6 +4,42 @@ import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
 import { buildCarpentryFinishingCandidates } from './carpentryFinishingView.js';
 import { normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 
+/** On-hand at one farm-group warehouse (Farm / PEP / Lubambe / Factory / Exterior Room). */
+export function farmGroupQtyAtLocation(row, locationId, farmLocationId = '') {
+  const lid = String(locationId || '').trim();
+  const by = row?.qty_by_location && typeof row.qty_by_location === 'object' ? row.qty_by_location : {};
+  if (!lid) {
+    const fromMap = Object.values(by).reduce(
+      (sum, n) => sum + Math.max(0, Math.floor(Number(n) || 0)),
+      0,
+    );
+    if (fromMap > 0) return fromMap;
+    return Math.max(0, Math.floor(Number(row?.grand_qty ?? row?.farm_qty ?? row?.quantity) || 0));
+  }
+  const mapped = Math.max(0, Math.floor(Number(by[lid]) || 0));
+  if (mapped > 0) return mapped;
+  const farmId = String(farmLocationId || '').trim();
+  if (lid === 'farm' || (farmId && lid === farmId)) {
+    return Math.max(0, Math.floor(Number(row?.farm_qty) || 0));
+  }
+  return 0;
+}
+
+/**
+ * Default: only products with qty at the selected warehouse (All = grand > 0).
+ * qtyZero: list products with 0 in that scope (including 0 here while other warehouses have stock).
+ */
+export function isFarmProductListedAtWarehouse(row, locationId, farmLocationId = '', { qtyZero = false } = {}) {
+  const lid = String(locationId || '').trim();
+  const here = farmGroupQtyAtLocation(row, lid, farmLocationId);
+  if (qtyZero) {
+    if (!lid) return here <= 0;
+    return farmGroupQtyAtLocation(row, lid, farmLocationId) <= 0;
+  }
+  if (!lid) return here > 0;
+  return here > 0;
+}
+
 export function isFarmCatalogAssembly(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
   return meta.farm_catalog === true || meta.farm_warehouse_product === true;
@@ -131,7 +167,7 @@ export function assembliesWithMatchingSku(assemblies, sku) {
   return (assemblies || []).filter((row) => normalizeWarehouseSkuKey(row.family_sku) === key);
 }
 
-/** Farm / PEP / Lubambe / Factory / Aluminium Warehouse product may reuse a Floor 2 SKU without merging catalogs. */
+/** Farm / PEP / Lubambe / Factory / Exterior Room product may reuse a Floor 2 SKU without merging catalogs. */
 export function messageForSharedSkuInsertError(error, { farmCatalog = false, floor2Match = false } = {}) {
   const raw = String(error?.message || error || '');
   if (!/duplicate|unique|already exists/i.test(raw)) return raw || 'Failed to create product';
@@ -141,7 +177,7 @@ export function messageForSharedSkuInsertError(error, { farmCatalog = false, flo
   if (farmCatalog) {
     return 'This SKU is already used by another farm product. You can use the same SKU as Floor 2.';
   }
-  return 'This SKU is already used by a warehouse product. Farm / PEP / Lubambe / Factory / Aluminium Warehouse may reuse a Floor 2 SKU.';
+  return 'This SKU is already used by a warehouse product. Farm / PEP / Lubambe / Factory / Exterior Room may reuse a Floor 2 SKU.';
 }
 
 export function copyFloor2IdentityForFarmProduct(floor2Asm, current = {}) {

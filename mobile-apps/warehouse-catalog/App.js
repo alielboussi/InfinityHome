@@ -17,7 +17,6 @@ import FarmWarehouseScreen from './screens/FarmWarehouseScreen';
 import WarehouseStoreroomScreen from './screens/WarehouseStoreroomScreen';
 import WarehousePacketsScreen from './screens/WarehousePacketsScreen';
 import WarehouseUnusedPacketsScreen from './screens/WarehouseUnusedPacketsScreen';
-import ScanScreen from './screens/ScanScreen';
 import PacketFormScreen from './screens/PacketFormScreen';
 import ProductFormScreen from './screens/ProductFormScreen';
 import SetFormScreen from './screens/SetFormScreen';
@@ -150,7 +149,6 @@ function MainStack() {
           </MobileScreenGate>
         )}
       </Stack.Screen>
-      <Stack.Screen name="WarehouseScan" options={{ title: 'Look up SKU' }} component={ScanScreen} />
       <Stack.Screen
         name="WarehouseProductDetail"
         options={{ title: 'Product info' }}

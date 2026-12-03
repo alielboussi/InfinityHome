@@ -655,16 +655,6 @@ export default function WarehouseFloor2Screen() {
             autoCapitalize="none"
             clearButtonMode="while-editing"
           />
-          {canCreateFloor2Prod ? (
-            <Pressable
-              style={({ pressed }) => [styles.plusFab, pressed && styles.plusCreateBtnPressed]}
-              onPress={openCreateProduct}
-              accessibilityRole="button"
-              accessibilityLabel="Create Floor 2 product"
-            >
-              <Text style={styles.plusFabText}>+</Text>
-            </Pressable>
-          ) : null}
         </View>
       </View>
 

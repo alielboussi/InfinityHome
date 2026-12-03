@@ -10,7 +10,12 @@ import {
 } from './mobile/mobileAccessManifest';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
-import { farmCatalogMetadata, farmImageUrl, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import {
+  farmCatalogMetadata,
+  farmImageUrl,
+  isFarmCatalogAssembly,
+  isFarmProductListedAtWarehouse,
+} from './utils/farmWarehouseCatalogView';
 import {
   fetchCarpentryCatalog,
   fetchFarmCatalogList,
@@ -102,7 +107,7 @@ function buildAssemblyMapFromCatalog(catalog) {
 
 export default function FarmWarehouse1Page({
   pageTitle = 'Farm',
-  pageSubtitle = 'Farm catalog products for this warehouse. Same SKUs as PEP, Lubambe, Factory, and Aluminium Warehouse.',
+  pageSubtitle = 'Farm catalog products for this warehouse. Same SKUs as PEP, Lubambe, Factory, and Exterior Room.',
   embedInHub = false,
   readOnly = false,
   warehouseKey = 'farm',
@@ -258,6 +263,13 @@ export default function FarmWarehouse1Page({
     const q = search.trim().toLowerCase();
     return stockFamilyGroups.filter((group) => {
       const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
+      const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
+      if (
+        activeWarehouse.id
+        && !isFarmProductListedAtWarehouse(source || group.rows?.[0], activeWarehouse.id, warehouses.find((w) => w.key === 'farm')?.id)
+      ) {
+        return false;
+      }
       const asm = assemblyById.get(aid);
       if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
       if (!q) return true;
@@ -267,7 +279,7 @@ export default function FarmWarehouse1Page({
       const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
       return name.includes(q) || sku.includes(q) || cat.includes(q);
     });
-  }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName]);
+  }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName, rows, activeWarehouse.id, warehouses]);
 
   const farmBulkLabelRows = useMemo(
     () => filteredStockFamilyGroups.map((group) => {

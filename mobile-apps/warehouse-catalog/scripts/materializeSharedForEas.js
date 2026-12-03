@@ -276,7 +276,7 @@ function vendorCatalogRepoSrc() {
   const repoSrc = portalSrcRoot;
   const vendorRoot = repoSrcVendorRoot;
   rmDeep(path.join(catalogRoot, '_repoSrc'));
-  rmDeep(vendorRoot);
+  fs.mkdirSync(vendorRoot, { recursive: true });
 
   const catalogFiles = listCatalogJsFiles().filter((p) => fs.existsSync(p));
   const queue = [];
@@ -341,6 +341,16 @@ function vendorCatalogRepoSrc() {
   if (copied.size) {
     console.log('[materializeSharedForEas] vendored', copied.size, 'repo src file(s) -> shared/repoSrc/');
   }
+  copyPinnedVendorRepoSrc();
+  fixVendoredRelativeImports(vendorRoot);
+}
+
+function copyPinnedVendorRepoSrc() {
+  const pinned = path.join(catalogRoot, 'vendor', 'repoSrc');
+  if (!fs.existsSync(pinned)) return;
+  fs.mkdirSync(repoSrcVendorRoot, { recursive: true });
+  fs.cpSync(pinned, repoSrcVendorRoot, { recursive: true, force: true });
+  console.log('[materializeSharedForEas] merged vendor/repoSrc -> shared/repoSrc');
 }
 
 function assertNoExternalSrcImports(catalogFiles) {
@@ -405,9 +415,9 @@ if (!fs.existsSync(sharedSource)) {
 
 snapshotCatalogSharedFromUpload();
 
-rmDeep(sharedPath);
-
-fs.cpSync(sharedSource, sharedPath, { recursive: true });
+// Overlay copy — never wipe shared/ while Metro is watching (rmDeep causes SHA-1 / ENOENT).
+fs.mkdirSync(sharedPath, { recursive: true });
+fs.cpSync(sharedSource, sharedPath, { recursive: true, force: true });
 const overlayPath = path.join(catalogRoot, 'catalog-shared-overlay');
 if (fs.existsSync(overlayPath)) {
   fs.cpSync(overlayPath, sharedPath, { recursive: true, force: true });
@@ -415,4 +425,6 @@ if (fs.existsSync(overlayPath)) {
 mergeCatalogSharedFromGit();
 mergeCatalogSharedFromUploadSnapshot();
 vendorCatalogRepoSrc();
+copyPinnedVendorRepoSrc();
+fixVendoredRelativeImports(repoSrcVendorRoot);
 console.log('[materializeSharedForEas] copied', sharedSource, '->', sharedPath);

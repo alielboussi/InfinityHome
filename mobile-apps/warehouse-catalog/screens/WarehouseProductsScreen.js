@@ -17,7 +17,6 @@ import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../s
 import {
   isWarehouseCatalogLabelPrintAllowed,
   isWarehouseCatalogPhotoImportAllowed,
-  isWarehouseCatalogAddProductAllowed,
   isWarehouseProductStockQtyEditAllowed,
 } from '../shared/mobileAccessManifest';
 import { warehouseMobileRequest, formatWarehouseMobileApiError } from '../shared/warehouseMobileApi';
@@ -29,7 +28,7 @@ import { attachCatalogProductPhoto } from '../shared/catalogPhotoApi';
 import { pickCatalogProductPhotoFromLibrary } from '../lib/pickCatalogProductPhoto';
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
 import { isMattressCatalogProductName } from '../vendor/repoSrc/utils/isMattressCatalogProductName.js';
-import { floor1CatalogImageUri } from '../shared/floor1CatalogImageUri';
+import { floor1CatalogImageUri, floor2WipCatalogImageUri } from '../shared/floor1CatalogImageUri';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { useWarehouseCatalog } from '../shared/WarehouseCatalogContext';
@@ -76,6 +75,7 @@ import {
   expandKeySet,
   expandKeySetPackets,
 } from '../shared/warehouseCatalogSetList';
+import { isWarehouseFloorProductListed } from '../shared/warehouseFloorListFilter';
 
 const LIST_PERF = {
   initialNumToRender: 12,
@@ -96,8 +96,9 @@ function assemblyCategoryKey(assembly, categoryIndex) {
   return key;
 }
 
-function ProductThumbnail({ assembly }) {
-  return <CatalogUniformThumb uri={floor1CatalogImageUri(assembly)} />;
+function ProductThumbnail({ assembly, imageUri }) {
+  const uri = imageUri || floor1CatalogImageUri(assembly);
+  return <CatalogUniformThumb uri={uri} />;
 }
 
 export default function WarehouseProductsScreen({ navigation, route }) {
@@ -116,16 +117,20 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   } = useWarehouseCatalog();
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canAddProduct = isWarehouseCatalogAddProductAllowed(grant, userEmail);
   const canEditSetStock = isWarehouseProductStockQtyEditAllowed(grant)
     && catalogMode === 'complete';
   const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
   const canImportPhoto = isWarehouseCatalogPhotoImportAllowed(grant, userEmail);
   const [search, setSearch] = useState('');
   const searchRef = useRef(null);
-  /** '' = all products. floor1 | floor2 | both = qty 0 filter. */
-  const [zeroStockFilter, setZeroStockFilter] = useState('');
-  const [zeroStockPickerOpen, setZeroStockPickerOpen] = useState(false);
+  /** '' = all floors. floor1 | floor2 = list only that floor's on-hand (shared SKU). */
+  const [floorFilter, setFloorFilter] = useState(() => {
+    if (route?.name === 'WarehouseFloor2') return 'floor2';
+    const p = String(route?.params?.floorFilter || '').toLowerCase();
+    if (p === 'floor1' || p === 'floor2') return p;
+    return '';
+  });
+  const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -214,6 +219,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const warehouseCategoryOptions = useMemo(() => {
     const counts = new Map();
     assembliesForCategoryCounts.forEach((a) => {
+      const id = String(a.id);
+      const leftover = assemblyWarehouseLeftoverQty[id];
+      const isSetComponent = setComponentIds.has(id);
+      const floor1 = Number(
+        (isSetComponent && leftover != null ? leftover : assemblyWarehouseQty[id]) ?? 0,
+      );
+      const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
+      if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroFilter })) return;
       const key = assemblyCategoryKey(a, categoryIndex);
       counts.set(key, (counts.get(key) || 0) + 1);
     });
@@ -229,7 +242,17 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
     return options;
-  }, [assembliesForCategoryCounts, categoryName, categoryIndex]);
+  }, [
+    assembliesForCategoryCounts,
+    categoryName,
+    categoryIndex,
+    assemblyWarehouseQty,
+    assemblyWarehouseLeftoverQty,
+    assemblyFloor2Qty,
+    setComponentIds,
+    floorFilter,
+    qtyZeroFilter,
+  ]);
 
   const categoryFilterActive = selectedCategoryIds.size > 0;
 
@@ -313,16 +336,18 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
     const raw = search.trim();
     let base = rows;
-    if (zeroStockFilter) {
+    if (catalogMode === 'complete') {
       base = rows.filter((row) => {
         const id = row.listKind === 'set'
           ? String(row.entry.setAssembly.id)
           : String(row.assembly.id);
-        const floor1 = Number(assemblyWarehouseQty[id] ?? 0);
+        const leftover = assemblyWarehouseLeftoverQty[id];
+        const isSetComponent = setComponentIds.has(id);
+        const floor1 = Number(
+          (isSetComponent && leftover != null ? leftover : assemblyWarehouseQty[id]) ?? 0,
+        );
         const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
-        if (zeroStockFilter === 'floor1') return floor1 <= 0;
-        if (zeroStockFilter === 'floor2') return floor2 <= 0;
-        return floor1 <= 0 && floor2 <= 0;
+        return isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroFilter });
       });
     }
     if (raw) {
@@ -352,8 +377,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     matchesProductSearch,
     matchesSetEntrySearch,
     assemblyWarehouseQty,
+    assemblyWarehouseLeftoverQty,
     assemblyFloor2Qty,
-    zeroStockFilter,
+    setComponentIds,
+    floorFilter,
+    qtyZeroFilter,
+    catalogMode,
   ]);
 
   const toggleExpanded = (id) => {
@@ -366,19 +395,29 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     });
   };
 
-  const openNewProductForm = () => {
-    navigation.navigate('ProductForm', {
-      prefill: {},
-      existing: false,
-      warehouseLocationId: catalog?.warehouseLocationId,
-      catalogSnapshot: catalog,
-    });
-  };
-
   const formatQty = (value) => {
     const n = Number(value);
     if (!Number.isFinite(n)) return '0';
     return String(Math.max(0, Math.floor(n)));
+  };
+
+  const renderFloorQtyLines = (floor1Qty, floor2Qty) => {
+    const f1 = Math.max(0, Math.floor(Number(floor1Qty) || 0));
+    const f2 = Math.max(0, Math.floor(Number(floor2Qty) || 0));
+    const total = f1 + f2;
+    return (
+      <>
+        {f1 > 0 ? (
+          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]}>Floor 1 Qty {formatQty(f1)}</Text>
+        ) : null}
+        {f2 > 0 ? (
+          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]}>Floor 2 Qty {formatQty(f2)}</Text>
+        ) : null}
+        <Text style={[styles.floorQtyLine, total > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
+          Total {formatQty(total)}
+        </Text>
+      </>
+    );
   };
 
   const handleSetStockIncrease = useCallback(async (setId) => {
@@ -531,7 +570,9 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const cat = categoryName(setAssembly.category_id, setAssembly);
     const componentLines = (entry.components || []).filter((line) => line?.component);
     const setComponentAssemblies = componentLines.map((line) => line.component).filter(Boolean);
-    const imageUri = floor1CatalogImageUri(setAssembly);
+    const imageUri = floorFilter === 'floor2'
+      ? floor2WipCatalogImageUri(setAssembly)
+      : floor1CatalogImageUri(setAssembly);
     const packetLines = componentLines.flatMap((line) => {
       const product = line.component;
       const prodId = String(product.id);
@@ -555,7 +596,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 }}
                 disabled={!imageUri}
               >
-                <ProductThumbnail assembly={setAssembly} />
+                <ProductThumbnail assembly={setAssembly} imageUri={imageUri} />
               </Pressable>
               {renderCardPhotoActions(setAssembly)}
             </View>
@@ -579,15 +620,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </Text>
           </View>
           <View style={styles.qtyFooter}>
-            <Text style={[styles.floorQtyLine, Number(buildableQty) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-              Floor 1 Qty {formatQty(buildableQty)}
-            </Text>
-            <Text style={[styles.floorQtyLine, Number(assemblyFloor2Qty[setId] ?? 0) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-              Floor 2 Qty {formatQty(assemblyFloor2Qty[setId] ?? 0)}
-            </Text>
-            <Text style={[styles.floorQtyLine, (Number(buildableQty) + Number(assemblyFloor2Qty[setId] ?? 0)) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-              Total {formatQty(Number(buildableQty) + Number(assemblyFloor2Qty[setId] ?? 0))}
-            </Text>
+            {renderFloorQtyLines(buildableQty, assemblyFloor2Qty[setId] ?? 0)}
             {canEditSetStock ? (
               <View style={styles.setStockActionRow}>
                 <TextInput
@@ -716,7 +749,9 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const qtyStyle = catalogMode === 'incomplete'
       ? styles.qtyIncomplete
       : styles.qtyValuePositive;
-    const imageUri = floor1CatalogImageUri(assembly);
+    const imageUri = floorFilter === 'floor2'
+      ? floor2WipCatalogImageUri(assembly)
+      : floor1CatalogImageUri(assembly);
     const colorList = assemblyColorList(assembly);
 
     return (
@@ -732,7 +767,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               disabled={!imageUri}
               style={({ pressed }) => [imageUri && pressed && styles.thumbPressablePressed]}
             >
-              <ProductThumbnail assembly={assembly} />
+              <ProductThumbnail assembly={assembly} imageUri={imageUri} />
               {imageUri ? (
                 <View style={styles.thumbZoomBadge} pointerEvents="none">
                   <MaterialCommunityIcons name="magnify-plus-outline" size={16} color="#e2e8f0" />
@@ -780,15 +815,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Text>
             ) : (
               <>
-                <Text style={[styles.floorQtyLine, Number(displayQty) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-                  Floor 1 Qty {formatQty(displayQty)}
-                </Text>
-                <Text style={[styles.floorQtyLine, Number(assemblyFloor2Qty[id] ?? 0) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-                  Floor 2 Qty {formatQty(assemblyFloor2Qty[id] ?? 0)}
-                </Text>
-                <Text style={[styles.floorQtyLine, (Number(displayQty) + Number(assemblyFloor2Qty[id] ?? 0)) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={1}>
-                  Total {formatQty(Number(displayQty) + Number(assemblyFloor2Qty[id] ?? 0))}
-                </Text>
+                {renderFloorQtyLines(displayQty, assemblyFloor2Qty[id] ?? 0)}
               </>
             )}
           </View>
@@ -808,6 +835,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
   return (
     <View style={styles.wrap}>
+      <View style={styles.listChrome}>
       <View style={styles.listHeader}>
         <View style={styles.listHeaderMain}>
           <View style={styles.listHeaderText}>
@@ -816,13 +844,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </Text>
             <Text style={styles.listHeaderMeta}>
               {filtered.length} item{filtered.length === 1 ? '' : 's'}
-              {zeroStockFilter === 'floor1'
-                ? ' · Floor 1 qty 0'
-                : zeroStockFilter === 'floor2'
-                  ? ' · Floor 2 qty 0'
-                  : zeroStockFilter === 'both'
-                    ? ' · both floors qty 0'
-                    : ' · all products'}
+              {floorFilter === 'floor1'
+                ? ' · Floor 1'
+                : floorFilter === 'floor2'
+                  ? ' · Floor 2'
+                  : ' · all floors'}
+              {qtyZeroFilter ? ' · qty 0' : ''}
             </Text>
           </View>
         </View>
@@ -831,7 +858,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         <TextInput
           ref={searchRef}
           style={styles.search}
-          placeholder="Name, SKU, or Code 128 scan…"
+          placeholder="Name or SKU…"
           placeholderTextColor={theme.textDim}
           value={search}
           onChangeText={wedgeAwareTextChange(setSearch, {
@@ -847,13 +874,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           }}
         />
         <Pressable
-          style={styles.filterBtn}
-          onPress={() => searchRef.current?.focus?.()}
-          accessibilityLabel="Scan Code 128 into search"
-        >
-          <MaterialCommunityIcons name="barcode-scan" size={22} color="#94a3b8" />
-        </Pressable>
-        <Pressable
           style={[styles.filterBtn, categoryFilterActive && styles.filterBtnActive]}
           onPress={() => setCategoryFilterOpen(true)}
           accessibilityLabel={categoryFilterActive
@@ -866,29 +886,47 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
           />
         </Pressable>
-        {catalogMode === 'complete' ? (
+      </View>
+      {catalogMode === 'complete' ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.locationChipRow}
+        >
+          {[
+            { id: '', label: 'All' },
+            { id: 'floor1', label: 'Floor 1' },
+            { id: 'floor2', label: 'Floor 2' },
+          ].map((chip) => {
+            const selected = floorFilter === chip.id;
+            return (
+              <Pressable
+                key={chip.id || 'all'}
+                style={[styles.locationChip, selected && styles.locationChipActive]}
+                onPress={() => setFloorFilter(chip.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={chip.label}
+              >
+                <Text style={[styles.locationChipText, selected && styles.locationChipTextActive]}>
+                  {chip.label}
+                </Text>
+              </Pressable>
+            );
+          })}
           <Pressable
-            style={[styles.stockFilterBtn, Boolean(zeroStockFilter) && styles.stockFilterBtnActive]}
-            onPress={() => setZeroStockPickerOpen(true)}
+            style={[styles.locationChip, qtyZeroFilter && styles.locationChipActive]}
+            onPress={() => setQtyZeroFilter((prev) => !prev)}
             accessibilityRole="button"
-            accessibilityLabel="Filter by quantity 0"
+            accessibilityState={{ selected: qtyZeroFilter }}
+            accessibilityLabel="Qty 0"
           >
-            <MaterialCommunityIcons
-              name={zeroStockFilter ? 'numeric-0-box-outline' : 'numeric-0-box'}
-              size={22}
-              color={zeroStockFilter ? '#38bdf8' : '#94a3b8'}
-            />
+            <Text style={[styles.locationChipText, qtyZeroFilter && styles.locationChipTextActive]}>
+              Qty 0
+            </Text>
           </Pressable>
-        ) : null}
-        {catalogMode === 'complete' && canAddProduct ? (
-          <Pressable
-            style={styles.addBtn}
-            onPress={openNewProductForm}
-            accessibilityLabel="Add product"
-          >
-            <Text style={styles.addBtnText}>+</Text>
-          </Pressable>
-        ) : null}
+        </ScrollView>
+      ) : null}
       </View>
 
       {catalogError ? (
@@ -914,8 +952,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             <Text style={styles.empty}>
               {catalogMode === 'incomplete'
                 ? 'No incomplete products.'
-                : zeroStockFilter
-                  ? 'No products match this qty 0 filter.'
+                : floorFilter
+                  ? 'No products with qty on this floor.'
                   : 'No products yet. Tap + to add a product.'}
             </Text>
           }
@@ -926,66 +964,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           {...LIST_PERF}
         />
       )}
-
-      <Modal
-        visible={zeroStockPickerOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setZeroStockPickerOpen(false)}
-      >
-        <Pressable style={styles.categoryModalBackdrop} onPress={() => setZeroStockPickerOpen(false)}>
-          <View style={styles.categoryPickerSheet} onStartShouldSetResponder={() => true}>
-            <View style={styles.categoryPickerHeader}>
-              <Text style={styles.categoryPickerTitle}>Filter qty = 0</Text>
-              {zeroStockFilter ? (
-                <Pressable
-                  onPress={() => {
-                    setZeroStockFilter('');
-                    setZeroStockPickerOpen(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear qty 0 filter"
-                >
-                  <Text style={styles.categoryPickerClear}>Clear</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <Text style={styles.categoryPickerHint}>
-              Choose which floor quantity must be zero.
-            </Text>
-            {[
-              { id: 'floor1', label: 'Floor 1 Qty = 0' },
-              { id: 'floor2', label: 'Floor 2 Qty = 0' },
-              { id: 'both', label: 'Both floors Qty = 0' },
-            ].map((opt) => (
-              <Pressable
-                key={opt.id}
-                style={[
-                  styles.categoryPickerRow,
-                  zeroStockFilter === opt.id && styles.categoryPickerRowActive,
-                ]}
-                onPress={() => {
-                  setZeroStockFilter(opt.id);
-                  setZeroStockPickerOpen(false);
-                }}
-              >
-                <MaterialCommunityIcons
-                  name={zeroStockFilter === opt.id ? 'radiobox-marked' : 'radiobox-blank'}
-                  size={22}
-                  color={zeroStockFilter === opt.id ? '#38bdf8' : '#64748b'}
-                />
-                <Text style={styles.categoryPickerRowText}>{opt.label}</Text>
-              </Pressable>
-            ))}
-            <Pressable
-              style={styles.categoryPickerDone}
-              onPress={() => setZeroStockPickerOpen(false)}
-            >
-              <Text style={styles.categoryPickerDoneText}>Done</Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
 
       <Modal
         visible={categoryFilterOpen}
@@ -1069,6 +1047,11 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: theme.bg },
+  listChrome: {
+    zIndex: 8,
+    elevation: 12,
+    backgroundColor: theme.bg,
+  },
   listHeader: {
     paddingHorizontal: theme.space.md,
     paddingTop: theme.space.sm,
@@ -1083,19 +1066,32 @@ const styles = StyleSheet.create({
   listHeaderText: { flex: 1, minWidth: 0 },
   listHeaderTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
   listHeaderMeta: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
-  stockFilterBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: theme.radiusSm,
-    backgroundColor: theme.surfaceElevated,
+  locationChipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+  },
+  locationChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: theme.surface,
     borderWidth: 1,
     borderColor: theme.border,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  stockFilterBtnActive: {
+  locationChipActive: {
     borderColor: '#38bdf8',
     backgroundColor: 'rgba(12, 74, 110, 0.45)',
+  },
+  locationChipText: {
+    color: theme.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  locationChipTextActive: {
+    color: '#e0f2fe',
   },
   toolbar: {
     flexDirection: 'row',
@@ -1250,7 +1246,7 @@ const styles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 348,
+    height: 348,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -1293,10 +1289,9 @@ const styles = StyleSheet.create({
     backgroundColor: theme.surface,
   },
   qtyFooter: {
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 4,
+    paddingTop: 4,
     paddingBottom: 4,
-    minHeight: 78,
     flexShrink: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
@@ -1342,12 +1337,12 @@ const styles = StyleSheet.create({
   },
   btnDisabled: { opacity: 0.45 },
   floorQtyLine: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '800',
     textAlign: 'center',
     width: '100%',
-    marginTop: 2,
+    paddingHorizontal: 2,
   },
   qtyValue: { fontSize: 18, fontWeight: '800', textAlign: 'center', width: '100%' },
   qtyValueBoxUnit: { fontSize: 14, lineHeight: 19, fontWeight: '700' },

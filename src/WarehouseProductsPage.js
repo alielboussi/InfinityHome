@@ -55,6 +55,8 @@ import {
   isUncategorizedWarehouseProduct,
 } from './utils/warehouseCatalogProductCompleteness';
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import { isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
+import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
@@ -117,6 +119,7 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
   const [categories, setCategories] = useState([]);
   const [warehouseLocationId, setWarehouseLocationId] = useState(null);
   const [warehouseLocationName, setWarehouseLocationName] = useState('Warehouse');
+  const [floor2LocationId, setFloor2LocationId] = useState('');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 160);
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -145,6 +148,7 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     setSetItems(data.setItems || []);
     setWarehouseLocationId(data.warehouseLocationId);
     setWarehouseLocationName(data.warehouseLocationName);
+    setFloor2LocationId(resolveWarehouseFloor2Location(data.locations || [])?.id || '');
     if (!data.warehouseLocationId) {
       setError('Warehouse location could not be resolved for this catalog.');
     }
@@ -434,16 +438,44 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     return out;
   }, [warehouseCatalogProducts, warehouseSetStockContext.qtyById, warehouseLocationId]);
 
+  const floor2QtyById = useMemo(() => {
+    const map = new Map();
+    if (!floor2LocationId) return map;
+    (assemblies || []).forEach((a) => {
+      map.set(String(a.id), stockForAssemblyAtLocation(a, floor2LocationId));
+    });
+    return map;
+  }, [assemblies, floor2LocationId, stockForAssemblyAtLocation]);
+
   const filteredAssemblies = useMemo(() => {
     const raw = debouncedSearch.trim();
     const passesCategory = (a) => (
       !categoryFilter || String(a.category_id || '') === String(categoryFilter)
     );
-    const base = warehouseCatalogProducts.filter(passesCategory);
+    const applyFloor = (a) => {
+      if (isIncompleteView || isUncategorizedView || isSalesStorageView) return true;
+      const id = String(a.id);
+      return isWarehouseFloorProductListed(
+        warehouseSetStockContext.qtyById.get(id) ?? 0,
+        floor2QtyById.get(id) ?? 0,
+        'floor1',
+      );
+    };
+    const base = warehouseCatalogProducts.filter((a) => passesCategory(a) && applyFloor(a));
 
     if (!raw) return base;
     return base.filter((a) => assemblyMatchesCatalogSearch(a, raw));
-  }, [assemblyMatchesCatalogSearch, categoryFilter, debouncedSearch, warehouseCatalogProducts]);
+  }, [
+    assemblyMatchesCatalogSearch,
+    categoryFilter,
+    debouncedSearch,
+    warehouseCatalogProducts,
+    isIncompleteView,
+    isUncategorizedView,
+    isSalesStorageView,
+    warehouseSetStockContext.qtyById,
+    floor2QtyById,
+  ]);
 
   useEffect(() => {
     setListPage(1);

@@ -157,6 +157,24 @@ function mergeWarehouseSlots(apiList, farmLocationId) {
   });
 }
 
+function farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId) {
+  const product = group.items?.[0];
+  const productWithQty = {
+    ...product,
+    qty_by_location: group.qtyByLocation || product?.qty_by_location || {},
+    farm_qty: product?.farm_qty ?? product?.quantity,
+  };
+  if (!locationFilterId) {
+    const sum = (warehouses || []).reduce(
+      (total, wh) => total + qtyForWarehouseSlot(productWithQty, wh, farmLocationId),
+      0,
+    );
+    return sum || Math.max(0, Math.floor(Number(group.totalFarm) || 0));
+  }
+  const hereWh = (warehouses || []).find((wh) => String(wh.id) === String(locationFilterId));
+  return hereWh ? qtyForWarehouseSlot(productWithQty, hereWh, farmLocationId) : 0;
+}
+
 function qtyForWarehouseSlot(item, wh, farmLocationId) {
   const by = item?.qty_by_location || {};
   const mapped = Math.max(0, Math.floor(Number(by[wh?.id]) || 0));
@@ -211,7 +229,7 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
       onPress={() => onOpen(group)}
     >
       <View style={farmCardStyles.cardPress}>
-        <View>
+        <View style={farmCardStyles.cardBody}>
           {cardImage && !canIncreaseStock ? (
             <Pressable
               onPress={() => onPreviewImage?.(cardImage, group.displayName)}
@@ -244,14 +262,15 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
         <View style={farmCardStyles.qtyFooter}>
           {rooms.map((wh) => {
             const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
+            if (qty <= 0) return null;
             return (
-              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]} numberOfLines={1}>
+              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]}>
                 {wh.label} Qty {formatQty(qty)}
               </Text>
             );
           })}
           {!locationFilterId ? (
-            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={1}>
+            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]}>
               Total {formatQty(grand)}
             </Text>
           ) : null}
@@ -268,7 +287,8 @@ const farmCardStyles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 348,
+    height: 348,
+    overflow: 'hidden',
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -276,7 +296,8 @@ const farmCardStyles = StyleSheet.create({
   },
   cardPressed: { opacity: 0.92 },
   cardBusy: { opacity: 0.7 },
-  cardPress: { flex: 1, padding: 6, paddingBottom: 4 },
+  cardPress: { flex: 1, padding: 6, paddingBottom: 4, justifyContent: 'space-between' },
+  cardBody: { flexShrink: 1 },
   qtyTotal: { marginTop: 2 },
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
   cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
@@ -289,8 +310,18 @@ const farmCardStyles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexGrow: 0,
+    flexShrink: 0,
   },
-  qtyLine: { fontSize: 13, lineHeight: 16, fontWeight: '800', textAlign: 'center', width: '100%' },
+  qtyLine: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+    width: '100%',
+    paddingHorizontal: 2,
+  },
   qtyPositive: { color: '#069506' },
   qtyZero: { color: '#B30707' },
 });
@@ -318,6 +349,7 @@ export default function FarmWarehouseScreen() {
   const [warehouses, setWarehouses] = useState(() => mergeWarehouseSlots([], ''));
   const [photoPreview, setPhotoPreview] = useState(null);
   const [locationFilterId, setLocationFilterId] = useState('');
+  const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
 
@@ -358,6 +390,13 @@ export default function FarmWarehouseScreen() {
     const counts = new Map();
     const names = new Map();
     products.forEach((item) => {
+      const fakeGroup = {
+        items: [item],
+        qtyByLocation: item.qty_by_location || {},
+        totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
+      };
+      const scopeQty = farmGroupScopeQty(fakeGroup, locationFilterId, warehouses, farmLocationId);
+      if (qtyZeroFilter ? scopeQty > 0 : scopeQty <= 0) return;
       const key = productCategoryKey(item);
       counts.set(key, (counts.get(key) || 0) + 1);
       if (!names.has(key)) names.set(key, productCategoryName(item));
@@ -373,7 +412,7 @@ export default function FarmWarehouseScreen() {
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
     return options;
-  }, [products]);
+  }, [products, locationFilterId, warehouses, farmLocationId, qtyZeroFilter]);
 
   useEffect(() => {
     const valid = new Set(categoryOptions.map((o) => o.id));
@@ -389,6 +428,12 @@ export default function FarmWarehouseScreen() {
   const groups = useMemo(() => {
     const q = String(search || '').trim().toLowerCase();
     return allGroups.filter((group) => {
+      const scopeQty = farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId);
+      if (qtyZeroFilter) {
+        if (scopeQty > 0) return false;
+      } else if (scopeQty <= 0) {
+        return false;
+      }
       if (selectedCategoryIds.size > 0) {
         const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
         if (!inCat) return false;
@@ -404,6 +449,10 @@ export default function FarmWarehouseScreen() {
     allGroups,
     search,
     selectedCategoryIds,
+    locationFilterId,
+    warehouses,
+    farmLocationId,
+    qtyZeroFilter,
   ]);
 
   const toggleCategoryFilterId = useCallback((id) => {
@@ -581,7 +630,7 @@ export default function FarmWarehouseScreen() {
     if (missingLoc) {
       Alert.alert(
         'Warehouses not ready',
-        'Farm, PEP, Lubambe, Factory, and Aluminium Warehouse ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
+        'Farm, PEP, Lubambe, Factory, and Exterior Room ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
       );
       return;
     }
@@ -660,15 +709,6 @@ export default function FarmWarehouseScreen() {
               color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
             />
           </Pressable>
-          {canIncreaseStock ? (
-            <Pressable
-              onPress={openNewFarmProduct}
-              style={({ pressed }) => [styles.plusFab, pressed && styles.plusCreateBtnPressed]}
-              accessibilityLabel="Add warehouse product"
-            >
-              <Text style={styles.plusFabText}>+</Text>
-            </Pressable>
-          ) : null}
         </View>
         <ScrollView
           horizontal
@@ -706,6 +746,17 @@ export default function FarmWarehouseScreen() {
               </Pressable>
             );
           })}
+          <Pressable
+            style={[styles.locationChip, qtyZeroFilter && styles.locationChipActive]}
+            onPress={() => setQtyZeroFilter((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: qtyZeroFilter }}
+            accessibilityLabel="Qty 0"
+          >
+            <Text style={[styles.locationChipText, qtyZeroFilter && styles.locationChipTextActive]}>
+              Qty 0
+            </Text>
+          </Pressable>
         </ScrollView>
       </View>
 
@@ -746,7 +797,7 @@ export default function FarmWarehouseScreen() {
           <View style={styles.inlayCard}>
             <Text style={styles.modalTitle}>{inlayGroup?.displayName || 'Warehouse product'}</Text>
             <Text style={styles.modalSub}>
-              Qty is per warehouse (Farm, PEP, Lubambe, Factory, Aluminium Warehouse). Total is the sum of the same SKU.
+              Qty is per warehouse (Farm, PEP, Lubambe, Factory, Exterior Room). Total is the sum of the same SKU.
             </Text>
             <ScrollView
               style={styles.inlayScroll}
@@ -934,7 +985,7 @@ export default function FarmWarehouseScreen() {
                         return (
                           <View key={wh.id} style={styles.roomCell}>
                             <View style={styles.roomHead}>
-                              <Text style={styles.roomName} numberOfLines={1}>{wh.label}</Text>
+                              <Text style={styles.roomName}>{wh.label}</Text>
                               <Text style={[styles.roomQty, qtyLineStyle(draftN)]}>{formatQty(draftN)}</Text>
                             </View>
                             {canIncreaseStock ? (
@@ -1022,7 +1073,7 @@ export default function FarmWarehouseScreen() {
               ) : null}
             </View>
             <Text style={styles.categoryPickerHint}>
-              Only categories used by Farm, PEP, Lubambe, Factory, and Aluminium Warehouse products. Leave none selected to show all.
+              Only categories used by Farm, PEP, Lubambe, Factory, and Exterior Room products. Leave none selected to show all.
             </Text>
             {categoryOptions.length === 0 ? (
               <Text style={styles.categoryPickerEmpty}>No products to filter yet.</Text>
@@ -1085,6 +1136,9 @@ const styles = StyleSheet.create({
   topToolbar: {
     marginBottom: 12,
     gap: 10,
+    zIndex: 8,
+    elevation: 12,
+    backgroundColor: theme.bg,
   },
   searchRow: {
     flexDirection: 'row',
@@ -1465,11 +1519,11 @@ const styles = StyleSheet.create({
   roomHead: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     marginBottom: 8,
     gap: 6,
   },
-  roomName: { color: theme.text, fontWeight: '700', fontSize: 13, flex: 1 },
+  roomName: { color: theme.text, fontWeight: '700', fontSize: 13, flex: 1, flexShrink: 1 },
   roomQty: { fontWeight: '800', fontSize: 14 },
   stockActionRow: {
     flexDirection: 'row',

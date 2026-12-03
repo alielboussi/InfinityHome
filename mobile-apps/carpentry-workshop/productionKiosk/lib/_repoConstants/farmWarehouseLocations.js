@@ -29,11 +29,23 @@ export const FARM_GROUP_WAREHOUSE_DEFS = Object.freeze([
   },
   {
     key: 'aluminium',
-    name: 'Aluminium Warehouse',
-    label: 'Aluminium Warehouse',
+    name: 'Exterior Room',
+    label: 'Exterior Room',
     metadata: { farm_group_warehouse: true, farm_group_key: 'aluminium' },
   },
 ]);
+
+/** Previous location names still match the same farm-group row (key stays `aluminium`). */
+const FARM_GROUP_NAME_ALIASES = Object.freeze({
+  aluminium: ['Aluminium Warehouse', 'Aluminum Warehouse', 'Exterior Room'],
+});
+
+export function farmGroupDefMatchesLocationName(def, rawName) {
+  const name = String(rawName || '').trim().toLowerCase();
+  if (!def || !name) return false;
+  if (String(def.name || '').trim().toLowerCase() === name) return true;
+  return (FARM_GROUP_NAME_ALIASES[def.key] || []).some((alias) => alias.toLowerCase() === name);
+}
 
 export function farmGroupWarehouseListLabel() {
   return FARM_GROUP_WAREHOUSE_DEFS.map((d) => d.label).join(', ');
@@ -55,7 +67,7 @@ export function farmGroupWarehouseDefForLocation(location) {
     const byKey = FARM_GROUP_WAREHOUSE_DEFS.find((d) => d.key === key);
     if (byKey) return byKey;
   }
-  const byName = FARM_GROUP_WAREHOUSE_DEFS.find((d) => d.name.toLowerCase() === name.toLowerCase());
+  const byName = FARM_GROUP_WAREHOUSE_DEFS.find((d) => farmGroupDefMatchesLocationName(d, name));
   if (byName) {
     if (byName.key === 'factory' && meta.farm_group_key !== 'factory' && meta.farm_group_warehouse !== true) {
       /* Kitwe / production "Factory" is not the catalog Factory warehouse. */
@@ -98,7 +110,7 @@ export function listFarmGroupWarehouseLocations(allLocations) {
       return {
         ...loc,
         id: String(loc.id),
-        name: String(loc.name || def.name).trim() || def.name,
+        name: def.name,
         label: def.label,
         key: def.key,
       };
@@ -113,7 +125,7 @@ export function resolveFarmWarehouse1Location(allLocations) {
   return exact || list[0] || null;
 }
 
-/** Stock location among Farm / PEP / Lubambe / Factory / Aluminium Warehouse. Defaults to Farm Warehouse 1. */
+/** Stock location among Farm / PEP / Lubambe / Factory / Exterior Room. Defaults to Farm Warehouse 1. */
 export function resolveFarmGroupStockLocation(allLocations, requestedId) {
   const group = listFarmGroupWarehouseLocations(allLocations);
   const want = String(requestedId || '').trim();

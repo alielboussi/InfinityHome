@@ -258,7 +258,7 @@ export const MOBILE_SCREENS = Object.freeze([
   {
     id: 'warehouse_farm_1',
     label: 'Warehouses',
-    description: 'Farm, PEP, Lubambe, Factory, and Aluminium Warehouse stock — same catalog; grand total sums the SKU',
+    description: 'Farm, PEP, Lubambe, Factory, and Exterior Room stock — same catalog; grand total sums the SKU',
     permissionMatrix: true,
     supportsLocationStockAndPhoto: true,
   },
@@ -321,12 +321,6 @@ export const MOBILE_SCREENS = Object.freeze([
     permissionMatrix: false,
   },
   {
-    id: 'warehouse_scan',
-    label: 'Barcode scan',
-    description: 'Scan Code 128 or QR (inside warehouse products)',
-    permissionMatrix: false,
-  },
-  {
     id: 'warehouse_product_detail',
     label: 'Product info',
     description: 'Photo, dimensions, warehouse stock (from SKU lookup)',
@@ -370,7 +364,6 @@ const SCREEN_NAV_ROUTE = Object.freeze({
 });
 
 const WAREHOUSE_PRODUCTS_CHILD_SCREENS = Object.freeze([
-  'warehouse_scan',
   'warehouse_product_detail',
   'warehouse_packet_form',
   'warehouse_product_form',

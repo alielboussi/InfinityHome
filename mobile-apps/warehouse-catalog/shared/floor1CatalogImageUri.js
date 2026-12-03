@@ -25,6 +25,11 @@ function floor2WipUrls(assembly) {
   ].map(trimUrl).filter(Boolean);
 }
 
+/** Floor 2 raw / WIP photo. Empty when none is stored. */
+export function floor2WipCatalogImageUri(assembly) {
+  return floor2WipUrls(assembly)[0] || '';
+}
+
 /** Floor 1 catalog photo only. Floor 2 WIP URLs are treated as missing. */
 export function floor1CatalogImageUri(assembly) {
   const url = trimUrl(assembly?.image_url);

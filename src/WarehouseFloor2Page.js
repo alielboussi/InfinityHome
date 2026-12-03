@@ -223,7 +223,8 @@ export default function WarehouseFloor2Page({
     () => floor2StockAsFlatGroups(displayFloor2Stock, assemblyById)
       .filter((group) => {
         const asm = assemblyById.get(String(group.assemblyIds?.[0] || ''));
-        return !isWarehouseAccessorySubcategory(asm);
+        if (isWarehouseAccessorySubcategory(asm)) return false;
+        return Math.max(0, Number(group.totalQty) || 0) > 0;
       }),
     [displayFloor2Stock, assemblyById],
   );

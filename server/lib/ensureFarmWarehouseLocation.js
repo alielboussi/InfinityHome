@@ -30,7 +30,7 @@ export async function ensureFarmWarehouseLocation(sb) {
   return { id: farm.id, name: farm.name || FARM_WAREHOUSE_1_LOCATION_NAME };
 }
 
-/** Idempotent: Farm + PEP + Lubambe + Factory + Aluminium Warehouse. */
+/** Idempotent: Farm + PEP + Lubambe + Factory + Exterior Room. */
 export async function ensureFarmGroupWarehouses(sb) {
   if (!sb) throw new Error('Database client is required.');
   const { data: rows, error } = await sb.from('locations').select('id, name, metadata');
@@ -45,9 +45,19 @@ export async function ensureFarmGroupWarehouses(sb) {
       ? null
       : existing.find((r) => String(r.name || '').trim().toLowerCase() === def.name.toLowerCase()));
     if (hit?.id) {
+      const currentName = String(hit.name || '').trim();
+      if (currentName !== def.name) {
+        const now = new Date().toISOString();
+        const { error: renameErr } = await sb
+          .from('locations')
+          .update({ name: def.name, updated_at: now })
+          .eq('id', hit.id);
+        if (renameErr) throw new Error(renameErr.message || `Failed to rename ${currentName}`);
+        hit.name = def.name;
+      }
       out.push({
         id: String(hit.id),
-        name: String(hit.name || def.name).trim() || def.name,
+        name: def.name,
         label: def.label,
         key: def.key,
       });
