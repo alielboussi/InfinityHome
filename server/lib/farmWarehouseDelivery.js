@@ -294,17 +294,19 @@ export async function setFarmDeliveryRoutes(sb, { assemblyId, routes }) {
     .maybeSingle();
   if (error) throw new Error(error.message || 'Failed to load farm product');
   if (!asm) throw new Error('Farm product not found.');
-  if (!isFarmCatalogAssembly(asm)) throw new Error('Delivery routes are only for farm warehouse products.');
-  const metadata = {
-    ...(asm.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
+  const existingMeta = asm.metadata && typeof asm.metadata === 'object' && !Array.isArray(asm.metadata)
+    ? asm.metadata
+    : {};
+  const metadata = farmCatalogMetadata({
+    ...existingMeta,
     farm_delivery_routes: next,
-  };
+  });
   const { error: updErr } = await sb
     .from('warehouse_assemblies')
     .update({ metadata, updated_at: new Date().toISOString() })
     .eq('id', aid);
   if (updErr) throw new Error(updErr.message || 'Failed to save delivery routes');
-  return { assembly_id: aid, farm_delivery_routes: next };
+  return { assembly_id: aid, farm_delivery_routes: next, metadata };
 }
 
 function parseFarmDimField(raw, fieldName) {
@@ -805,7 +807,6 @@ export async function catalogFarmList(sb) {
       return isFarmCatalogAssembly(asm || row) || row.farm_catalog === true;
     });
   const products = [];
-  const bySku = new Map();
   for (const row of candidates) {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
@@ -818,7 +819,6 @@ export async function catalogFarmList(sb) {
     }
     const grandQty = Object.values(qty_by_location).reduce((sum, n) => sum + n, 0);
     const farmQty = qty_by_location[farmId] || 0;
-    const skuKey = String(row.family_sku || '').trim().toUpperCase() || aid;
     const product = {
       id: aid,
       assembly_id: aid,
@@ -841,18 +841,7 @@ export async function catalogFarmList(sb) {
       dim_height: asm?.dim_height ?? row.dim_height,
       units_per_carton: resolveFarmUnitsPerCarton(asm || row, assemblies),
     };
-    const existing = bySku.get(skuKey);
-    if (!existing) {
-      bySku.set(skuKey, product);
-      products.push(product);
-      continue;
-    }
-    for (const wh of warehouses) {
-      existing.qty_by_location[wh.id] = (existing.qty_by_location[wh.id] || 0) + (qty_by_location[wh.id] || 0);
-    }
-    existing.grand_qty = Object.values(existing.qty_by_location).reduce((sum, n) => sum + n, 0);
-    existing.farm_qty = existing.qty_by_location[farmId] || 0;
-    existing.quantity = existing.grand_qty;
+    products.push(product);
   }
   return {
     products,

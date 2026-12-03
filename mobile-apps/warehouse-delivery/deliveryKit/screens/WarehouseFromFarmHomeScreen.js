@@ -20,13 +20,34 @@ import { mapFarmWarehouseSetupError, warehouseMobileRequest } from '../shared/wa
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { theme } from '../shared/theme';
 import { kioskFooterBottomPad } from '../lib/kioskLayout';
-import { farmCartRouteBlockers } from '../lib/farmDeliveryRoutes';
+import { farmCartRouteBlockers, farmProductDisplayName } from '../lib/farmDeliveryRoutes';
 import {
   farmBoxesToFinishedUnits,
   farmInventoryFinishedUnits,
   resolveFarmUnitsPerCarton,
 } from '../shared/farmBoxStock';
 import { boxCountFromFinishedUnits, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
+
+function showFarmRouteBlockedToast(locale, blockers) {
+  const names = String(blockers?.names || '').trim();
+  Alert.alert(
+    tUi('deliveryFarmRouteBlockedTitle', locale),
+    tUi('deliveryFarmRouteBlockedBody', locale).split('{names}').join(names),
+  );
+}
+
+function cartProductsForRouteCheck(cart, products) {
+  return (cart || []).map((line) => {
+    const catalog = (products || []).find((p) => (
+      String(p.assembly_id || p.id) === String(line.assembly_id)
+    )) || {};
+    return {
+      ...catalog,
+      ...line,
+      name: farmProductDisplayName(line) || farmProductDisplayName(catalog),
+    };
+  });
+}
 
 const FARM = {
   bar: '#047857',
@@ -194,6 +215,13 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return false;
     }
+    if (creditDestination) {
+      const blockers = farmCartRouteBlockers([product], creditDestination);
+      if (blockers.blocked.length) {
+        showFarmRouteBlockedToast(locale, blockers);
+        return false;
+      }
+    }
     setCart((prev) => {
       const existing = prev.find((row) => row.assembly_id === aid);
       if (existing) {
@@ -220,7 +248,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       }];
     });
     return true;
-  }, [cartQtyById, locale, productFinishedOnHand, productUnitsPerCarton]);
+  }, [cartQtyById, creditDestination, locale, productFinishedOnHand, productUnitsPerCarton]);
 
   const onScan = useCallback((value) => {
     const hit = matchProductByScan(productsRef.current, value);
@@ -262,17 +290,10 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
   ))?.label || tUi('deliveryFarmDestPlaceholder', locale);
 
   const chooseDest = useCallback((key) => {
-    const cartProducts = cart.map((line) => (
-      (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
-    ));
+    const cartProducts = cartProductsForRouteCheck(cart, products);
     const blockers = farmCartRouteBlockers(cartProducts, key);
     if (blockers.blocked.length) {
-      Alert.alert(
-        tUi('deliveryFarmRouteBlockedTitle', locale),
-        tUi('deliveryFarmRouteBlockedBody', locale)
-          .replace('{names}', blockers.blocked.join(', '))
-          .replace('{dest}', blockers.label),
-      );
+      showFarmRouteBlockedToast(locale, blockers);
       return;
     }
     setCreditDestination(key);
@@ -294,17 +315,10 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       );
       return;
     }
-    const cartProducts = cart.map((line) => (
-      (products || []).find((p) => String(p.assembly_id || p.id) === String(line.assembly_id)) || line
-    ));
+    const cartProducts = cartProductsForRouteCheck(cart, products);
     const blockers = farmCartRouteBlockers(cartProducts, creditDestination);
     if (blockers.blocked.length) {
-      Alert.alert(
-        tUi('deliveryFarmRouteBlockedTitle', locale),
-        tUi('deliveryFarmRouteBlockedBody', locale)
-          .replace('{names}', blockers.blocked.join(', '))
-          .replace('{dest}', blockers.label),
-      );
+      showFarmRouteBlockedToast(locale, blockers);
       return;
     }
     const over = cart.find((line) => {

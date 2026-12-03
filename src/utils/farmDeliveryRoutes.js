@@ -60,14 +60,36 @@ export function farmProductAllowsDeliveryRoute(row, destRaw) {
   return routes.includes(dest);
 }
 
+export function farmProductDisplayName(product) {
+  return String(
+    product?.name
+    || product?.product_name
+    || product?.raw_name
+    || product?.family_sku
+    || product?.sku
+    || '',
+  ).trim();
+}
+
+export function formatFarmBlockedProductNames(names) {
+  const quoted = (names || [])
+    .map((n) => String(n || '').trim())
+    .filter(Boolean)
+    .map((n) => `"${n.replace(/"/g, '')}"`);
+  if (!quoted.length) return '';
+  if (quoted.length === 1) return quoted[0];
+  if (quoted.length === 2) return `${quoted[0]} & ${quoted[1]}`;
+  return `${quoted.slice(0, -1).join(', ')} & ${quoted[quoted.length - 1]}`;
+}
+
 export function farmCartRouteBlockers(products, destRaw) {
   const dest = normalizeFarmDeliveryRouteKey(destRaw);
   const label = FARM_DELIVERY_ROUTE_LABELS[dest] || dest;
   const blocked = [];
   for (const product of products || []) {
     if (!farmProductAllowsDeliveryRoute(product, dest)) {
-      blocked.push(String(product?.name || product?.raw_name || product?.assembly_id || 'Product').trim());
+      blocked.push(farmProductDisplayName(product) || 'Product');
     }
   }
-  return { dest, label, blocked };
+  return { dest, label, blocked, names: formatFarmBlockedProductNames(blocked) };
 }

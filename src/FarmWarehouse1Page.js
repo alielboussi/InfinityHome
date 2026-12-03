@@ -10,7 +10,7 @@ import {
 } from './mobile/mobileAccessManifest';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
-import { farmImageUrl, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import { farmCatalogMetadata, farmImageUrl, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import {
   fetchCarpentryCatalog,
   fetchFarmCatalogList,
@@ -18,6 +18,7 @@ import {
   getCachedFarmCatalogList,
   postSetFarmProductStock,
   postSetFarmProductName,
+  postSetFarmDeliveryRoutes,
 } from './services/carpentryCatalogApi';
 import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import {
@@ -436,14 +437,27 @@ export default function FarmWarehouse1Page({
         if (!id) return;
         const prev = baseMap.get(id) || { id };
         const qty = grandOnHandQty(c);
+        const mergedRoutes = readFarmDeliveryRoutes({ ...prev, ...c });
+        const prevMeta = prev.metadata && typeof prev.metadata === 'object' && !Array.isArray(prev.metadata)
+          ? prev.metadata
+          : {};
+        const cMeta = c.metadata && typeof c.metadata === 'object' && !Array.isArray(c.metadata)
+          ? c.metadata
+          : {};
         baseMap.set(id, {
-          ...c,
           ...prev,
+          ...c,
           id,
-          name: prev.name || c.name,
-          family_sku: prev.family_sku || c.family_sku,
-          category_id: prev.category_id ?? c.category_id,
-          image_url: farmImageUrl(prev) || prev.image_url || c.image_url,
+          name: c.name || prev.name,
+          family_sku: c.family_sku || prev.family_sku,
+          category_id: c.category_id ?? prev.category_id,
+          image_url: farmImageUrl(c) || farmImageUrl(prev) || c.image_url || prev.image_url,
+          farm_delivery_routes: mergedRoutes,
+          metadata: farmCatalogMetadata({
+            ...prevMeta,
+            ...cMeta,
+            farm_delivery_routes: mergedRoutes,
+          }),
         });
         c.farm_qty = qtyAtLocation(c, farmLoc.id);
         c.grand_qty = qty;
@@ -584,20 +598,24 @@ export default function FarmWarehouse1Page({
     setBusyId(`row-${id}`);
     setError('');
     try {
-      const metadata = {
-        ...(asm?.metadata && typeof asm.metadata === 'object' ? asm.metadata : {}),
-        farm_delivery_routes: nextRoutes,
-      };
-      metadata.farm_catalog_number = nextColor || null;
-      const { error: updErr } = await db
-        .from('warehouse_assemblies')
-        .update({ metadata, updated_at: new Date().toISOString() })
-        .eq('id', id);
-      if (updErr) throw updErr;
+      const savedRoutes = await postSetFarmDeliveryRoutes(id, nextRoutes);
+      const metadata = farmCatalogMetadata({
+        ...(savedRoutes?.metadata && typeof savedRoutes.metadata === 'object' ? savedRoutes.metadata : {}),
+        ...(asm?.metadata && typeof asm.metadata === 'object' && !Array.isArray(asm.metadata) ? asm.metadata : {}),
+        farm_delivery_routes: savedRoutes?.farm_delivery_routes || nextRoutes,
+        farm_catalog_number: nextColor || null,
+      });
+      if (nextColor || nextColor === '') {
+        const { error: colorErr } = await db
+          .from('warehouse_assemblies')
+          .update({ metadata, updated_at: new Date().toISOString() })
+          .eq('id', id);
+        if (colorErr) throw colorErr;
+      }
       patchFarmAssemblyLocal(id, {
         metadata,
         catalog_number: nextColor,
-        farm_delivery_routes: nextRoutes,
+        farm_delivery_routes: savedRoutes?.farm_delivery_routes || nextRoutes,
       });
       setCatalogEditById((prev) => {
         const copy = { ...prev };
@@ -622,7 +640,7 @@ export default function FarmWarehouse1Page({
         const qty_by_location = { ...(item.qty_by_location || {}), [locId]: nextQty };
         return { ...item, qty_by_location, farm_qty: nextQty, quantity: nextQty };
       }));
-      void load({ silent: true });
+      void load({ silent: true, forceFresh: true });
     } catch (err) {
       setError(err?.message || 'Failed to save Color # and stock on hand');
     } finally {
@@ -630,6 +648,29 @@ export default function FarmWarehouse1Page({
       setBusyId('');
     }
   };
+
+  const persistFarmRoutes = useCallback(async (assemblyId, nextRoutes) => {
+    const id = String(assemblyId || '').trim();
+    if (!id || !canIncreaseFarmStock) return;
+    setBusyId(`routes-${id}`);
+    setError('');
+    try {
+      const saved = await postSetFarmDeliveryRoutes(id, nextRoutes);
+      const routes = saved?.farm_delivery_routes || nextRoutes;
+      const metadata = farmCatalogMetadata({
+        ...(saved?.metadata && typeof saved.metadata === 'object' ? saved.metadata : {}),
+        farm_delivery_routes: routes,
+      });
+      patchFarmAssemblyLocal(id, {
+        metadata,
+        farm_delivery_routes: routes,
+      });
+    } catch (err) {
+      setError(err?.message || 'Failed to save delivery routes');
+    } finally {
+      setBusyId((prev) => (prev === `routes-${id}` ? '' : prev));
+    }
+  }, [canIncreaseFarmStock, patchFarmAssemblyLocal]);
 
   const renderRouteEditor = (aid, asm, source) => {
     const current = normalizeFarmDeliveryRoutes(
@@ -645,7 +686,9 @@ export default function FarmWarehouse1Page({
       const set = new Set(current);
       if (set.has(key)) set.delete(key);
       else set.add(key);
-      setRouteEditById((prev) => ({ ...prev, [aid]: FARM_DELIVERY_ROUTE_KEYS.filter((k) => set.has(k)) }));
+      const next = FARM_DELIVERY_ROUTE_KEYS.filter((k) => set.has(k));
+      setRouteEditById((prev) => ({ ...prev, [aid]: next }));
+      void persistFarmRoutes(aid, next);
     };
     return (
       <div className="farm-delivery-routes">

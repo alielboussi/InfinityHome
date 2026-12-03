@@ -65,6 +65,10 @@ const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'
 
 const farmView = fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8');
 assert(farmView.includes('isFarmCatalogAssembly'), 'farm catalog must tag farm_catalog assemblies');
+assert(
+  !farmView.includes('isWarehouseSetAssembly(assembly)'),
+  'farm list must keep mattress / high-gloss / set farm products so routes can save',
+);
 assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match SKUs per farm vs warehouse scope');
 assert(farmView.includes('copyFloor2IdentityForFarmProduct'), 'farm create must copy identity from matching Floor 2 SKU');
 
@@ -85,6 +89,7 @@ assert(farmDel.includes('isFarmFloor2Dest'), 'farm Floor 2 dest credits Floor 2'
 assert(farmDel.includes('farm_delivery_routes'), 'farm products expose assigned delivery routes');
 assert(farmDel.includes('catalog_number'), 'farm return catalog includes Cat. #');
 assert(farmDel.includes('setFarmDeliveryRoutes'), 'farm products can save delivery routes');
+assert(farmDel.includes('farmCatalogMetadata'), 'saving farm routes must keep farm_catalog on metadata');
 assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
 assert(farmDel.includes('setFarmProductName'), 'farm products can save product name');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
@@ -93,6 +98,7 @@ assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures 
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
 assert(farmDel.includes('qty_by_location'), 'warehouses page must expose qty per location');
 assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
+assert(!farmDel.includes('bySku.set'), 'farm catalog list must not collapse different plywood/SKU rows into one card');
 assert(farmDel.includes('allocateFarmDeliveryNumber'), 'Floor 2 → Farm sessions allocate WHFRMD numbers');
 assert(farmDel.includes('WHFRMD'), 'Floor 2 → Farm draft reuse migrates to WHFRMD');
 

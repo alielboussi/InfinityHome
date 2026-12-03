@@ -329,7 +329,7 @@ export async function postSetFloor2ProductStock(assemblyId, quantity) {
   });
 }
 
-const FARM_LIST_CACHE_KEY = 'farm:catalog-list:v1';
+const FARM_LIST_CACHE_KEY = 'farm:catalog-list:v2';
 let farmListInFlight = null;
 
 async function fetchFarmCatalogListFresh() {
@@ -382,6 +382,35 @@ export async function postCreateFarmProduct({ name, sku, quantity, dim_length, d
     dim_width,
     dim_height,
   });
+}
+
+export async function postSetFarmDeliveryRoutes(assemblyId, routes) {
+  const id = String(assemblyId || '').trim();
+  if (!id) throw new Error('assembly_id is required.');
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(await staffAuthHeaders()),
+  };
+  const resp = await fetch(apiUrl('/api/warehouse-mobile'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      op: 'catalog-farm-set-delivery-routes',
+      assembly_id: id,
+      farm_delivery_routes: routes,
+    }),
+  });
+  const { payload } = await parseResponse(resp);
+  if (resp.ok && payload?.ok !== false) {
+    cacheClear(FARM_LIST_CACHE_KEY);
+    return {
+      ok: true,
+      assembly_id: id,
+      farm_delivery_routes: payload?.farm_delivery_routes || routes,
+      metadata: payload?.metadata || null,
+    };
+  }
+  throw new Error(payload?.error || `Farm routes save failed (${resp.status})`);
 }
 
 export async function postSetFarmProductName(assemblyId, name) {

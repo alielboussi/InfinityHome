@@ -1,4 +1,3 @@
-import { isWarehouseSetAssembly } from './warehouseCatalogHierarchy.js';
 import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
 import { readFarmCatalogNumber } from './farmBoardCatalogNumber.js';
 import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
@@ -28,7 +27,6 @@ export function farmImageUrl(assembly) {
 function isExcludedFromFarmList(assembly) {
   if (!assembly?.id) return true;
   if (!isFarmCatalogAssembly(assembly)) return true;
-  if (isWarehouseSetAssembly(assembly)) return true;
   if (assembly?.metadata?.storeroom?.is_storeroom_material === true) return true;
   return false;
 }

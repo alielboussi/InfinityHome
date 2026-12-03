@@ -386,7 +386,7 @@ function patchDeliveryHubI18n(filePath) {
     ["deliveryFarmDestPlaceholder", "  deliveryFarmDestPlaceholder: { en: 'Choose destination', ar: 'اختر الوجهة' },"],
     ["deliveryFarmDestRequired", "  deliveryFarmDestRequired: { en: 'Choose Factory, Floor 1, Floor 2, or Kitwe.', ar: 'اختر المصنع أو الطابق 1 أو الطابق 2 أو كيتوي.' },"],
     ["deliveryFarmRouteBlockedTitle", "  deliveryFarmRouteBlockedTitle: { en: 'Route not allowed', ar: 'المسار غير مسموح' },"],
-    ["deliveryFarmRouteBlockedBody", "  deliveryFarmRouteBlockedBody: { en: '{names} cannot be sent to {dest}. Change the destination or remove those products. One route per delivery.', ar: '{names} لا يمكن إرسالها إلى {dest}. غيّر الوجهة أو أزل هذه المنتجات. مسار واحد لكل تسليم.' },"],
+    ["deliveryFarmRouteBlockedBody", "  deliveryFarmRouteBlockedBody: { en: 'The following Products {names} are not allowed to be sent to this location.', ar: 'المنتجات التالية {names} غير مسموح بإرسالها إلى هذا الموقع.' },"],
     ["deliveryFarmSearchPlaceholder", "  deliveryFarmSearchPlaceholder: { en: 'Search name or SKU…', ar: 'ابحث بالاسم أو SKU…' },"],
     ["deliveryFarmScanA11y", "  deliveryFarmScanA11y: { en: 'Scan product', ar: 'مسح المنتج' },"],
     ["deliveryFarmNoProducts", "  deliveryFarmNoProducts: { en: 'No products at this farm.', ar: 'لا توجد منتجات في هذه المزرعة.' },"],

@@ -390,6 +390,10 @@ try {
   assert(farmHome.includes("key: 'floor1'"), 'Farm destination includes Floor 1');
   assert(farmHome.includes("key: 'floor2'"), 'Farm destination includes Floor 2');
   assert(farmHome.includes('farmCartRouteBlockers'), 'Farm destination must enforce product routes');
+  assert(farmHome.includes('showFarmRouteBlockedToast'), 'Farm route block must show a popup toast');
+  assert(farmHome.includes('farmProductDisplayName'), 'Farm route toast must use actual product names');
+  assert(hubI18n.includes('The following Products'), 'Farm route toast English copy required');
+  assert(hubI18n.includes('المنتجات التالية'), 'Farm route toast Arabic copy required');
   assert(farmHome.includes('destDropdownList'), 'Farm destination routes must be a dropdown column');
   const overlayRoutes = fs.readFileSync(
     path.join(appRoot, 'delivery-overlays', 'lib', 'farmDeliveryRoutes.js'),
@@ -419,6 +423,8 @@ try {
     'deliveryFarmDestPlaceholder',
     'deliveryFarmDestFloor1',
     'deliveryFarmDestFloor2',
+    'deliveryFarmRouteBlockedTitle',
+    'deliveryFarmRouteBlockedBody',
     'filterCarpentry',
     'filterUpholstery',
     'filterPainting',
