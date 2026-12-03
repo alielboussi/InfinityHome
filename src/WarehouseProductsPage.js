@@ -446,7 +446,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       floor2: leftoverFloor2,
       all: leftoverAll,
     };
-  }, [assemblies, setItems, warehouseSetStockContext.leftoverById, warehouseSetStockContext.qtyById, floor2QtyById]);
+  }, [assemblies, setItems, warehouseSetStockContext.leftoverById, floor2QtyById]);
 
   const leftoverQtyForList = useCallback((assemblyId) => {
     const id = String(assemblyId);
@@ -491,7 +491,6 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     isSalesStorageView,
     warehouseSetStockContext.qtyById,
     warehouseSetStockContext.setComponentIds,
-    leftoverQtyForList,
     leftoverByScope,
     floorFilter,
     qtyZeroActive,
