@@ -859,6 +859,7 @@ export default function FarmWarehouse1Page({
       <div className="catalog-location-chip-row" role="tablist" aria-label="Warehouse">
         <button
           type="button"
+          role="tab"
           className={`catalog-location-chip${!activeWarehouse.id ? ' is-on' : ''}`}
           onClick={() => goWarehouseChip('all')}
           aria-selected={!activeWarehouse.id}
@@ -872,6 +873,7 @@ export default function FarmWarehouse1Page({
             <button
               key={wh.id || key}
               type="button"
+              role="tab"
               className={`catalog-location-chip${selected ? ' is-on' : ''}`}
               onClick={() => goWarehouseChip(key)}
               aria-selected={selected}
