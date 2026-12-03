@@ -1704,6 +1704,50 @@ body.enterprise-theme .farm-warehouse-page .warehouse-catalog-filter-row .wareho
   padding-right: 2rem !important;
 }
 
+.catalog-qty-zero-btn,
+.catalog-location-chip {
+  box-sizing: border-box;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 12px;
+}
+.catalog-qty-zero-btn.is-on,
+.catalog-location-chip.is-on {
+  border-color: #38bdf8;
+  background: rgba(12, 74, 110, 0.45);
+  color: #e0f2fe;
+}
+.catalog-qty-zero-btn.is-dim {
+  opacity: 0.55;
+}
+.catalog-location-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.farm-warehouse-qty-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.farm-warehouse-qty-line.is-positive {
+  color: #069506;
+}
+.farm-warehouse-qty-line.is-zero {
+  color: #b30707;
+}
+
 @media (max-width: 720px) {
   .farm-warehouse-page .warehouse-catalog-filter-row {
     flex-wrap: wrap;

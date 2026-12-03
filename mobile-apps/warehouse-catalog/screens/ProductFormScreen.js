@@ -523,7 +523,7 @@ export default function ProductFormScreen({ route, navigation }) {
       };
       if (isFarmPortal) {
         payload.create_portal = 'warehouse-farm-1';
-        payload.farm_qty = 0;
+        payload.farm_qty = 1;
         payload.dim_length = dimLength;
         payload.dim_width = dimWidth;
         payload.dim_height = dimHeight;

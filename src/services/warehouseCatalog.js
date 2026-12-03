@@ -32,6 +32,7 @@ import {
   mergeWarehouseFloor2WipImageMetadata,
 } from '../utils/warehouseFloor2WipImage.js';
 import { cacheClear, cachePeek, cacheSet, PORTAL_SWR_TTL_MS } from '../utils/staleCache';
+import { invalidateProductionPortalSnapshotCache } from '../utils/loadProductionPortalCatalogInputs.js';
 import { buildWarehouseCategoryIndex } from '../utils/warehouseCategoryLookup.js';
 import { resolveSeaterSetCoverImageUrl } from '../utils/warehouseSeaterSetCoverImage.js';
 import { applyWarehouseSetQuantityFromRecipe } from '../utils/warehouseSetAssemblyQty.js';
@@ -51,6 +52,11 @@ const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
 export function invalidateWarehouseCatalogCache() {
   cacheClear(WAREHOUSE_CATALOG_CACHE_KEY);
   fetchWarehouseCatalog._inFlight = null;
+  invalidateProductionPortalSnapshotCache();
+  cacheClear('farm:catalog-list:v2');
+  import('./carpentryCatalogApi.js')
+    .then((mod) => mod.invalidateFarmCatalogList?.())
+    .catch(() => {});
 }
 
 const ASSEMBLIES = 'warehouse_assemblies';
@@ -844,10 +850,11 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     if (farmMetaErr) throw new Error(farmMetaErr.message || 'Failed to tag farm catalog product');
     const { data: locRows } = await db.from('locations').select('id, name');
     const farmLocationId = resolveFarmWarehouse1Location(locRows || [])?.id || warehouseLocationId;
-    const farmQty = Math.max(
-      0,
-      Math.floor(Number(payload?.farm_qty ?? payload?.floor1_qty ?? 0) || 0),
-    );
+    const farmQtyRaw = payload?.farm_qty ?? payload?.floor1_qty;
+    const farmQtyParsed = Math.floor(Number(farmQtyRaw));
+    const farmQty = String(farmQtyRaw ?? '').trim() === '' || !Number.isFinite(farmQtyParsed)
+      ? 1
+      : Math.max(0, farmQtyParsed);
     if (!farmLocationId) {
       throw new Error('Farm Warehouse 1 location is missing — product was created but stock was not stored.');
     }

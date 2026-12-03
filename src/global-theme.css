@@ -103,6 +103,62 @@
   width: auto;
   white-space: nowrap;
 }
+.warehouse-catalog-header-actions--compact {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.warehouse-catalog-add-product-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  visibility: visible;
+  opacity: 1;
+  z-index: 5;
+}
+.warehouse-catalog-add-menu {
+  position: relative;
+}
+.warehouse-catalog-add-menu__summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  min-width: 140px;
+}
+.warehouse-catalog-add-menu__summary::-webkit-details-marker {
+  display: none;
+}
+.warehouse-catalog-add-menu__list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 100%;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.warehouse-catalog-add-menu__list button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  color: #0f172a;
+}
+.warehouse-catalog-add-menu__list button:hover {
+  background: #f1f5f9;
+}
 .warehouse-hub-catalog-bar {
   display: flex;
   flex-wrap: wrap;
@@ -6395,6 +6451,10 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__title-l
   flex-direction: column;
   gap: 0.35rem;
   margin-top: 0.5rem;
+  flex-shrink: 0;
+}
+.warehouse-products-page--hub .warehouse-assembly-card__specs {
+  display: flex;
 }
 .warehouse-products-page .warehouse-inline-spec {
   display: flex;

@@ -11,6 +11,7 @@ export default function WarehouseCatalogCreateActions({
   returnTo = '',
   floor = '1',
   productOnly = false,
+  compact = false,
   onAccessoryCreated,
 } = {}) {
   const navigate = useNavigate();
@@ -27,6 +28,22 @@ export default function WarehouseCatalogCreateActions({
     const q = params.toString();
     return `/warehouse-products/new${q ? `?${q}` : ''}`;
   };
+
+  if (compact) {
+    if (!canAddProduct) return null;
+    return (
+      <div className="warehouse-catalog-header-actions warehouse-catalog-header-actions--compact">
+        <button
+          type="button"
+          className="warehouse-catalog-action-btn warehouse-catalog-action-btn--primary warehouse-catalog-add-product-btn"
+          onClick={() => navigate(newProductUrl('product'))}
+        >
+          <FaPlus aria-hidden />
+          <span>Add</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="warehouse-catalog-header-actions" role="group" aria-label="Create catalog items">

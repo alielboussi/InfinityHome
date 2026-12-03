@@ -350,6 +350,8 @@ export default function FarmWarehouseScreen() {
   const [photoPreview, setPhotoPreview] = useState(null);
   const [locationFilterId, setLocationFilterId] = useState('');
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
+  const allWarehousesTab = !locationFilterId;
+  const qtyZeroActive = qtyZeroFilter && allWarehousesTab;
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
 
@@ -396,7 +398,7 @@ export default function FarmWarehouseScreen() {
         totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
       };
       const scopeQty = farmGroupScopeQty(fakeGroup, locationFilterId, warehouses, farmLocationId);
-      if (qtyZeroFilter ? scopeQty > 0 : scopeQty <= 0) return;
+      if (qtyZeroActive ? scopeQty > 0 : scopeQty <= 0) return;
       const key = productCategoryKey(item);
       counts.set(key, (counts.get(key) || 0) + 1);
       if (!names.has(key)) names.set(key, productCategoryName(item));
@@ -412,7 +414,7 @@ export default function FarmWarehouseScreen() {
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     });
     return options;
-  }, [products, locationFilterId, warehouses, farmLocationId, qtyZeroFilter]);
+  }, [products, locationFilterId, warehouses, farmLocationId, qtyZeroActive]);
 
   useEffect(() => {
     const valid = new Set(categoryOptions.map((o) => o.id));
@@ -429,21 +431,23 @@ export default function FarmWarehouseScreen() {
     const q = String(search || '').trim().toLowerCase();
     return allGroups.filter((group) => {
       const scopeQty = farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId);
-      if (qtyZeroFilter) {
-        if (scopeQty > 0) return false;
-      } else if (scopeQty <= 0) {
-        return false;
-      }
       if (selectedCategoryIds.size > 0) {
         const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
         if (!inCat) return false;
       }
-      if (!q) return true;
-      if (group.displayName.toLowerCase().includes(q)) return true;
-      return group.items.some(
-        (item) => String(item.name || '').toLowerCase().includes(q)
-          || String(item.family_sku || '').toLowerCase().includes(q),
-      );
+      const matchesSearch = !q
+        || group.displayName.toLowerCase().includes(q)
+        || group.items.some(
+          (item) => String(item.name || '').toLowerCase().includes(q)
+            || String(item.family_sku || '').toLowerCase().includes(q),
+        );
+      if (!matchesSearch) return false;
+      if (qtyZeroActive) {
+        if (scopeQty > 0) return false;
+      } else if (scopeQty <= 0 && !q) {
+        return false;
+      }
+      return true;
     });
   }, [
     allGroups,
@@ -452,7 +456,7 @@ export default function FarmWarehouseScreen() {
     locationFilterId,
     warehouses,
     farmLocationId,
-    qtyZeroFilter,
+    qtyZeroActive,
   ]);
 
   const toggleCategoryFilterId = useCallback((id) => {
@@ -709,6 +713,28 @@ export default function FarmWarehouseScreen() {
               color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
             />
           </Pressable>
+          <Pressable
+            style={[
+              styles.qtyZeroBtn,
+              qtyZeroActive && styles.filterBtnActive,
+              !allWarehousesTab && styles.qtyZeroBtnDisabled,
+            ]}
+            onPress={() => {
+              if (!allWarehousesTab) {
+                setLocationFilterId('');
+                setQtyZeroFilter(true);
+                return;
+              }
+              setQtyZeroFilter((prev) => !prev);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: qtyZeroActive }}
+            accessibilityLabel="Qty 0. Works on All warehouses only."
+          >
+            <Text style={[styles.qtyZeroBtnText, qtyZeroActive && styles.qtyZeroBtnTextActive]}>
+              Qty 0
+            </Text>
+          </Pressable>
         </View>
         <ScrollView
           horizontal
@@ -735,7 +761,11 @@ export default function FarmWarehouseScreen() {
               <Pressable
                 key={wh.id}
                 style={[styles.locationChip, selected && styles.locationChipActive]}
-                onPress={() => setLocationFilterId(selected ? '' : String(wh.id))}
+                onPress={() => {
+                  const next = selected ? '' : String(wh.id);
+                  setLocationFilterId(next);
+                  if (next) setQtyZeroFilter(false);
+                }}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={`Filter by ${wh.label}`}
@@ -746,17 +776,6 @@ export default function FarmWarehouseScreen() {
               </Pressable>
             );
           })}
-          <Pressable
-            style={[styles.locationChip, qtyZeroFilter && styles.locationChipActive]}
-            onPress={() => setQtyZeroFilter((prev) => !prev)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: qtyZeroFilter }}
-            accessibilityLabel="Qty 0"
-          >
-            <Text style={[styles.locationChipText, qtyZeroFilter && styles.locationChipTextActive]}>
-              Qty 0
-            </Text>
-          </Pressable>
         </ScrollView>
       </View>
 
@@ -1186,6 +1205,27 @@ const styles = StyleSheet.create({
   filterBtnActive: {
     borderColor: '#38bdf8',
     backgroundColor: 'rgba(12, 74, 110, 0.45)',
+  },
+  qtyZeroBtn: {
+    height: 48,
+    paddingHorizontal: 10,
+    borderRadius: theme.radiusSm,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyZeroBtnDisabled: {
+    opacity: 0.55,
+  },
+  qtyZeroBtnText: {
+    color: theme.textMuted,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  qtyZeroBtnTextActive: {
+    color: '#e0f2fe',
   },
   locationChipRow: {
     flexDirection: 'row',

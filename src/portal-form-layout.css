@@ -213,6 +213,7 @@ body.enterprise-theme textarea {
   gap: 10px;
   flex: 1;
   min-width: 0;
+  overflow: visible;
 }
 
 .portal-hub-bar__main {
@@ -245,9 +246,10 @@ body.enterprise-theme textarea {
 .portal-hub-bar__filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: 10px;
   width: 100%;
+  overflow: visible;
 }
 
 .portal-hub-page__chrome {
@@ -263,10 +265,28 @@ body.enterprise-theme textarea {
   padding: 0 16px;
   width: 100%;
   box-sizing: border-box;
+  overflow: visible;
 }
 
 .portal-hub-page {
   padding-top: 4px;
+}
+
+.warehouse-floors-hub .portal-hub-bar {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.warehouse-floors-hub .portal-hub-bar__main {
+  width: auto;
+  flex: 1 1 auto;
+}
+.warehouse-floors-hub .portal-hub-bar__filters {
+  width: auto;
+  margin-left: auto;
+  flex: 0 0 auto;
+  overflow: visible;
 }
 
 .portal-hub-bar__main {

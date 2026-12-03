@@ -74,7 +74,7 @@ const emptyProductForm = {
   accessory_subcategory_ids: [],
   floor2_wip_qty: '',
   floor1_qty: '',
-  farm_qty: '',
+  farm_qty: '1',
   dim_length: '',
   dim_width: '',
   dim_height: '',

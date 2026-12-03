@@ -33,6 +33,7 @@ import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { useWarehouseCatalog } from '../shared/WarehouseCatalogContext';
 import { catalogStockMaps } from '../shared/warehouseCatalogStockMaps';
+import { buildWarehouseAssemblyLeftoverQtyMap } from '../shared/repoSrc/utils/warehouseSetMath.js';
 import {
   expandWarehouseSkuMatchKeys,
   normalizeWarehousePacketScan,
@@ -63,6 +64,7 @@ import {
 } from '../shared/warehouseCatalogLabelColor';
 import WarehouseCatalogColorChips from '../shared/WarehouseCatalogColorChips';
 import {
+  assemblyHasDimensions,
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
@@ -85,6 +87,32 @@ const LIST_PERF = {
 };
 
 const UNCATEGORIZED_CATEGORY_KEY = '__none__';
+const CARD_BODY_HEIGHT = 348;
+
+function mergeQtyMaps(a, b) {
+  const out = { ...(a || {}) };
+  Object.keys(b || {}).forEach((id) => {
+    out[id] = Math.max(0, Math.floor(Number(out[id]) || 0))
+      + Math.max(0, Math.floor(Number(b[id]) || 0));
+  });
+  return out;
+}
+
+function leftoverMapForQty(qtyMap, setItems, assemblies) {
+  const locIds = [...new Set((setItems || []).map((row) => String(row.location_id || '').trim()).filter(Boolean))];
+  if (!locIds.length) {
+    return buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies);
+  }
+  const merged = {};
+  locIds.forEach((locationId) => {
+    const part = buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies, { locationId });
+    Object.entries(part).forEach(([id, qty]) => {
+      const n = Math.max(0, Math.floor(Number(qty) || 0));
+      merged[id] = merged[id] == null ? n : Math.min(merged[id], n);
+    });
+  });
+  return merged;
+}
 
 function assemblyCategoryKey(assembly, categoryIndex) {
   const raw = assembly?.category_id;
@@ -99,6 +127,21 @@ function assemblyCategoryKey(assembly, categoryIndex) {
 function ProductThumbnail({ assembly, imageUri }) {
   const uri = imageUri || floor1CatalogImageUri(assembly);
   return <CatalogUniformThumb uri={uri} />;
+}
+
+function CardSpecLines({ assembly, stockQty }) {
+  const dims = assemblyHasDimensions(assembly) ? formatAssemblyDimensions(assembly) : '';
+  const vol = dims
+    ? formatAssemblyVolumeLine(assembly, warehouseDimensionVolumeQty(assembly, stockQty))
+    : '';
+  const catNo = String(readFarmCatalogNumber(assembly) || '').trim();
+  return (
+    <>
+      {dims ? <Text style={styles.cardSpec} numberOfLines={1}>{dims}</Text> : null}
+      {vol ? <Text style={styles.cardVol} numberOfLines={1}>{vol}</Text> : null}
+      {catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
+    </>
+  );
 }
 
 export default function WarehouseProductsScreen({ navigation, route }) {
@@ -131,6 +174,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return '';
   });
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
+  const allFloorsTab = catalogMode === 'complete' && !floorFilter;
+  const qtyZeroActive = qtyZeroFilter && allFloorsTab;
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -164,7 +209,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     };
   }, [categoryIndex]);
 
-  const { assemblyWarehouseQty, assemblyWarehouseLeftoverQty, assemblyFloor2Qty, packetWarehouseQty } = useMemo(
+  const { assemblyWarehouseQty, assemblyFloor2Qty, packetWarehouseQty } = useMemo(
     () => catalogStockMaps(catalog),
     [catalog],
   );
@@ -184,6 +229,32 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     [catalog?.setItems],
   );
 
+  const leftoverByScope = useMemo(() => {
+    const assemblies = catalog?.assemblies || [];
+    const setItems = catalog?.setItems || [];
+    return {
+      floor1: leftoverMapForQty(assemblyWarehouseQty, setItems, assemblies),
+      floor2: leftoverMapForQty(assemblyFloor2Qty, setItems, assemblies),
+      all: leftoverMapForQty(
+        mergeQtyMaps(assemblyWarehouseQty, assemblyFloor2Qty),
+        setItems,
+        assemblies,
+      ),
+    };
+  }, [
+    catalog?.assemblies,
+    catalog?.setItems,
+    assemblyWarehouseQty,
+    assemblyFloor2Qty,
+  ]);
+
+  const leftoverQtyForList = useCallback((assemblyId) => {
+    const id = String(assemblyId);
+    if (floorFilter === 'floor2') return Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
+    if (floorFilter === 'floor1') return Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
+    return Math.max(0, Math.floor(Number(leftoverByScope.all[id]) || 0));
+  }, [floorFilter, leftoverByScope]);
+
   const catalogSetEntries = useMemo(() => {
     if (catalogMode !== 'complete') return [];
     return buildWarehouseCatalogSetEntries(catalog?.setItems, catalog?.assemblies);
@@ -193,8 +264,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     () => (catalog?.assemblies || []).filter((a) => {
       if (isSetAssembly(a)) return false;
       if (catalogMode === 'complete' && setComponentIds.has(String(a.id))) {
-        const leftover = assemblyWarehouseLeftoverQty[String(a.id)] ?? 0;
-        if (leftover <= 0) return false;
+        if (leftoverQtyForList(a.id) <= 0) return false;
       }
       const pktList = packetsByAssembly.get(String(a.id)) || [];
       if (catalogMode === 'incomplete') {
@@ -207,7 +277,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       catalogMode,
       packetsByAssembly,
       setComponentIds,
-      assemblyWarehouseLeftoverQty,
+      leftoverQtyForList,
     ],
   );
 
@@ -220,13 +290,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const counts = new Map();
     assembliesForCategoryCounts.forEach((a) => {
       const id = String(a.id);
-      const leftover = assemblyWarehouseLeftoverQty[id];
       const isSetComponent = setComponentIds.has(id);
+      const leftover = leftoverQtyForList(id);
       const floor1 = Number(
-        (isSetComponent && leftover != null ? leftover : assemblyWarehouseQty[id]) ?? 0,
+        (isSetComponent ? leftover : assemblyWarehouseQty[id]) ?? 0,
       );
-      const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
-      if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroFilter })) return;
+      const floor2 = isSetComponent ? 0 : Number(assemblyFloor2Qty[id] ?? 0);
+      if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive })) return;
       const key = assemblyCategoryKey(a, categoryIndex);
       counts.set(key, (counts.get(key) || 0) + 1);
     });
@@ -247,11 +317,11 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     categoryName,
     categoryIndex,
     assemblyWarehouseQty,
-    assemblyWarehouseLeftoverQty,
     assemblyFloor2Qty,
     setComponentIds,
+    leftoverQtyForList,
     floorFilter,
-    qtyZeroFilter,
+    qtyZeroActive,
   ]);
 
   const categoryFilterActive = selectedCategoryIds.size > 0;
@@ -341,13 +411,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         const id = row.listKind === 'set'
           ? String(row.entry.setAssembly.id)
           : String(row.assembly.id);
-        const leftover = assemblyWarehouseLeftoverQty[id];
-        const isSetComponent = setComponentIds.has(id);
+        const isSetComponent = row.listKind !== 'set' && setComponentIds.has(id);
+        const leftover = leftoverQtyForList(id);
         const floor1 = Number(
-          (isSetComponent && leftover != null ? leftover : assemblyWarehouseQty[id]) ?? 0,
+          (isSetComponent ? leftover : assemblyWarehouseQty[id]) ?? 0,
         );
-        const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
-        return isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroFilter });
+        const floor2 = isSetComponent ? 0 : Number(assemblyFloor2Qty[id] ?? 0);
+        return isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive });
       });
     }
     if (raw) {
@@ -377,11 +447,11 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     matchesProductSearch,
     matchesSetEntrySearch,
     assemblyWarehouseQty,
-    assemblyWarehouseLeftoverQty,
     assemblyFloor2Qty,
     setComponentIds,
+    leftoverQtyForList,
     floorFilter,
-    qtyZeroFilter,
+    qtyZeroActive,
     catalogMode,
   ]);
 
@@ -587,6 +657,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
     return (
       <View style={styles.gridCard}>
+        <View style={styles.cardBody}>
         <View style={styles.cardPress}>
           <View style={styles.cardMain}>
             <View style={styles.thumbWrap}>
@@ -602,21 +673,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </View>
             <Text style={styles.cardTitle} numberOfLines={2}>{setAssembly.name}</Text>
             <Text style={styles.cardSku} numberOfLines={1}>{setAssembly.family_sku}</Text>
-            <Text style={styles.cardSpec} numberOfLines={1}>
-              {formatAssemblyDimensions(setAssembly) || ' '}
-            </Text>
-            <Text style={styles.cardVol} numberOfLines={1}>
-              {formatAssemblyVolumeLine(
-                setAssembly,
-                warehouseDimensionVolumeQty(setAssembly, buildableQty),
-              ) || ' '}
-            </Text>
-            <Text style={styles.cardCatNo} numberOfLines={1}>
-              {readFarmCatalogNumber(setAssembly) ? `Cat. # ${readFarmCatalogNumber(setAssembly)}` : ' '}
-            </Text>
-            <WarehouseCatalogColorChips colors={assemblyColorList(setAssembly)} />
-            <Text style={styles.cardMeta} numberOfLines={2}>
-              Set · {cat || '—'} · {componentLines.length} product{componentLines.length === 1 ? '' : 's'}
+            <CardSpecLines assembly={setAssembly} stockQty={buildableQty} />
+            <View style={styles.colorSlot}>
+              <WarehouseCatalogColorChips colors={assemblyColorList(setAssembly)} compact />
+            </View>
+            <Text style={styles.cardMeta} numberOfLines={1}>
+              Set · {cat || '—'}
             </Text>
           </View>
           <View style={styles.qtyFooter}>
@@ -649,36 +711,37 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 </Pressable>
               </View>
             ) : null}
+            {(componentLines.length > 0 || packetLines.length > 0) ? (
+            <View style={styles.setInlayBar}>
+              {componentLines.length > 0 ? (
+              <Pressable
+                style={styles.setInlayToggle}
+                onPress={() => toggleExpanded(productsOpenKey)}
+                accessibilityLabel={productsOpen ? 'Hide set products' : 'Show set products'}
+              >
+                <Text style={[styles.setExpandIcon, productsOpen && styles.expandIconOpen]}>▶</Text>
+                <Text style={styles.setInlayLabel}>
+                  Products ({componentLines.length})
+                </Text>
+              </Pressable>
+              ) : null}
+              {packetLines.length > 0 ? (
+              <Pressable
+                style={styles.setInlayToggle}
+                onPress={() => toggleExpanded(packetsOpenKey)}
+                accessibilityLabel={packetsOpen ? 'Hide set packets' : 'Show set packets'}
+              >
+                <Text style={[styles.setExpandIcon, packetsOpen && styles.expandIconOpen]}>▶</Text>
+                <Text style={styles.setInlayLabel}>
+                  Packets ({packetLines.length})
+                </Text>
+              </Pressable>
+              ) : null}
+            </View>
+            ) : null}
           </View>
         </View>
-        {(componentLines.length > 0 || packetLines.length > 0) ? (
-        <View style={styles.setInlayBar}>
-          {componentLines.length > 0 ? (
-          <Pressable
-            style={styles.setInlayToggle}
-            onPress={() => toggleExpanded(productsOpenKey)}
-            accessibilityLabel={productsOpen ? 'Hide set products' : 'Show set products'}
-          >
-            <Text style={[styles.setExpandIcon, productsOpen && styles.expandIconOpen]}>▶</Text>
-            <Text style={styles.setInlayLabel}>
-              Products ({componentLines.length})
-            </Text>
-          </Pressable>
-          ) : null}
-          {packetLines.length > 0 ? (
-          <Pressable
-            style={styles.setInlayToggle}
-            onPress={() => toggleExpanded(packetsOpenKey)}
-            accessibilityLabel={packetsOpen ? 'Hide set packets' : 'Show set packets'}
-          >
-            <Text style={[styles.setExpandIcon, packetsOpen && styles.expandIconOpen]}>▶</Text>
-            <Text style={styles.setInlayLabel}>
-              Packets ({packetLines.length})
-            </Text>
-          </Pressable>
-          ) : null}
         </View>
-        ) : null}
         {productsOpen ? (
           <View style={styles.setRecipeList}>
             {componentLines.length === 0 ? (
@@ -725,10 +788,10 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const pktList = packetsByAssembly.get(id) || [];
     const finishedQty = assemblyWarehouseQty[id] ?? 0;
     const isSetComponent = setComponentIds.has(id);
-    const leftoverQty = assemblyWarehouseLeftoverQty[id];
+    const leftoverQty = leftoverQtyForList(id);
     const displayQty = catalogMode === 'incomplete'
       ? 0
-      : (isSetComponent && leftoverQty != null ? leftoverQty : finishedQty);
+      : (isSetComponent ? leftoverQty : finishedQty);
     const bom = analyzeAssemblyPacketBom(assembly.packet_count, pktList);
     const bomHint = catalogMode === 'incomplete'
       ? (pktList.length === 0
@@ -756,6 +819,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
     return (
       <View style={styles.gridCard}>
+        <View style={styles.cardBody}>
         <View style={styles.cardPress}>
           <View style={styles.cardMain}>
           <View style={styles.thumbWrap}>
@@ -788,21 +852,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           </View>
           <Text style={styles.cardTitle} numberOfLines={2}>{assembly.name}</Text>
           <Text style={styles.cardSku} numberOfLines={1}>{assembly.family_sku}</Text>
-          <Text style={styles.cardSpec} numberOfLines={1}>
-            {formatAssemblyDimensions(assembly) || ' '}
-          </Text>
-          <Text style={styles.cardVol} numberOfLines={1}>
-            {formatAssemblyVolumeLine(
-              assembly,
-              warehouseDimensionVolumeQty(assembly, finishedQty),
-            ) || ' '}
-          </Text>
-          <Text style={styles.cardCatNo} numberOfLines={1}>
-            {readFarmCatalogNumber(assembly) ? `Cat. # ${readFarmCatalogNumber(assembly)}` : ' '}
-          </Text>
-          <WarehouseCatalogColorChips colors={colorList} />
+          <CardSpecLines assembly={assembly} stockQty={finishedQty} />
+          <View style={styles.colorSlot}>
+            <WarehouseCatalogColorChips colors={colorList} compact />
+          </View>
           {catalogMode === 'incomplete' && bomHint ? (
-            <Text style={styles.cardMeta} numberOfLines={2}>{bomHint}</Text>
+            <Text style={styles.cardMeta} numberOfLines={1}>{bomHint}</Text>
           ) : null}
           </View>
           <View style={styles.qtyFooter}>
@@ -813,12 +868,17 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               >
                 {qtyDisplayText}
               </Text>
+            ) : isSetComponent ? (
+              <Text style={[styles.floorQtyLine, displayQty > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
+                Extra {formatQty(displayQty)}
+              </Text>
             ) : (
               <>
                 {renderFloorQtyLines(displayQty, assemblyFloor2Qty[id] ?? 0)}
               </>
             )}
           </View>
+        </View>
         </View>
         {isOpen ? (
           <View style={styles.packetList}>
@@ -849,7 +909,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 : floorFilter === 'floor2'
                   ? ' · Floor 2'
                   : ' · all floors'}
-              {qtyZeroFilter ? ' · qty 0' : ''}
+              {qtyZeroActive ? ' · qty 0' : ''}
             </Text>
           </View>
         </View>
@@ -886,6 +946,30 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             color={categoryFilterActive ? '#38bdf8' : '#94a3b8'}
           />
         </Pressable>
+        {catalogMode === 'complete' ? (
+          <Pressable
+            style={[
+              styles.qtyZeroBtn,
+              qtyZeroActive && styles.filterBtnActive,
+              !allFloorsTab && styles.qtyZeroBtnDisabled,
+            ]}
+            onPress={() => {
+              if (!allFloorsTab) {
+                setFloorFilter('');
+                setQtyZeroFilter(true);
+                return;
+              }
+              setQtyZeroFilter((prev) => !prev);
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: qtyZeroActive, disabled: false }}
+            accessibilityLabel="Qty 0. Works on All floors only."
+          >
+            <Text style={[styles.qtyZeroBtnText, qtyZeroActive && styles.qtyZeroBtnTextActive]}>
+              Qty 0
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
       {catalogMode === 'complete' ? (
         <ScrollView
@@ -903,7 +987,10 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               <Pressable
                 key={chip.id || 'all'}
                 style={[styles.locationChip, selected && styles.locationChipActive]}
-                onPress={() => setFloorFilter(chip.id)}
+                onPress={() => {
+                  setFloorFilter(chip.id);
+                  if (chip.id) setQtyZeroFilter(false);
+                }}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={chip.label}
@@ -914,17 +1001,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Pressable>
             );
           })}
-          <Pressable
-            style={[styles.locationChip, qtyZeroFilter && styles.locationChipActive]}
-            onPress={() => setQtyZeroFilter((prev) => !prev)}
-            accessibilityRole="button"
-            accessibilityState={{ selected: qtyZeroFilter }}
-            accessibilityLabel="Qty 0"
-          >
-            <Text style={[styles.locationChipText, qtyZeroFilter && styles.locationChipTextActive]}>
-              Qty 0
-            </Text>
-          </Pressable>
         </ScrollView>
       ) : null}
       </View>
@@ -1124,6 +1200,27 @@ const styles = StyleSheet.create({
     borderColor: '#38bdf8',
     backgroundColor: 'rgba(12, 74, 110, 0.45)',
   },
+  qtyZeroBtn: {
+    height: 44,
+    paddingHorizontal: 10,
+    borderRadius: theme.radiusSm,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyZeroBtnDisabled: {
+    opacity: 0.55,
+  },
+  qtyZeroBtnText: {
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  qtyZeroBtnTextActive: {
+    color: '#e0f2fe',
+  },
   categoryModalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.55)',
@@ -1206,19 +1303,24 @@ const styles = StyleSheet.create({
   },
   addBtnText: { color: '#e2e8f0', fontSize: 26, fontWeight: '300', marginTop: -2 },
   setInlayBar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.border,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    gap: 4,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+    width: '100%',
+    flexShrink: 0,
   },
   setInlayToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
+    gap: 4,
+    minWidth: 0,
+    flexGrow: 1,
+    flexBasis: '45%',
+    paddingVertical: 2,
   },
-  setInlayLabel: { color: theme.text, fontSize: 13, fontWeight: '700', flex: 1 },
+  setInlayLabel: { color: theme.text, fontSize: 12, fontWeight: '700', flexShrink: 1 },
   setRecipeList: {
     borderTopWidth: 1,
     borderTopColor: theme.border,
@@ -1246,21 +1348,31 @@ const styles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    height: 348,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
+    overflow: 'visible',
+  },
+  cardBody: {
+    height: CARD_BODY_HEIGHT,
     overflow: 'hidden',
   },
   cardPress: {
     flex: 1,
+    height: CARD_BODY_HEIGHT,
     padding: 8,
     paddingBottom: 6,
     justifyContent: 'space-between',
   },
-  cardMain: { flexGrow: 1 },
-  thumbWrap: { position: 'relative' },
+  cardMain: { flexGrow: 1, flexShrink: 1, minHeight: 0 },
+  colorSlot: {
+    minHeight: 22,
+    maxHeight: 22,
+    marginTop: 4,
+    overflow: 'hidden',
+  },
+  thumbWrap: { position: 'relative', overflow: 'hidden', borderRadius: 8 },
   thumbPressablePressed: { opacity: 0.88 },
   thumbZoomBadge: {
     position: 'absolute',
@@ -1291,20 +1403,22 @@ const styles = StyleSheet.create({
   qtyFooter: {
     marginTop: 4,
     paddingTop: 4,
-    paddingBottom: 4,
+    paddingBottom: 2,
     flexShrink: 0,
+    zIndex: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
     justifyContent: 'flex-end',
     width: '100%',
+    backgroundColor: theme.surface,
   },
   setStockActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 8,
+    marginTop: 6,
     width: '100%',
   },
   setQtyInput: {
@@ -1388,14 +1502,13 @@ const styles = StyleSheet.create({
     minHeight: 16,
   },
   cardMeta: { color: '#94a3b8', marginTop: 4, fontSize: 11, lineHeight: 15 },
-  cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14, minHeight: 14 },
-  cardVol: { color: '#cbd5e1', marginTop: 2, fontSize: 10, lineHeight: 14, minHeight: 14 },
+  cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14 },
+  cardVol: { color: '#cbd5e1', marginTop: 2, fontSize: 10, lineHeight: 14 },
   cardCatNo: {
     color: '#38bdf8',
     marginTop: 2,
     fontSize: 11,
     fontWeight: '700',
-    minHeight: 15,
   },
   packetList: {
     borderTopWidth: 1,

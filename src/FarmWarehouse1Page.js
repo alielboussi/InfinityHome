@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
 import { canManageCatalog, getCurrentUser } from './accessControl';
@@ -112,8 +112,13 @@ export default function FarmWarehouse1Page({
   readOnly = false,
   warehouseKey = 'farm',
 } = {}) {
-  const activeWarehouseKey = String(warehouseKey || 'farm').trim().toLowerCase() || 'farm';
   const navigate = useNavigate();
+  const routeLocation = useLocation();
+  const rawWarehouseKey = String(warehouseKey || 'farm').trim().toLowerCase() || 'farm';
+  const isAllWarehouses = rawWarehouseKey === 'all';
+  const activeWarehouseKey = isAllWarehouses ? 'all' : rawWarehouseKey;
+  const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
+  const qtyZeroActive = qtyZeroFilter && isAllWarehouses;
   const initialCatalog = useMemo(() => getCachedCarpentryCatalog(), []);
   const [loading, setLoading] = useState(!initialCatalog);
   const [error, setError] = useState('');
@@ -200,6 +205,9 @@ export default function FarmWarehouse1Page({
   }, [packetsByAssembly]);
 
   const activeWarehouse = useMemo(() => {
+    if (isAllWarehouses) {
+      return { id: '', key: 'all', label: 'All', name: 'All warehouses' };
+    }
     const hit = warehouses.find((w) => String(w.key || '').toLowerCase() === activeWarehouseKey);
     if (hit?.id) return hit;
     const def = FARM_GROUP_WAREHOUSE_DEFS.find((d) => d.key === activeWarehouseKey);
@@ -209,13 +217,29 @@ export default function FarmWarehouse1Page({
       label: def?.label || pageTitle || 'Farm',
       name: def?.name || def?.label || 'Farm',
     };
-  }, [warehouses, activeWarehouseKey, pageTitle]);
+  }, [warehouses, activeWarehouseKey, pageTitle, isAllWarehouses]);
+
+  const farmLocationId = useMemo(
+    () => String(warehouses.find((w) => String(w.key || '').toLowerCase() === 'farm')?.id || ''),
+    [warehouses],
+  );
+
+  const goWarehouseChip = useCallback((key) => {
+    const params = new URLSearchParams(routeLocation.search);
+    params.set('floor', key || 'all');
+    navigate(`/warehouse-floors?${params.toString()}`);
+    if (key && key !== 'all') setQtyZeroFilter(false);
+  }, [navigate, routeLocation.search]);
 
   const locationQtyByAssembly = useMemo(() => {
     const map = new Map();
     rows.forEach((row) => {
       const aid = String(row.assembly_id || row.id || '');
       if (!aid) return;
+      if (isAllWarehouses) {
+        map.set(aid, grandOnHandQty(row));
+        return;
+      }
       const locQty = qtyAtLocation(row, activeWarehouse.id);
       map.set(
         aid,
@@ -223,7 +247,7 @@ export default function FarmWarehouse1Page({
       );
     });
     return map;
-  }, [rows, activeWarehouse.id, activeWarehouseKey]);
+  }, [rows, activeWarehouse.id, activeWarehouseKey, isAllWarehouses]);
 
   const farmStockRows = useMemo(
     () => rows.map((row) => {
@@ -264,22 +288,38 @@ export default function FarmWarehouse1Page({
     return stockFamilyGroups.filter((group) => {
       const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
       const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
-      if (
-        activeWarehouse.id
-        && !isFarmProductListedAtWarehouse(source || group.rows?.[0], activeWarehouse.id, warehouses.find((w) => w.key === 'farm')?.id)
-      ) {
-        return false;
-      }
+      const listed = isFarmProductListedAtWarehouse(
+        source || group.rows?.[0],
+        isAllWarehouses ? '' : activeWarehouse.id,
+        farmLocationId,
+        { qtyZero: qtyZeroActive },
+      );
       const asm = assemblyById.get(aid);
       if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
-      if (!q) return true;
-      if (String(group.familyBase || '').toLowerCase().includes(q)) return true;
       const name = String(asm?.name || '').toLowerCase();
       const sku = String(asm?.family_sku || '').toLowerCase();
       const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
-      return name.includes(q) || sku.includes(q) || cat.includes(q);
+      const matchesSearch = !q
+        || String(group.familyBase || '').toLowerCase().includes(q)
+        || name.includes(q)
+        || sku.includes(q)
+        || cat.includes(q);
+      if (!matchesSearch) return false;
+      if (listed) return true;
+      return Boolean(q) && !qtyZeroActive;
     });
-  }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName, rows, activeWarehouse.id, warehouses]);
+  }, [
+    stockFamilyGroups,
+    search,
+    assemblyById,
+    categoryFilter,
+    categoryName,
+    rows,
+    activeWarehouse.id,
+    isAllWarehouses,
+    farmLocationId,
+    qtyZeroActive,
+  ]);
 
   const farmBulkLabelRows = useMemo(
     () => filteredStockFamilyGroups.map((group) => {
@@ -350,12 +390,17 @@ export default function FarmWarehouse1Page({
       let nextWarehouses = Array.isArray(farmPayload?.warehouses) ? farmPayload.warehouses : [];
       const snap = getCachedProductionPortalSnapshot();
       let assemblies = Array.isArray(snap?.assemblies) ? snap.assemblies : [];
-      if (!assemblies.length) {
-        const asmRes = await db
-          .from('warehouse_assemblies')
-          .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
-        if (asmRes.error) throw new Error(asmRes.error.message || 'Failed to load farm products');
-        assemblies = asmRes.data || [];
+      const asmRes = await db
+        .from('warehouse_assemblies')
+        .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
+      if (asmRes.error) throw new Error(asmRes.error.message || 'Failed to load farm products');
+      if (Array.isArray(asmRes.data) && asmRes.data.length) {
+        const byId = new Map(assemblies.map((a) => [String(a.id), a]));
+        for (const row of asmRes.data) {
+          if (!row?.id) continue;
+          byId.set(String(row.id), { ...(byId.get(String(row.id)) || {}), ...row });
+        }
+        assemblies = [...byId.values()];
       }
       assemblies.forEach((a) => {
         if (a?.id) {
@@ -378,14 +423,12 @@ export default function FarmWarehouse1Page({
       }
       const locIds = [floor2Loc?.id, ...nextWarehouses.map((w) => w.id)].filter(Boolean).map(String);
       let invRows = Array.isArray(snap?.portalInputs?.inventory) ? snap.portalInputs.inventory : [];
-      if (!invRows.length) {
-        const invRes = await db
-          .from('warehouse_assembly_inventory')
-          .select('assembly_id, quantity, location_id')
-          .in('location_id', locIds);
-        if (invRes.error) throw new Error(invRes.error.message || 'Failed to load stock');
-        invRows = invRes.data || [];
-      }
+      const invRes = await db
+        .from('warehouse_assembly_inventory')
+        .select('assembly_id, quantity, location_id')
+        .in('location_id', locIds);
+      if (invRes.error) throw new Error(invRes.error.message || 'Failed to load stock');
+      if (Array.isArray(invRes.data)) invRows = invRes.data;
       const floor2Inv = (invRows || []).filter((r) => String(r.location_id) === String(floor2Loc?.id || ''));
       const farmInv = (invRows || []).filter((r) => String(r.location_id) === String(farmLoc.id));
       const qtyAt = (assemblyId, locationId) => {
@@ -412,7 +455,7 @@ export default function FarmWarehouse1Page({
           ...row,
           qty_by_location,
           grand_qty,
-          farm_qty: qty_by_location[farmLoc.id] || farmOnHandQty(row),
+          farm_qty: qty_by_location[farmLoc.id] ?? farmOnHandQty(row),
           quantity: grand_qty,
         };
       };
@@ -424,7 +467,7 @@ export default function FarmWarehouse1Page({
         farmLoc.id,
       ).map(attachWarehouseQty);
       const merged = new Map();
-      [...localFarmRows, ...(candidates || []).map(attachWarehouseQty)].forEach((row) => {
+      [...(candidates || []).map(attachWarehouseQty), ...localFarmRows].forEach((row) => {
         const id = String(row?.assembly_id || row?.id || '');
         if (!id) return;
         const prev = merged.get(id);
@@ -506,7 +549,7 @@ export default function FarmWarehouse1Page({
   }, []);
 
   useEffect(() => {
-    load();
+    load({ forceFresh: true });
   }, [load]);
 
   useEffect(() => {
@@ -768,10 +811,12 @@ export default function FarmWarehouse1Page({
 
   return (
     <div className="kitwe-catalog-page farm-warehouse-page">
-      {!embedInHub ? <h1 style={{ marginTop: 16 }}>{pageTitle}</h1> : null}
+      {!embedInHub && pageTitle ? <h1 style={{ marginTop: 16 }}>{pageTitle}</h1> : null}
+      {!embedInHub && pageSubtitle ? (
       <p style={{ color: 'var(--kitwe-muted, #64748b)', marginBottom: 16, maxWidth: 720 }}>
         {pageSubtitle}
       </p>
+      ) : null}
       {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
 
       <div className="warehouse-catalog-filter-row warehouse-catalog-filter-row--flat">
@@ -794,6 +839,47 @@ export default function FarmWarehouse1Page({
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </select>
+        <button
+          type="button"
+          className={`catalog-qty-zero-btn${qtyZeroActive ? ' is-on' : ''}${!isAllWarehouses ? ' is-dim' : ''}`}
+          onClick={() => {
+            if (!isAllWarehouses) {
+              goWarehouseChip('all');
+              setQtyZeroFilter(true);
+              return;
+            }
+            setQtyZeroFilter((prev) => !prev);
+          }}
+          aria-pressed={qtyZeroActive}
+          title="Qty 0 lists products with no stock. Works on All warehouses only."
+        >
+          Qty 0
+        </button>
+      </div>
+      <div className="catalog-location-chip-row" role="tablist" aria-label="Warehouse">
+        <button
+          type="button"
+          className={`catalog-location-chip${!activeWarehouse.id ? ' is-on' : ''}`}
+          onClick={() => goWarehouseChip('all')}
+          aria-selected={!activeWarehouse.id}
+        >
+          All
+        </button>
+        {warehouses.map((wh) => {
+          const key = String(wh.key || '').toLowerCase();
+          const selected = !isAllWarehouses && key === activeWarehouseKey;
+          return (
+            <button
+              key={wh.id || key}
+              type="button"
+              className={`catalog-location-chip${selected ? ' is-on' : ''}`}
+              onClick={() => goWarehouseChip(key)}
+              aria-selected={selected}
+            >
+              {wh.label || wh.name}
+            </button>
+          );
+        })}
       </div>
 
       {loading ? <p>Loading…</p> : null}
@@ -815,7 +901,11 @@ export default function FarmWarehouse1Page({
       {filteredStockFamilyGroups.length > 0 ? (
         <div className="kitwe-catalog-table-wrap" style={{ marginBottom: 24 }}>
           <h2 className="farm-stock-heading">
-            <span>Current stock at {activeWarehouse.label}</span>
+            <span>
+              {isAllWarehouses
+                ? (qtyZeroActive ? 'Qty 0 across all warehouses' : 'Current stock — all warehouses')
+                : `Current stock at ${activeWarehouse.label}`}
+            </span>
             {canPrintLabels ? (
               <button
                 type="button"
@@ -984,7 +1074,24 @@ export default function FarmWarehouse1Page({
                     {renderRouteEditor(aid, asm, source)}
                   </div>
                   <div className="kitwe-catalog-product-row__meta kitwe-catalog-product-row__stock-qty">
-                    {renderStockEditor(aid, locQty, asm, source)}
+                    {isAllWarehouses ? (
+                      <div className="farm-warehouse-qty-lines">
+                        {warehouses.map((wh) => {
+                          const qty = qtyAtLocation(source, wh.id);
+                          if (qty <= 0) return null;
+                          return (
+                            <div key={wh.id} className="farm-warehouse-qty-line is-positive">
+                              {wh.label} Qty {qty}
+                            </div>
+                          );
+                        })}
+                        <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${locQty > 0 ? ' is-positive' : ' is-zero'}`}>
+                          Total {locQty}
+                        </div>
+                      </div>
+                    ) : (
+                      renderStockEditor(aid, locQty, asm, source)
+                    )}
                   </div>
                   {showFarmActions ? (
                     <div className="kitwe-catalog-product-row__actions">

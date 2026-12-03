@@ -354,6 +354,11 @@ export function getCachedFarmCatalogList() {
   return cachePeek(FARM_LIST_CACHE_KEY);
 }
 
+export function invalidateFarmCatalogList() {
+  farmListInFlight = null;
+  cacheClear(FARM_LIST_CACHE_KEY);
+}
+
 export async function fetchFarmCatalogList({ forceFresh = false } = {}) {
   const peek = cachePeek(FARM_LIST_CACHE_KEY);
   if (!forceFresh && peek && cacheGet(FARM_LIST_CACHE_KEY)) return peek;

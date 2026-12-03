@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import WarehouseAssemblyInlineName from './components/WarehouseAssemblyInlineName';
 import WarehouseAssemblyInlineSku from './components/WarehouseAssemblyInlineSku';
@@ -78,10 +78,11 @@ import { warehouseCatalogViewFromPath } from './utils/routeSuspenseKey';
 import { expandWarehouseSetItemsRows } from './utils/warehouseSetItems';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from './constants/warehouseShowroomLocations';
 
-export default function WarehouseProductsPage({ embedInHub = false } = {}) {
+export default function WarehouseProductsPage({ embedInHub = false, initialFloorFilter = 'floor1' } = {}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const catalogView = warehouseCatalogViewFromPath(location.pathname, location.search);
   const isIncompleteView = catalogView === 'incomplete';
   const isUncategorizedView = catalogView === 'uncategorized';
@@ -123,6 +124,24 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 160);
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [floorFilter, setFloorFilter] = useState(() => {
+    const p = String(initialFloorFilter || 'floor1').toLowerCase();
+    if (p === 'all' || p === '') return '';
+    if (p === 'floor2' || p === '2') return 'floor2';
+    return 'floor1';
+  });
+  const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
+  const allFloorsTab = !floorFilter;
+  const qtyZeroActive = qtyZeroFilter && allFloorsTab;
+
+  const setFloorChip = (id) => {
+    setFloorFilter(id);
+    if (id) setQtyZeroFilter(false);
+    if (!embedInHub) return;
+    const params = new URLSearchParams(searchParams);
+    params.set('floor', id === 'floor2' ? '2' : (id === 'floor1' ? '1' : 'floors'));
+    setSearchParams(params, { replace: true });
+  };
   const [expanded, setExpanded] = useState(() => new Set());
   const [saving, setSaving] = useState(false);
   const [labelPrintItem, setLabelPrintItem] = useState(null);
@@ -393,12 +412,14 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     if (isSetsView) {
       return (assemblies || []).filter((a) => isWarehouseSetAssembly(a) && !isWarehouseAccessorySubcategory(a));
     }
-    const base = (assemblies || []).filter((a) => (
-      !isWarehouseSetAssembly(a)
-      && !isWarehouseAccessorySubcategory(a)
-      && !isFarmCatalogAssembly(a)
-    ));
+    const includeSets = !isIncompleteView && !isUncategorizedView;
+    const base = (assemblies || []).filter((a) => {
+      if (isFarmCatalogAssembly(a) || isWarehouseAccessorySubcategory(a)) return false;
+      if (isWarehouseSetAssembly(a)) return includeSets;
+      return true;
+    });
     return base.filter((a) => {
+      if (isWarehouseSetAssembly(a)) return true;
       const pktList = packetsByAssembly.get(String(a.id)) || [];
       if (isIncompleteView) return isIncompletePacketBomProduct(a, pktList);
       if (isUncategorizedView) return isUncategorizedWarehouseProduct(a, categories);
@@ -447,6 +468,44 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     return map;
   }, [assemblies, floor2LocationId, stockForAssemblyAtLocation]);
 
+  const leftoverByScope = useMemo(() => {
+    const leftoverFloor1 = Object.fromEntries(warehouseSetStockContext.leftoverById || []);
+    const f2Qty = {};
+    const combined = {};
+    (assemblies || []).forEach((a) => {
+      const id = String(a.id);
+      const floor1 = warehouseSetStockContext.qtyById.get(id) ?? 0;
+      const floor2 = floor2QtyById.get(id) ?? 0;
+      f2Qty[id] = floor2;
+      combined[id] = floor1 + floor2;
+    });
+    const locIds = [...new Set((setItems || []).map((row) => String(row.location_id || '').trim()).filter(Boolean))];
+    const leftoverAt = (qtyMap) => {
+      if (!locIds.length) return buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies);
+      const merged = {};
+      locIds.forEach((locationId) => {
+        const part = buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies, { locationId });
+        Object.entries(part).forEach(([id, qty]) => {
+          const n = Math.max(0, Math.floor(Number(qty) || 0));
+          merged[id] = merged[id] == null ? n : Math.min(merged[id], n);
+        });
+      });
+      return merged;
+    };
+    return {
+      floor1: leftoverFloor1,
+      floor2: leftoverAt(f2Qty),
+      all: leftoverAt(combined),
+    };
+  }, [assemblies, setItems, warehouseSetStockContext.leftoverById, warehouseSetStockContext.qtyById, floor2QtyById]);
+
+  const leftoverQtyForList = useCallback((assemblyId) => {
+    const id = String(assemblyId);
+    if (floorFilter === 'floor2') return Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
+    if (floorFilter === 'floor1') return Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
+    return Math.max(0, Math.floor(Number(leftoverByScope.all[id]) || 0));
+  }, [floorFilter, leftoverByScope]);
+
   const filteredAssemblies = useMemo(() => {
     const raw = debouncedSearch.trim();
     const passesCategory = (a) => (
@@ -455,10 +514,17 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     const applyFloor = (a) => {
       if (isIncompleteView || isUncategorizedView || isSalesStorageView) return true;
       const id = String(a.id);
+      const isComp = warehouseSetStockContext.setComponentIds.has(id);
+      if (isComp && leftoverQtyForList(id) <= 0 && !qtyZeroActive) return false;
+      if (isComp) {
+        const extra = leftoverQtyForList(id);
+        return isWarehouseFloorProductListed(extra, 0, floorFilter, { qtyZero: qtyZeroActive });
+      }
       return isWarehouseFloorProductListed(
         warehouseSetStockContext.qtyById.get(id) ?? 0,
         floor2QtyById.get(id) ?? 0,
-        'floor1',
+        floorFilter,
+        { qtyZero: qtyZeroActive },
       );
     };
     const base = warehouseCatalogProducts.filter((a) => passesCategory(a) && applyFloor(a));
@@ -474,6 +540,10 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     isUncategorizedView,
     isSalesStorageView,
     warehouseSetStockContext.qtyById,
+    warehouseSetStockContext.setComponentIds,
+    leftoverQtyForList,
+    floorFilter,
+    qtyZeroActive,
     floor2QtyById,
   ]);
 
@@ -487,6 +557,8 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
     isIncompleteView,
     isUncategorizedView,
     isSalesStorageView,
+    floorFilter,
+    qtyZeroActive,
   ]);
 
   const catalogPagination = useMemo(
@@ -852,23 +924,44 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </select>
+        {!isIncompleteView && !isUncategorizedView && !isSalesStorageView ? (
+          <button
+            type="button"
+            className={`catalog-qty-zero-btn${qtyZeroActive ? ' is-on' : ''}${!allFloorsTab ? ' is-dim' : ''}`}
+            onClick={() => {
+              if (!allFloorsTab) {
+                setFloorChip('');
+                setQtyZeroFilter(true);
+                return;
+              }
+              setQtyZeroFilter((prev) => !prev);
+            }}
+            aria-pressed={qtyZeroActive}
+            title="Qty 0 lists products with no stock on either floor. Works on All only."
+          >
+            Qty 0
+          </button>
+        ) : null}
       </div>
-      {embedInHub && !isSalesStorageView && !isSetsView && (canManage || canAddProduct) ? (
-        <div className="kitwe-catalog-add-toolbar kitwe-catalog-add-toolbar--inline-row" style={{ marginBottom: 12 }}>
-          <CategoryRemainingChecklist
-            toolbarInline
-            categories={carpentryCategories}
-            candidates={carpentryCandidates}
-            setCandidates={carpentrySetCandidates}
-            existingProductIds={existingFloor1ProductIds}
-            busy={Boolean(floor1AddBusyId)}
-            selectPlaceholder="Select category to add from Floor 2…"
-            addButtonLabel="Add selected to Floor 1"
-            onAddSelected={handleAddFloor1FromFloor2Batch}
-          />
+      {!isIncompleteView && !isUncategorizedView && !isSalesStorageView ? (
+        <div className="catalog-location-chip-row" role="tablist" aria-label="Floors">
+          {[
+            { id: '', label: 'All' },
+            { id: 'floor1', label: 'Floor 1' },
+            { id: 'floor2', label: 'Floor 2' },
+          ].map((chip) => (
+            <button
+              key={chip.id || 'all'}
+              type="button"
+              className={`catalog-location-chip${floorFilter === chip.id ? ' is-on' : ''}`}
+              onClick={() => setFloorChip(chip.id)}
+              aria-selected={floorFilter === chip.id}
+            >
+              {chip.label}
+            </button>
+          ))}
         </div>
       ) : null}
-
       {loading ? (
         <p>Loading…</p>
       ) : (
@@ -1065,10 +1158,40 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
                     </div>
                     <div className="warehouse-assembly-card__stock">
                       <div className="warehouse-assembly-card__stock-label">
-                        {usePacketStock
-                          ? `Complete units @ ${warehouseLocationName}`
-                          : `Finished @ ${warehouseLocationName}`}
+                        {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
+                          ? 'Extra after sets'
+                          : usePacketStock
+                            ? `Complete units @ ${warehouseLocationName}`
+                            : `Finished @ ${warehouseLocationName}`}
                       </div>
+                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id)) ? (
+                        <strong className={`warehouse-assembly-card__stock-qty${leftoverQtyForList(assembly.id) > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''}`}>
+                          Extra {leftoverQtyForList(assembly.id)}
+                        </strong>
+                      ) : !isIncompleteView && !isUncategorizedView && !isSetsView ? (
+                        <div className="farm-warehouse-qty-lines">
+                          {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0 ? (
+                            <div className="farm-warehouse-qty-line is-positive">
+                              Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
+                            </div>
+                          ) : null}
+                          {(floor2QtyById.get(String(assembly.id)) ?? 0) > 0 ? (
+                            <div className="farm-warehouse-qty-line is-positive">
+                              Floor 2 Qty {floor2QtyById.get(String(assembly.id)) ?? 0}
+                            </div>
+                          ) : null}
+                          <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${
+                            ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
+                              + (floor2QtyById.get(String(assembly.id)) ?? 0)) > 0
+                              ? ' is-positive'
+                              : ' is-zero'
+                          }`}
+                          >
+                            Total {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
+                              + (floor2QtyById.get(String(assembly.id)) ?? 0)}
+                          </div>
+                        </div>
+                      ) : (
                       <strong
                         className={`warehouse-assembly-card__stock-qty${
                           complete > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''
@@ -1076,6 +1199,7 @@ export default function WarehouseProductsPage({ embedInHub = false } = {}) {
                       >
                         {stockDisplay}
                       </strong>
+                      )}
                       {canManage && !usePacketStock && !useFinishedBoxReceiving && warehouseLocationId ? (
                         stockEditAssemblyId === String(assembly.id) ? (
                           <div className="floor2-stock-editor" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
