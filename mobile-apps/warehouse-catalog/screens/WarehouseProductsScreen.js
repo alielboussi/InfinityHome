@@ -17,10 +17,7 @@ import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../s
 import {
   isWarehouseCatalogLabelPrintAllowed,
   isWarehouseCatalogPhotoImportAllowed,
-  isWarehouseProductStockQtyEditAllowed,
 } from '../shared/mobileAccessManifest';
-import { warehouseMobileRequest, formatWarehouseMobileApiError } from '../shared/warehouseMobileApi';
-import { qtyPatchFromMobileQuantityResponse } from '../shared/warehouseCatalogStore';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { CatalogProductPhotoIconButton } from '../shared/CatalogProductPhotoCapture';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
@@ -156,12 +153,9 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     error: catalogError,
     ensureFresh,
     refresh,
-    patchCatalog,
   } = useWarehouseCatalog();
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canEditSetStock = isWarehouseProductStockQtyEditAllowed(grant)
-    && catalogMode === 'complete';
   const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
   const canImportPhoto = isWarehouseCatalogPhotoImportAllowed(grant, userEmail);
   const [search, setSearch] = useState('');
@@ -182,8 +176,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [photoBusyAssemblyId, setPhotoBusyAssemblyId] = useState('');
   const [expanded, setExpanded] = useState(() => new Set());
-  const [setQtyDraftById, setSetQtyDraftById] = useState({});
-  const [setStockBusyId, setSetStockBusyId] = useState('');
 
   useFocusEffect(
     useCallback(() => {
@@ -232,14 +224,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const leftoverByScope = useMemo(() => {
     const assemblies = catalog?.assemblies || [];
     const setItems = catalog?.setItems || [];
+    const floor1 = leftoverMapForQty(assemblyWarehouseQty, setItems, assemblies);
+    const floor2 = leftoverMapForQty(assemblyFloor2Qty, setItems, assemblies);
     return {
-      floor1: leftoverMapForQty(assemblyWarehouseQty, setItems, assemblies),
-      floor2: leftoverMapForQty(assemblyFloor2Qty, setItems, assemblies),
-      all: leftoverMapForQty(
-        mergeQtyMaps(assemblyWarehouseQty, assemblyFloor2Qty),
-        setItems,
-        assemblies,
-      ),
+      floor1,
+      floor2,
+      all: mergeQtyMaps(floor1, floor2),
     };
   }, [
     catalog?.assemblies,
@@ -247,6 +237,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     assemblyWarehouseQty,
     assemblyFloor2Qty,
   ]);
+
+  const leftoverFloorPair = useCallback((assemblyId) => {
+    const id = String(assemblyId);
+    return {
+      floor1: Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0)),
+      floor2: Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0)),
+    };
+  }, [leftoverByScope]);
 
   const leftoverQtyForList = useCallback((assemblyId) => {
     const id = String(assemblyId);
@@ -264,7 +262,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     () => (catalog?.assemblies || []).filter((a) => {
       if (isSetAssembly(a)) return false;
       if (catalogMode === 'complete' && setComponentIds.has(String(a.id))) {
-        if (leftoverQtyForList(a.id) <= 0) return false;
+        const extra = leftoverFloorPair(a.id);
+        if (extra.floor1 <= 0 && extra.floor2 <= 0 && !qtyZeroActive) return false;
       }
       const pktList = packetsByAssembly.get(String(a.id)) || [];
       if (catalogMode === 'incomplete') {
@@ -277,7 +276,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       catalogMode,
       packetsByAssembly,
       setComponentIds,
-      leftoverQtyForList,
+      leftoverFloorPair,
+      qtyZeroActive,
     ],
   );
 
@@ -291,11 +291,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     assembliesForCategoryCounts.forEach((a) => {
       const id = String(a.id);
       const isSetComponent = setComponentIds.has(id);
-      const leftover = leftoverQtyForList(id);
+      const extra = leftoverFloorPair(id);
       const floor1 = Number(
-        (isSetComponent ? leftover : assemblyWarehouseQty[id]) ?? 0,
+        (isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) ?? 0,
       );
-      const floor2 = isSetComponent ? 0 : Number(assemblyFloor2Qty[id] ?? 0);
+      const floor2 = Number(
+        (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
+      );
       if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive })) return;
       const key = assemblyCategoryKey(a, categoryIndex);
       counts.set(key, (counts.get(key) || 0) + 1);
@@ -319,7 +321,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     assemblyWarehouseQty,
     assemblyFloor2Qty,
     setComponentIds,
-    leftoverQtyForList,
+    leftoverFloorPair,
     floorFilter,
     qtyZeroActive,
   ]);
@@ -412,11 +414,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           ? String(row.entry.setAssembly.id)
           : String(row.assembly.id);
         const isSetComponent = row.listKind !== 'set' && setComponentIds.has(id);
-        const leftover = leftoverQtyForList(id);
+        const extra = leftoverFloorPair(id);
         const floor1 = Number(
-          (isSetComponent ? leftover : assemblyWarehouseQty[id]) ?? 0,
+          (isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) ?? 0,
         );
-        const floor2 = isSetComponent ? 0 : Number(assemblyFloor2Qty[id] ?? 0);
+        const floor2 = Number(
+          (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
+        );
         return isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive });
       });
     }
@@ -449,7 +453,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     assemblyWarehouseQty,
     assemblyFloor2Qty,
     setComponentIds,
-    leftoverQtyForList,
+    leftoverFloorPair,
     floorFilter,
     qtyZeroActive,
     catalogMode,
@@ -489,55 +493,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       </>
     );
   };
-
-  const handleSetStockIncrease = useCallback(async (setId) => {
-    if (!canEditSetStock || setStockBusyId) return;
-    const aid = String(setId || '').trim();
-    const locId = catalog?.warehouseLocationId;
-    if (!aid) return;
-    if (!locId) {
-      Alert.alert('Stock', 'Warehouse location is not loaded yet. Pull to refresh and try again.');
-      return;
-    }
-    const current = Math.max(0, Math.floor(Number(assemblyWarehouseQty[aid] ?? 0)));
-    const rawDraft = String(setQtyDraftById[aid] ?? '').trim();
-    const amount = rawDraft === '' ? 1 : Math.floor(Number(rawDraft) || 0);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      Alert.alert('Enter quantity', 'Enter a positive quantity or leave empty to add 1 set.');
-      return;
-    }
-    const target = current + amount;
-    setSetStockBusyId(aid);
-    try {
-      const result = await warehouseMobileRequest('assembly-product-quantity-set', {
-        assembly_id: aid,
-        warehouse_location_id: locId,
-        quantity: target,
-      });
-      patchCatalog(qtyPatchFromMobileQuantityResponse(result, aid, target));
-      setSetQtyDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-      await refresh({ force: true, background: true }).catch(() => null);
-    } catch (err) {
-      Alert.alert(
-        'Stock update failed',
-        formatWarehouseMobileApiError(err?.message, 'Could not update set quantity.'),
-      );
-    } finally {
-      setSetStockBusyId('');
-    }
-  }, [
-    canEditSetStock,
-    setStockBusyId,
-    catalog?.warehouseLocationId,
-    assemblyWarehouseQty,
-    setQtyDraftById,
-    patchCatalog,
-    refresh,
-  ]);
 
   const openLabelPrint = (name, sku, assemblyForColor = null) => {
     const labelName = String(name || '').trim();
@@ -652,8 +607,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     });
 
     const buildableQty = assemblyWarehouseQty[setId] ?? 0;
-    const isStockBusy = setStockBusyId === setId;
-    const setQtyDraftVal = setQtyDraftById[setId] !== undefined ? String(setQtyDraftById[setId]) : '';
 
     return (
       <View style={styles.gridCard}>
@@ -683,34 +636,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           </View>
           <View style={styles.qtyFooter}>
             {renderFloorQtyLines(buildableQty, assemblyFloor2Qty[setId] ?? 0)}
-            {canEditSetStock ? (
-              <View style={styles.setStockActionRow}>
-                <TextInput
-                  style={styles.setQtyInput}
-                  keyboardType="number-pad"
-                  value={setQtyDraftVal}
-                  editable={!isStockBusy}
-                  onChangeText={(txt) => {
-                    const cleaned = txt.replace(/[^0-9]/g, '');
-                    setSetQtyDraftById((prev) => ({ ...prev, [setId]: cleaned }));
-                  }}
-                  placeholder="Qty"
-                  placeholderTextColor={theme.textDim}
-                />
-                <Pressable
-                  style={[styles.setStepBtnPlus, (isStockBusy || photoBusyAssemblyId) && styles.btnDisabled]}
-                  disabled={Boolean(isStockBusy || photoBusyAssemblyId)}
-                  onPress={() => handleSetStockIncrease(setId)}
-                  accessibilityLabel={`Increase stock for set ${setAssembly.name}`}
-                >
-                  {isStockBusy ? (
-                    <ActivityIndicator size="small" color="#0f172a" />
-                  ) : (
-                    <Text style={styles.setStepBtnPlusText}>+</Text>
-                  )}
-                </Pressable>
-              </View>
-            ) : null}
             {(componentLines.length > 0 || packetLines.length > 0) ? (
             <View style={styles.setInlayBar}>
               {componentLines.length > 0 ? (
@@ -1413,43 +1338,6 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: theme.surface,
   },
-  setStockActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    marginTop: 6,
-    width: '100%',
-  },
-  setQtyInput: {
-    flex: 1,
-    maxWidth: 72,
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 8,
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '700',
-    textAlign: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-  },
-  setStepBtnPlus: {
-    width: 40,
-    height: 36,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.primary,
-  },
-  setStepBtnPlusText: {
-    color: '#0f172a',
-    fontSize: 22,
-    fontWeight: '800',
-    lineHeight: 24,
-  },
-  btnDisabled: { opacity: 0.45 },
   floorQtyLine: {
     fontSize: 12,
     lineHeight: 16,

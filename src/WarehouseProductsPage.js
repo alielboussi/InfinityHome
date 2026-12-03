@@ -418,13 +418,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   const leftoverByScope = useMemo(() => {
     const leftoverFloor1 = Object.fromEntries(warehouseSetStockContext.leftoverById || []);
     const f2Qty = {};
-    const combined = {};
     (assemblies || []).forEach((a) => {
       const id = String(a.id);
-      const floor1 = warehouseSetStockContext.qtyById.get(id) ?? 0;
-      const floor2 = floor2QtyById.get(id) ?? 0;
-      f2Qty[id] = floor2;
-      combined[id] = floor1 + floor2;
+      f2Qty[id] = floor2QtyById.get(id) ?? 0;
     });
     const locIds = [...new Set((setItems || []).map((row) => String(row.location_id || '').trim()).filter(Boolean))];
     const leftoverAt = (qtyMap) => {
@@ -439,10 +435,16 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       });
       return merged;
     };
+    const leftoverFloor2 = leftoverAt(f2Qty);
+    const leftoverAll = {};
+    new Set([...Object.keys(leftoverFloor1), ...Object.keys(leftoverFloor2)]).forEach((id) => {
+      leftoverAll[id] = Math.max(0, Math.floor(Number(leftoverFloor1[id]) || 0))
+        + Math.max(0, Math.floor(Number(leftoverFloor2[id]) || 0));
+    });
     return {
       floor1: leftoverFloor1,
-      floor2: leftoverAt(f2Qty),
-      all: leftoverAt(combined),
+      floor2: leftoverFloor2,
+      all: leftoverAll,
     };
   }, [assemblies, setItems, warehouseSetStockContext.leftoverById, warehouseSetStockContext.qtyById, floor2QtyById]);
 
@@ -462,10 +464,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       if (isIncompleteView || isUncategorizedView || isSalesStorageView) return true;
       const id = String(a.id);
       const isComp = warehouseSetStockContext.setComponentIds.has(id);
-      if (isComp && leftoverQtyForList(id) <= 0 && !qtyZeroActive) return false;
       if (isComp) {
-        const extra = leftoverQtyForList(id);
-        return isWarehouseFloorProductListed(extra, 0, floorFilter, { qtyZero: qtyZeroActive });
+        const extra1 = Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
+        const extra2 = Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
+        if (extra1 <= 0 && extra2 <= 0 && !qtyZeroActive) return false;
+        return isWarehouseFloorProductListed(extra1, extra2, floorFilter, { qtyZero: qtyZeroActive });
       }
       return isWarehouseFloorProductListed(
         warehouseSetStockContext.qtyById.get(id) ?? 0,
@@ -489,6 +492,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     warehouseSetStockContext.qtyById,
     warehouseSetStockContext.setComponentIds,
     leftoverQtyForList,
+    leftoverByScope,
     floorFilter,
     qtyZeroActive,
     floor2QtyById,
