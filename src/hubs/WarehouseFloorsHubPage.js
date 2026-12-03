@@ -120,7 +120,7 @@ export default function WarehouseFloorsHubPage() {
           embedInHub
           warehouseKey={floor}
           pageTitle={warehouseLabel}
-          pageSubtitle={`${warehouseLabel} uses the same products and SKUs as Farm, PEP, Lubambe, and Factory. Quantity here is this warehouse only.`}
+          pageSubtitle={`${warehouseLabel} uses the same products and SKUs as Farm, PEP, Lubambe, Factory, and Aluminium Warehouse. Quantity here is this warehouse only.`}
         />
       </div>
     );

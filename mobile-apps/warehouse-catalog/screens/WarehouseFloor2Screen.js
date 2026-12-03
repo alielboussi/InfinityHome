@@ -34,7 +34,12 @@ import {
 } from '../shared/warehouseCatalogStore';
 import { resolveWarehouseCategoryNameFromList } from '../shared/warehouseCategoryLookup';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
-import { assemblyDimsDraftFromItem, formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
+import {
+  assemblyDimsDraftFromItem,
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+  warehouseDimensionVolumeQty,
+} from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import ProductionProductListRow, { productionProductRowPressableStyle } from '../shared/components/ProductionProductListRow';
@@ -119,6 +124,10 @@ const Floor2GroupListRow = memo(function Floor2GroupListRow({
   );
   const sku = String(product?.family_sku || '').trim();
   const dimensions = formatAssemblyDimensions(product);
+  const volume = formatAssemblyVolumeLine(
+    product,
+    warehouseDimensionVolumeQty(product, group.totalFloor2),
+  );
   return (
     <View style={styles.listRowWrap}>
       <Pressable
@@ -135,6 +144,7 @@ const Floor2GroupListRow = memo(function Floor2GroupListRow({
           name={group.displayName}
           sku={sku}
           dimensions={dimensions}
+          volume={volume}
           subtitle={`On hand: ${group.totalFloor2}`}
           busy={cardBusy}
         />
@@ -767,6 +777,9 @@ export default function WarehouseFloor2Screen() {
                         {dimDisplay && !canEditDims ? (
                           <Text style={styles.inlayDims}>{dimDisplay}</Text>
                         ) : null}
+                        <Text style={styles.inlayDims}>
+                          {formatAssemblyVolumeLine(item, warehouseDimensionVolumeQty(item, qty)) || ' '}
+                        </Text>
                       </View>
                       <View style={styles.inlayQtyCol}>
                         {canPrintLabel && item.family_sku ? (

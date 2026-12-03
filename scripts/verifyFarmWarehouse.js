@@ -14,6 +14,9 @@ const mustInclude = [
   ['src/constants/farmWarehouseLocations.js', "name: 'PEP'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Lubambe'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Factory'"],
+  ['src/constants/farmWarehouseLocations.js', "name: 'Aluminium Warehouse'"],
+  ['src/constants/farmWarehouseLocations.js', "key: 'aluminium'"],
+  ['mobile-apps/warehouse-catalog/vendor/repoSrc/constants/farmWarehouseLocations.js', "name: 'Aluminium Warehouse'"],
   ['mobile-apps/warehouse-catalog/App.js', "title: 'Warehouses'"],
   ['src/mobile/mobileAccessManifest.js', "label: 'Warehouses'"],
   ['server/lib/farmWarehouseDelivery.js', 'farm_locations'],
@@ -54,7 +57,7 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-dimensions', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-name', 'catalog-farm-update-dimensions', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 
@@ -81,8 +84,10 @@ assert(farmDel.includes('farm_delivery_routes'), 'farm products expose assigned 
 assert(farmDel.includes('catalog_number'), 'farm return catalog includes Cat. #');
 assert(farmDel.includes('setFarmDeliveryRoutes'), 'farm products can save delivery routes');
 assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
+assert(farmDel.includes('setFarmProductName'), 'farm products can save product name');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
-assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory');
+assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory/Aluminium Warehouse');
+assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures all group warehouses including Aluminium');
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
 assert(farmDel.includes('qty_by_location'), 'warehouses page must expose qty per location');
 assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
@@ -91,6 +96,10 @@ const hub = fs.readFileSync(path.join(root, 'src/hubs/WarehouseFloorsHubPage.js'
 assert(hub.includes('warehouse-farm-1'), 'Farm hub must open Floor 1-style product create');
 assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)');
 const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
+assert(farmPage.includes('postSetFarmProductName'), 'web farm page saves name via catalog-farm-update-name');
+assert(farmPage.includes('void saveFarmProductName'), 'web farm page saves name on blur, not discard');
+assert(farmPage.includes('patchFarmAssemblyLocal'), 'farm name/dims/category patch the list immediately');
+assert(farmPage.includes('liveAssemblyPatchRef'), 'farm reloads must not replace live edits with stale catalog');
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
 assert(farmPage.includes('kitwe-catalog-product-row__category-link'), 'farm list must assign category');
 assert(farmPage.includes('placeholder="Cat. #"'), 'farm list must allow Cat. # on every product');
@@ -117,6 +126,32 @@ assert(farmBox.farmInventoryBoxCount(1728, 36) === 48);
 assert(farmBox.farmSkuUnitsPerCartonOverride('6973081440031', 'Solar Panels') === 36);
 assert(farmBox.resolveFarmUnitsPerCarton({ family_sku: '6973081440031', name: 'Solar Panels' }) === 36);
 assert(farmBox.farmDeliveryBoxesAndPieces({ family_sku: '6973081440031', name: 'Solar Panels' }, 2).pieces === 72);
+assert(
+  farmBox.farmDimensionVolumeQty({ family_sku: '6973081440031', name: 'Solar Panels' }, 48) === 48,
+  'farm boxed volume uses box count (48), not 1728 pieces',
+);
+assert(
+  farmBox.farmDimensionVolumeQty({ family_sku: '6973081440031', name: 'Solar Panels' }, 1728) === 48,
+  'farm boxed volume converts piece stock to boxes',
+);
+assert(
+  farmBox.farmDimensionVolumeQty({ units_per_carton: 1, name: 'Board' }, 10) === 10,
+  'farm products without pcs/box keep piece qty for volume',
+);
+assert(farmPage.includes('farmDimensionVolumeQty'), 'farm list volume uses box qty when boxed');
+const catalogFarmUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js'), 'utf8');
+assert(catalogFarmUi.includes('formatAssemblyVolumeLine'), 'catalog farm cards show m³');
+assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
+assert(catalogFarmUi.includes('cardVol'), 'catalog farm cards reserve volume line height');
+const catalogFloor2Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseFloor2Screen.js'), 'utf8');
+assert(catalogFloor2Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 2 rows show m³');
+const catalogFloor1Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js'), 'utf8');
+assert(catalogFloor1Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 1 cards show m³');
+assert(catalogFloor1Ui.includes('cardVol'), 'catalog Floor 1 cards reserve volume line height');
+const catalogSpecs = await import('../mobile-apps/warehouse-catalog/shared/warehouseAssemblySpecs.js');
+const solar = { family_sku: '6973081440031', name: 'Solar Panels', dim_length: 230, dim_width: 110, dim_height: 113 };
+assert(catalogSpecs.warehouseDimensionVolumeQty(solar, 48) === 48);
+assert(Math.abs(catalogSpecs.assemblyVolumeM3(solar, 48) - 137.2272) < 0.001);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 2).pieces === 72);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 72).pieces === 72);
 assert(farmDel.includes('kitwe_products_credit'), 'farm→Kitwe waits for Hassan accept');

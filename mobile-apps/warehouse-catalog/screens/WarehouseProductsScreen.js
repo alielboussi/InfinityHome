@@ -63,7 +63,11 @@ import {
   warehouseCatalogLabelColorForPrint,
 } from '../shared/warehouseCatalogLabelColor';
 import WarehouseCatalogColorChips from '../shared/WarehouseCatalogColorChips';
-import { formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+  warehouseDimensionVolumeQty,
+} from '../shared/warehouseAssemblySpecs';
 import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import {
   buildWarehouseCatalogSetEntries,
@@ -560,6 +564,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             <Text style={styles.cardSpec} numberOfLines={1}>
               {formatAssemblyDimensions(setAssembly) || ' '}
             </Text>
+            <Text style={styles.cardVol} numberOfLines={1}>
+              {formatAssemblyVolumeLine(
+                setAssembly,
+                warehouseDimensionVolumeQty(setAssembly, buildableQty),
+              ) || ' '}
+            </Text>
             <Text style={styles.cardCatNo} numberOfLines={1}>
               {readFarmCatalogNumber(setAssembly) ? `Cat. # ${readFarmCatalogNumber(setAssembly)}` : ' '}
             </Text>
@@ -745,6 +755,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           <Text style={styles.cardSku} numberOfLines={1}>{assembly.family_sku}</Text>
           <Text style={styles.cardSpec} numberOfLines={1}>
             {formatAssemblyDimensions(assembly) || ' '}
+          </Text>
+          <Text style={styles.cardVol} numberOfLines={1}>
+            {formatAssemblyVolumeLine(
+              assembly,
+              warehouseDimensionVolumeQty(assembly, finishedQty),
+            ) || ' '}
           </Text>
           <Text style={styles.cardCatNo} numberOfLines={1}>
             {readFarmCatalogNumber(assembly) ? `Cat. # ${readFarmCatalogNumber(assembly)}` : ' '}
@@ -1234,7 +1250,7 @@ const styles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 328,
+    minHeight: 348,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -1378,6 +1394,7 @@ const styles = StyleSheet.create({
   },
   cardMeta: { color: '#94a3b8', marginTop: 4, fontSize: 11, lineHeight: 15 },
   cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14, minHeight: 14 },
+  cardVol: { color: '#cbd5e1', marginTop: 2, fontSize: 10, lineHeight: 14, minHeight: 14 },
   cardCatNo: {
     color: '#38bdf8',
     marginTop: 2,

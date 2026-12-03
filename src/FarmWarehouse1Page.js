@@ -16,6 +16,7 @@ import {
   fetchFarmCatalogList,
   getCachedCarpentryCatalog,
   postSetFarmProductStock,
+  postSetFarmProductName,
 } from './services/carpentryCatalogApi';
 import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import {
@@ -51,6 +52,7 @@ import {
   farmBoxesToFinishedUnits,
   farmInventoryBoxCount,
   farmBoxStockLabel,
+  farmDimensionVolumeQty,
   resolveFarmUnitsPerCarton,
 } from './utils/farmBoxStock';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
@@ -98,7 +100,7 @@ function buildAssemblyMapFromCatalog(catalog) {
 
 export default function FarmWarehouse1Page({
   pageTitle = 'Farm',
-  pageSubtitle = 'Farm catalog products for this warehouse. Same SKUs as PEP, Lubambe, and Factory.',
+  pageSubtitle = 'Farm catalog products for this warehouse. Same SKUs as PEP, Lubambe, Factory, and Aluminium Warehouse.',
   embedInHub = false,
   readOnly = false,
   warehouseKey = 'farm',
@@ -151,6 +153,24 @@ export default function FarmWarehouse1Page({
   const nameDraftRef = useRef('');
   const nameSaveLockRef = useRef(false);
   const rowSaveLockRef = useRef(false);
+  const liveAssemblyPatchRef = useRef(new Map());
+  const liveQtyByLocRef = useRef(new Map());
+
+  const patchFarmAssemblyLocal = useCallback((assemblyId, patch) => {
+    const id = String(assemblyId || '').trim();
+    if (!id || !patch || typeof patch !== 'object') return;
+    const prevPatch = liveAssemblyPatchRef.current.get(id) || {};
+    liveAssemblyPatchRef.current.set(id, { ...prevPatch, ...patch });
+    setAssemblyById((prev) => {
+      const next = new Map(prev);
+      const existing = next.get(id) || { id };
+      next.set(id, { ...existing, ...patch });
+      return next;
+    });
+    setRows((prev) => prev.map((item) => (
+      String(item.assembly_id || item.id) === id ? { ...item, ...patch } : item
+    )));
+  }, []);
 
   const packetsByAssembly = useMemo(() => {
     const snap = getCachedProductionPortalSnapshot();
@@ -290,14 +310,10 @@ export default function FarmWarehouse1Page({
   const handleAssemblyImageUpdated = useCallback((assemblyId, imageUrl) => {
     const id = String(assemblyId || '');
     if (!id) return;
-    setAssemblyById((prev) => {
-      const next = new Map(prev);
-      const existing = next.get(id) || { id };
-      const metadata = mergeWarehouseFloor2WipImageMetadata(existing.metadata, imageUrl);
-      next.set(id, { ...existing, metadata, image_url: existing.image_url || imageUrl });
-      return next;
-    });
-  }, []);
+    const existing = assemblyById.get(id) || { id };
+    const metadata = mergeWarehouseFloor2WipImageMetadata(existing.metadata, imageUrl);
+    patchFarmAssemblyLocal(id, { metadata, image_url: existing.image_url || imageUrl });
+  }, [assemblyById, patchFarmAssemblyLocal]);
 
   const load = useCallback(async ({ forceFresh = false, silent = false } = {}) => {
     if (!silent && (forceFresh || !getCachedCarpentryCatalog())) setLoading(true);
@@ -336,7 +352,7 @@ export default function FarmWarehouse1Page({
       if (!farmLoc?.id) {
         throw new Error('Farm Warehouse 1 location is missing — run node scripts/ensureFarmWarehouseLocation.js');
       }
-      if (nextWarehouses.length < 4) {
+      if (nextWarehouses.length < FARM_GROUP_WAREHOUSE_DEFS.length) {
         nextWarehouses = listFarmGroupWarehouseLocations(locRows || []);
       }
       const locIds = [floor2Loc?.id, ...nextWarehouses.map((w) => w.id)].filter(Boolean).map(String);
@@ -409,19 +425,18 @@ export default function FarmWarehouse1Page({
         const prev = baseMap.get(id) || { id };
         const qty = grandOnHandQty(c);
         baseMap.set(id, {
+          ...c,
           ...prev,
           id,
-          name: c.name || prev.name,
-          family_sku: c.family_sku || prev.family_sku,
-          category_id: c.category_id ?? prev.category_id,
-          image_url: c.image_url || farmImageUrl(prev) || prev.image_url,
+          name: prev.name || c.name,
+          family_sku: prev.family_sku || c.family_sku,
+          category_id: prev.category_id ?? c.category_id,
+          image_url: farmImageUrl(prev) || prev.image_url || c.image_url,
         });
         c.farm_qty = qtyAtLocation(c, farmLoc.id);
         c.grand_qty = qty;
         c.quantity = qty;
       });
-      setWarehouses(nextWarehouses.filter((w) => w?.id));
-      setRows(candidates);
       const ids = candidates.map((c) => String(c.assembly_id || c.id)).filter(Boolean);
       if (ids.length) {
         const { data: photoRows } = await db
@@ -431,9 +446,31 @@ export default function FarmWarehouse1Page({
         (photoRows || []).forEach((a) => {
           const id = String(a.id);
           const prev = baseMap.get(id) || { id };
-          baseMap.set(id, { ...prev, ...a, name: prev.name || a.name, family_sku: prev.family_sku || a.family_sku });
+          baseMap.set(id, { ...prev, ...a, name: a.name || prev.name, family_sku: a.family_sku || prev.family_sku });
         });
       }
+      liveAssemblyPatchRef.current.forEach((patch, id) => {
+        const prev = baseMap.get(id) || { id };
+        baseMap.set(id, { ...prev, ...patch });
+      });
+      const nextRows = candidates.map((row) => {
+        const id = String(row.assembly_id || row.id || '');
+        const patch = liveAssemblyPatchRef.current.get(id);
+        const liveQty = liveQtyByLocRef.current.get(id);
+        let next = patch ? { ...row, ...patch } : { ...row };
+        if (liveQty && typeof liveQty === 'object') {
+          const qty_by_location = { ...(next.qty_by_location || {}), ...liveQty };
+          next = {
+            ...next,
+            qty_by_location,
+            farm_qty: qty_by_location[farmLoc.id] ?? next.farm_qty,
+            quantity: grandOnHandQty({ ...next, qty_by_location }),
+          };
+        }
+        return next;
+      });
+      setWarehouses(nextWarehouses.filter((w) => w?.id));
+      setRows(nextRows);
       setAssemblyById(baseMap);
     } catch (err) {
       setError(err?.message || 'Failed to load Farm warehouse catalog');
@@ -477,8 +514,7 @@ export default function FarmWarehouse1Page({
       return;
     }
     const asm = assemblyById.get(id);
-    if (!asm) return;
-    const currentDisplay = String(asm.name || '').trim();
+    const currentDisplay = String(asm?.name || '').trim();
     if (trimmed === currentDisplay) {
       cancelNameEdit();
       return;
@@ -486,39 +522,23 @@ export default function FarmWarehouse1Page({
     nameSaveLockRef.current = true;
     setBusyId(`name-${id}`);
     setError('');
+    patchFarmAssemblyLocal(id, { name: trimmed });
+    cancelNameEdit();
     try {
-      const { error: updateErr } = await db
-        .from('warehouse_assemblies')
-        .update({ name: trimmed, updated_at: new Date().toISOString() })
-        .eq('id', id);
-      if (updateErr) throw updateErr;
-      setAssemblyById((prev) => {
-        const next = new Map(prev);
-        const existing = next.get(id) || { id };
-        next.set(id, { ...existing, name: trimmed });
-        return next;
-      });
-      cancelNameEdit();
+      const saved = await postSetFarmProductName(id, trimmed);
+      const nextName = String(saved?.name || trimmed).trim() || trimmed;
+      patchFarmAssemblyLocal(id, { name: nextName });
     } catch (err) {
+      patchFarmAssemblyLocal(id, { name: currentDisplay });
       setError(err?.message || 'Failed to save product name');
     } finally {
       nameSaveLockRef.current = false;
       setBusyId('');
     }
-  }, [assemblyById, cancelNameEdit]);
+  }, [assemblyById, cancelNameEdit, patchFarmAssemblyLocal]);
 
   const handleAssemblyDimsUpdated = (assemblyId, patch) => {
-    const id = String(assemblyId || '').trim();
-    if (!id) return;
-    setAssemblyById((prev) => {
-      const next = new Map(prev);
-      const existing = next.get(id) || { id };
-      next.set(id, { ...existing, ...patch });
-      return next;
-    });
-    setRows((prev) => prev.map((item) => (
-      String(item.assembly_id || item.id) === id ? { ...item, ...patch } : item
-    )));
+    patchFarmAssemblyLocal(assemblyId, patch);
   };
 
   const handleDeleteFarmProduct = async (assemblyId) => {
@@ -528,6 +548,8 @@ export default function FarmWarehouse1Page({
     const asm = assemblyById.get(id);
     const name = asm?.name || id;
     if (!window.confirm(`Delete farm product "${name}"?`)) return;
+    liveAssemblyPatchRef.current.delete(id);
+    liveQtyByLocRef.current.delete(id);
     setBusyId(`del-${id}`);
     setError('');
     try {
@@ -572,17 +594,11 @@ export default function FarmWarehouse1Page({
         .update({ metadata, updated_at: new Date().toISOString() })
         .eq('id', id);
       if (updErr) throw updErr;
-      setAssemblyById((prev) => {
-        const map = new Map(prev);
-        const cur = map.get(id);
-        if (cur) map.set(id, { ...cur, metadata });
-        return map;
+      patchFarmAssemblyLocal(id, {
+        metadata,
+        catalog_number: nextColor,
+        farm_delivery_routes: nextRoutes,
       });
-      setRows((prev) => prev.map((item) => (
-        String(item.assembly_id || item.id) === id
-          ? { ...item, catalog_number: nextColor, farm_delivery_routes: nextRoutes }
-          : item
-      )));
       setCatalogEditById((prev) => {
         const copy = { ...prev };
         delete copy[id];
@@ -599,6 +615,8 @@ export default function FarmWarehouse1Page({
         delete copy[id];
         return copy;
       });
+      const qtyLive = { ...(liveQtyByLocRef.current.get(id) || {}), [locId]: nextQty };
+      liveQtyByLocRef.current.set(id, qtyLive);
       setRows((prev) => prev.map((item) => {
         if (String(item.assembly_id || item.id) !== id) return item;
         const qty_by_location = { ...(item.qty_by_location || {}), [locId]: nextQty };
@@ -780,6 +798,9 @@ export default function FarmWarehouse1Page({
               const source = rows.find((r) => String(r.assembly_id || r.id) === aid) || row;
               const locQty = locationQtyByAssembly.get(aid)
                 ?? qtyAtLocation(source, activeWarehouse.id);
+              const farmPeers = [...assemblyById.values()];
+              const volumeQty = farmDimensionVolumeQty(asm || source, locQty, farmPeers);
+              const boxed = resolveFarmUnitsPerCarton(asm || source, farmPeers) > 1;
               const displayName = String(asm?.name || group.familyBase || '').trim() || aid;
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
@@ -829,9 +850,10 @@ export default function FarmWarehouse1Page({
                         onBlur={() => {
                           if (nameSaveLockRef.current) return;
                           if (!nameEdit || nameEdit.aid !== aid) return;
-                          cancelNameEdit();
+                          const draft = nameDraftRef.current;
+                          void saveFarmProductName(aid, draft);
                         }}
-                        title="Press Enter to save, Escape to cancel"
+                        title="Press Enter or click away to save, Escape to cancel"
                         aria-label={`Edit name for ${displayName}`}
                       />
                     ) : (
@@ -854,7 +876,8 @@ export default function FarmWarehouse1Page({
                     )}
                     <WarehouseAssemblyInlineSpecs
                       assembly={asm || { id: aid, ...(source || {}) }}
-                      stockQty={locQty}
+                      stockQty={volumeQty}
+                      volumeQtyUnit={boxed ? 'boxes' : 'in stock'}
                       canEdit={canIncreaseFarmStock}
                       onUpdated={handleAssemblyDimsUpdated}
                       onError={(msg) => setError(msg || 'Failed to save dimensions')}

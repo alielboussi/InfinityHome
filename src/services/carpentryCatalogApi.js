@@ -359,6 +359,42 @@ export async function postCreateFarmProduct({ name, sku, quantity, dim_length, d
   });
 }
 
+export async function postSetFarmProductName(assemblyId, name) {
+  invalidateProductionPortalSnapshotCache();
+  const trimmed = String(name || '').trim();
+  if (!trimmed) throw new Error('Product name cannot be empty.');
+  const id = String(assemblyId || '').trim();
+  if (!id) throw new Error('assembly_id is required.');
+  try {
+    const { patchWarehouseAssemblyFields } = await import('./warehouseCatalog.js');
+    const patch = await patchWarehouseAssemblyFields(id, { name: trimmed });
+    return { ok: true, assembly_id: id, name: patch.name || trimmed };
+  } catch (localErr) {
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(await staffAuthHeaders()),
+    };
+    const resp = await fetch(apiUrl('/api/warehouse-mobile'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        op: 'catalog-farm-update-name',
+        assembly_id: id,
+        name: trimmed,
+      }),
+    });
+    const { payload } = await parseResponse(resp);
+    const apiErr = String(payload?.error || '');
+    if (resp.ok && payload?.ok !== false) {
+      return { ok: true, assembly_id: id, name: payload?.name || trimmed, ...payload };
+    }
+    if (/unknown op/i.test(apiErr)) {
+      throw new Error(localErr?.message || 'Failed to save product name');
+    }
+    throw new Error(apiErr || localErr?.message || `Farm name save failed (${resp.status})`);
+  }
+}
+
 export async function postSetFarmProductStock(assemblyId, quantity, locationId) {
   invalidateProductionPortalSnapshotCache();
   try {

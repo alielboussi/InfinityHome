@@ -35,6 +35,7 @@ function numOrEmpty(value) {
 export default function WarehouseAssemblyInlineSpecs({
   assembly,
   stockQty = 0,
+  volumeQtyUnit = 'in stock',
   canEdit,
   onUpdated,
   onError,
@@ -76,10 +77,10 @@ export default function WarehouseAssemblyInlineSpecs({
     const src = volumeSourceAssembly(assembly, dimL, dimW, dimH);
     const amount = formatAssemblyVolumeAmount(src, stockQty);
     if (amount == null) {
-      return 'Enter length, width, and height in cm; total volume is unit size × qty in stock (m³)';
+      return `Enter length, width, and height in cm; total volume is unit size × qty ${volumeQtyUnit} (m³)`;
     }
-    return `L × W × H (cm) × ${stockQty} in stock ÷ 1,000,000 = ${amount} m³`;
-  }, [assembly, dimH, dimL, dimW, stockQty]);
+    return `L × W × H (cm) × ${stockQty} ${volumeQtyUnit} ÷ 1,000,000 = ${amount} m³`;
+  }, [assembly, dimH, dimL, dimW, stockQty, volumeQtyUnit]);
 
   if (!canEdit) {
     return (

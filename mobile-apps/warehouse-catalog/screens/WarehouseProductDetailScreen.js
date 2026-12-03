@@ -16,31 +16,14 @@ import { resolveWarehouseCategoryNameFromList, buildWarehouseCategoryIndex } fro
 import { isSetAssembly } from '../shared/warehouseCatalogProductCompleteness';
 import { buildWarehouseCatalogSetEntries } from '../shared/warehouseCatalogSetList';
 import { resolveWarehouseCatalogAssemblyImageUri } from '../shared/warehouseAssemblyImageUri';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+  warehouseDimensionVolumeQty,
+} from '../shared/warehouseAssemblySpecs';
 
 function formatDimensionsLine(assembly) {
-  const l = assembly?.dim_length;
-  const w = assembly?.dim_width;
-  const h = assembly?.dim_height;
-  const hasAny = [l, w, h].some((v) => v != null && v !== '' && Number.isFinite(Number(v)));
-  if (!hasAny) return '';
-  const fmt = (v) => {
-    if (v == null || v === '') return '—';
-    const n = Number(v);
-    return Number.isFinite(n) ? String(n) : '—';
-  };
-  return `${fmt(l)} × ${fmt(w)} × ${fmt(h)} cm`;
-}
-
-function formatVolumeLine(assembly) {
-  const l = Number(assembly?.dim_length);
-  const w = Number(assembly?.dim_width);
-  const h = Number(assembly?.dim_height);
-  if (!Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return '';
-  if (l <= 0 || w <= 0 || h <= 0) return '';
-  const m3 = (l * w * h) / 1_000_000;
-  if (!Number.isFinite(m3)) return '';
-  const display = m3.toLocaleString('en-US', { maximumFractionDigits: 2 });
-  return `${display} m³`;
+  return formatAssemblyDimensions(assembly);
 }
 
 function formatQty(value) {
@@ -121,7 +104,9 @@ export default function WarehouseProductDetailScreen({ route }) {
     ? resolveWarehouseCatalogAssemblyImageUri(assembly, { setComponentAssemblies, categoryIndex })
     : null;
   const dimLine = assembly ? formatDimensionsLine(assembly) : '';
-  const volumeLine = assembly ? formatVolumeLine(assembly) : '';
+  const volumeLine = assembly
+    ? formatAssemblyVolumeLine(assembly, warehouseDimensionVolumeQty(assembly, warehouseQty))
+    : '';
 
   if (loading && !assembly) {
     return (
@@ -172,7 +157,7 @@ export default function WarehouseProductDetailScreen({ route }) {
       ) : null}
       {volumeLine ? (
         <View style={styles.row}>
-          <Text style={styles.rowLabel}>Volume (m³)</Text>
+          <Text style={styles.rowLabel}>Total volume (m³)</Text>
           <Text style={styles.rowValue}>{volumeLine}</Text>
         </View>
       ) : null}

@@ -1311,6 +1311,24 @@ async function opCatalogFarmSetCatalogNumber(body, user) {
   });
 }
 
+async function opCatalogFarmUpdateName(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Editing farm product names is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { setFarmProductName } = await import('../lib/farmWarehouseDelivery.js');
+  return setFarmProductName(getService(), {
+    assemblyId: body.assembly_id || body.assemblyId,
+    name: body.name,
+  });
+}
+
 async function opCatalogFarmUpdateDimensions(body, user) {
   const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
   if (
@@ -5849,6 +5867,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-set-delivery-routes':
         result = await opCatalogFarmSetDeliveryRoutes(body, user);
+        break;
+      case 'catalog-farm-update-name':
+        result = await opCatalogFarmUpdateName(body, user);
         break;
       case 'catalog-farm-update-dimensions':
         result = await opCatalogFarmUpdateDimensions(body, user);

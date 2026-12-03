@@ -30,7 +30,7 @@ export async function ensureFarmWarehouseLocation(sb) {
   return { id: farm.id, name: farm.name || FARM_WAREHOUSE_1_LOCATION_NAME };
 }
 
-/** Idempotent: Farm + PEP + Lubambe + Factory. */
+/** Idempotent: Farm + PEP + Lubambe + Factory + Aluminium Warehouse. */
 export async function ensureFarmGroupWarehouses(sb) {
   if (!sb) throw new Error('Database client is required.');
   const { data: rows, error } = await sb.from('locations').select('id, name, metadata');

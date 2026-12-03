@@ -28,7 +28,12 @@ import {
   normalizeFarmDeliveryRoutes,
   readFarmDeliveryRoutes,
 } from '../shared/farmDeliveryRoutes';
-import { assemblyDimsDraftFromItem, formatAssemblyDimensions } from '../shared/warehouseAssemblySpecs';
+import {
+  assemblyDimsDraftFromItem,
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+  warehouseDimensionVolumeQty,
+} from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
@@ -223,6 +228,15 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           <Text style={farmCardStyles.cardDims} numberOfLines={1}>
             {formatAssemblyDimensions(product) || ' '}
           </Text>
+          <Text style={farmCardStyles.cardVol} numberOfLines={1}>
+            {formatAssemblyVolumeLine(
+              product,
+              warehouseDimensionVolumeQty(
+                product,
+                locationFilterId ? (rooms[0] ? qtyForWarehouseSlot(productWithQty, rooms[0], farmLocationId) : 0) : grand,
+              ),
+            ) || ' '}
+          </Text>
           <Text style={farmCardStyles.cardCat} numberOfLines={1}>
             {readFarmCatalogNumber(product) ? `Cat. # ${readFarmCatalogNumber(product)}` : ' '}
           </Text>
@@ -254,7 +268,7 @@ const farmCardStyles = StyleSheet.create({
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
-    minHeight: 328,
+    minHeight: 348,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -267,6 +281,7 @@ const farmCardStyles = StyleSheet.create({
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
   cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
   cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
   cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2, minHeight: 15 },
   qtyFooter: {
     marginTop: 4,
@@ -566,7 +581,7 @@ export default function FarmWarehouseScreen() {
     if (missingLoc) {
       Alert.alert(
         'Warehouses not ready',
-        'PEP, Lubambe, and Factory ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
+        'Farm, PEP, Lubambe, Factory, and Aluminium Warehouse ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
       );
       return;
     }
@@ -731,7 +746,7 @@ export default function FarmWarehouseScreen() {
           <View style={styles.inlayCard}>
             <Text style={styles.modalTitle}>{inlayGroup?.displayName || 'Warehouse product'}</Text>
             <Text style={styles.modalSub}>
-              Qty is per warehouse (Farm, PEP, Lubambe, Factory). Total is the sum of the same SKU.
+              Qty is per warehouse (Farm, PEP, Lubambe, Factory, Aluminium Warehouse). Total is the sum of the same SKU.
             </Text>
             <ScrollView
               style={styles.inlayScroll}
@@ -863,6 +878,9 @@ export default function FarmWarehouseScreen() {
                             );
                           })()}
                         </View>
+                        <Text style={styles.routeHint}>
+                          {formatAssemblyVolumeLine(item, warehouseDimensionVolumeQty(item, grand)) || 'Total volume (m³) —'}
+                        </Text>
                         <Text style={styles.routeHint}>Delivery routes</Text>
                         <View style={styles.routeRow}>
                           {FARM_DELIVERY_ROUTE_KEYS.map((key) => {
@@ -1004,7 +1022,7 @@ export default function FarmWarehouseScreen() {
               ) : null}
             </View>
             <Text style={styles.categoryPickerHint}>
-              Only categories used by Farm, PEP, Lubambe, and Factory products. Leave none selected to show all.
+              Only categories used by Farm, PEP, Lubambe, Factory, and Aluminium Warehouse products. Leave none selected to show all.
             </Text>
             {categoryOptions.length === 0 ? (
               <Text style={styles.categoryPickerEmpty}>No products to filter yet.</Text>

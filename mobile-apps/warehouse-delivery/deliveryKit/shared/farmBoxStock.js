@@ -61,6 +61,13 @@ export function farmInventoryBoxCount(storedQty, unitsPerCarton) {
   return boxCountFromFinishedUnits(farmInventoryFinishedUnits(storedQty, per), per);
 }
 
+export function farmDimensionVolumeQty(assembly, storedQty, peers = []) {
+  const per = resolveFarmUnitsPerCarton(assembly, peers);
+  const qty = Math.max(0, Number(storedQty) || 0);
+  if (per > 1) return farmInventoryBoxCount(qty, per);
+  return qty;
+}
+
 export function farmBoxStockLabel(storedQty, unitsPerCarton) {
   const per = assemblyUnitsPerCarton({ units_per_carton: unitsPerCarton });
   const units = farmInventoryFinishedUnits(storedQty, per);

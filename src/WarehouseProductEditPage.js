@@ -1047,7 +1047,7 @@ export default function WarehouseProductEditPage() {
                 <span className="warehouse-inline-spec__unit">cm</span>
               </span>
               <p className="warehouse-field-hint">
-                Optional. Saved on the farm catalog product (Farm, PEP, Lubambe, Factory). Total m³ on the list uses these × qty in stock.
+                Optional. Saved on the farm catalog product (Farm, PEP, Lubambe, Factory, Aluminium Warehouse). Total m³ on the list uses these × qty in stock.
               </p>
             </div>
           ) : null}
@@ -1061,7 +1061,7 @@ export default function WarehouseProductEditPage() {
                 onChange={(e) => setProductForm((f) => ({ ...f, farm_catalog_number: e.target.value }))}
               />
               <p className="warehouse-field-hint">
-                Optional. Saved on Farm, PEP, Lubambe, and Factory. Enter on this form or on the warehouse list.
+                Optional. Saved on Farm, PEP, Lubambe, Factory, and Aluminium Warehouse. Enter on this form or on the warehouse list.
               </p>
             </div>
           ) : null}
@@ -1078,7 +1078,7 @@ export default function WarehouseProductEditPage() {
                 onChange={(e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value }))}
               />
               <p className="warehouse-field-hint">
-                Saved as Farm / PEP / Lubambe / Factory stock. You may type the same SKU as Floor 2 — catalogs stay separate.
+                Saved as Farm / PEP / Lubambe / Factory / Aluminium Warehouse stock. You may type the same SKU as Floor 2 — catalogs stay separate.
               </p>
             </div>
           ) : null}

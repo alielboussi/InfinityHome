@@ -1,5 +1,6 @@
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import {
+  FARM_GROUP_WAREHOUSE_DEFS,
   listFarmGroupWarehouseLocations,
   listFarmWarehouseLocations,
   resolveFarmWarehouse1Location,
@@ -51,7 +52,7 @@ export async function resolveFarmWarehouseIds(sb) {
   let farmLoc = resolveFarmWarehouse1Location(farmLocations.length ? farmLocations : locRows || []);
   if (!floor2Loc?.id) throw new Error('Warehouse Floor 2 location is not configured.');
   let farmGroupLocations = listFarmGroupWarehouseLocations(locRows || []);
-  if (!farmLoc?.id || farmGroupLocations.length < 4) {
+  if (!farmLoc?.id || farmGroupLocations.length < FARM_GROUP_WAREHOUSE_DEFS.length) {
     farmGroupLocations = await ensureFarmGroupWarehouses(sb);
     if (!farmLoc?.id) {
       const created = farmGroupLocations.find((l) => l.key === 'farm') || await ensureFarmWarehouseLocation(sb);
@@ -311,6 +312,29 @@ function parseFarmDimField(raw, fieldName) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid value for ${fieldName}`);
   return n;
+}
+
+export async function setFarmProductName(sb, { assemblyId, name } = {}) {
+  const aid = String(assemblyId || '').trim();
+  if (!aid) throw new Error('assembly_id is required.');
+  const trimmed = String(name || '').trim();
+  if (!trimmed) throw new Error('Product name cannot be empty.');
+  const { data: asm, error } = await sb
+    .from('warehouse_assemblies')
+    .select('id, metadata, name')
+    .eq('id', aid)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load farm product');
+  if (!asm) throw new Error('Farm product not found.');
+  if (!isFarmCatalogAssembly(asm)) throw new Error('Name edits are only for farm warehouse products.');
+  const { data, error: updErr } = await sb
+    .from('warehouse_assemblies')
+    .update({ name: trimmed, updated_at: new Date().toISOString() })
+    .eq('id', aid)
+    .select('id, name')
+    .maybeSingle();
+  if (updErr) throw new Error(updErr.message || 'Failed to save product name');
+  return { assembly_id: aid, name: data?.name || trimmed };
 }
 
 export async function setFarmProductDimensions(sb, { assemblyId, dimLength, dimWidth, dimHeight, body } = {}) {

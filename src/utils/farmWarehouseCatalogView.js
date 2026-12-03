@@ -133,7 +133,7 @@ export function assembliesWithMatchingSku(assemblies, sku) {
   return (assemblies || []).filter((row) => normalizeWarehouseSkuKey(row.family_sku) === key);
 }
 
-/** Farm / PEP / Lubambe / Factory product may reuse a Floor 2 SKU without merging catalogs. */
+/** Farm / PEP / Lubambe / Factory / Aluminium Warehouse product may reuse a Floor 2 SKU without merging catalogs. */
 export function messageForSharedSkuInsertError(error, { farmCatalog = false, floor2Match = false } = {}) {
   const raw = String(error?.message || error || '');
   if (!/duplicate|unique|already exists/i.test(raw)) return raw || 'Failed to create product';
@@ -143,7 +143,7 @@ export function messageForSharedSkuInsertError(error, { farmCatalog = false, flo
   if (farmCatalog) {
     return 'This SKU is already used by another farm product. You can use the same SKU as Floor 2.';
   }
-  return 'This SKU is already used by a warehouse product. Farm / PEP / Lubambe / Factory may reuse a Floor 2 SKU.';
+  return 'This SKU is already used by a warehouse product. Farm / PEP / Lubambe / Factory / Aluminium Warehouse may reuse a Floor 2 SKU.';
 }
 
 export function copyFloor2IdentityForFarmProduct(floor2Asm, current = {}) {

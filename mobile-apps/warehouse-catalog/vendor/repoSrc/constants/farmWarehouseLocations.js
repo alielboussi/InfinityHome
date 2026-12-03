@@ -27,7 +27,17 @@ export const FARM_GROUP_WAREHOUSE_DEFS = Object.freeze([
     label: 'Factory',
     metadata: { farm_group_warehouse: true, farm_group_key: 'factory' },
   },
+  {
+    key: 'aluminium',
+    name: 'Aluminium Warehouse',
+    label: 'Aluminium Warehouse',
+    metadata: { farm_group_warehouse: true, farm_group_key: 'aluminium' },
+  },
 ]);
+
+export function farmGroupWarehouseListLabel() {
+  return FARM_GROUP_WAREHOUSE_DEFS.map((d) => d.label).join(', ');
+}
 
 export function isFarmWarehouseLocation(location) {
   if (!location) return false;
@@ -103,7 +113,7 @@ export function resolveFarmWarehouse1Location(allLocations) {
   return exact || list[0] || null;
 }
 
-/** Stock location among Farm / PEP / Lubambe / Factory. Defaults to Farm Warehouse 1. */
+/** Stock location among Farm / PEP / Lubambe / Factory / Aluminium Warehouse. Defaults to Farm Warehouse 1. */
 export function resolveFarmGroupStockLocation(allLocations, requestedId) {
   const group = listFarmGroupWarehouseLocations(allLocations);
   const want = String(requestedId || '').trim();
