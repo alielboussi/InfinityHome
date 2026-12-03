@@ -637,6 +637,8 @@ const UI_STRINGS = {
   dashDelivery: { en: 'Send Delivery', ar: 'إرسال التسليم' },
   dashFloor1Deliveries: { en: 'Floor 1 Deliveries', ar: 'تسليمات الطابق 1' },
   dashFarmDeliveries: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
+  dashFloor2ToFarm: { en: 'Floor 2 to farm', ar: 'من الطابق 2 إلى المزرعة' },
+  deliveryFloor2ToFarmSignatureTitle: { en: 'Floor 2 to farm — signature', ar: 'من الطابق 2 إلى المزرعة — التوقيع' },
   dashDeliveryRepairs: { en: 'Repairs', ar: 'إصلاحات' },
   dashDeliveryOrders: { en: 'Orders', ar: 'طلبات' },
   dashDeliverySub: {
@@ -719,6 +721,8 @@ const UI_STRINGS = {
   customerDriverSave: { en: 'Save', ar: 'حفظ' },
   dashFloor1Deliveries: { en: 'Floor 1 Deliveries', ar: 'تسليمات الطابق 1' },
   dashFarmDeliveries: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
+  dashFloor2ToFarm: { en: 'Floor 2 to farm', ar: 'من الطابق 2 إلى المزرعة' },
+  deliveryFloor2ToFarmSignatureTitle: { en: 'Floor 2 to farm — signature', ar: 'من الطابق 2 إلى المزرعة — التوقيع' },
   dashDeliveryRepairs: { en: 'Repairs', ar: 'إصلاحات' },
   dashDeliveryOrders: { en: 'Orders', ar: 'طلبات' },
   deliveryCustomerDriver: { en: 'Customer driver', ar: 'سائق العميل' },

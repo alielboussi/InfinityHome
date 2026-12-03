@@ -126,6 +126,8 @@ export function filterAssembliesForDeliveryFloor2Farm(catalog) {
   return list.filter((assembly) => {
     if (!assembly?.id) return false;
     if (isStoreroomMaterial(assembly)) return false;
+    const farmMeta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+    if (farmMeta.farm_catalog === true || farmMeta.farm_warehouse_product === true) return false;
     const id = String(assembly.id);
     const qty = Math.max(
       0,

@@ -567,7 +567,17 @@ export async function openFarmDeliverySession(sb, user, email) {
       .limit(1)
       .maybeSingle();
     if (existing?.id) {
-      return { session_id: existing.id, delivery_number: existing.delivery_number, reused: true };
+      const currentRef = String(existing.delivery_number || '').trim();
+      if (!/^WHFRMD\d{10}$/i.test(currentRef)) {
+        const deliveryNumber = await allocateFarmDeliveryNumber();
+        const now = new Date().toISOString();
+        await sb.from('warehouse_delivery_sessions').update({
+          delivery_number: deliveryNumber,
+          updated_at: now,
+        }).eq('id', existing.id);
+        return { session_id: existing.id, delivery_number: deliveryNumber, reused: true, migrated_ref: true };
+      }
+      return { session_id: existing.id, delivery_number: currentRef, reused: true };
     }
   }
   const deliveryNumber = await allocateFarmDeliveryNumber();
@@ -588,6 +598,7 @@ export async function openFarmDeliverySession(sb, user, email) {
       document_kind: 'farm_delivery',
       delivery_flow: 'farm',
       hassan_alert_pending: false,
+      skip_print: false,
     },
   };
   const { error } = await sb.from('warehouse_delivery_sessions').insert(row);
@@ -729,6 +740,7 @@ export async function submitFarmDeliverySimple(sb, body, user) {
     dispatched_by_name: dispatchedBy,
     print_groups: printGroups,
     submitted_at: now,
+    skip_print: false,
   };
 
   const { error: updErr } = await sb
@@ -753,6 +765,7 @@ export async function submitFarmDeliverySimple(sb, body, user) {
     driver_signature_url: resolvedSignatureUrl,
     submitted_at: now,
     document_kind: 'farm_delivery',
+    skip_print: false,
   };
 }
 

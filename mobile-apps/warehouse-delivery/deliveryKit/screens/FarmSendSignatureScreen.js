@@ -138,7 +138,7 @@ export default function FarmSendSignatureScreen({ route, navigation }) {
       });
     } catch (err) {
       const msg = mapSubmitError(err, locale);
-      Alert.alert(tUi('deliveryFarmTitle', locale), msg);
+      Alert.alert(tUi('dashFloor2ToFarm', locale), msg);
       navigation.replace('FarmSendHome');
     } finally {
       setBusy(false);
@@ -169,7 +169,7 @@ export default function FarmSendSignatureScreen({ route, navigation }) {
       extraBottom={36}
     >
       <ProductionKioskTopBar
-        title={tUi('deliveryFarmSignatureTitle', locale)}
+        title={tUi('deliveryFloor2ToFarmSignatureTitle', locale)}
         locale={locale}
         onToggleLocale={toggleLocale}
       />

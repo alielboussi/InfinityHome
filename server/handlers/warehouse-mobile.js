@@ -1417,7 +1417,7 @@ async function assertFarmDeliveryAccess(user) {
   if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
   const grant = await mobileAccessGrantForUser(user);
   if (
-    isWorkshopOrDeliveryScreenAllowed(grant, 'delivery_send_farm', 'warehouse_delivery_app')
+    isWorkshopOrDeliveryScreenAllowed(grant, 'delivery_floor2_to_farm', 'warehouse_delivery_app')
   ) {
     return;
   }
@@ -2248,7 +2248,7 @@ async function opProductionQuoteComplete(body, user) {
     || body.deferDeliveryQueue === true
     || sendToPainting;
   const producedBy = await productionWhatsappProducerName(user);
-  const result = await completeQuoteProductionOrder(sb, {
+  let result = await completeQuoteProductionOrder(sb, {
     quoteId,
     route,
     userId: user?.id || user?.uid,
@@ -2257,6 +2257,19 @@ async function opProductionQuoteComplete(body, user) {
     destination,
     productionLineSet: body.production_line_set ?? body.productionLineSet ?? null,
   });
+  if (String(route || '').toLowerCase() === 'carpentry' && !sendToPainting && !result?.label_job_id) {
+    try {
+      const { printQuoteOrderLabelsForQuote } = await import('../lib/quoteProductionRouting.js');
+      const extraId = await printQuoteOrderLabelsForQuote(sb, {
+        quoteId,
+        printedBy: producedBy || 'Carpentry workshop',
+        qtyFallback: Math.max(1, Math.floor(Number(body.product_qty ?? body.productQty ?? 1) || 1)),
+      });
+      if (extraId) result = { ...result, label_job_id: extraId };
+    } catch (labelErr) {
+      console.warn('[production-quote-complete] carpentry label reprint failed:', labelErr?.message || labelErr);
+    }
+  }
   if (sendToPainting && String(route || '').toLowerCase() === 'carpentry') {
     const productQty = Math.max(1, Math.floor(Number(body.product_qty ?? body.productQty ?? body.quantity) || 1));
     const { sendCarpentryQuoteToPaintingDepartment } = await import('../lib/paintingProductionJobs.js');

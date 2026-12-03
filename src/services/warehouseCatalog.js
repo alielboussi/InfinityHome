@@ -31,7 +31,7 @@ import {
   mergeWarehouseFloor2WipFamilyImageMetadata,
   mergeWarehouseFloor2WipImageMetadata,
 } from '../utils/warehouseFloor2WipImage.js';
-import { cacheClear, cacheGet, cacheSet } from '../utils/staleCache';
+import { cacheClear, cachePeek, cacheSet, PORTAL_SWR_TTL_MS } from '../utils/staleCache';
 import { buildWarehouseCategoryIndex } from '../utils/warehouseCategoryLookup.js';
 import { resolveSeaterSetCoverImageUrl } from '../utils/warehouseSeaterSetCoverImage.js';
 import { applyWarehouseSetQuantityFromRecipe } from '../utils/warehouseSetAssemblyQty.js';
@@ -81,13 +81,26 @@ export function showroomLocations(locations, warehouseLocationId) {
 
 export async function fetchWarehouseCatalog(options = {}) {
   const { onCachedSnapshot } = options || {};
-  const cached = cacheGet(WAREHOUSE_CATALOG_CACHE_KEY);
-  if (cached && onCachedSnapshot) {
+  const peek = cachePeek(WAREHOUSE_CATALOG_CACHE_KEY);
+  if (peek && onCachedSnapshot) {
     try {
-      onCachedSnapshot(cached);
+      onCachedSnapshot(peek);
     } catch {
       /* ignore snapshot handler errors */
     }
+  }
+  if (peek && !options?.forceFresh) {
+    if (!fetchWarehouseCatalog._inFlight) {
+      fetchWarehouseCatalog._inFlight = fetchWarehouseCatalogFresh()
+        .then((data) => {
+          cacheSet(WAREHOUSE_CATALOG_CACHE_KEY, data, PORTAL_SWR_TTL_MS);
+          return data;
+        })
+        .finally(() => {
+          fetchWarehouseCatalog._inFlight = null;
+        });
+    }
+    return peek;
   }
 
   if (fetchWarehouseCatalog._inFlight) {
@@ -96,7 +109,7 @@ export async function fetchWarehouseCatalog(options = {}) {
 
   fetchWarehouseCatalog._inFlight = fetchWarehouseCatalogFresh()
     .then((data) => {
-      cacheSet(WAREHOUSE_CATALOG_CACHE_KEY, data, 3 * 60 * 1000);
+      cacheSet(WAREHOUSE_CATALOG_CACHE_KEY, data, PORTAL_SWR_TTL_MS);
       return data;
     })
     .finally(() => {

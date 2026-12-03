@@ -36,7 +36,8 @@ async function buildNoteHtml(fields = {}) {
  * Floor 1, orders, sold, sent reprints: Epson Email Print (no printer picker).
  */
 export async function outputDeliveryNote(fields = {}) {
-  if (isFarmDeliveryDocumentKind(fields.documentKind)) {
+  const kind = String(fields.documentKind || '').trim();
+  if (isFarmDeliveryDocumentKind(kind) && kind !== 'farm_delivery') {
     return openDeliveryNotePdf({ ...fields, forceShare: true });
   }
   const html = await buildNoteHtml(fields);

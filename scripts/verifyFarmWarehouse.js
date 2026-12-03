@@ -22,7 +22,9 @@ const mustInclude = [
   ['server/lib/farmWarehouseDelivery.js', 'farm_locations'],
   ['server/lib/farmWarehouseDelivery.js', 'fetchCatalogForFarmDelivery'],
   ['server/lib/ensureFarmWarehouseLocation.js', 'ensureFarmWarehouseLocation'],
-  ['server/lib/warehouseFarmDeliveryNumber.js', 'FRM0000000001'],
+  ['server/lib/warehouseFarmDeliveryNumber.js', 'WHFRMD0000000001'],
+  ['src/mobile/mobileAccessManifest.js', 'delivery_floor2_to_farm'],
+  ['mobile-apps/warehouse-delivery/screens/DashboardScreen.js', 'dashFloor2ToFarm'],
   ['server/lib/warehouseFarmReturnNumber.js', 'WFLR0000000001'],
   ['mobile-apps/warehouse-catalog/App.js', 'FarmWarehouse'],
   ['mobile-apps/warehouse-delivery/App.js', 'FarmSendHome'],
@@ -91,6 +93,8 @@ assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures 
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
 assert(farmDel.includes('qty_by_location'), 'warehouses page must expose qty per location');
 assert(farmDel.includes('generateRandomWarehouseSku16'), 'farm create must auto-generate SKU when omitted');
+assert(farmDel.includes('allocateFarmDeliveryNumber'), 'Floor 2 → Farm sessions allocate WHFRMD numbers');
+assert(farmDel.includes('WHFRMD'), 'Floor 2 → Farm draft reuse migrates to WHFRMD');
 
 const hub = fs.readFileSync(path.join(root, 'src/hubs/WarehouseFloorsHubPage.js'), 'utf8');
 assert(hub.includes('warehouse-farm-1'), 'Farm hub must open Floor 1-style product create');

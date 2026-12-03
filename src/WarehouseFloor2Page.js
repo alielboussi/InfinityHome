@@ -167,23 +167,13 @@ export default function WarehouseFloor2Page({
       );
 
       const baseMap = buildAssemblyMapFromCatalog(catalog);
-      const floor2AssemblyIds = [
-        ...new Set([
-          ...stockRows.map((r) => r.assembly_id),
-          ...runRows.map((r) => r.assembly_id),
-        ].filter(Boolean).map(String)),
-      ];
-      if (floor2AssemblyIds.length) {
-        const { data: photoRows } = await db
-          .from('warehouse_assemblies')
-          .select('id, name, family_sku, metadata, category_id, dim_length, dim_width, dim_height')
-          .in('id', floor2AssemblyIds);
-        (photoRows || []).forEach((a) => {
-          const id = String(a.id);
-          const prev = baseMap.get(id) || { id };
-          baseMap.set(id, { ...prev, ...a, name: prev.name || a.name, family_sku: prev.family_sku || a.family_sku });
-        });
-      }
+      const snapAsm = getCachedProductionPortalSnapshot()?.assemblies || [];
+      snapAsm.forEach((a) => {
+        if (!a?.id) return;
+        const id = String(a.id);
+        const prev = baseMap.get(id) || {};
+        baseMap.set(id, { ...prev, ...a, name: a.name || prev.name });
+      });
       const missingIds = [
         ...new Set([
           ...runRows.map((r) => r.assembly_id),

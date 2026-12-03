@@ -1,8 +1,8 @@
 import db from '../dataClient';
-import { cacheClear, cacheGet, cacheSet } from './staleCache.js';
+import { cacheClear, cacheGet, cachePeek, cacheSet, PORTAL_SWR_TTL_MS } from './staleCache.js';
 
 const PORTAL_SNAPSHOT_CACHE_KEY = 'warehouse:productionPortalSnapshot:v1';
-const PORTAL_SNAPSHOT_TTL_MS = 2 * 60 * 1000;
+const PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
 
 let inFlightSnapshot = null;
 
@@ -12,7 +12,7 @@ export function invalidateProductionPortalSnapshotCache() {
 }
 
 export function getCachedProductionPortalSnapshot() {
-  return cacheGet(PORTAL_SNAPSHOT_CACHE_KEY);
+  return cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
 }
 
 /**
@@ -28,7 +28,7 @@ export async function loadProductionPortalCatalogInputs(customDb = db) {
     { data: categories, error: catErr },
   ] = await Promise.all([
     customDb.from('warehouse_assembly_inventory').select('assembly_id, location_id, quantity'),
-    customDb.from('locations').select('id, name'),
+    customDb.from('locations').select('id, name, metadata'),
     customDb.from('warehouse_assembly_packets').select('assembly_id, packet_id, quantity_per_unit'),
     customDb.from('warehouse_packets').select('id'),
     customDb.from('categories').select('id, name').order('name'),
@@ -51,24 +51,17 @@ export async function loadProductionPortalCatalogInputs(customDb = db) {
  * Loads assemblies + setItems + portalInputs in a single parallel batch, with in-flight deduplication
  * and staleCache persistence so Carpentry, Upholstery, and Floor 2 load immediately.
  */
-export async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
-  if (!forceFresh) {
-    const cached = getCachedProductionPortalSnapshot();
-    if (cached && Array.isArray(cached.assemblies)) {
-      return cached;
-    }
-  }
-  if (inFlightSnapshot) {
-    return inFlightSnapshot;
-  }
-
+async function refreshProductionPortalSnapshot() {
+  if (inFlightSnapshot) return inFlightSnapshot;
   inFlightSnapshot = (async () => {
     const [
       { data: assemblies, error: asmErr },
       { data: setItems, error: setItemsErr },
       portalInputs,
     ] = await Promise.all([
-      db.from('warehouse_assemblies').select('id, name, family_sku, item_kind, category_id, metadata, dim_length, dim_width, dim_height'),
+      db.from('warehouse_assemblies').select(
+        'id, name, family_sku, item_kind, category_id, metadata, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton',
+      ),
       db.from('warehouse_set_items').select('set_assembly_id, component_assembly_id, quantity, location_id'),
       loadProductionPortalCatalogInputs(db),
     ]);
@@ -84,6 +77,36 @@ export async function fetchSharedProductionPortalSnapshot({ forceFresh = false }
   })().finally(() => {
     inFlightSnapshot = null;
   });
-
   return inFlightSnapshot;
+}
+
+/**
+ * Instant paint from memory/localStorage, then refresh in the background when stale.
+ */
+export async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
+  const peek = cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
+  if (!forceFresh && peek && Array.isArray(peek.assemblies) && cacheGet(PORTAL_SNAPSHOT_CACHE_KEY)) {
+    return peek;
+  }
+  if (!forceFresh && peek && Array.isArray(peek.assemblies)) {
+    const pending = refreshProductionPortalSnapshot();
+    const raced = await Promise.race([
+      pending,
+      new Promise((resolve) => { setTimeout(() => resolve(peek), 1600); }),
+    ]);
+    return raced && Array.isArray(raced.assemblies) ? raced : peek;
+  }
+  return refreshProductionPortalSnapshot();
+}
+
+export function prefetchPortalCatalogOnIdle() {
+  if (typeof window === 'undefined') return;
+  const run = () => {
+    void fetchSharedProductionPortalSnapshot({ forceFresh: false });
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 2500 });
+    return;
+  }
+  setTimeout(run, 120);
 }

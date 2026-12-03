@@ -369,7 +369,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
 
     if (!rows.length) {
       Alert.alert(
-        tUi('deliveryFarmTitle', locale),
+        tUi('dashFloor2ToFarm', locale),
         tUi('deliveryScanProductSkuUseCarton', locale),
       );
       setFarmQtyModal(null);
@@ -1039,7 +1039,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
             <ProductionKioskTopBar
               title={
                 isFarmFlow
-                  ? tUi('deliveryFarmTitle', locale)
+                  ? tUi('dashFloor2ToFarm', locale)
                   : tUi('dashFloor1Deliveries', locale)
               }
               locale={locale}

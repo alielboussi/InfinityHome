@@ -375,6 +375,9 @@ try {
   assert(farmDone.includes('forceShare: true'), 'farm return must not use Epson print');
   const dash = fs.readFileSync(path.join(appRoot, 'screens', 'DashboardScreen.js'), 'utf8');
   assert(dash.includes('outputDeliveryNote'), 'dashboard pending notes must dispatch Epson vs farm share');
+  assert(dash.includes('dashFloor2ToFarm'), 'dashboard must include Floor 2 to farm');
+  assert(dash.includes('delivery_floor2_to_farm'), 'dashboard Floor 2 to farm uses User Access screen id');
+  assert(noteOut.includes("kind !== 'farm_delivery'"), 'Floor 2 to farm notes must Epson-print, not share');
 
   const farmHome = fs.readFileSync(
     path.join(appRoot, 'deliveryKit', 'screens', 'WarehouseFromFarmHomeScreen.js'),

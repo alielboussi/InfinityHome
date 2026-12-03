@@ -100,6 +100,13 @@ export default function DashboardScreen({
       onPress: () => navigation.navigate('WarehouseFromFarmHome'),
     },
     {
+      key: 'floor2_farm',
+      screenId: 'delivery_floor2_to_farm',
+      icon: 'silo',
+      title: tUi('dashFloor2ToFarm', locale),
+      onPress: () => navigation.navigate('FarmSendHome'),
+    },
+    {
       key: 'orders',
       screenId: 'delivery_production_orders',
       hubScreenIds: DELIVERY_ORDERS_HUB_SCREEN_IDS,

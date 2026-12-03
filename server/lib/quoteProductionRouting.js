@@ -24,7 +24,7 @@ import {
   productionCardListKey,
 } from '../../src/utils/quoteProductionLineSet.js';
 import { readQuoteItemFloor2AssemblyId } from '../../src/utils/quoteShowroomOrder.js';
-import { quoteLineUnlabeledQty } from '../../src/utils/quoteProductionLineProgress.js';
+import { quoteLineOrderedQty, quoteLineUnlabeledQty } from '../../src/utils/quoteProductionLineProgress.js';
 
 const ROUTING = 'quote_production_routing';
 const RUNS = 'carpentry_production_runs';
@@ -83,7 +83,13 @@ export async function printQuoteOrderLineLabels(sb, {
     }))
     : [];
   let lastId = null;
-  for (const job of jobs) {
+  const printJobs = jobs.length
+    ? jobs
+    : (enriched || []).map((line) => ({
+      name: String(line?.name || line?.sku || quoteNo || 'Product').trim() || 'Product',
+      qty: Math.max(1, Math.floor(Number(line?.quantity ?? line?.qty) || qtyFallback || 1)),
+    }));
+  for (const job of printJobs) {
     lastId = await enqueueWarehouseProductionLabelJob(sb, {
       name: job.name,
       sku: quoteNo || job.name,
@@ -866,7 +872,12 @@ export async function completeQuoteProductionOrder(sb, {
       const sourceLines = (summaryLines || []).length ? summaryLines : metaLines;
       const labelLines = sourceLines
         .map((line) => {
-          const qty = quoteLineUnlabeledQty(line, routeMeta);
+          const unlabeled = quoteLineUnlabeledQty(line, routeMeta);
+          const qty = unlabeled > 0
+            ? unlabeled
+            : (String(routingRow?.route || run.metadata?.route || '').toLowerCase() === 'carpentry'
+              ? quoteLineOrderedQty(line)
+              : 0);
           return { ...line, quantity: qty, qty };
         })
         .filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);

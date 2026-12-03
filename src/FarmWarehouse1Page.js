@@ -15,6 +15,7 @@ import {
   fetchCarpentryCatalog,
   fetchFarmCatalogList,
   getCachedCarpentryCatalog,
+  getCachedFarmCatalogList,
   postSetFarmProductStock,
   postSetFarmProductName,
 } from './services/carpentryCatalogApi';
@@ -316,37 +317,44 @@ export default function FarmWarehouse1Page({
   }, [assemblyById, patchFarmAssemblyLocal]);
 
   const load = useCallback(async ({ forceFresh = false, silent = false } = {}) => {
-    if (!silent && (forceFresh || !getCachedCarpentryCatalog())) setLoading(true);
+    const cachedCatalog = getCachedCarpentryCatalog();
+    const cachedFarm = getCachedFarmCatalogList();
+    if (!silent && !cachedCatalog && !cachedFarm) setLoading(true);
+    else if (!silent) setLoading(false);
     if (!silent) setError('');
     try {
-      const catalog = await fetchCarpentryCatalog({ forceFresh }).catch(() => ({ candidates: [], categories: [] }));
+      const [catalog, farmPayload] = await Promise.all([
+        fetchCarpentryCatalog({ forceFresh }).catch(() => cachedCatalog || { candidates: [], categories: [] }),
+        fetchFarmCatalogList({ forceFresh }).catch(() => cachedFarm || { products: [], warehouses: [] }),
+      ]);
       setCategories(
         (catalog.categories || [])
           .map((c) => ({ id: String(c.id), name: String(c.name || '').trim() }))
           .filter((c) => c.name),
       );
       const baseMap = buildAssemblyMapFromCatalog(catalog);
-      let candidates = [];
-      let nextWarehouses = [];
-      try {
-        const payload = await fetchFarmCatalogList();
-        candidates = Array.isArray(payload?.products) ? payload.products : [];
-        nextWarehouses = Array.isArray(payload?.warehouses) ? payload.warehouses : [];
-      } catch {
-        candidates = [];
+      let candidates = Array.isArray(farmPayload?.products) ? farmPayload.products : [];
+      let nextWarehouses = Array.isArray(farmPayload?.warehouses) ? farmPayload.warehouses : [];
+      const snap = getCachedProductionPortalSnapshot();
+      let assemblies = Array.isArray(snap?.assemblies) ? snap.assemblies : [];
+      if (!assemblies.length) {
+        const asmRes = await db
+          .from('warehouse_assemblies')
+          .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
+        if (asmRes.error) throw new Error(asmRes.error.message || 'Failed to load farm products');
+        assemblies = asmRes.data || [];
       }
-      const { data: assemblyRows, error: asmErr } = await db
-        .from('warehouse_assemblies')
-        .select('id, name, family_sku, item_kind, metadata, image_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
-      if (asmErr) throw new Error(asmErr.message || 'Failed to load farm products');
-      const assemblies = assemblyRows || [];
       assemblies.forEach((a) => {
         if (a?.id) {
           const prev = baseMap.get(String(a.id)) || {};
           baseMap.set(String(a.id), { ...prev, ...a });
         }
       });
-      const { data: locRows } = await db.from('locations').select('id, name, metadata');
+      let locRows = snap?.portalInputs?.locations || [];
+      if (!locRows.length) {
+        const locRes = await db.from('locations').select('id, name, metadata');
+        locRows = locRes.data || [];
+      }
       const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
       const farmLoc = resolveFarmWarehouse1Location(locRows || []);
       if (!farmLoc?.id) {
@@ -356,11 +364,15 @@ export default function FarmWarehouse1Page({
         nextWarehouses = listFarmGroupWarehouseLocations(locRows || []);
       }
       const locIds = [floor2Loc?.id, ...nextWarehouses.map((w) => w.id)].filter(Boolean).map(String);
-      const { data: invRows, error: invErr } = await db
-        .from('warehouse_assembly_inventory')
-        .select('assembly_id, quantity, location_id')
-        .in('location_id', locIds);
-      if (invErr) throw new Error(invErr.message || 'Failed to load stock');
+      let invRows = Array.isArray(snap?.portalInputs?.inventory) ? snap.portalInputs.inventory : [];
+      if (!invRows.length) {
+        const invRes = await db
+          .from('warehouse_assembly_inventory')
+          .select('assembly_id, quantity, location_id')
+          .in('location_id', locIds);
+        if (invRes.error) throw new Error(invRes.error.message || 'Failed to load stock');
+        invRows = invRes.data || [];
+      }
       const floor2Inv = (invRows || []).filter((r) => String(r.location_id) === String(floor2Loc?.id || ''));
       const farmInv = (invRows || []).filter((r) => String(r.location_id) === String(farmLoc.id));
       const qtyAt = (assemblyId, locationId) => {
@@ -437,18 +449,6 @@ export default function FarmWarehouse1Page({
         c.grand_qty = qty;
         c.quantity = qty;
       });
-      const ids = candidates.map((c) => String(c.assembly_id || c.id)).filter(Boolean);
-      if (ids.length) {
-        const { data: photoRows } = await db
-          .from('warehouse_assemblies')
-          .select('id, name, family_sku, metadata, category_id, dim_length, dim_width, dim_height, units_per_carton')
-          .in('id', ids);
-        (photoRows || []).forEach((a) => {
-          const id = String(a.id);
-          const prev = baseMap.get(id) || { id };
-          baseMap.set(id, { ...prev, ...a, name: a.name || prev.name, family_sku: a.family_sku || prev.family_sku });
-        });
-      }
       liveAssemblyPatchRef.current.forEach((patch, id) => {
         const prev = baseMap.get(id) || { id };
         baseMap.set(id, { ...prev, ...patch });
@@ -622,7 +622,7 @@ export default function FarmWarehouse1Page({
         const qty_by_location = { ...(item.qty_by_location || {}), [locId]: nextQty };
         return { ...item, qty_by_location, farm_qty: nextQty, quantity: nextQty };
       }));
-      await load({ forceFresh: true, silent: true });
+      void load({ silent: true });
     } catch (err) {
       setError(err?.message || 'Failed to save Color # and stock on hand');
     } finally {

@@ -2,6 +2,7 @@ import { isFahme } from '../laybyRules';
 import { laybyCustomerRowHasLusakaSale } from '../services/whatsappNotify';
 import { isExcludedFromMonthlyBalanceDue } from './whatsappCustomerRules';
 import { getDisplayTotalsByCurrency } from './laybyRollup';
+import { BALANCE_THRESHOLD } from './openLaybyOutstanding';
 
 const WHATSAPP_TEXT_LIMIT = 4096;
 const LUSAKA_TZ = 'Africa/Lusaka';
@@ -69,7 +70,7 @@ export function laybyRowsToBalanceDueRows(laybyRows = []) {
         currency,
         outstanding: Math.max(0, Number(vals?.due || 0)),
       }))
-      .filter((entry) => entry.outstanding > 0.009);
+      .filter((entry) => entry.outstanding >= BALANCE_THRESHOLD);
     if (!balances.length) return;
     const laybyId = row.primaryLayby?.id || row.laybys?.[0]?.id || null;
     rows.push({

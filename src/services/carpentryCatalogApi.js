@@ -24,7 +24,7 @@ import {
   removeStoreroomMaterialStockAtLocation,
   updateStoreroomMaterial,
 } from '../utils/storeroomStockMutations';
-import { cacheClear, cacheGet, cacheSet } from '../utils/staleCache';
+import { cacheClear, cacheGet, cachePeek, cacheSet, PORTAL_SWR_TTL_MS } from '../utils/staleCache';
 
 export { getCachedCarpentryCatalog } from '../utils/productionPortalCatalogCache';
 
@@ -329,7 +329,10 @@ export async function postSetFloor2ProductStock(assemblyId, quantity) {
   });
 }
 
-export async function fetchFarmCatalogList() {
+const FARM_LIST_CACHE_KEY = 'farm:catalog-list:v1';
+let farmListInFlight = null;
+
+async function fetchFarmCatalogListFresh() {
   const headers = {
     'Content-Type': 'application/json',
     ...(await staffAuthHeaders()),
@@ -343,7 +346,29 @@ export async function fetchFarmCatalogList() {
   if (!resp.ok || payload?.ok === false) {
     throw new Error(payload?.error || `Farm catalog failed (${resp.status})`);
   }
+  cacheSet(FARM_LIST_CACHE_KEY, payload, PORTAL_SWR_TTL_MS);
   return payload;
+}
+
+export function getCachedFarmCatalogList() {
+  return cachePeek(FARM_LIST_CACHE_KEY);
+}
+
+export async function fetchFarmCatalogList({ forceFresh = false } = {}) {
+  const peek = cachePeek(FARM_LIST_CACHE_KEY);
+  if (!forceFresh && peek && cacheGet(FARM_LIST_CACHE_KEY)) return peek;
+  if (farmListInFlight && !forceFresh) return farmListInFlight;
+  farmListInFlight = fetchFarmCatalogListFresh().finally(() => {
+    farmListInFlight = null;
+  });
+  if (!forceFresh && peek) {
+    const raced = await Promise.race([
+      farmListInFlight,
+      new Promise((resolve) => { setTimeout(() => resolve(peek), 1600); }),
+    ]);
+    return raced || peek;
+  }
+  return farmListInFlight;
 }
 
 export async function postCreateFarmProduct({ name, sku, quantity, dim_length, dim_width, dim_height }) {
@@ -360,7 +385,6 @@ export async function postCreateFarmProduct({ name, sku, quantity, dim_length, d
 }
 
 export async function postSetFarmProductName(assemblyId, name) {
-  invalidateProductionPortalSnapshotCache();
   const trimmed = String(name || '').trim();
   if (!trimmed) throw new Error('Product name cannot be empty.');
   const id = String(assemblyId || '').trim();

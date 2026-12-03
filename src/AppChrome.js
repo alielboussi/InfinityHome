@@ -300,6 +300,12 @@ export default function AppChrome() {
     const routes = visibleGroups.flatMap((group) => group.items.map((item) => item.route));
     if (homePath) routes.push(homePath);
     prefetchNavRoutesOnIdle(routes);
+    import('./utils/loadProductionPortalCatalogInputs').then((m) => {
+      m.prefetchPortalCatalogOnIdle();
+    }).catch(() => {});
+    import('./services/carpentryCatalogApi').then((m) => {
+      m.fetchFarmCatalogList({ forceFresh: false }).catch(() => {});
+    }).catch(() => {});
   }, [visibleGroups, homePath]);
 
   if (isLogin || isPublicCount || isKioskStock || !user) return null;

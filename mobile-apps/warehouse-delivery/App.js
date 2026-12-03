@@ -75,21 +75,21 @@ function MainStack({ navigationRef }) {
       </Stack.Screen>
       <Stack.Screen name="FarmSendHome" options={{ headerShown: false }}>
         {(props) => (
-          <MobileScreenGate screenId="farm_send_delivery" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="delivery_floor2_to_farm" grant={grant} navigation={props.navigation}>
             <FarmSendHomeScreen {...props} />
           </MobileScreenGate>
         )}
       </Stack.Screen>
       <Stack.Screen name="FarmSendSignature" options={{ headerShown: false }}>
         {(props) => (
-          <MobileScreenGate screenId="farm_send_delivery" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="delivery_floor2_to_farm" grant={grant} navigation={props.navigation}>
             <FarmSendSignatureScreen {...props} />
           </MobileScreenGate>
         )}
       </Stack.Screen>
       <Stack.Screen name="FarmSendDone" options={{ headerShown: false }}>
         {(props) => (
-          <MobileScreenGate screenId="farm_send_delivery" grant={grant} navigation={props.navigation}>
+          <MobileScreenGate screenId="delivery_floor2_to_farm" grant={grant} navigation={props.navigation}>
             <KitweSendDoneScreen {...props} />
           </MobileScreenGate>
         )}

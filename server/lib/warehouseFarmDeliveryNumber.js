@@ -1,7 +1,7 @@
 import { getFirestore } from './firestoreDb.js';
 
 const SEQ_DOC = 'warehouse_farm_delivery_number';
-const PREFIX = 'FRM';
+const PREFIX = 'WHFRMD';
 
 function formatFarmDeliveryNumber(seq) {
   const n = Math.max(1, Number(seq) || 1);
@@ -9,7 +9,8 @@ function formatFarmDeliveryNumber(seq) {
 }
 
 function parseFarmSequence(deliveryNumber) {
-  const m = String(deliveryNumber || '').trim().match(/^FRM(\d{10})$/i);
+  const raw = String(deliveryNumber || '').trim();
+  const m = raw.match(/^WHFRMD(\d{10})$/i) || raw.match(/^FRM(\d{10})$/i);
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
@@ -27,7 +28,7 @@ async function bootstrapFromSessions(db) {
   return max;
 }
 
-/** Farm truck notes: FRM0000000001, FRM0000000002, … */
+/** Floor 2 → Farm notes: WHFRMD0000000001, WHFRMD0000000002, … */
 export async function allocateFarmDeliveryNumber() {
   const db = getFirestore();
   if (!db) throw new Error('Firebase admin not configured');

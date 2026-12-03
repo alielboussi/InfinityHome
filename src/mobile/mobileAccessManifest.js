@@ -559,6 +559,11 @@ export const DELIVERY_APP_SCREENS = Object.freeze([
     description: 'Send farm warehouse stock to Factory warehouse or Kitwe (driver, signature, A4 PDF, WhatsApp)',
   },
   {
+    id: 'delivery_floor2_to_farm',
+    label: 'Floor 2 to farm',
+    description: 'Send Floor 2 finished stock to Farm warehouse (driver, signature, A4 PDF). Debit Floor 2, credit Farm. Notes WHFRMD0000000001…',
+  },
+  {
     id: 'delivery_sent_list',
     label: 'Sent Deliveries',
     description: 'View sent deliveries and print delivery notes',
@@ -616,8 +621,10 @@ export function isWorkshopOrDeliveryScreenAllowed(grant, screenId, appFlag) {
     ? ['delivery_send_kitwe', 'kitwe_send_delivery']
     : screenId === 'kitwe_send_delivery'
       ? ['kitwe_send_delivery', 'delivery_send_kitwe']
-      : ['delivery_farm', 'delivery_send_farm', 'delivery_send_warehouse', 'farm_send_delivery', 'warehouse_send_farm'].includes(screenId)
-        ? ['delivery_farm', 'delivery_send_farm', 'delivery_send_warehouse', 'farm_send_delivery', 'warehouse_send_farm']
+      : ['delivery_farm', 'delivery_send_farm', 'delivery_send_warehouse', 'warehouse_send_farm'].includes(screenId)
+        ? ['delivery_farm', 'delivery_send_farm', 'delivery_send_warehouse', 'warehouse_send_farm']
+        : ['delivery_floor2_to_farm', 'farm_send_delivery'].includes(screenId)
+          ? ['delivery_floor2_to_farm', 'farm_send_delivery']
               : [screenId];
   for (const id of ids) {
     const row = grant.screens?.[id];
@@ -639,6 +646,7 @@ export function buildDeliveryAppAdminFallbackGrant() {
   });
   grant.screens.kitwe_send_delivery = buildMobileScreenAccessRow(true);
   grant.screens.farm_send_delivery = buildMobileScreenAccessRow(true);
+  grant.screens.delivery_floor2_to_farm = buildMobileScreenAccessRow(true);
   grant.screens.warehouse_send_farm = buildMobileScreenAccessRow(true);
   return grant;
 }
@@ -733,8 +741,12 @@ export function canMobileScreenView(grant, screenId) {
       || grant?.warehouse_production_kitwe === 'allow';
   }
 
-  if (screenId === 'farm_send_delivery' || screenId === 'warehouse_send_farm') {
+  if (screenId === 'warehouse_send_farm') {
     return isWorkshopOrDeliveryScreenAllowed(grant, 'delivery_farm', 'warehouse_delivery_app');
+  }
+
+  if (screenId === 'farm_send_delivery' || screenId === 'delivery_floor2_to_farm') {
+    return isWorkshopOrDeliveryScreenAllowed(grant, 'delivery_floor2_to_farm', 'warehouse_delivery_app');
   }
 
   return isMobileScreenAccessAllowed(grant, screenId);
@@ -978,12 +990,17 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
     'delivery_farm',
     'warehouse_delivery_app',
   );
+  const floor2FarmAllowed = isWorkshopOrDeliveryScreenAllowed(
+    merged,
+    'delivery_floor2_to_farm',
+    'warehouse_delivery_app',
+  );
   const kitweScreenAllowed = kitweDeliveryAllowed || deliverySendAllowed;
 
   merged.warehouse_production_kitwe = kitweDeliveryAllowed ? 'allow' : 'deny';
   merged.screens.kitwe_send_delivery = buildMobileScreenAccessRow(kitweScreenAllowed);
 
-  if (deliverySendAllowed || farmAllowed) {
+  if (deliverySendAllowed || farmAllowed || floor2FarmAllowed) {
     merged.warehouse_delivery_app = 'allow';
   }
 
@@ -991,8 +1008,11 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   merged.screens.delivery_farm = farmRow;
   merged.screens.delivery_send_farm = farmRow;
   merged.screens.delivery_send_warehouse = farmRow;
-  merged.screens.farm_send_delivery = farmRow;
   merged.screens.warehouse_send_farm = farmRow;
+
+  const floor2FarmRow = buildMobileScreenAccessRow(floor2FarmAllowed);
+  merged.screens.delivery_floor2_to_farm = floor2FarmRow;
+  merged.screens.farm_send_delivery = floor2FarmRow;
 
   syncWorkshopOrdersGrantScreens(
     merged,

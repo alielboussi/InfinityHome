@@ -48,6 +48,24 @@ export function enrichProductionLineWithProgress(line, routingMeta = null) {
   };
 }
 
+/** Qty already sent to a Zebra print (partial delivery / Floor 1 / painting). Ready-only slices are unlabeled. */
+export function quoteLineAlreadyLabeledQty(line, routingMeta = null) {
+  const id = trimId(line?.id);
+  const entry = id ? lineProgressEntry(routingMeta, id) : null;
+  const slices = Array.isArray(entry?.slices) ? entry.slices : [];
+  return slices.reduce((n, slice) => {
+    const d = String(slice?.disposition || '').trim().toLowerCase();
+    if (d !== 'delivery' && d !== 'floor1' && d !== 'labels' && d !== 'painting') return n;
+    return n + Math.max(0, Math.floor(Number(slice?.qty) || 0));
+  }, 0);
+}
+
+/** Remaining copies to print when the order is finished to delivery / Floor 1 / labels. */
+export function quoteLineUnlabeledQty(line, routingMeta = null) {
+  const ordered = quoteLineOrderedQty(line);
+  return Math.max(0, ordered - quoteLineAlreadyLabeledQty(line, routingMeta));
+}
+
 export function allQuoteLinesFullyCompleted(lines, routingMeta = null) {
   const list = Array.isArray(lines) ? lines : [];
   if (!list.length) return false;
