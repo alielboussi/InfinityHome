@@ -446,7 +446,8 @@ assert(
   'Delivery Orders must hydrate quote number and customer name',
 );
 assert(
-  deliveryQueue.includes("if (dest !== 'delivery') return null"),
+  deliveryQueue.includes('jobListedOnDeliveryQueue')
+  && deliveryQueue.includes("if (dest !== 'delivery') return false"),
   'Delivery Orders must list only jobs finished with send to delivery',
 );
 

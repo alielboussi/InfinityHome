@@ -593,13 +593,13 @@ function jobFinishDestination(meta, admin) {
 
 function jobListedOnDeliveryQueue(job, meta, admin) {
   const dest = jobFinishDestination(meta, admin);
-  if (dest === 'floor1' || dest === 'labels' || dest === 'label') return false;
+  if (dest !== 'delivery') return false;
   const awaiting = rowAwaitingDriver(admin) || meta?.ready_for_delivery_app === true;
   if (awaiting) {
     const kind = String(admin?.kind || DELIVERY_ADMIN_KIND.ORDER).toLowerCase();
     return kind === DELIVERY_ADMIN_KIND.ORDER || !admin?.kind;
   }
-  return dest === 'delivery';
+  return true;
 }
 
 async function listCompletedJobsAwaitingDriver(sb, table, department) {
