@@ -64,6 +64,17 @@ import {
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
+import { firstLinkedPacketWithDims } from '../shared/warehousePacketDimensions';
+import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
+import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
+import {
+  readWarehouseFootprintCapacityM3,
+  sumFarmProductsStockVolumeM3,
+} from '../shared/farmWarehouseFootprint';
+import {
+  mergeOccupancyVolume,
+  sumFloor1OccupancyExtrasM3,
+} from '../shared/warehouseFloor1OccupancyVolume';
 import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import {
   buildWarehouseCatalogSetEntries,
@@ -100,10 +111,11 @@ function ProductThumbnail({ assembly, imageUri }) {
   return <CatalogUniformThumb uri={uri} />;
 }
 
-function CardSpecLines({ assembly, stockQty }) {
-  const dims = assemblyHasDimensions(assembly) ? formatAssemblyDimensions(assembly) : '';
+function CardSpecLines({ assembly, stockQty, dimHost }) {
+  const spec = dimHost || assembly;
+  const dims = assemblyHasDimensions(spec) ? formatAssemblyDimensions(spec) : '';
   const vol = dims
-    ? formatAssemblyVolumeLine(assembly, warehouseDimensionVolumeQty(assembly, stockQty))
+    ? formatAssemblyVolumeLine(spec, warehouseDimensionVolumeQty(spec, stockQty))
     : '';
   const catNo = String(readFarmCatalogNumber(assembly) || '').trim();
   return (
@@ -150,11 +162,25 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [photoBusyAssemblyId, setPhotoBusyAssemblyId] = useState('');
   const [expanded, setExpanded] = useState(() => new Set());
+  const [inlayAssembly, setInlayAssembly] = useState(null);
+  const [hassanInboundLines, setHassanInboundLines] = useState([]);
 
   useFocusEffect(
     useCallback(() => {
       ensureFresh({ fullPackets: false });
-    }, [ensureFresh]),
+      if (catalogMode !== 'complete') return undefined;
+      let cancelled = false;
+      warehouseMobileRequest('orders-kitwe-hassan-inbound', {})
+        .then((res) => {
+          if (!cancelled) setHassanInboundLines(Array.isArray(res?.lines) ? res.lines : []);
+        })
+        .catch(() => {
+          if (!cancelled) setHassanInboundLines([]);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [catalogMode, ensureFresh]),
   );
 
   const packetsByAssembly = useMemo(
@@ -433,6 +459,98 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     catalogMode,
   ]);
 
+  const floor1Location = catalog?.floor1Location
+    || (catalog?.locations || []).find((l) => String(l.id) === String(catalog?.warehouseLocationId))
+    || null;
+  const floor2Location = catalog?.floor2Location
+    || (catalog?.locations || []).find((l) => String(l.id) === String(catalog?.floor2LocationId))
+    || null;
+
+  const listedFloorQty = useCallback((assembly, which) => {
+    const id = String(assembly?.id || '');
+    const isSetComponent = setComponentIds.has(id);
+    const extra = leftoverFloorPair(id);
+    if (which === 'floor2') {
+      return Math.max(0, Math.floor(Number((isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) || 0)));
+    }
+    return Math.max(0, Math.floor(Number((isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) || 0)));
+  }, [assemblyFloor2Qty, assemblyWarehouseQty, leftoverFloorPair, setComponentIds]);
+
+  const floorFootprintVolume = useMemo(() => {
+    if (catalogMode !== 'complete') return null;
+    const peers = assembliesForCategoryCounts;
+    const volFor = (which) => sumFarmProductsStockVolumeM3(peers, {
+      resolveLocQty: (item) => listedFloorQty(item, which),
+      peers,
+    });
+    if (floorFilter === 'floor2') return volFor('floor2');
+    const floor1ListedQtyById = {};
+    (catalog?.assemblies || []).forEach((row) => {
+      floor1ListedQtyById[String(row.id)] = listedFloorQty(row, 'floor1');
+    });
+    const extras = sumFloor1OccupancyExtrasM3({
+      assemblies: catalog?.assemblies || [],
+      packets: catalog?.packets || [],
+      assemblyPackets: catalog?.assemblyPackets || [],
+      assemblyWarehouseQty,
+      floor1ListedQtyById,
+      packetWarehouseQty,
+      hassanLines: hassanInboundLines,
+    });
+    const floor1 = mergeOccupancyVolume(volFor('floor1'), extras);
+    if (floorFilter === 'floor1') return floor1;
+    return mergeOccupancyVolume(floor1, volFor('floor2'));
+  }, [
+    assembliesForCategoryCounts,
+    assemblyWarehouseQty,
+    catalog?.assemblies,
+    catalog?.assemblyPackets,
+    catalog?.packets,
+    catalogMode,
+    floorFilter,
+    hassanInboundLines,
+    listedFloorQty,
+    packetWarehouseQty,
+  ]);
+
+  const floorFootprintCapacity = useMemo(() => {
+    if (catalogMode !== 'complete') return { capacityM3: null };
+    if (floorFilter === 'floor2') {
+      return { loc: floor2Location, capacityM3: readWarehouseFootprintCapacityM3(floor2Location) };
+    }
+    if (floorFilter === 'floor1') {
+      return { loc: floor1Location, capacityM3: readWarehouseFootprintCapacityM3(floor1Location) };
+    }
+    const c1 = readWarehouseFootprintCapacityM3(floor1Location);
+    const c2 = readWarehouseFootprintCapacityM3(floor2Location);
+    let capacitySum = 0;
+    let hasCapacity = false;
+    if (c1 != null && Number.isFinite(c1)) {
+      capacitySum += c1;
+      hasCapacity = true;
+    }
+    if (c2 != null && Number.isFinite(c2)) {
+      capacitySum += c2;
+      hasCapacity = true;
+    }
+    return { loc: null, capacityM3: hasCapacity ? capacitySum : null };
+  }, [catalogMode, floorFilter, floor1Location, floor2Location]);
+
+  const inlayLive = useMemo(() => {
+    if (!inlayAssembly?.id) return null;
+    return (catalog?.assemblies || []).find((row) => String(row.id) === String(inlayAssembly.id))
+      || inlayAssembly;
+  }, [catalog?.assemblies, inlayAssembly]);
+
+  const openInlay = (assembly) => {
+    if (!assembly?.id) return;
+    setInlayAssembly(assembly);
+  };
+
+  const closeInlay = () => {
+    setInlayAssembly(null);
+  };
+
   const toggleExpanded = (id) => {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -583,7 +701,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const buildableQty = assemblyWarehouseQty[setId] ?? 0;
 
     return (
-      <View style={styles.gridCard}>
+      <Pressable style={styles.gridCard} onPress={() => openInlay(setAssembly)}>
         <View style={styles.cardBody}>
         <View style={styles.cardPress}>
           <View style={styles.cardMain}>
@@ -676,7 +794,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             )}
           </View>
         ) : null}
-      </View>
+      </Pressable>
     );
   };
 
@@ -717,7 +835,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const colorList = assemblyColorList(assembly);
 
     return (
-      <View style={styles.gridCard}>
+      <Pressable style={styles.gridCard} onPress={() => openInlay(assembly)}>
         <View style={styles.cardBody}>
         <View style={styles.cardPress}>
           <View style={styles.cardMain}>
@@ -751,7 +869,18 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           </View>
           <Text style={styles.cardTitle} numberOfLines={2}>{assembly.name}</Text>
           <Text style={styles.cardSku} numberOfLines={1}>{assembly.family_sku}</Text>
-          <CardSpecLines assembly={assembly} stockQty={finishedQty} />
+          <CardSpecLines
+            assembly={assembly}
+            dimHost={catalogMode === 'incomplete' ? firstLinkedPacketWithDims(pktList) : assembly}
+            stockQty={
+              catalogMode === 'incomplete'
+                ? pktList.reduce(
+                  (sum, packet) => sum + Math.max(0, Math.floor(Number(packetWarehouseQty[String(packet.id)]) || 0)),
+                  0,
+                )
+                : finishedQty
+            }
+          />
           <View style={styles.colorSlot}>
             <WarehouseCatalogColorChips colors={colorList} compact />
           </View>
@@ -788,7 +917,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             )}
           </View>
         ) : null}
-      </View>
+      </Pressable>
     );
   };
 
@@ -917,6 +1046,30 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            catalogMode === 'complete' && floorFootprintVolume ? (
+              <FarmWarehouseFootprintPanel
+                title={
+                  floorFilter === 'floor2'
+                    ? 'Floor 2'
+                    : floorFilter === 'floor1'
+                      ? 'Floor 1'
+                      : 'All floors'
+                }
+                warehouse={
+                  floorFilter === 'floor2'
+                    ? { ...floor2Location, label: 'Floor 2' }
+                    : floorFilter === 'floor1'
+                      ? { ...floor1Location, label: 'Floor 1' }
+                      : null
+                }
+                hideDimensions={!floorFilter}
+                stockM3={floorFootprintVolume.stockM3}
+                capacityM3={floorFootprintCapacity.capacityM3}
+                linesMissingDims={floorFootprintVolume.linesMissingDims}
+              />
+            ) : null
+          }
           ListEmptyComponent={
             <Text style={styles.empty}>
               {catalogMode === 'incomplete'
@@ -996,6 +1149,90 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </Pressable>
           </View>
         </Pressable>
+      </Modal>
+
+      <Modal visible={Boolean(inlayLive)} transparent animationType="fade" onRequestClose={closeInlay}>
+        <View style={styles.inlayBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeInlay} accessibilityLabel="Close product" />
+          <View style={styles.inlayCard}>
+            <Text style={styles.inlayTitle}>{inlayLive?.name || 'Product'}</Text>
+            <Text style={styles.inlaySub}>
+              Qty is per floor. Total is Floor 1 + Floor 2 for this SKU.
+            </Text>
+            <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
+              {inlayLive ? (() => {
+                const id = String(inlayLive.id);
+                const f1 = Math.max(0, Math.floor(Number(assemblyWarehouseQty[id]) || 0));
+                const f2 = Math.max(0, Math.floor(Number(assemblyFloor2Qty[id]) || 0));
+                const pktList = packetsByAssembly.get(id) || [];
+                const packetQty = pktList.reduce(
+                  (sum, packet) => sum + Math.max(0, Math.floor(Number(packetWarehouseQty[String(packet.id)]) || 0)),
+                  0,
+                );
+                const dimHost = catalogMode === 'incomplete'
+                  ? (firstLinkedPacketWithDims(pktList) || inlayLive)
+                  : inlayLive;
+                const imageUri = floorFilter === 'floor2'
+                  ? floor2WipCatalogImageUri(inlayLive)
+                  : floor1CatalogImageUri(inlayLive);
+                return (
+                  <View style={styles.inlayRow}>
+                    <View style={styles.inlayRowTop}>
+                      {imageUri ? (
+                        <Pressable onPress={() => setPhotoPreview({ uri: imageUri, title: inlayLive.name })}>
+                          <CatalogUniformThumb uri={imageUri} style={styles.inlayThumb} />
+                        </Pressable>
+                      ) : (
+                        <CatalogUniformThumb uri="" style={styles.inlayThumb} />
+                      )}
+                      <View style={styles.inlayInfo}>
+                        {inlayLive.family_sku ? (
+                          <Text style={styles.inlaySku}>{inlayLive.family_sku}</Text>
+                        ) : null}
+                        <Text style={styles.routeHint}>
+                          {formatAssemblyDimensions(dimHost) || 'Dimensions (cm) —'}
+                        </Text>
+                        <Text style={styles.routeHint}>
+                          {formatAssemblyVolumeLine(
+                            dimHost,
+                            warehouseDimensionVolumeQty(
+                              dimHost,
+                              catalogMode === 'incomplete'
+                                ? packetQty
+                                : (floorFilter === 'floor2' ? f2 : f1),
+                            ),
+                          ) || 'Total volume (m³) —'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.roomRow}>
+                      <View style={styles.roomHead}>
+                        <Text style={styles.roomName}>Floor 1</Text>
+                        <Text style={[styles.roomQty, f1 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
+                          {formatQty(f1)}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.roomRow}>
+                      <View style={styles.roomHead}>
+                        <Text style={styles.roomName}>Floor 2</Text>
+                        <Text style={[styles.roomQty, f2 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
+                          {formatQty(f2)}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text style={[styles.roomQty, styles.inlayTotal, (f1 + f2) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
+                      Total {formatQty(f1 + f2)}
+                    </Text>
+                  </View>
+                );
+              })() : null}
+            </ScrollView>
+            <Pressable style={styles.inlayClose} onPress={closeInlay}>
+              <Text style={styles.inlayCloseText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
       </Modal>
 
       <CatalogProductPhotoZoomModal
@@ -1359,6 +1596,60 @@ const styles = StyleSheet.create({
   },
   cardMeta: { color: '#94a3b8', marginTop: 4, fontSize: 11, lineHeight: 15 },
   cardSpec: { color: '#cbd5e1', marginTop: 3, fontSize: 10, lineHeight: 14 },
+  cardSpecHint: { color: '#38bdf8', marginTop: 2, fontSize: 10, fontWeight: '700' },
+  inlayBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    justifyContent: 'center',
+    padding: 12,
+  },
+  inlayCard: {
+    backgroundColor: theme.surfaceElevated,
+    borderRadius: theme.radius,
+    borderWidth: 1,
+    borderColor: theme.border,
+    padding: 12,
+    maxHeight: '88%',
+    zIndex: 1,
+  },
+  inlayTitle: { fontSize: 20, fontWeight: '700', marginBottom: 6, color: theme.text },
+  inlaySub: { fontSize: 13, color: theme.textMuted, marginBottom: 12 },
+  inlayScroll: { maxHeight: 520 },
+  inlayRow: {
+    paddingVertical: 8,
+    gap: 10,
+  },
+  inlayRowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  inlayInfo: { flex: 1, minWidth: 0 },
+  inlaySku: { fontSize: 12, color: theme.textMuted, marginTop: 2 },
+  inlayThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 8,
+    backgroundColor: theme.surface,
+  },
+  routeHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 8 },
+  roomRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
+    paddingVertical: 10,
+  },
+  roomHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  roomName: { color: theme.text, fontWeight: '700', fontSize: 15 },
+  roomQty: { fontSize: 16, fontWeight: '800' },
+  inlayTotal: { marginTop: 4, textAlign: 'right' },
+  inlayClose: {
+    marginTop: 12,
+    paddingVertical: 12,
+    borderRadius: 8,
+    backgroundColor: '#334155',
+    alignItems: 'center',
+  },
+  inlayCloseText: { color: '#f8fafc', fontWeight: '700' },
   cardVol: { color: '#cbd5e1', marginTop: 2, fontSize: 10, lineHeight: 14 },
   cardCatNo: {
     color: '#38bdf8',

@@ -45,6 +45,22 @@ import {
 } from '../../src/utils/warehouseCategoryLookup.js';
 import { resolveSeaterSetCoverImageUrl } from '../../src/utils/warehouseSeaterSetCoverImage.js';
 import { applyWarehouseSetQuantityFromRecipe } from '../../src/utils/warehouseSetAssemblyQty.js';
+import { readWarehouseFootprintCapacityM3 } from '../../src/utils/farmWarehouseFootprint.js';
+import {
+  flattenPacketDimensions,
+  packetDimPatchFromBody,
+} from '../../src/utils/warehousePacketDimensions.js';
+
+function locationWithFootprint(location) {
+  if (!location || typeof location !== 'object') return location;
+  const meta = location.metadata && typeof location.metadata === 'object' ? location.metadata : {};
+  const warehouse_footprint = meta.warehouse_footprint || location.warehouse_footprint || null;
+  return {
+    ...location,
+    warehouse_footprint,
+    capacity_m3: readWarehouseFootprintCapacityM3({ ...location, warehouse_footprint, metadata: meta }),
+  };
+}
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_QTY_SELECT = 'id, packet_count, inventory_mode, item_kind, units_per_carton';
@@ -99,6 +115,7 @@ const MOBILE_PACKET_FIELDS = [
   'packet_number',
   'assembly_id',
   'qty_per_unit',
+  'metadata',
 ].join(', ');
 
 const MOBILE_INVENTORY_FIELDS = 'id, packet_id, location_id, quantity';
@@ -153,14 +170,32 @@ function enrichAssembliesWithCategoryNames(assemblies, categories) {
   });
 }
 
+const MOBILE_PACKET_FIELDS_FALLBACK = [
+  'id',
+  'sku',
+  'name',
+  'packet_number',
+  'assembly_id',
+  'qty_per_unit',
+].join(', ');
+
+async function selectPacketsOrdered(sb) {
+  const withMeta = await sb.from(PACKETS).select(MOBILE_PACKET_FIELDS).order('packet_number', { ascending: true });
+  if (!withMeta.error) return withMeta;
+  return sb.from(PACKETS).select(MOBILE_PACKET_FIELDS_FALLBACK).order('packet_number', { ascending: true });
+}
+
+async function selectPacketsByIds(sb, ids) {
+  const withMeta = await sb.from(PACKETS).select(MOBILE_PACKET_FIELDS).in('id', ids);
+  if (!withMeta.error) return withMeta;
+  return sb.from(PACKETS).select(MOBILE_PACKET_FIELDS_FALLBACK).in('id', ids);
+}
+
 async function loadMobileCatalogPackets(sb, assemblyPacketRows, packetLoad) {
   if (packetLoad === 'all') {
-    const { data: packets, error } = await sb
-      .from(PACKETS)
-      .select(MOBILE_PACKET_FIELDS)
-      .order('packet_number', { ascending: true });
+    const { data: packets, error } = await selectPacketsOrdered(sb);
     throwIfDatastoreError(error, 'Failed to load packets');
-    return packets || [];
+    return (packets || []).map(flattenPacketDimensions);
   }
 
   const ids = new Set(
@@ -180,12 +215,12 @@ async function loadMobileCatalogPackets(sb, assemblyPacketRows, packetLoad) {
   const merged = [];
   for (let i = 0; i < idList.length; i += PACKET_INVENTORY_IN_CHUNK) {
     const chunk = idList.slice(i, i + PACKET_INVENTORY_IN_CHUNK);
-    const { data, error } = await sb.from(PACKETS).select(MOBILE_PACKET_FIELDS).in('id', chunk);
+    const { data, error } = await selectPacketsByIds(sb, chunk);
     throwIfDatastoreError(error, 'Failed to load packets');
     merged.push(...(data || []));
   }
   merged.sort((a, b) => (Number(a.packet_number) || 0) - (Number(b.packet_number) || 0));
-  return merged;
+  return merged.map(flattenPacketDimensions);
 }
 
 /**
@@ -199,7 +234,7 @@ export async function fetchCatalogForMobile(sb, options = {}) {
 
   const { data: locations, error: locationsErr } = await sb
     .from('locations')
-    .select('id, name')
+    .select('id, name, metadata')
     .order('name', { ascending: true });
   throwIfDatastoreError(locationsErr, 'Failed to load locations');
 
@@ -293,9 +328,11 @@ export async function fetchCatalogForMobile(sb, options = {}) {
     assemblyPackets: assemblyPackets || [],
     colors: colorsResult.data || [],
     categories: categories || [],
-    locations: locations || [],
+    locations: (locations || []).map(locationWithFootprint),
     warehouseLocationId,
     warehouseLocationName: warehouseLocation?.name ?? 'Factory Warehouse',
+    floor1Location: locationWithFootprint(factoryRow || warehouseLocation),
+    floor2Location: floor2Location ? locationWithFootprint(floor2Location) : null,
     floor2LocationId: floor2LocationId || null,
     catalog_meta: { packet_load: packetLoad },
     production_presets: presetGroups.production_presets,
@@ -914,6 +951,7 @@ export async function savePacketForMobile(sb, body) {
   }
 
   const now = new Date().toISOString();
+  const dimPatch = packetDimPatchFromBody(body, existing);
   const row = {
     sku,
     name,
@@ -921,8 +959,14 @@ export async function savePacketForMobile(sb, body) {
     packet_number: packetNumber,
     qty_per_unit: qtyPerUnit,
     updated_at: now,
+    ...dimPatch.patch,
   };
-  const { error: updErr } = await sb.from(PACKETS).update(row).eq('id', packetId);
+  let { error: updErr } = await sb.from(PACKETS).update(row).eq('id', packetId);
+  if (updErr && /metadata|dim_length|dim_width|dim_height/i.test(String(updErr.message || ''))) {
+    const { metadata, dim_length, dim_width, dim_height, ...withoutDims } = row;
+    const retry = await sb.from(PACKETS).update(withoutDims).eq('id', packetId);
+    updErr = retry.error;
+  }
   if (updErr) throw new Error(updErr.message || 'Failed to update packet');
 
   if (assemblyId) {
@@ -936,7 +980,16 @@ export async function savePacketForMobile(sb, body) {
     if (linkErr) throw new Error(linkErr.message || 'Failed to update packet link');
   }
 
-  return { packet: { ...existing, ...row, id: packetId } };
+  return {
+    packet: flattenPacketDimensions({
+      ...existing,
+      ...row,
+      id: packetId,
+      dim_length: dimPatch.dim_length,
+      dim_width: dimPatch.dim_width,
+      dim_height: dimPatch.dim_height,
+    }),
+  };
 }
 
 /** Workshop / warehouse-catalog apps — finished qty increments only (decreases: web portal catalog). */

@@ -2,6 +2,11 @@ import { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+} from '../shared/warehouseAssemblySpecs';
+import { dimsHostFromQuoteLine } from '../shared/warehousePacketDimensions';
 
 export default function HassanChecklistScreen() {
   const [lines, setLines] = useState([]);
@@ -42,6 +47,17 @@ export default function HassanChecklistScreen() {
               <Text style={styles.quote}>{item.quote_number || item.quote_id}</Text>
               <Text style={styles.product}>{item.product_name}</Text>
               <Text style={styles.qty}>Qty {item.quantity}</Text>
+              {(() => {
+                const dimHost = dimsHostFromQuoteLine(item);
+                const dimLine = formatAssemblyDimensions(dimHost);
+                const volLine = dimLine ? formatAssemblyVolumeLine(dimHost, item.quantity) : '';
+                return (
+                  <>
+                    <Text style={styles.dims}>{dimLine || 'Dimensions from order —'}</Text>
+                    {volLine ? <Text style={styles.dims}>{volLine}</Text> : null}
+                  </>
+                );
+              })()}
             </View>
           )}
         />
@@ -66,4 +82,5 @@ const styles = StyleSheet.create({
   quote: { color: '#38bdf8', fontWeight: '800', marginBottom: 4 },
   product: { color: '#f1f5f9', fontWeight: '700', fontSize: 16 },
   qty: { color: '#cbd5e1', marginTop: 6, fontWeight: '700' },
+  dims: { color: '#94a3b8', marginTop: 4, fontSize: 13 },
 });

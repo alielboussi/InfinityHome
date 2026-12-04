@@ -29,7 +29,6 @@ import {
   readFarmDeliveryRoutes,
 } from '../shared/farmDeliveryRoutes';
 import {
-  assemblyDimsDraftFromItem,
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
@@ -346,7 +345,6 @@ export default function FarmWarehouseScreen() {
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
   const [catalogDraftById, setCatalogDraftById] = useState({});
   const [routeDraftById, setRouteDraftById] = useState({});
-  const [dimsDraftById, setDimsDraftById] = useState({});
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -357,7 +355,6 @@ export default function FarmWarehouseScreen() {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [inlayGroupKey, setInlayGroupKey] = useState('');
-  const [qtyDraftById, setQtyDraftById] = useState({});
   const [farmLocationId, setFarmLocationId] = useState('');
   const [warehouses, setWarehouses] = useState(() => mergeWarehouseSlots([], ''));
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -611,12 +608,6 @@ export default function FarmWarehouseScreen() {
       if (id) cats[id] = readFarmCatalogNumber(item);
     });
     setCatalogDraftById(cats);
-    const dims = {};
-    (group.items || []).forEach((item) => {
-      const id = String(item.assembly_id || item.id || '');
-      if (id) dims[id] = assemblyDimsDraftFromItem(item);
-    });
-    setDimsDraftById(dims);
     setInlayGroupKey(group.key);
   }, [busyId, farmLocationId, warehouses]);
 
@@ -635,53 +626,6 @@ export default function FarmWarehouseScreen() {
       warehouseLocationName: 'Warehouses',
     });
   }, [canIncreaseStock, farmLocationId, navigation]);
-
-  const bumpDraftQty = (item, warehouse, direction) => {
-    if (!canIncreaseStock || busyId) return;
-    const aid = String(item.assembly_id || item.id || '').trim();
-    const locId = String(warehouse?.id || '').trim();
-    if (!aid || !locId) return;
-    const draftKey = `${aid}:${locId}`;
-    const current = qtyForWarehouseSlot(item, warehouse, farmLocationId);
-    setQtyDraftById((prev) => {
-      const raw = String(prev[draftKey] ?? current).trim();
-      const n = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0) + direction);
-      return { ...prev, [draftKey]: String(n) };
-    });
-  };
-
-  const handleSaveFarmDimensions = async (item) => {
-    if (!canIncreaseStock || busyId) return;
-    const aid = String(item?.assembly_id || item?.id || '').trim();
-    if (!aid) return;
-    const draft = dimsDraftById[aid] || assemblyDimsDraftFromItem(item);
-    setBusyId(`dims-${aid}`);
-    try {
-      const res = await warehouseMobileRequest('catalog-farm-update-dimensions', {
-        assembly_id: aid,
-        dim_length: draft.dim_length === '' ? null : draft.dim_length,
-        dim_width: draft.dim_width === '' ? null : draft.dim_width,
-        dim_height: draft.dim_height === '' ? null : draft.dim_height,
-      });
-      const patch = {
-        dim_length: res?.dim_length ?? null,
-        dim_width: res?.dim_width ?? null,
-        dim_height: res?.dim_height ?? null,
-      };
-      setProducts((prev) => prev.map((row) => (
-        String(row.assembly_id || row.id) === aid ? { ...row, ...patch } : row
-      )));
-      setDimsDraftById((prev) => {
-        const copy = { ...prev };
-        delete copy[aid];
-        return copy;
-      });
-    } catch (e) {
-      Alert.alert('Dimensions not saved', e?.message || 'Could not save dimensions.');
-    } finally {
-      setBusyId('');
-    }
-  };
 
   const handleSaveFarmDeliveryRoutes = async (item) => {
     if (!canIncreaseStock || busyId) return;
@@ -733,48 +677,6 @@ export default function FarmWarehouseScreen() {
       )));
     } catch (e) {
       Alert.alert('Catalog number', e?.message || 'Could not save catalog number.');
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  const handleSaveInlayQty = async () => {
-    if (!canIncreaseStock || busyId || !inlayGroup?.items?.length) return;
-    const rooms = warehouses.length
-      ? warehouses
-      : [{ id: farmLocationId || 'farm', label: 'Farm' }];
-    const missingLoc = rooms.some((wh) => !/^[0-9a-f-]{36}$/i.test(String(wh.id || '')));
-    if (missingLoc) {
-      Alert.alert(
-        'Warehouses not ready',
-        'Farm, PEP, Lubambe, Factory, and Exterior Room ids are not on this API yet. Deploy the latest catalog API, then pull to refresh.',
-      );
-      return;
-    }
-    setBusyId('save-inlay');
-    setError('');
-    try {
-      for (const item of inlayGroup.items) {
-        const aid = String(item.assembly_id || item.id || '').trim();
-        if (!aid) continue;
-        for (const wh of rooms) {
-          const locId = String(wh.id || '').trim();
-          const draftKey = `${aid}:${locId}`;
-          const current = qtyForWarehouseSlot(item, wh, farmLocationId);
-          const raw = String(qtyDraftById[draftKey] ?? current).trim();
-          const nextQty = Math.max(0, Math.floor(Number(raw === '' ? current : raw) || 0));
-          if (nextQty === current) continue;
-          await warehouseMobileRequest('catalog-farm-stock-adjust', {
-            assembly_id: aid,
-            location_id: locId,
-            quantity: nextQty,
-          });
-        }
-      }
-      await loadProducts();
-      setInlayGroupKey('');
-    } catch (e) {
-      Alert.alert('Stock update failed', e?.message || 'Could not update warehouse stock.');
     } finally {
       setBusyId('');
     }
@@ -992,76 +894,9 @@ export default function FarmWarehouseScreen() {
                             ) : null}
                           </View>
                         )}
-                        <Text style={styles.routeHint}>Dimensions (cm)</Text>
-                        <View style={styles.dimEditRow}>
-                          {(() => {
-                            const dimDraft = dimsDraftById[id] || assemblyDimsDraftFromItem(item);
-                            const isDimBusy = busyId === `dims-${id}`;
-                            return (
-                              <>
-                                <Text style={styles.dimLabel}>L</Text>
-                                <TextInput
-                                  style={styles.dimInput}
-                                  keyboardType="decimal-pad"
-                                  value={dimDraft.dim_length}
-                                  editable={canIncreaseStock && !isDimBusy}
-                                  placeholder="—"
-                                  placeholderTextColor={theme.textMuted}
-                                  onChangeText={(txt) =>
-                                    setDimsDraftById((prev) => ({
-                                      ...prev,
-                                      [id]: { ...dimDraft, dim_length: txt.replace(/[^0-9.]/g, '') },
-                                    }))
-                                  }
-                                />
-                                <Text style={styles.dimSep}>×</Text>
-                                <Text style={styles.dimLabel}>W</Text>
-                                <TextInput
-                                  style={styles.dimInput}
-                                  keyboardType="decimal-pad"
-                                  value={dimDraft.dim_width}
-                                  editable={canIncreaseStock && !isDimBusy}
-                                  placeholder="—"
-                                  placeholderTextColor={theme.textMuted}
-                                  onChangeText={(txt) =>
-                                    setDimsDraftById((prev) => ({
-                                      ...prev,
-                                      [id]: { ...dimDraft, dim_width: txt.replace(/[^0-9.]/g, '') },
-                                    }))
-                                  }
-                                />
-                                <Text style={styles.dimSep}>×</Text>
-                                <Text style={styles.dimLabel}>H</Text>
-                                <TextInput
-                                  style={styles.dimInput}
-                                  keyboardType="decimal-pad"
-                                  value={dimDraft.dim_height}
-                                  editable={canIncreaseStock && !isDimBusy}
-                                  placeholder="—"
-                                  placeholderTextColor={theme.textMuted}
-                                  onChangeText={(txt) =>
-                                    setDimsDraftById((prev) => ({
-                                      ...prev,
-                                      [id]: { ...dimDraft, dim_height: txt.replace(/[^0-9.]/g, '') },
-                                    }))
-                                  }
-                                />
-                                <Text style={styles.dimUnit}>cm</Text>
-                                {canIncreaseStock ? (
-                                  <Pressable
-                                    style={styles.catalogSave}
-                                    disabled={Boolean(busyId)}
-                                    onPress={() => handleSaveFarmDimensions(item)}
-                                  >
-                                    <Text style={styles.catalogSaveText}>
-                                      {busyId === `dims-${id}` ? '…' : 'Save'}
-                                    </Text>
-                                  </Pressable>
-                                ) : null}
-                              </>
-                            );
-                          })()}
-                        </View>
+                        <Text style={styles.routeHint}>
+                          {formatAssemblyDimensions(item) || 'Dimensions (cm) —'}
+                        </Text>
                         <Text style={styles.routeHint}>
                           {formatAssemblyVolumeLine(item, warehouseDimensionVolumeQty(item, grand)) || 'Total volume (m³) —'}
                         </Text>
@@ -1110,48 +945,13 @@ export default function FarmWarehouseScreen() {
                     </View>
                     <View style={styles.roomGrid}>
                       {rooms.map((wh) => {
-                        const draftKey = `${id}:${wh.id}`;
                         const qty = qtyForWarehouseSlot(item, wh, farmLocationId);
-                        const isStockBusy = busyId === 'save-inlay';
-                        const draftVal = qtyDraftById[draftKey] !== undefined ? String(qtyDraftById[draftKey]) : String(qty);
-                        const draftN = Math.max(0, Math.floor(Number(draftVal === '' ? qty : draftVal) || 0));
                         return (
                           <View key={wh.id} style={styles.roomCell}>
                             <View style={styles.roomHead}>
                               <Text style={styles.roomName}>{wh.label}</Text>
-                              <Text style={[styles.roomQty, qtyLineStyle(draftN)]}>{formatQty(draftN)}</Text>
+                              <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{formatQty(qty)}</Text>
                             </View>
-                            {canIncreaseStock ? (
-                              <View style={styles.stockActionRow}>
-                                <Pressable
-                                  style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || draftN <= 0) && styles.btnDisabled]}
-                                  disabled={Boolean(busyId || draftN <= 0)}
-                                  onPress={() => bumpDraftQty(item, wh, -1)}
-                                  accessibilityLabel={`Decrease ${wh.label} stock for ${item.name}`}
-                                >
-                                  <Text style={styles.stepBtnMinusText}>−</Text>
-                                </Pressable>
-                                <TextInput
-                                  style={styles.qtyInput}
-                                  keyboardType="number-pad"
-                                  value={draftVal}
-                                  editable={!isStockBusy}
-                                  onChangeText={(txt) =>
-                                    setQtyDraftById((prev) => ({ ...prev, [draftKey]: txt.replace(/[^0-9]/g, '') }))
-                                  }
-                                  placeholder=""
-                                  placeholderTextColor={theme.textMuted}
-                                />
-                                <Pressable
-                                  style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
-                                  disabled={Boolean(busyId)}
-                                  onPress={() => bumpDraftQty(item, wh, 1)}
-                                  accessibilityLabel={`Increase ${wh.label} stock for ${item.name}`}
-                                >
-                                  <Text style={styles.stepBtnPlusText}>+</Text>
-                                </Pressable>
-                              </View>
-                            ) : null}
                           </View>
                         );
                       })}
@@ -1161,20 +961,8 @@ export default function FarmWarehouseScreen() {
               })}
             </ScrollView>
             <View style={styles.modalFooterBtns}>
-              {canIncreaseStock ? (
-                <Pressable
-                  style={[styles.primarySaveBtn, { flex: 1 }, Boolean(busyId) && styles.btnDisabled]}
-                  onPress={handleSaveInlayQty}
-                  disabled={Boolean(busyId)}
-                  accessibilityLabel="Save warehouse quantities"
-                >
-                  <Text style={styles.primarySaveBtnText}>
-                    {busyId === 'save-inlay' ? 'Saving…' : 'Save'}
-                  </Text>
-                </Pressable>
-              ) : null}
               <Pressable
-                style={[styles.closeBtn, canIncreaseStock ? { flex: 1, marginTop: 0 } : { flex: 1 }]}
+                style={[styles.closeBtn, { flex: 1 }]}
                 onPress={closeInlay}
                 disabled={Boolean(busyId)}
               >
@@ -1590,28 +1378,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   catalogSaveText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
-  dimEditRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-  },
-  dimLabel: { fontSize: 12, fontWeight: '700', color: theme.textMuted },
-  dimSep: { fontSize: 14, color: theme.textMuted },
-  dimUnit: { fontSize: 12, color: theme.textMuted, marginRight: 4 },
-  dimInput: {
-    width: 52,
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 6,
-    color: theme.text,
-    fontSize: 14,
-    textAlign: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-  },
   routeHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 8 },
   routeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: 6 },
   routeChip: {

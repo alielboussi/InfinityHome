@@ -14,6 +14,9 @@ export default function FarmWarehouseFootprintPanel({
   linesWithVolume = 0,
   linesMissingDims = 0,
   canEdit = false,
+  hideDimensions = false,
+  capacityM3: capacityOverride,
+  title,
   onSaved,
   onError,
 }) {
@@ -33,12 +36,14 @@ export default function FarmWarehouseFootprintPanel({
     () => parseWarehouseFootprintMeters(lengthM, widthM, heightM),
     [lengthM, widthM, heightM],
   );
-  const capacityM3 = useMemo(
+  const derivedCapacity = useMemo(
     () => warehouseFootprintCapacityM3(footprintMeters),
     [footprintMeters],
   );
+  const capacityM3 = capacityOverride !== undefined ? capacityOverride : derivedCapacity;
   const utilization = warehouseUtilizationPercent(stockM3, capacityM3);
   const label = String(warehouse?.label || warehouse?.name || 'Warehouse').trim();
+  const heading = title || `Warehouse space — ${label}`;
 
   const handleSave = useCallback(async () => {
     const id = String(warehouse?.id || '').trim();
@@ -77,11 +82,14 @@ export default function FarmWarehouseFootprintPanel({
   return (
     <section className="farm-warehouse-footprint" aria-labelledby="farm-warehouse-footprint-title">
       <h2 id="farm-warehouse-footprint-title" className="farm-warehouse-footprint__title">
-        Warehouse space — {label}
+        {heading}
       </h2>
+      {hideDimensions ? null : (
       <p className="farm-warehouse-footprint__hint">
         Set the warehouse interior in metres (L × W × H). Stock below uses each product&apos;s dimensions × on-hand qty (m³).
       </p>
+      )}
+      {hideDimensions ? null : (
       <div className="farm-warehouse-footprint__dims">
         <label className="farm-warehouse-footprint__field">
           <span>Length (m)</span>
@@ -130,6 +138,7 @@ export default function FarmWarehouseFootprintPanel({
           </button>
         ) : null}
       </div>
+      )}
       <div className="farm-warehouse-footprint__stats">
         <div>
           <span className="farm-warehouse-footprint__stat-label">Stock on list</span>

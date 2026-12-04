@@ -27,6 +27,11 @@ import {
   wedgeAwareTextChange,
 } from '../shared/useKeepSoftKeyboardOnScanSubmit';
 import { theme } from '../shared/theme';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+} from '../shared/warehouseAssemblySpecs';
+import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
 
 const LIST_PERF = {
   initialNumToRender: 14,
@@ -233,12 +238,18 @@ export default function WarehousePacketsScreen({ navigation }) {
   const renderItem = ({ item: packet }) => {
     const id = String(packet.id);
     const products = packetAssignments.get(id) || [];
+    const dimHost = flattenPacketDimensions(packet);
+    const onHand = Math.max(0, Math.floor(Number(draftQty[id] ?? catalog?.packetWarehouseQty?.[id]) || 0));
+    const dimLine = formatAssemblyDimensions(dimHost);
+    const volLine = dimLine ? formatAssemblyVolumeLine(dimHost, onHand) : '';
     return (
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={styles.cardHeaderText}>
             <Text style={styles.sku} numberOfLines={1}>{packet.sku}</Text>
             <Text style={styles.name} numberOfLines={2}>{packet.name}</Text>
+            {dimLine ? <Text style={styles.dims} numberOfLines={1}>{dimLine}</Text> : null}
+            {volLine ? <Text style={styles.dims} numberOfLines={1}>{volLine}</Text> : null}
           </View>
           <View style={styles.cardHeaderActions}>
             {canPrintLabel ? (
@@ -259,6 +270,9 @@ export default function WarehousePacketsScreen({ navigation }) {
                 name: packet.name,
                 packet_number: packet.packet_number,
                 qty_per_unit: packet.qty_per_unit,
+                dim_length: dimHost.dim_length,
+                dim_width: dimHost.dim_width,
+                dim_height: dimHost.dim_height,
               },
               warehouseLocationId,
             })}
@@ -453,6 +467,7 @@ const styles = StyleSheet.create({
   editBtnText: { color: '#93c5fd', fontWeight: '700', fontSize: 13 },
   sku: { color: '#38bdf8', fontFamily: 'monospace', fontSize: 13, fontWeight: '700' },
   name: { color: theme.text, fontSize: 15, fontWeight: '600', marginTop: 4 },
+  dims: { color: theme.textMuted, fontSize: 12, marginTop: 4 },
   productBlock: { marginTop: 10 },
   productLabel: { color: theme.textMuted, fontSize: 11, fontWeight: '700', marginBottom: 4 },
   productLine: { color: '#cbd5e1', fontSize: 12, marginBottom: 2 },

@@ -685,6 +685,8 @@ export async function opOrdersKitweHassanInbound(sb) {
         quote_number: quoteNumber,
         product_name: product,
         quantity: qty,
+        assembly_id: String(meta.assembly_id || '').trim(),
+        family_sku: String(meta.family_sku || '').trim(),
       });
     } else {
       aggregated.get(key).quantity += qty;
@@ -694,7 +696,44 @@ export async function opOrdersKitweHassanInbound(sb) {
     String(a.quote_number).localeCompare(String(b.quote_number))
       || String(a.product_name).localeCompare(String(b.product_name))
   ));
-  return { lines };
+  const quoteIds = [...new Set(lines.map((line) => String(line.quote_id || '').trim()).filter(Boolean))];
+  let quoteItems = [];
+  if (quoteIds.length) {
+    const { data: itemRows, error: itemErr } = await sb
+      .from('quotation_items')
+      .select('*')
+      .in('quotation_id', quoteIds);
+    if (!itemErr) quoteItems = itemRows || [];
+  }
+  const { pickQuoteItemProductionFields } = await import('../../src/utils/quoteProductionItemFields.js');
+  const itemName = (it) => String(
+    it?.name_override || it?.name || it?.metadata?.assembly_name || '',
+  ).trim().toLowerCase();
+  const withOrderDims = lines.map((line) => {
+    const qid = String(line.quote_id || '');
+    const pname = String(line.product_name || '').trim().toLowerCase();
+    const candidates = quoteItems.filter((it) => String(it.quotation_id) === qid);
+    const hit = candidates.find((it) => itemName(it) === pname)
+      || candidates.find((it) => {
+        const n = itemName(it);
+        return n && pname && (n.includes(pname) || pname.includes(n));
+      })
+      || (candidates.length === 1 ? candidates[0] : null);
+    const fields = hit
+      ? pickQuoteItemProductionFields(hit)
+      : pickQuoteItemProductionFields({ metadata: {} });
+    return {
+      ...line,
+      dim_length: fields.dim_l_cm || null,
+      dim_width: fields.dim_w_cm || null,
+      dim_height: fields.dim_h_cm || null,
+      dim_l_cm: fields.dim_l_cm || null,
+      dim_w_cm: fields.dim_w_cm || null,
+      dim_h_cm: fields.dim_h_cm || null,
+      dimensions_lwh: fields.dimensions_lwh || '',
+    };
+  });
+  return { lines: withOrderDims };
 }
 
 /** Floor 2 WIP stock for Hassan Orders app (showroom picker + read-only Floor 2 page). */

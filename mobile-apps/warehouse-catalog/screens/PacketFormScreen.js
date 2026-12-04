@@ -41,6 +41,9 @@ export default function PacketFormScreen({ route, navigation }) {
   const [qtyPerProduct, setQtyPerProduct] = useState(
     prefill.qty_per_unit != null ? String(prefill.qty_per_unit) : '1',
   );
+  const [dimLength, setDimLength] = useState(prefill.dim_length != null ? String(prefill.dim_length) : '');
+  const [dimWidth, setDimWidth] = useState(prefill.dim_width != null ? String(prefill.dim_width) : '');
+  const [dimHeight, setDimHeight] = useState(prefill.dim_height != null ? String(prefill.dim_height) : '');
   const [initialQty, setInitialQty] = useState('0');
   const [busy, setBusy] = useState(false);
   const [skuGenBusy, setSkuGenBusy] = useState(false);
@@ -75,6 +78,9 @@ export default function PacketFormScreen({ route, navigation }) {
     setName(p.name || '');
     setPacketNumber(p.packet_number != null ? String(p.packet_number) : '');
     setQtyPerProduct(p.qty_per_unit != null ? String(p.qty_per_unit) : '1');
+    setDimLength(p.dim_length != null && p.dim_length !== '' ? String(p.dim_length) : '');
+    setDimWidth(p.dim_width != null && p.dim_width !== '' ? String(p.dim_width) : '');
+    setDimHeight(p.dim_height != null && p.dim_height !== '' ? String(p.dim_height) : '');
     setError('');
     setNotice('');
   }, [route.params?.prefill]);
@@ -122,6 +128,9 @@ export default function PacketFormScreen({ route, navigation }) {
     setName('');
     setPacketNumber('');
     setQtyPerProduct('1');
+    setDimLength('');
+    setDimWidth('');
+    setDimHeight('');
     setInitialQty('0');
     keepSkuKeyboard();
   };
@@ -150,6 +159,9 @@ export default function PacketFormScreen({ route, navigation }) {
         packet_number: Number(packetNumber),
         qty_per_unit: Math.max(1, Math.floor(Number(qtyPerProduct) || 1)),
         warehouse_location_id: warehouseLocationId,
+        dim_length: dimLength,
+        dim_width: dimWidth,
+        dim_height: dimHeight,
       };
       if (isEdit) {
         await warehouseMobileRequest('packet-update', {
@@ -262,6 +274,27 @@ export default function PacketFormScreen({ route, navigation }) {
           keyboardType="number-pad"
           onFocus={() => scrollFieldIntoView(qtySectionY.current)}
         />
+        <Field
+          label="Length (cm)"
+          value={dimLength}
+          onChangeText={setDimLength}
+          keyboardType="decimal-pad"
+          onFocus={() => scrollFieldIntoView(qtySectionY.current)}
+        />
+        <Field
+          label="Width (cm)"
+          value={dimWidth}
+          onChangeText={setDimWidth}
+          keyboardType="decimal-pad"
+          onFocus={() => scrollFieldIntoView(qtySectionY.current)}
+        />
+        <Field
+          label="Height (cm)"
+          value={dimHeight}
+          onChangeText={setDimHeight}
+          keyboardType="decimal-pad"
+          onFocus={() => scrollFieldIntoView(qtySectionY.current)}
+        />
         {!isEdit && (
           <Field
             label="Qty on hand (warehouse)"
@@ -274,7 +307,7 @@ export default function PacketFormScreen({ route, navigation }) {
       </View>
       {isEdit ? (
         <Text style={styles.hint}>
-          Carton on-hand qty is adjusted on the packets list. SKU, name, packet #, and qty per product save here.
+          Carton on-hand qty is adjusted on the packets list. SKU, name, packet #, qty per product, and carton dimensions save here.
         </Text>
       ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}

@@ -24,6 +24,11 @@ import {
 } from '../shared/warehouseScanResolver';
 import { wedgeAwareTextChange } from '../shared/useKeepSoftKeyboardOnScanSubmit';
 import { theme } from '../shared/theme';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+} from '../shared/warehouseAssemblySpecs';
+import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
 
 const LIST_PERF = {
   initialNumToRender: 12,
@@ -107,6 +112,9 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
     const { packet, onHand, allocated, unusedQty } = item;
     const id = String(packet.id);
     const products = packetAssignments.get(id) || [];
+    const dimHost = flattenPacketDimensions(packet);
+    const dimLine = formatAssemblyDimensions(dimHost);
+    const volLine = dimLine ? formatAssemblyVolumeLine(dimHost, unusedQty) : '';
 
     return (
       <View style={styles.gridCard}>
@@ -118,6 +126,8 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
         </View>
         <Text style={styles.cardTitle} numberOfLines={2}>{packet.name}</Text>
         <Text style={styles.cardSku} numberOfLines={1}>{packet.sku}</Text>
+        {dimLine ? <Text style={styles.cardMeta} numberOfLines={1}>{dimLine}</Text> : null}
+        {volLine ? <Text style={styles.cardMeta} numberOfLines={1}>{volLine}</Text> : null}
         <Text style={styles.cardMeta} numberOfLines={2}>
           On hand {onHand} · Allocated {allocated}
         </Text>
@@ -135,6 +145,9 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
               name: packet.name,
               packet_number: packet.packet_number,
               qty_per_unit: packet.qty_per_unit,
+              dim_length: dimHost.dim_length,
+              dim_width: dimHost.dim_width,
+              dim_height: dimHost.dim_height,
             },
             warehouseLocationId: catalog?.warehouseLocationId,
           })}

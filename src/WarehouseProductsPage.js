@@ -35,7 +35,8 @@ import {
 import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { isWarehouseSetAssembly, computeWarehouseFactorySetBuildableQty, buildWarehouseAssemblyLeftoverQtyMap, formatWarehouseSetStockCount } from './utils/warehouseSetMath';
 import { isWarehouseAccessory, isWarehouseAccessorySubcategory } from './utils/warehouseAccessoryCatalog';
-import { collectSetComponentAssemblyIds } from './utils/warehouseSetItems';
+import { collectFactorySetComponentAssemblyIds } from './utils/warehouseSetItems';
+import { buildWarehouseFloorLeftoverByScope } from './utils/warehouseFloorLeftoverMaps';
 import {
   assemblyUsesFinishedBoxReceiving,
   assemblyUnitsPerCarton,
@@ -57,6 +58,15 @@ import {
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import { isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
+import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
+import {
+  readWarehouseFootprintCapacityM3,
+  sumFarmProductsStockVolumeM3,
+} from './utils/farmWarehouseFootprint';
+import {
+  mergeOccupancyVolume,
+  sumFloor1OccupancyExtrasM3,
+} from './utils/warehouseFloor1OccupancyVolume';
 import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
@@ -114,6 +124,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   const [warehouseLocationId, setWarehouseLocationId] = useState(null);
   const [warehouseLocationName, setWarehouseLocationName] = useState('Warehouse');
   const [floor2LocationId, setFloor2LocationId] = useState('');
+  const [catalogLocations, setCatalogLocations] = useState([]);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 160);
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -161,6 +172,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     setWarehouseLocationId(data.warehouseLocationId);
     setWarehouseLocationName(data.warehouseLocationName);
     setFloor2LocationId(resolveWarehouseFloor2Location(data.locations || [])?.id || '');
+    setCatalogLocations(Array.isArray(data.locations) ? data.locations : []);
     if (!data.warehouseLocationId) {
       setError('Warehouse location could not be resolved for this catalog.');
     }
@@ -319,7 +331,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     return {
       qtyById,
       leftoverById,
-      setComponentIds: collectSetComponentAssemblyIds(setItems),
+      setComponentIds: collectFactorySetComponentAssemblyIds(setItems, warehouseLocationId),
     };
   }, [
     assemblies,
@@ -416,37 +428,21 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   }, [assemblies, floor2LocationId, stockForAssemblyAtLocation]);
 
   const leftoverByScope = useMemo(() => {
-    const leftoverFloor1 = Object.fromEntries(warehouseSetStockContext.leftoverById || []);
-    const f2Qty = {};
+    const floor1Qty = {};
+    const floor2Qty = {};
     (assemblies || []).forEach((a) => {
       const id = String(a.id);
-      f2Qty[id] = floor2QtyById.get(id) ?? 0;
+      floor1Qty[id] = warehouseSetStockContext.qtyById.get(id) ?? 0;
+      floor2Qty[id] = floor2QtyById.get(id) ?? 0;
     });
-    const locIds = [...new Set((setItems || []).map((row) => String(row.location_id || '').trim()).filter(Boolean))];
-    const leftoverAt = (qtyMap) => {
-      if (!locIds.length) return buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies);
-      const merged = {};
-      locIds.forEach((locationId) => {
-        const part = buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies, { locationId });
-        Object.entries(part).forEach(([id, qty]) => {
-          const n = Math.max(0, Math.floor(Number(qty) || 0));
-          merged[id] = merged[id] == null ? n : Math.min(merged[id], n);
-        });
-      });
-      return merged;
-    };
-    const leftoverFloor2 = leftoverAt(f2Qty);
-    const leftoverAll = {};
-    new Set([...Object.keys(leftoverFloor1), ...Object.keys(leftoverFloor2)]).forEach((id) => {
-      leftoverAll[id] = Math.max(0, Math.floor(Number(leftoverFloor1[id]) || 0))
-        + Math.max(0, Math.floor(Number(leftoverFloor2[id]) || 0));
+    return buildWarehouseFloorLeftoverByScope({
+      floor1QtyMap: floor1Qty,
+      floor2QtyMap: floor2Qty,
+      setItems,
+      assemblies,
+      recipeLocationId: warehouseLocationId,
     });
-    return {
-      floor1: leftoverFloor1,
-      floor2: leftoverFloor2,
-      all: leftoverAll,
-    };
-  }, [assemblies, setItems, warehouseSetStockContext.leftoverById, floor2QtyById]);
+  }, [assemblies, setItems, warehouseSetStockContext.qtyById, floor2QtyById, warehouseLocationId]);
 
   const leftoverQtyForList = useCallback((assemblyId) => {
     const id = String(assemblyId);
@@ -454,6 +450,68 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     if (floorFilter === 'floor1') return Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
     return Math.max(0, Math.floor(Number(leftoverByScope.all[id]) || 0));
   }, [floorFilter, leftoverByScope]);
+
+  const floor1LocationRow = useMemo(
+    () => (catalogLocations || []).find((l) => String(l.id) === String(warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID)) || null,
+    [catalogLocations, warehouseLocationId],
+  );
+  const floor2LocationRow = useMemo(
+    () => resolveWarehouseFloor2Location(catalogLocations) || null,
+    [catalogLocations],
+  );
+
+  const floorFootprintVolume = useMemo(() => {
+    if (isIncompleteView || isUncategorizedView || isSalesStorageView) return null;
+    const peers = warehouseCatalogProducts;
+    const qtyOn = (item, which) => {
+      const id = String(item.id);
+      const isComp = warehouseSetStockContext.setComponentIds.has(id);
+      if (which === 'floor2') {
+        return Math.max(0, Math.floor(Number(
+          (isComp ? leftoverByScope.floor2[id] : floor2QtyById.get(id)) || 0,
+        )));
+      }
+      return Math.max(0, Math.floor(Number(
+        (isComp ? leftoverByScope.floor1[id] : warehouseSetStockContext.qtyById.get(id)) || 0,
+      )));
+    };
+    const volFor = (which) => sumFarmProductsStockVolumeM3(peers, {
+      resolveLocQty: (item) => qtyOn(item, which),
+      peers,
+    });
+    if (floorFilter === 'floor2') return volFor('floor2');
+    const assemblyWarehouseQty = Object.fromEntries(warehouseSetStockContext.qtyById || []);
+    const floor1ListedQtyById = {};
+    (assemblies || []).forEach((row) => {
+      floor1ListedQtyById[String(row.id)] = qtyOn(row, 'floor1');
+    });
+    const packetWarehouseQty = Object.fromEntries(inventoryByPacketId || []);
+    const extras = sumFloor1OccupancyExtrasM3({
+      assemblies,
+      packets,
+      assemblyPackets: assemblyPacketRows,
+      assemblyWarehouseQty,
+      floor1ListedQtyById,
+      packetWarehouseQty,
+    });
+    const floor1 = mergeOccupancyVolume(volFor('floor1'), extras);
+    if (floorFilter === 'floor1') return floor1;
+    return mergeOccupancyVolume(floor1, volFor('floor2'));
+  }, [
+    assemblies,
+    assemblyPacketRows,
+    floor2QtyById,
+    floorFilter,
+    inventoryByPacketId,
+    isIncompleteView,
+    isSalesStorageView,
+    isUncategorizedView,
+    leftoverByScope,
+    packets,
+    warehouseCatalogProducts,
+    warehouseSetStockContext.qtyById,
+    warehouseSetStockContext.setComponentIds,
+  ]);
 
   const filteredAssemblies = useMemo(() => {
     const raw = debouncedSearch.trim();
@@ -912,6 +970,39 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
             </button>
           ))}
         </div>
+      ) : null}
+      {!isIncompleteView && !isUncategorizedView && !isSalesStorageView && floorFootprintVolume ? (
+        floorFilter ? (
+          <FarmWarehouseFootprintPanel
+            warehouse={{
+              ...(floorFilter === 'floor2' ? floor2LocationRow : floor1LocationRow),
+              label: floorFilter === 'floor2' ? 'Floor 2' : 'Floor 1',
+            }}
+            stockM3={floorFootprintVolume.stockM3}
+            linesMissingDims={floorFootprintVolume.linesMissingDims}
+            canEdit={canManage}
+            onSaved={() => refreshCatalog()}
+            onError={(msg) => { if (msg) setError(msg); }}
+          />
+        ) : (
+          <FarmWarehouseFootprintPanel
+            warehouse={{ label: 'All floors' }}
+            title="All floors"
+            hideDimensions
+            stockM3={floorFootprintVolume.stockM3}
+            linesMissingDims={floorFootprintVolume.linesMissingDims}
+            canEdit={false}
+            capacityM3={(() => {
+              const c1 = readWarehouseFootprintCapacityM3(floor1LocationRow);
+              const c2 = readWarehouseFootprintCapacityM3(floor2LocationRow);
+              let sum = 0;
+              let has = false;
+              if (c1 != null && Number.isFinite(c1)) { sum += c1; has = true; }
+              if (c2 != null && Number.isFinite(c2)) { sum += c2; has = true; }
+              return has ? sum : null;
+            })()}
+          />
+        )
       ) : null}
       {loading ? (
         <p>Loading…</p>

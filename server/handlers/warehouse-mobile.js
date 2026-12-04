@@ -723,8 +723,28 @@ function parseCatalogAssemblyDimField(raw, fieldName) {
   return n;
 }
 
+async function assertFloorsCatalogUser(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
+    return mobileAccessGrantForUser(user);
+  }
+  const grant = await mobileAccessGrantForUser(user);
+  if (
+    isMobileScreenAccessAllowed(grant, 'warehouse_products')
+    || isMobileScreenAccessAllowed(grant, 'warehouse_floor_2')
+    || isMobileScreenAccessAllowed(grant, 'warehouse_storerooms')
+    || isMobileScreenAccessAllowed(grant, 'warehouse_storeroom_1')
+    || isMobileScreenAccessAllowed(grant, 'warehouse_storeroom_2')
+    || isMobileScreenAccessAllowed(grant, 'warehouse_storeroom_3')
+  ) {
+    return grant;
+  }
+  const err = new Error('You do not have access to this page in User Access.');
+  err.status = 403;
+  throw err;
+}
+
 async function opCatalogFloor2UpdateDimensions(body, user) {
-  await assertCatalogScreenViewUser(user, 'warehouse_floor_2');
+  await assertFloorsCatalogUser(user);
   const grant = await mobileAccessGrantForUser(user);
   if (
     !isWarehouseProductStockQtyEditAllowed(grant)
@@ -1565,6 +1585,13 @@ async function opCatalogFloor2PhotoRemove(body, user, { carpentryWorkshop = fals
   };
 }
 
+async function opCatalogMaterialUomsList(user) {
+  await assertStoreroomsCatalogUser(user);
+  const { listMaterialUoms, materialUomSelectOptions } = await import('../../src/utils/materialUomMutations.js');
+  const uoms = await listMaterialUoms(getService());
+  return { uoms, options: materialUomSelectOptions(uoms) };
+}
+
 async function opCatalogStoreroomsCombinedList(user) {
   await assertStoreroomsCatalogUser(user);
   const { listStoreroomLocations } = await import('../../src/constants/carpentryWarehouses.js');
@@ -1572,14 +1599,30 @@ async function opCatalogStoreroomsCombinedList(user) {
   const { readWarehouseFloor2WipImageUrl } = await import('../../src/utils/warehouseFloor2WipImage.js');
   const { assemblyImageUrlFromRow } = await import('../../src/utils/warehouseSeaterSetCoverImage.js');
   const { normalizeWarehouseSkuKey } = await import('../../src/utils/warehouseScanResolver.js');
+  const { slugifyMaterialUomCode, labelFromMaterialUomCode } = await import('../../src/constants/carpentryUom.js');
 
   const sb = getService();
-  const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }] = await Promise.all([
+  const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }, uomRes, { data: categories }] = await Promise.all([
     sb.from('locations').select('id, name, metadata'),
-    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata, image_url, thumbnail_url, cover_image_url, photo_url, dim_length, dim_width, dim_height'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, category_id, metadata, image_url, thumbnail_url, cover_image_url, photo_url, dim_length, dim_width, dim_height'),
+    sb.from('warehouse_material_uoms').select('code, label'),
+    sb.from('categories').select('id, name'),
   ]);
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
   if (aErr) throw new Error(aErr.message || 'Failed to load materials');
+  const uomLabelByCode = new Map();
+  if (!uomRes?.error) {
+    (uomRes.data || []).forEach((row) => {
+      const code = slugifyMaterialUomCode(row.code);
+      if (!code) return;
+      const label = String(row.label || '').trim() || labelFromMaterialUomCode(code);
+      uomLabelByCode.set(code, label);
+    });
+  }
+
+  const categoryNameById = new Map(
+    (categories || []).map((row) => [String(row.id), String(row.name || '').trim()]),
+  );
 
   const storerooms = listStoreroomLocations(locs || []);
   if (!storerooms.length) {
@@ -1628,12 +1671,18 @@ async function opCatalogStoreroomsCombinedList(user) {
       if (!existing.image_url && image) existing.image_url = image;
       continue;
     }
+    const uomCode = parseStoreroomMaterialMeta(asm).default_uom || '';
+    const uomKey = slugifyMaterialUomCode(uomCode);
+    const categoryId = String(asm.category_id || '').trim();
     groups.set(skuKey, {
       id: String(asm.id),
       assembly_id: String(asm.id),
       name: String(asm.name || asm.id).trim(),
       family_sku: String(asm.family_sku || '').trim(),
-      uom: parseStoreroomMaterialMeta(asm).default_uom || '',
+      category_id: categoryId,
+      category_name: categoryId ? (categoryNameById.get(categoryId) || '') : '',
+      uom: uomCode,
+      uom_label: uomLabelByCode.get(uomKey) || labelFromMaterialUomCode(uomCode) || uomCode,
       image_url: image,
       dim_length: asm.dim_length,
       dim_width: asm.dim_width,
@@ -1650,7 +1699,8 @@ async function opCatalogStoreroomsCombinedList(user) {
     warehouse_footprint: room.metadata?.warehouse_footprint || null,
     capacity_m3: readWarehouseFootprintCapacityM3(room),
   }));
-  return { storerooms: roomsWithFootprint, materials };
+  const uoms = [...uomLabelByCode.entries()].map(([code, label]) => ({ code, label }));
+  return { storerooms: roomsWithFootprint, materials, uoms };
 }
 
 async function opCatalogStoreroomList(body, user) {
@@ -3424,6 +3474,8 @@ async function opPacketCreate(body, user) {
 
   const now = new Date().toISOString();
   const id = newUuid();
+  const { packetDimPatchFromBody, flattenPacketDimensions } = await import('../../src/utils/warehousePacketDimensions.js');
+  const dimPatch = packetDimPatchFromBody(body, {});
   const row = {
     id,
     assembly_id: null,
@@ -3436,8 +3488,14 @@ async function opPacketCreate(body, user) {
     item_kind: 'packet',
     created_at: now,
     updated_at: now,
+    ...dimPatch.patch,
   };
-  const { error } = await sb.from('warehouse_packets').insert(row);
+  let { error } = await sb.from('warehouse_packets').insert(row);
+  if (error && /metadata|dim_length|dim_width|dim_height/i.test(String(error.message || ''))) {
+    const { metadata, dim_length, dim_width, dim_height, ...withoutDims } = row;
+    const retry = await sb.from('warehouse_packets').insert(withoutDims);
+    error = retry.error;
+  }
   if (error) throw new Error(error.message || 'Failed to create packet');
 
   await sb.from('warehouse_packet_inventory').upsert({
@@ -3447,7 +3505,15 @@ async function opPacketCreate(body, user) {
     updated_at: now,
   }, { onConflict: 'packet_id,location_id' });
 
-  return { packet: row, created_by: user?.email || null };
+  return {
+    packet: flattenPacketDimensions({
+      ...row,
+      dim_length: dimPatch.dim_length,
+      dim_width: dimPatch.dim_width,
+      dim_height: dimPatch.dim_height,
+    }),
+    created_by: user?.email || null,
+  };
 }
 
 async function opAssemblyCreate(body, user) {
@@ -5884,6 +5950,7 @@ export default async function handler(req, res) {
         result = await opCatalogFloor2StockIncrease(body, user);
         break;
       case 'catalog-floor2-update-dimensions':
+      case 'catalog-assembly-update-dimensions':
         result = await opCatalogFloor2UpdateDimensions(body, user);
         break;
       case 'catalog-floor2-create-product':
@@ -5943,6 +6010,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-storeroom-list':
         result = await opCatalogStoreroomList(body, user);
+        break;
+      case 'catalog-material-uoms-list':
+        result = await opCatalogMaterialUomsList(user);
         break;
       case 'catalog-storerooms-list':
         result = await opCatalogStoreroomsCombinedList(user);

@@ -19,10 +19,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
   isCatalogLocationPhotoUploadAllowed,
-  isCatalogLocationStockIncreaseAllowed,
   isWarehouseCatalogLabelPrintAllowed,
   isWarehouseFloor2CreateProductAllowed,
-  isWarehouseProductStockQtyEditAllowed,
 } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
@@ -35,7 +33,6 @@ import {
 import { resolveWarehouseCategoryNameFromList } from '../shared/warehouseCategoryLookup';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import {
-  assemblyDimsDraftFromItem,
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
@@ -164,11 +161,9 @@ const Floor2GroupListRow = memo(function Floor2GroupListRow({
 export default function WarehouseFloor2Screen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_floor_2', userEmail);
   const canUploadPhoto = isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_floor_2', userEmail);
   const canCreateFloor2Prod = isWarehouseFloor2CreateProductAllowed(grant, userEmail);
   const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
-  const canEditDims = isWarehouseProductStockQtyEditAllowed(grant);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -182,9 +177,6 @@ export default function WarehouseFloor2Screen() {
   const [busyId, setBusyId] = useState('');
   const [photoBusyId, setPhotoBusyId] = useState('');
   const [inlayGroupKey, setInlayGroupKey] = useState('');
-  const [qtyDraftById, setQtyDraftById] = useState({});
-  const [dimsDraftById, setDimsDraftById] = useState({});
-  const [dimBusyId, setDimBusyId] = useState('');
   const [labelPrintItem, setLabelPrintItem] = useState(null);
 
   const [createProductOpen, setCreateProductOpen] = useState(false);
@@ -284,136 +276,6 @@ export default function WarehouseFloor2Screen() {
       photoFloor: 'floor2',
     });
   }, []);
-
-  const handleSaveQty = async (item) => {
-    if (!canIncreaseStock || busyId) return;
-    const aid = String(item.assembly_id || item.id || '').trim();
-    if (!aid) return;
-    const rawDraft = String(qtyDraftById[aid] ?? '').trim();
-    if (rawDraft === '') {
-      Alert.alert('Enter quantity', 'Type the on-hand quantity you want to save.');
-      return;
-    }
-    const target = Math.floor(Number(rawDraft) || 0);
-    if (!Number.isFinite(target) || target < 0) {
-      Alert.alert('Invalid quantity', 'Enter a whole number of 0 or more.');
-      return;
-    }
-    const current = floor2Qty(item);
-    const delta = target - current;
-    if (delta === 0) {
-      setQtyDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-      return;
-    }
-    setBusyId(aid);
-    setError('');
-    try {
-      const res = await warehouseMobileRequest('catalog-floor2-stock-increase', {
-        assembly_id: aid,
-        delta,
-      });
-      const nextQty = Number(res?.quantity);
-      if (Number.isFinite(nextQty)) {
-        setProducts((prev) =>
-          prev.map((row) => {
-            const rid = String(row.assembly_id || row.id || '');
-            return rid === aid ? { ...row, quantity: nextQty, floor2_qty: nextQty } : row;
-          }),
-        );
-      }
-      setQtyDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-      await loadProducts();
-    } catch (e) {
-      Alert.alert('Stock update failed', e?.message || 'Could not update Floor 2 stock.');
-    } finally {
-      setBusyId('');
-    }
-  };
-
-  const handleSaveDimensions = async (item) => {
-    if (!canEditDims || dimBusyId) return;
-    const aid = String(item.assembly_id || item.id || '').trim();
-    if (!aid) return;
-    const draft = dimsDraftById[aid] || assemblyDimsDraftFromItem(item);
-    setDimBusyId(aid);
-    try {
-      const res = await warehouseMobileRequest('catalog-floor2-update-dimensions', {
-        assembly_id: aid,
-        dim_length: draft.dim_length === '' ? null : draft.dim_length,
-        dim_width: draft.dim_width === '' ? null : draft.dim_width,
-        dim_height: draft.dim_height === '' ? null : draft.dim_height,
-      });
-      const patch = {
-        dim_length: res?.dim_length ?? null,
-        dim_width: res?.dim_width ?? null,
-        dim_height: res?.dim_height ?? null,
-      };
-      setProducts((prev) =>
-        prev.map((row) => {
-          const rid = String(row.assembly_id || row.id || '');
-          return rid === aid ? { ...row, ...patch } : row;
-        }),
-      );
-      setDimsDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-    } catch (e) {
-      Alert.alert('Dimensions not saved', e?.message || 'Could not save dimensions.');
-    } finally {
-      setDimBusyId('');
-    }
-  };
-
-  const handleAdjustQty = async (item, direction) => {
-    if (!canIncreaseStock || busyId) return;
-    const aid = String(item.assembly_id || item.id || '').trim();
-    if (!aid) return;
-    const rawDraft = String(qtyDraftById[aid] ?? '').trim();
-    const amount = rawDraft === '' ? 1 : Math.floor(Number(rawDraft) || 0);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      Alert.alert('Enter quantity', 'Enter a positive quantity or leave empty to adjust by 1.');
-      return;
-    }
-    const sign = direction < 0 ? -1 : 1;
-    const delta = sign * amount;
-    setBusyId(aid);
-    setError('');
-    try {
-      const res = await warehouseMobileRequest('catalog-floor2-stock-increase', {
-        assembly_id: aid,
-        delta,
-      });
-      const nextQty = Number(res?.quantity);
-      if (Number.isFinite(nextQty)) {
-        setProducts((prev) =>
-          prev.map((row) => {
-            const rid = String(row.assembly_id || row.id || '');
-            return rid === aid ? { ...row, quantity: nextQty, floor2_qty: nextQty } : row;
-          }),
-        );
-      }
-      setQtyDraftById((prev) => {
-        const next = { ...prev };
-        delete next[aid];
-        return next;
-      });
-      await loadProducts();
-    } catch (e) {
-      Alert.alert('Stock update failed', e?.message || 'Could not update Floor 2 stock.');
-    } finally {
-      setBusyId('');
-    }
-  };
 
   const removeFloor2Photo = async (assemblyId) => {
     if (!canUploadPhoto || busyId || photoBusyId) return;
@@ -694,13 +556,9 @@ export default function WarehouseFloor2Screen() {
           <Pressable style={styles.inlayCard} onPress={(e) => e.stopPropagation()}>
             <Text style={styles.modalTitle}>{inlayGroup?.displayName || 'Floor 2 Product'}</Text>
             <Text style={styles.modalSub}>
-              {canIncreaseStock && canUploadPhoto
-                ? 'Tap thumbnail to change photo · − / + step qty · Save sets on-hand · dims sync with web catalog.'
-                : canIncreaseStock
-                  ? 'Use − / + or Save to set Floor 2 on-hand qty.'
-                  : canUploadPhoto
-                    ? 'Tap thumbnail to change photo · X removes WIP photo.'
-                    : 'View Floor 2 stock on hand.'}
+              {canUploadPhoto
+                ? 'Tap thumbnail to change photo · X removes WIP photo. Qty is read-only.'
+                : 'View Floor 2 stock on hand.'}
             </Text>
             <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
               {(inlayGroup?.items || []).map((item) => {
@@ -708,11 +566,7 @@ export default function WarehouseFloor2Screen() {
                 const qty = floor2Qty(item);
                 const rowImage = productCardImageUrl(item);
                 const isPhotoBusy = photoBusyId === id;
-                const isStockBusy = busyId === id;
-                const draftVal = qtyDraftById[id] !== undefined ? String(qtyDraftById[id]) : '';
-                const dimDraft = dimsDraftById[id] || assemblyDimsDraftFromItem(item);
                 const dimDisplay = formatAssemblyDimensions(item);
-                const isDimBusy = dimBusyId === id;
                 const thumbContent = isPhotoBusy ? (
                   <View style={styles.inlayThumbPlaceholder}>
                     <ActivityIndicator size="small" color={theme.primary} />
@@ -764,7 +618,7 @@ export default function WarehouseFloor2Screen() {
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
                         ) : null}
-                        {dimDisplay && !canEditDims ? (
+                        {dimDisplay ? (
                           <Text style={styles.inlayDims}>{dimDisplay}</Text>
                         ) : null}
                         <Text style={styles.inlayDims}>
@@ -775,109 +629,12 @@ export default function WarehouseFloor2Screen() {
                         {canPrintLabel && item.family_sku ? (
                           <CatalogLabelPrintIconButton
                             onPress={() => openLabelPrint({ displayName: item.raw_name || item.name, items: [item] })}
-                            disabled={Boolean(busyId || photoBusyId || isStockBusy || isDimBusy)}
+                            disabled={Boolean(busyId || photoBusyId)}
                           />
                         ) : null}
                         <Text style={styles.inlayQtyRight}>On hand: {qty}</Text>
                       </View>
                     </View>
-                    {canEditDims ? (
-                      <View style={styles.dimEditRow}>
-                        <Text style={styles.dimLabel}>L</Text>
-                        <TextInput
-                          style={styles.dimInput}
-                          keyboardType="decimal-pad"
-                          value={dimDraft.dim_length}
-                          editable={!isDimBusy}
-                          placeholder="—"
-                          placeholderTextColor={theme.textMuted}
-                          onChangeText={(txt) =>
-                            setDimsDraftById((prev) => ({
-                              ...prev,
-                              [id]: { ...dimDraft, dim_length: txt.replace(/[^0-9.]/g, '') },
-                            }))
-                          }
-                        />
-                        <Text style={styles.dimSep}>×</Text>
-                        <Text style={styles.dimLabel}>W</Text>
-                        <TextInput
-                          style={styles.dimInput}
-                          keyboardType="decimal-pad"
-                          value={dimDraft.dim_width}
-                          editable={!isDimBusy}
-                          placeholder="—"
-                          placeholderTextColor={theme.textMuted}
-                          onChangeText={(txt) =>
-                            setDimsDraftById((prev) => ({
-                              ...prev,
-                              [id]: { ...dimDraft, dim_width: txt.replace(/[^0-9.]/g, '') },
-                            }))
-                          }
-                        />
-                        <Text style={styles.dimSep}>×</Text>
-                        <Text style={styles.dimLabel}>H</Text>
-                        <TextInput
-                          style={styles.dimInput}
-                          keyboardType="decimal-pad"
-                          value={dimDraft.dim_height}
-                          editable={!isDimBusy}
-                          placeholder="—"
-                          placeholderTextColor={theme.textMuted}
-                          onChangeText={(txt) =>
-                            setDimsDraftById((prev) => ({
-                              ...prev,
-                              [id]: { ...dimDraft, dim_height: txt.replace(/[^0-9.]/g, '') },
-                            }))
-                          }
-                        />
-                        <Text style={styles.dimUnit}>cm</Text>
-                        <Pressable
-                          style={[styles.dimSaveBtn, isDimBusy && styles.btnDisabled]}
-                          disabled={Boolean(isDimBusy || busyId || photoBusyId)}
-                          onPress={() => handleSaveDimensions(item)}
-                        >
-                          <Text style={styles.dimSaveBtnText}>{isDimBusy ? '…' : 'Save'}</Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                    {canIncreaseStock ? (
-                      <View style={styles.stockActionRow}>
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnMinus, (isStockBusy || qty <= 0) && styles.btnDisabled]}
-                          disabled={Boolean(busyId || photoBusyId || qty <= 0)}
-                          onPress={() => handleAdjustQty(item, -1)}
-                          accessibilityLabel={`Decrease stock for ${item.name}`}
-                        >
-                          <Text style={styles.stepBtnMinusText}>−</Text>
-                        </Pressable>
-                        <TextInput
-                          style={styles.qtyInput}
-                          keyboardType="number-pad"
-                          value={draftVal}
-                          editable={!isStockBusy}
-                          onChangeText={(txt) =>
-                            setQtyDraftById((prev) => ({ ...prev, [id]: txt.replace(/[^0-9]/g, '') }))
-                          }
-                          placeholder={String(qty)}
-                          placeholderTextColor={theme.textMuted}
-                        />
-                        <Pressable
-                          style={[styles.stepBtn, styles.stepBtnPlus, isStockBusy && styles.btnDisabled]}
-                          disabled={Boolean(busyId || photoBusyId)}
-                          onPress={() => handleAdjustQty(item, 1)}
-                          accessibilityLabel={`Increase stock for ${item.name}`}
-                        >
-                          <Text style={styles.stepBtnPlusText}>+</Text>
-                        </Pressable>
-                        <Pressable
-                          style={[styles.qtySaveBtn, (isStockBusy || draftVal === '') && styles.btnDisabled]}
-                          disabled={Boolean(busyId || photoBusyId || isStockBusy || draftVal === '')}
-                          onPress={() => handleSaveQty(item)}
-                        >
-                          <Text style={styles.qtySaveBtnText}>{isStockBusy ? '…' : 'Save'}</Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
                   </View>
                 );
               })}
@@ -1317,41 +1074,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: theme.textMuted,
     marginTop: 4,
-  },
-  dimEditRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dimLabel: { fontSize: 12, fontWeight: '700', color: theme.textMuted },
-  dimSep: { fontSize: 14, color: theme.textMuted },
-  dimUnit: { fontSize: 12, color: theme.textMuted, marginRight: 4 },
-  dimInput: {
-    width: 52,
-    backgroundColor: theme.surface,
-    borderColor: theme.border,
-    borderWidth: 1,
-    borderRadius: 6,
-    color: theme.text,
-    fontSize: 14,
-    textAlign: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-  },
-  dimSaveBtn: {
-    backgroundColor: theme.surface,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    marginLeft: 'auto',
-  },
-  dimSaveBtnText: {
-    color: theme.text,
-    fontWeight: '700',
-    fontSize: 14,
   },
   stockActionRow: {
     flexDirection: 'row',

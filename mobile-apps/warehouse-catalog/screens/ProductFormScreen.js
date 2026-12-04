@@ -76,9 +76,6 @@ export default function ProductFormScreen({ route, navigation }) {
   const [turkishName, setTurkishName] = useState('');
   const [unitsPerCarton, setUnitsPerCarton] = useState('1');
   const [familySku, setFamilySku] = useState(prefill.family_sku || '');
-  const [dimLength, setDimLength] = useState(prefill.dim_length != null ? String(prefill.dim_length) : '');
-  const [dimWidth, setDimWidth] = useState(prefill.dim_width != null ? String(prefill.dim_width) : '');
-  const [dimHeight, setDimHeight] = useState(prefill.dim_height != null ? String(prefill.dim_height) : '');
   const [finishedOnly, setFinishedOnly] = useState(isFarmPortal);
   const [packetCount, setPacketCount] = useState(prefill.packet_count || '');
   const [categoryId, setCategoryId] = useState(prefill.category_id || '');
@@ -472,10 +469,7 @@ export default function ProductFormScreen({ route, navigation }) {
     setFarmFloor2SkuHint(`Matches Floor 2: ${hit.name || hit.family_sku}`);
     if (!String(name || '').trim() && hit.name) setName(hit.name);
     if (!categoryId && hit.category_id) setCategoryId(hit.category_id);
-    if (!String(dimLength || '').trim() && hit.dim_length != null) setDimLength(String(hit.dim_length));
-    if (!String(dimWidth || '').trim() && hit.dim_width != null) setDimWidth(String(hit.dim_width));
-    if (!String(dimHeight || '').trim() && hit.dim_height != null) setDimHeight(String(hit.dim_height));
-  }, [catalog?.assemblies, categoryId, dimHeight, dimLength, dimWidth, existing, isFarmPortal, name]);
+  }, [catalog?.assemblies, categoryId, existing, isFarmPortal, name]);
 
   const onPacketSearchSubmit = () => {
     const value = packetSearchRef.current || packetSearch;
@@ -524,9 +518,6 @@ export default function ProductFormScreen({ route, navigation }) {
       if (isFarmPortal) {
         payload.create_portal = 'warehouse-farm-1';
         payload.farm_qty = 1;
-        payload.dim_length = dimLength;
-        payload.dim_width = dimWidth;
-        payload.dim_height = dimHeight;
       }
       if (bomEditMode) {
         payload.id = editAssemblyId;
@@ -815,28 +806,6 @@ export default function ProductFormScreen({ route, navigation }) {
             <Text style={styles.fieldHint}>
               {farmFloor2SkuHint || 'Type the Floor 2 SKU to use the same product. Farm catalog stays separate.'}
             </Text>
-          ) : null}
-          {isFarmPortal ? (
-            <>
-              <Field
-                label="Length (cm)"
-                value={dimLength}
-                onChangeText={setDimLength}
-                keyboardType="decimal-pad"
-              />
-              <Field
-                label="Width (cm)"
-                value={dimWidth}
-                onChangeText={setDimWidth}
-                keyboardType="decimal-pad"
-              />
-              <Field
-                label="Height (cm)"
-                value={dimHeight}
-                onChangeText={setDimHeight}
-                keyboardType="decimal-pad"
-              />
-            </>
           ) : null}
         </>
       )}

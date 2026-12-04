@@ -43,13 +43,17 @@ const mustInclude = [
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'Categories in Warehouses'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'mergeWarehouseSlots'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'roomGrid'],
-  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'handleSaveInlayQty'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'FarmWarehouseFootprintPanel'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', '!locationFilterId'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-set-catalog-number'],
-  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-update-dimensions'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'FarmWarehouseFootprintPanel'],
   ['mobile-apps/warehouse-catalog/shared/components/FarmWarehouseFootprintPanel.js', 'Stock on list'],
   ['mobile-apps/warehouse-catalog/shared/components/FarmWarehouseFootprintPanel.js', 'Warehouse capacity'],
+  ['mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js', 'FarmWarehouseFootprintPanel'],
+  ['mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js', 'sumFloor1OccupancyExtrasM3'],
+  ['src/WarehouseProductsPage.js', 'sumFloor1OccupancyExtrasM3'],
+  ['src/WarehouseProductsPage.js', 'FarmWarehouseFootprintPanel'],
+  ['server/handlers/warehouse-mobile.js', 'catalog-assembly-update-dimensions'],
   ['src/FarmWarehouse1Page.js', 'FarmWarehouseFootprintPanel'],
   ['src/FarmWarehouse1Page.js', 'FarmWarehouseFootprintAllSummary'],
   ['src/FarmWarehouse1Page.js', 'listFarmGroupWarehouseLocations(locRows'],
@@ -165,7 +169,10 @@ assert(floorListFilter.includes('isWarehouseFloorProductListed'), 'floor 1/2 lis
 assert(catalogFloor1Ui.includes('isWarehouseFloorProductListed'), 'catalog floors hide zero-qty on the other floor');
 assert(catalogFloor1Ui.includes("label: 'Floor 1'"), 'catalog floors chips include Floor 1');
 assert(catalogFloor1Ui.includes("label: 'Floor 2'"), 'catalog floors chips include Floor 2');
-assert(catalogFloor1Ui.includes('height: 348'), 'catalog floor cards match warehouse card height');
+assert(
+  catalogFloor1Ui.includes('height: 348') || catalogFloor1Ui.includes('CARD_BODY_HEIGHT'),
+  'catalog floor cards match warehouse card height',
+);
 assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 lists only on-hand at Floor 1');
 assert(fs.readFileSync(path.join(root, 'src/WarehouseFloor2Page.js'), 'utf8').includes('group.totalQty'), 'web Floor 2 hides zero qty');
 assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
@@ -261,5 +268,41 @@ const rooms = listStoreroomLocations([
 ]);
 assert(rooms.map((r) => r.storeroom_index).join(',') === '1,2,3,4', 'new Carpentry Warehouse N locations must appear without a rebuild');
 assert(rooms[3].label === 'Storeroom 4');
+
+const { sumFloor1OccupancyExtrasM3 } = await import('../src/utils/warehouseFloor1OccupancyVolume.js');
+const incompleteAsm = {
+  id: 'inc1',
+  name: 'Incomplete Sofa',
+  inventory_mode: 'packets',
+  packet_count: 3,
+  dim_length: 100,
+  dim_width: 50,
+  dim_height: 40,
+};
+const pkt = {
+  id: 'p1',
+  assembly_id: 'inc1',
+  qty_per_unit: 1,
+  dim_length: 100,
+  dim_width: 50,
+  dim_height: 40,
+};
+const extraVol = sumFloor1OccupancyExtrasM3({
+  assemblies: [incompleteAsm],
+  packets: [pkt],
+  assemblyPackets: [{ assembly_id: 'inc1', packet_id: 'p1', qty_per_unit: 1 }],
+  assemblyWarehouseQty: { inc1: 0 },
+  floor1ListedQtyById: { inc1: 0 },
+  packetWarehouseQty: { p1: 2 },
+  hassanLines: [{
+    product_name: 'Hassan Chair',
+    quantity: 1,
+    dim_l_cm: 80,
+    dim_w_cm: 40,
+    dim_h_cm: 30,
+  }],
+});
+assert(extraVol.stockM3 > 0, 'Floor 1 occupancy must include unused packets with packet dims');
+assert(extraVol.linesWithVolume >= 2, 'Hassan inbound must use order-line dimensions for volume');
 
 console.log('verifyFarmWarehouse: ok');
