@@ -70,6 +70,20 @@ export function isActiveProductionJobStatus(status) {
   return ACTIVE_STATUSES.has(String(status || '').trim().toLowerCase());
 }
 
+/** Status text colors (Hassan tracking + Orders cards). */
+export const PRODUCTION_FLOW_STATUS_COLORS = Object.freeze({
+  painting: '#7c3aed',
+  carpentry: '#ea580c',
+  upholstery: '#0d9488',
+  ready: '#16a34a',
+  driver: '#d97706',
+  delivered: '#16a34a',
+  completed: '#16a34a',
+  floor1: '#2563eb',
+  cancelled: '#dc2626',
+  active: '#0369a1',
+});
+
 /** CSS / card color key for a flow-status label. */
 export function productionFlowStatusTone(flowStatus) {
   const s = String(flowStatus || '').trim().toLowerCase();
@@ -83,6 +97,11 @@ export function productionFlowStatusTone(flowStatus) {
   if (s.includes('upholstery')) return 'upholstery';
   if (s.includes('completed')) return 'completed';
   return 'active';
+}
+
+export function productionFlowStatusColor(flowStatus) {
+  const tone = productionFlowStatusTone(flowStatus);
+  return PRODUCTION_FLOW_STATUS_COLORS[tone] || PRODUCTION_FLOW_STATUS_COLORS.active;
 }
 
 export function productTitleForTrackingJob(row) {
