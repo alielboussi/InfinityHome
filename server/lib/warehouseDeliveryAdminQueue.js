@@ -587,22 +587,37 @@ export async function listRepairDeliveriesForMobile(sb) {
     });
 }
 
+function jobFinishDestination(meta, admin) {
+  return String(meta?.finish_destination || admin?.finish_destination || '').trim().toLowerCase();
+}
+
+function jobListedOnDeliveryQueue(job, meta, admin) {
+  const dest = jobFinishDestination(meta, admin);
+  if (dest === 'floor1' || dest === 'labels' || dest === 'label') return false;
+  const awaiting = rowAwaitingDriver(admin) || meta?.ready_for_delivery_app === true;
+  if (awaiting) {
+    const kind = String(admin?.kind || DELIVERY_ADMIN_KIND.ORDER).toLowerCase();
+    return kind === DELIVERY_ADMIN_KIND.ORDER || !admin?.kind;
+  }
+  return dest === 'delivery';
+}
+
 async function listCompletedJobsAwaitingDriver(sb, table, department) {
   const { data, error } = await sb
     .from(table)
     .select('*')
     .eq('status', 'completed')
-    .limit(500);
+    .order('completed_at', { ascending: false })
+    .limit(1500);
   if (error) return [];
 
   const awaiting = (data || []).map((job) => {
     const meta = parseRowMetadata(job?.metadata);
-    const admin = meta.delivery_admin;
-    if (!rowAwaitingDriver(admin)) return null;
-    if (String(admin.kind || DELIVERY_ADMIN_KIND.ORDER).toLowerCase() !== DELIVERY_ADMIN_KIND.ORDER) return null;
+    const admin = meta.delivery_admin && typeof meta.delivery_admin === 'object'
+      ? meta.delivery_admin
+      : {};
+    if (!jobListedOnDeliveryQueue(job, meta, admin)) return null;
     if (!String(admin.production_job_id || job.id || '').trim()) return null;
-    const dest = String(meta.finish_destination || admin.finish_destination || '').toLowerCase();
-    if (dest !== 'delivery') return null;
     const asmId = String(admin.assembly_id || job.assembly_id || '').trim();
     if (!asmId) return null;
     return { job, meta, admin, asmId };
@@ -872,6 +887,8 @@ export async function listOrderDeliveriesForMobile(sb) {
   const hydrated = await hydrateQuoteCustomerAndNumber(sb, withQuotes);
   return hydrated.filter((row) => {
     if (row.showroom_order === true) return true;
+    if (row.production_job_id) return true;
+    if (row.partial_quote_hold_id) return true;
     const quoteLabel = String(row.quote_number || '').trim();
     if (quoteLabel && !String(row.customer_name || '').trim()) return false;
     return true;

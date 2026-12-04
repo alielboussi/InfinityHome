@@ -378,6 +378,19 @@ try {
   assert(dash.includes('dashFloor2ToFarm'), 'dashboard must include Floor 2 to farm');
   assert(dash.includes('delivery_floor2_to_farm'), 'dashboard Floor 2 to farm uses User Access screen id');
   assert(noteOut.includes("kind !== 'farm_delivery'"), 'Floor 2 to farm notes must Epson-print, not share');
+  const farmSig = fs.readFileSync(
+    path.join(appRoot, 'deliveryKit', 'screens', 'FarmSendSignatureScreen.js'),
+    'utf8',
+  );
+  assert(farmSig.includes('useDeliveryDrivers'), 'Factory to Farm signature must load drivers');
+  assert(farmSig.includes('DeliverySignaturePad'), 'Factory to Farm signature must capture driver signature');
+  assert(farmSig.includes("'farm-delivery-submit'"), 'Factory to Farm must submit farm-delivery-submit');
+  assert(farmSig.includes('goDashboardThenOpenNote'), 'Factory to Farm submit must open the A4 note');
+  assert(!farmSig.includes('DeliveryCustomerDriverSection'), 'Factory to Farm is driver-only (no customer driver)');
+  assert(
+    fs.existsSync(path.join(appRoot, 'deliveryKit', 'lib', 'deliveryListPerf.js')),
+    'deliveryKit/lib/deliveryListPerf.js required for kiosk list windowing',
+  );
 
   const farmHome = fs.readFileSync(
     path.join(appRoot, 'deliveryKit', 'screens', 'WarehouseFromFarmHomeScreen.js'),
@@ -395,6 +408,15 @@ try {
   assert(hubI18n.includes('The following Products'), 'Farm route toast English copy required');
   assert(hubI18n.includes('المنتجات التالية'), 'Farm route toast Arabic copy required');
   assert(farmHome.includes('destDropdownList'), 'Farm destination routes must be a dropdown column');
+  assert(
+    fs.existsSync(path.join(appRoot, 'shared', 'farmBoxStock.js')),
+    'shared/farmBoxStock.js required (WarehouseFromFarmHomeScreen import)',
+  );
+  assert(
+    fs.existsSync(path.join(appRoot, 'deliveryKit', 'shared', 'farmBoxStock.js'))
+    || fs.existsSync(path.join(appRoot, 'shared', 'farmBoxStock.js')),
+    'farmBoxStock must be on Metro path deliveryKit/shared or warehouse-delivery/shared',
+  );
   const overlayRoutes = fs.readFileSync(
     path.join(appRoot, 'delivery-overlays', 'lib', 'farmDeliveryRoutes.js'),
     'utf8',
@@ -417,6 +439,7 @@ try {
   const deliveryOnlyI18nKeys = [
     'dashFloor1Deliveries',
     'dashFarmDeliveries',
+    'dashFloor2ToFarm',
     'deliveryFarmContinue',
     'deliveryFarmSend',
     'deliveryFarmDestWarehouse',

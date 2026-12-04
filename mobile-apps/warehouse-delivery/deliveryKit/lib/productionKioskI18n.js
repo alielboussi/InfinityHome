@@ -637,8 +637,6 @@ const UI_STRINGS = {
   dashDelivery: { en: 'Send Delivery', ar: 'إرسال التسليم' },
   dashFloor1Deliveries: { en: 'Floor 1 Deliveries', ar: 'تسليمات الطابق 1' },
   dashFarmDeliveries: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
-  dashFloor2ToFarm: { en: 'Floor 2 to farm', ar: 'من الطابق 2 إلى المزرعة' },
-  deliveryFloor2ToFarmSignatureTitle: { en: 'Floor 2 to farm — signature', ar: 'من الطابق 2 إلى المزرعة — التوقيع' },
   dashDeliveryRepairs: { en: 'Repairs', ar: 'إصلاحات' },
   dashDeliveryOrders: { en: 'Orders', ar: 'طلبات' },
   dashDeliverySub: {
@@ -721,8 +719,6 @@ const UI_STRINGS = {
   customerDriverSave: { en: 'Save', ar: 'حفظ' },
   dashFloor1Deliveries: { en: 'Floor 1 Deliveries', ar: 'تسليمات الطابق 1' },
   dashFarmDeliveries: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
-  dashFloor2ToFarm: { en: 'Floor 2 to farm', ar: 'من الطابق 2 إلى المزرعة' },
-  deliveryFloor2ToFarmSignatureTitle: { en: 'Floor 2 to farm — signature', ar: 'من الطابق 2 إلى المزرعة — التوقيع' },
   dashDeliveryRepairs: { en: 'Repairs', ar: 'إصلاحات' },
   dashDeliveryOrders: { en: 'Orders', ar: 'طلبات' },
   deliveryCustomerDriver: { en: 'Customer driver', ar: 'سائق العميل' },
@@ -1119,8 +1115,6 @@ const UI_STRINGS = {
   deliveryFarmAlertEmptyCartBody: { en: 'Add products before continuing.', ar: 'أضف منتجات قبل المتابعة.' },
   deliveryFarmOnHand: { en: 'On hand: {n}', ar: 'المتوفر: {n}' },
   deliveryFarmQtyLabel: { en: 'Quantity', ar: 'الكمية' },
-  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
-  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
   deliveryFarmQtyMax: { en: 'Max {n}', ar: 'الحد {n}' },
   deliveryFarmAddToCart: { en: 'Add to cart', ar: 'إضافة إلى السلة' },
   deliveryFarmScanTitle: { en: 'Quantity', ar: 'الكمية' },
@@ -1167,6 +1161,10 @@ const UI_STRINGS = {
   deliveryFarmSetupFarmMissing: { en: 'Farm Warehouse is not configured.', ar: 'مستودع المزرعة غير مُعدّ.' },
   deliveryPrintEpsonSend: { en: 'Print on Epson L3250', ar: 'طباعة على Epson L3250' },
 
+  dashFloor2ToFarm: { en: 'Factory to Farm', ar: 'من المصنع إلى المزرعة' },
+  deliveryFloor2ToFarmSignatureTitle: { en: 'Factory to Farm — signature', ar: 'من المصنع إلى المزرعة — التوقيع' },
+  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
+  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
 };
 
 const PRESET_I18N = {

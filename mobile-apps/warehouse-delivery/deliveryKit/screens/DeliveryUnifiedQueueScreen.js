@@ -186,7 +186,11 @@ export default function DeliveryUnifiedQueueScreen({ navigation }) {
     setError('');
     try {
       const res = await warehouseMobileRequest('delivery-production-queue-list', {});
-      const orders = (res?.orders || []).map((row) => ({ ...row, _kind: 'order', _key: `order-${row.production_job_id || row.quote_id || row.assembly_id}` }));
+      const orders = (res?.orders || []).map((row) => ({
+        ...row,
+        _kind: 'order',
+        _key: `order-${row.production_job_id || 'none'}-${row.quote_id || 'none'}-${row.assembly_id || 'none'}-${row.partial_quote_hold_id || ''}`,
+      }));
       const repairs = (res?.repairs || []).map((row) => ({ ...row, _kind: 'repair', _key: `repair-${row.return_order_id}` }));
       setRows([...orders, ...repairs]);
     } catch (err) {

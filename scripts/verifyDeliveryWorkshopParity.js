@@ -30,6 +30,8 @@ const kitweHome = read('mobile-apps/warehouse-delivery/deliveryKit/screens/Kitwe
 
 assert(queue.includes("PAINTING_JOBS = 'painting_production_jobs'"), 'queue lib must include painting jobs');
 assert(queue.includes('listCompletedJobsAwaitingDriver(sb, PAINTING_JOBS'), 'orders queue must list painting finishes');
+assert(queue.includes('jobListedOnDeliveryQueue'), 'orders queue must include dest=delivery and awaiting-driver jobs');
+assert(queue.includes('if (row.production_job_id) return true'), 'workshop jobs must stay on the queue without a customer name');
 assert(queue.includes('listCompletedJobsAwaitingDriver(sb, CARPENTRY_JOBS'), 'orders queue must list carpentry finishes');
 assert(queue.includes('listCompletedJobsAwaitingDriver(sb, UPHOLSTERY_JOBS'), 'orders queue must list upholstery finishes');
 assert(queue.includes('markRepairWorkCompleteAwaitingDriver'), 'repairs must register virtual delivery hold');

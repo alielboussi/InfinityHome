@@ -373,6 +373,8 @@ function patchDeliveryHubI18n(filePath) {
   const original = fs.readFileSync(filePath, 'utf8');
   let s = original;
   const extraFarmAndOrders = [
+    ["dashFloor2ToFarm", "  dashFloor2ToFarm: { en: 'Factory to Farm', ar: 'من المصنع إلى المزرعة' },"],
+    ["deliveryFloor2ToFarmSignatureTitle", "  deliveryFloor2ToFarmSignatureTitle: { en: 'Factory to Farm — signature', ar: 'من المصنع إلى المزرعة — التوقيع' },"],
     ["deliveryFarmContinue", "  deliveryFarmContinue: { en: 'Continue', ar: 'متابعة' },"],
     ["deliveryFarmSend", "  deliveryFarmSend: { en: 'Send', ar: 'إرسال' },"],
     ["deliveryFarmDestFloor1", "  deliveryFarmDestFloor1: { en: 'Floor 1', ar: 'الطابق 1' },"],
@@ -404,6 +406,8 @@ function patchDeliveryHubI18n(filePath) {
     ["deliveryFarmAlertEmptyCartBody", "  deliveryFarmAlertEmptyCartBody: { en: 'Add products before continuing.', ar: 'أضف منتجات قبل المتابعة.' },"],
     ["deliveryFarmOnHand", "  deliveryFarmOnHand: { en: 'On hand: {n}', ar: 'المتوفر: {n}' },"],
     ["deliveryFarmQtyLabel", "  deliveryFarmQtyLabel: { en: 'Quantity', ar: 'الكمية' },"],
+    ["deliveryFarmQtyLabelBoxes", "  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },"],
+    ["deliveryFarmBoxHint", "  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },"],
     ["deliveryFarmQtyMax", "  deliveryFarmQtyMax: { en: 'Max {n}', ar: 'الحد {n}' },"],
     ["deliveryFarmAddToCart", "  deliveryFarmAddToCart: { en: 'Add to cart', ar: 'إضافة إلى السلة' },"],
     ["deliveryFarmScanTitle", "  deliveryFarmScanTitle: { en: 'Quantity', ar: 'الكمية' },"],

@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { DELIVERY_LIST_PERF } from '../lib/deliveryListPerf';
 import { theme } from '../shared/theme';
 
 export function deliveryWarehouseGridKey(item) {
@@ -190,6 +191,11 @@ export default function DeliveryWarehouseProductGrid({
       numColumns={2}
       columnWrapperStyle={styles.row}
       keyboardShouldPersistTaps="handled"
+      initialNumToRender={DELIVERY_LIST_PERF.initialNumToRender}
+      maxToRenderPerBatch={DELIVERY_LIST_PERF.maxToRenderPerBatch}
+      windowSize={DELIVERY_LIST_PERF.windowSize}
+      updateCellsBatchingPeriod={DELIVERY_LIST_PERF.updateCellsBatchingPeriod}
+      removeClippedSubviews={DELIVERY_LIST_PERF.removeClippedSubviews}
       ListHeaderComponent={ListHeaderComponent}
       ListFooterComponent={ListFooterComponent}
       contentContainerStyle={contentContainerStyle}
