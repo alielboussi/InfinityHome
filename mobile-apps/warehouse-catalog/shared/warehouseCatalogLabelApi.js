@@ -12,7 +12,7 @@ function labelDimPayload({ dimLength, dimWidth, dimHeight } = {}) {
 }
 
 export async function fetchWarehouseCatalogLabelPreview({
-  name, sku, printedAt, color, boxUnitsPerCarton, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber,
+  name, sku, printedAt, color, boxUnitsPerCarton, boxLine, boxRowKind, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber,
 }) {
   return warehouseMobileRequest('production-label-preview', {
     name,
@@ -20,6 +20,8 @@ export async function fetchWarehouseCatalogLabelPreview({
     printed_at: printedAt,
     ...(color ? { color } : {}),
     ...(boxUnitsPerCarton > 0 ? { box_units_per_carton: boxUnitsPerCarton } : {}),
+    ...(String(boxLine || '').trim() ? { box_line: String(boxLine).trim() } : {}),
+    ...(String(boxRowKind || '').trim() ? { box_row_kind: String(boxRowKind).trim() } : {}),
     ...labelDimPayload({ dimLength, dimWidth, dimHeight }),
     ...(photoFloor ? { photo_floor: photoFloor } : {}),
     ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),
@@ -27,7 +29,7 @@ export async function fetchWarehouseCatalogLabelPreview({
 }
 
 export async function printWarehouseCatalogLabel({
-  name, sku, copies = 1, color, boxUnitsPerCarton, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber,
+  name, sku, copies = 1, color, boxUnitsPerCarton, boxLine, boxRowKind, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber,
 }) {
   const payload = await warehouseMobileRequest('production-label-print', {
     name,
@@ -36,6 +38,8 @@ export async function printWarehouseCatalogLabel({
     client_source: photoFloor === 'floor2' ? 'warehouse_floor2_mobile' : 'warehouse_catalog_mobile',
     ...(color ? { color } : {}),
     ...(boxUnitsPerCarton > 0 ? { box_units_per_carton: boxUnitsPerCarton } : {}),
+    ...(String(boxLine || '').trim() ? { box_line: String(boxLine).trim() } : {}),
+    ...(String(boxRowKind || '').trim() ? { box_row_kind: String(boxRowKind).trim() } : {}),
     ...labelDimPayload({ dimLength, dimWidth, dimHeight }),
     ...(photoFloor ? { photo_floor: photoFloor } : {}),
     ...(String(catalogNumber || '').trim() ? { catalog_number: String(catalogNumber).trim() } : {}),

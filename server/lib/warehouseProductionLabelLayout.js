@@ -57,6 +57,7 @@ export const FIELD_LABELS = {
   name: 'Name:',
   color: 'Color:',
   pack: 'Pack:',
+  uom: 'UOM:',
   dims: 'Dims:',
   date: 'Date:',
   time: 'Time:',

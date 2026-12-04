@@ -395,7 +395,7 @@ async function assertWarehouseLabelPrintUser(user) {
     return;
   }
   const grant = await mobileAccessGrantForUser(user);
-  if (isWarehouseCatalogLabelPrintAllowed(grant)) {
+  if (isWarehouseCatalogLabelPrintAllowed(grant, user?.email)) {
     return;
   }
   await assertProductionKioskUser(user);
@@ -3310,12 +3310,12 @@ function productionLabelPhotoFloorArgs(body = {}) {
 }
 
 async function buildProductionLabelPreviewPayload({
-  name, sku, printedAt, color, boxUnitsPerCarton, skipPng = false,
+  name, sku, printedAt, color, boxUnitsPerCarton, boxLine, boxRowKind, skipPng = false,
   dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor, catalogNumber,
 }) {
   const at = printedAt ? new Date(printedAt) : new Date();
   const label = buildProductionLabelMeta({
-    name, sku, printedAt: at, color, boxUnitsPerCarton,
+    name, sku, printedAt: at, color, boxLine, boxUnitsPerCarton, boxRowKind,
     dimLength, dimWidth, dimHeight, dimensionsLine, photoFloor, catalogNumber,
   });
   let label_preview_png_base64 = null;
@@ -3326,6 +3326,8 @@ async function buildProductionLabelPreviewPayload({
         sku: label.sku,
         printedAt: at,
         color: label.color,
+        boxLine,
+        boxRowKind,
         boxUnitsPerCarton,
         dimLength,
         dimWidth,
@@ -3367,9 +3369,11 @@ async function opProductionLabelPreview(body, user) {
     0,
     Math.floor(Number(body.box_units_per_carton ?? body.boxUnitsPerCarton) || 0),
   );
+  const boxLine = String(body.box_line || body.boxLine || '').trim();
+  const boxRowKind = String(body.box_row_kind || body.boxRowKind || '').trim();
   const catalogNumber = await resolveProductionLabelCatalogNumber(sb, body, sku);
   return buildProductionLabelPreviewPayload({
-    name, sku, printedAt, color, boxUnitsPerCarton,
+    name, sku, printedAt, color, boxUnitsPerCarton, boxLine, boxRowKind,
     catalogNumber,
     ...productionLabelDimArgs(body),
     ...productionLabelPhotoFloorArgs(body),
@@ -3394,6 +3398,8 @@ async function opProductionLabelPrint(body, user) {
     0,
     Math.floor(Number(body.box_units_per_carton ?? body.boxUnitsPerCarton) || 0),
   );
+  const boxLine = String(body.box_line || body.boxLine || '').trim();
+  const boxRowKind = String(body.box_row_kind || body.boxRowKind || '').trim();
   const catalogNumber = await resolveProductionLabelCatalogNumber(sb, body, sku);
   let labelJobId = null;
   let labelPrintWarning = null;
@@ -3407,6 +3413,8 @@ async function opProductionLabelPrint(body, user) {
       printedAt,
       color,
       boxUnitsPerCarton,
+      boxLine,
+      boxRowKind,
       catalogNumber,
       ...productionLabelDimArgs(body),
       ...productionLabelPhotoFloorArgs({ ...body, client_source: printSource }),
@@ -3420,7 +3428,7 @@ async function opProductionLabelPrint(body, user) {
     console.warn('[warehouse-mobile] production label print failed:', printErr?.message || printErr);
   }
   const preview = await buildProductionLabelPreviewPayload({
-    name, sku, printedAt, color, boxUnitsPerCarton, skipPng: false,
+    name, sku, printedAt, color, boxUnitsPerCarton, boxLine, boxRowKind, skipPng: false,
     catalogNumber,
     ...productionLabelDimArgs(body),
     ...productionLabelPhotoFloorArgs({ ...body, client_source: printSource }),

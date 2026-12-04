@@ -22,6 +22,7 @@ import { normalizeProductionLabelColor, productionLabelIncludesColorRow } from '
 import {
   productionLabelIncludesBoxRow,
   resolveProductionLabelBoxLine,
+  resolveProductionLabelBoxRowLabel,
 } from './warehouseProductionLabelBox.js';
 import {
   formatProductionLabelDimensionsLine,
@@ -70,6 +71,10 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
     boxUnitsPerCarton: opts.boxUnitsPerCarton ?? opts.box_units_per_carton,
   });
   const boxText = zplEscape(boxRaw);
+  const boxRowLabel = resolveProductionLabelBoxRowLabel({
+    boxRowKind: opts.boxRowKind ?? opts.box_row_kind,
+    boxRowLabel: opts.boxRowLabel ?? opts.box_row_label,
+  });
   const dimensionsRaw = formatProductionLabelDimensionsLine({
     dimensionsLine: opts.dimensionsLine,
     dimLength: opts.dimLength ?? opts.dim_length,
@@ -159,7 +164,7 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
       : []),
     ...(boxRaw && d.boxRowY != null
       ? [
-        labelField(d.boxRowY, FIELD_LABELS.pack),
+        labelField(d.boxRowY, boxRowLabel),
         valueField(d.boxRowY, boxText),
       ]
       : []),

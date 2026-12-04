@@ -15,7 +15,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
-  isWarehouseCatalogLabelPrintAllowed,
+  isCatalogPageLabelPrintAllowed,
   isWarehouseCatalogPhotoImportAllowed,
 } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
@@ -85,13 +85,8 @@ import {
 } from '../shared/warehouseCatalogSetList';
 import { isWarehouseFloorProductListed } from '../shared/warehouseFloorListFilter';
 import { buildWarehouseFloorLeftoverByScope } from '../shared/warehouseFloorLeftoverMaps';
-
-const LIST_PERF = {
-  initialNumToRender: 12,
-  maxToRenderPerBatch: 8,
-  windowSize: 7,
-  removeClippedSubviews: true,
-};
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
+import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
 
 const UNCATEGORIZED_CATEGORY_KEY = '__none__';
 const CARD_BODY_HEIGHT = 348;
@@ -142,7 +137,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   } = useWarehouseCatalog();
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
+  const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_products', userEmail);
   const canImportPhoto = isWarehouseCatalogPhotoImportAllowed(grant, userEmail);
   const [search, setSearch] = useState('');
   const searchRef = useRef(null);
@@ -246,12 +241,17 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     };
   }, [leftoverByScope]);
 
-  const leftoverQtyForList = useCallback((assemblyId) => {
+  const leftoverQtyForFloor = useCallback((assemblyId, paneFloor) => {
     const extra = leftoverFloorPair(assemblyId);
-    if (floorFilter === 'floor2') return extra.floor2;
-    if (floorFilter === 'floor1') return extra.floor1;
+    if (paneFloor === 'floor2') return extra.floor2;
+    if (paneFloor === 'floor1') return extra.floor1;
     return extra.floor1 + extra.floor2;
-  }, [floorFilter, leftoverFloorPair]);
+  }, [leftoverFloorPair]);
+  const floorTabIds = useMemo(
+    () => (catalogMode === 'complete' ? ['', 'floor1', 'floor2'] : ['']),
+    [catalogMode],
+  );
+  const mountedFloorTabs = useCatalogKeepAliveIds(floorFilter, floorTabIds);
 
   const catalogSetEntries = useMemo(() => {
     if (catalogMode !== 'complete') return [];
@@ -389,7 +389,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     });
   }, [matchesProductSearch, packetsByAssembly]);
 
-  const filtered = useMemo(() => {
+  const buildFiltered = useCallback((paneFloor, paneQtyZero) => {
     const rows = [];
     const applyCategory = (a) => {
       if (selectedCategoryIds.size === 0) return true;
@@ -421,7 +421,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         const floor2 = Number(
           (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
         );
-        return isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive });
+        return isWarehouseFloorProductListed(floor1, floor2, paneFloor, { qtyZero: paneQtyZero });
       });
     }
     if (raw) {
@@ -454,10 +454,18 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     assemblyFloor2Qty,
     setComponentIds,
     leftoverFloorPair,
-    floorFilter,
-    qtyZeroActive,
     catalogMode,
   ]);
+
+  const filtered = useMemo(
+    () => buildFiltered(floorFilter, qtyZeroActive),
+    [buildFiltered, floorFilter, qtyZeroActive],
+  );
+  const floorTabData = useMemo(() => ({
+    '': buildFiltered('', qtyZeroActive),
+    floor1: buildFiltered('floor1', false),
+    floor2: buildFiltered('floor2', false),
+  }), [buildFiltered, qtyZeroActive]);
 
   const floor1Location = catalog?.floor1Location
     || (catalog?.locations || []).find((l) => String(l.id) === String(catalog?.warehouseLocationId))
@@ -476,14 +484,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return Math.max(0, Math.floor(Number((isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) || 0)));
   }, [assemblyFloor2Qty, assemblyWarehouseQty, leftoverFloorPair, setComponentIds]);
 
-  const floorFootprintVolume = useMemo(() => {
-    if (catalogMode !== 'complete') return null;
+  const floorFootprintByPane = useMemo(() => {
+    if (catalogMode !== 'complete') return { '': null };
     const peers = assembliesForCategoryCounts;
     const volFor = (which) => sumFarmProductsStockVolumeM3(peers, {
       resolveLocQty: (item) => listedFloorQty(item, which),
       peers,
     });
-    if (floorFilter === 'floor2') return volFor('floor2');
     const floor1ListedQtyById = {};
     (catalog?.assemblies || []).forEach((row) => {
       floor1ListedQtyById[String(row.id)] = listedFloorQty(row, 'floor1');
@@ -498,8 +505,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       hassanLines: hassanInboundLines,
     });
     const floor1 = mergeOccupancyVolume(volFor('floor1'), extras);
-    if (floorFilter === 'floor1') return floor1;
-    return mergeOccupancyVolume(floor1, volFor('floor2'));
+    const floor2 = volFor('floor2');
+    return {
+      '': mergeOccupancyVolume(floor1, floor2),
+      floor1,
+      floor2,
+    };
   }, [
     assembliesForCategoryCounts,
     assemblyWarehouseQty,
@@ -507,20 +518,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     catalog?.assemblyPackets,
     catalog?.packets,
     catalogMode,
-    floorFilter,
     hassanInboundLines,
     listedFloorQty,
     packetWarehouseQty,
   ]);
 
-  const floorFootprintCapacity = useMemo(() => {
-    if (catalogMode !== 'complete') return { capacityM3: null };
-    if (floorFilter === 'floor2') {
-      return { loc: floor2Location, capacityM3: readWarehouseFootprintCapacityM3(floor2Location) };
-    }
-    if (floorFilter === 'floor1') {
-      return { loc: floor1Location, capacityM3: readWarehouseFootprintCapacityM3(floor1Location) };
-    }
+  const floorCapacityByPane = useMemo(() => {
+    if (catalogMode !== 'complete') return { '': { capacityM3: null } };
     const c1 = readWarehouseFootprintCapacityM3(floor1Location);
     const c2 = readWarehouseFootprintCapacityM3(floor2Location);
     let capacitySum = 0;
@@ -533,8 +537,15 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       capacitySum += c2;
       hasCapacity = true;
     }
-    return { loc: null, capacityM3: hasCapacity ? capacitySum : null };
-  }, [catalogMode, floorFilter, floor1Location, floor2Location]);
+    return {
+      '': { loc: null, capacityM3: hasCapacity ? capacitySum : null },
+      floor1: { loc: floor1Location, capacityM3: c1 },
+      floor2: { loc: floor2Location, capacityM3: c2 },
+    };
+  }, [catalogMode, floor1Location, floor2Location]);
+
+  const floorFootprintVolume = floorFootprintByPane[floorFilter] || floorFootprintByPane[''];
+  const floorFootprintCapacity = floorCapacityByPane[floorFilter] || floorCapacityByPane[''];
 
   const inlayLive = useMemo(() => {
     if (!inlayAssembly?.id) return null;
@@ -670,14 +681,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     );
   };
 
-  const renderItem = ({ item }) => {
+  const renderItemForFloor = (paneFloor) => ({ item }) => {
     if (item.listKind === 'set') {
-      return renderSetCard(item.entry);
+      return renderSetCard(item.entry, paneFloor);
     }
-    return renderProductCard(item.assembly);
+    return renderProductCard(item.assembly, paneFloor);
   };
 
-  const renderSetCard = (entry) => {
+  const renderSetCard = (entry, paneFloor = floorFilter) => {
     const setAssembly = entry.setAssembly;
     const setId = String(setAssembly.id);
     const productsOpenKey = expandKeySet(setId);
@@ -687,7 +698,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const cat = categoryName(setAssembly.category_id, setAssembly);
     const componentLines = (entry.components || []).filter((line) => line?.component);
     const setComponentAssemblies = componentLines.map((line) => line.component).filter(Boolean);
-    const imageUri = floorFilter === 'floor2'
+    const imageUri = paneFloor === 'floor2'
       ? floor2WipCatalogImageUri(setAssembly)
       : floor1CatalogImageUri(setAssembly);
     const packetLines = componentLines.flatMap((line) => {
@@ -798,14 +809,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     );
   };
 
-  const renderProductCard = (assembly) => {
+  const renderProductCard = (assembly, paneFloor = floorFilter) => {
     const id = String(assembly.id);
     const expandKey = expandKeyProduct(id);
     const isOpen = expanded.has(expandKey);
     const pktList = packetsByAssembly.get(id) || [];
     const finishedQty = assemblyWarehouseQty[id] ?? 0;
     const isSetComponent = setComponentIds.has(id);
-    const leftoverQty = leftoverQtyForList(id);
+    const leftoverQty = leftoverQtyForFloor(id, paneFloor);
     const displayQty = catalogMode === 'incomplete'
       ? 0
       : (isSetComponent ? leftoverQty : finishedQty);
@@ -829,7 +840,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const qtyStyle = catalogMode === 'incomplete'
       ? styles.qtyIncomplete
       : styles.qtyValuePositive;
-    const imageUri = floorFilter === 'floor2'
+    const imageUri = paneFloor === 'floor2'
       ? floor2WipCatalogImageUri(assembly)
       : floor1CatalogImageUri(assembly);
     const colorList = assemblyColorList(assembly);
@@ -1038,53 +1049,68 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       {initialLoading && !catalog ? (
         <ActivityIndicator color="#38bdf8" style={{ marginTop: 24 }} />
       ) : (
-        <FlatList
-          key="warehouse-products-grid-2"
-          data={filtered}
-          keyExtractor={(item) => `${item.listKind}-${item.id}`}
-          renderItem={renderItem}
-          numColumns={2}
-          columnWrapperStyle={styles.gridRow}
-          contentContainerStyle={styles.listContent}
-          ListHeaderComponent={
-            catalogMode === 'complete' && floorFootprintVolume ? (
-              <FarmWarehouseFootprintPanel
-                title={
-                  floorFilter === 'floor2'
-                    ? 'Floor 2'
-                    : floorFilter === 'floor1'
-                      ? 'Floor 1'
-                      : 'All floors'
-                }
-                warehouse={
-                  floorFilter === 'floor2'
-                    ? { ...floor2Location, label: 'Floor 2' }
-                    : floorFilter === 'floor1'
-                      ? { ...floor1Location, label: 'Floor 1' }
-                      : null
-                }
-                hideDimensions={!floorFilter}
-                stockM3={floorFootprintVolume.stockM3}
-                capacityM3={floorFootprintCapacity.capacityM3}
-                linesMissingDims={floorFootprintVolume.linesMissingDims}
-              />
-            ) : null
-          }
-          ListEmptyComponent={
-            <Text style={styles.empty}>
-              {catalogMode === 'incomplete'
-                ? 'No incomplete products.'
-                : floorFilter
-                  ? 'No products with qty on this floor.'
-                  : 'No products yet. Tap + to add a product.'}
-            </Text>
-          }
-          refreshing={refreshing}
-          onRefresh={() => refresh({ force: true, background: true })}
-          automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
-          {...LIST_PERF}
-        />
+        <View style={styles.listHost}>
+          {floorTabIds.map((paneFloor) => {
+            const paneData = catalogMode === 'complete' ? (floorTabData[paneFloor] || []) : filtered;
+            const vol = floorFootprintByPane[paneFloor];
+            const cap = floorCapacityByPane[paneFloor] || { capacityM3: null };
+            return (
+              <CatalogKeepAlivePane
+                key={paneFloor || 'all'}
+                mounted={mountedFloorTabs.has(paneFloor)}
+                active={floorFilter === paneFloor}
+              >
+                <FlatList
+                  data={paneData}
+                  extraData={expanded}
+                  keyExtractor={(item) => `${item.listKind}-${item.id}`}
+                  renderItem={renderItemForFloor(paneFloor)}
+                  numColumns={2}
+                  columnWrapperStyle={styles.gridRow}
+                  contentContainerStyle={styles.listContent}
+                  ListHeaderComponent={
+                    catalogMode === 'complete' && vol ? (
+                      <FarmWarehouseFootprintPanel
+                        title={
+                          paneFloor === 'floor2'
+                            ? 'Floor 2'
+                            : paneFloor === 'floor1'
+                              ? 'Floor 1'
+                              : 'All floors'
+                        }
+                        warehouse={
+                          paneFloor === 'floor2'
+                            ? { ...floor2Location, label: 'Floor 2' }
+                            : paneFloor === 'floor1'
+                              ? { ...floor1Location, label: 'Floor 1' }
+                              : null
+                        }
+                        hideDimensions={!paneFloor}
+                        stockM3={vol.stockM3}
+                        capacityM3={cap.capacityM3}
+                        linesMissingDims={vol.linesMissingDims}
+                      />
+                    ) : null
+                  }
+                  ListEmptyComponent={
+                    <Text style={styles.empty}>
+                      {catalogMode === 'incomplete'
+                        ? 'No incomplete products.'
+                        : paneFloor
+                          ? 'No products with qty on this floor.'
+                          : 'No products yet. Tap + to add a product.'}
+                    </Text>
+                  }
+                  refreshing={refreshing}
+                  onRefresh={() => refresh({ force: true, background: true })}
+                  automaticallyAdjustKeyboardInsets
+                  keyboardShouldPersistTaps="handled"
+                  {...CATALOG_LIST_PERF}
+                />
+              </CatalogKeepAlivePane>
+            );
+          })}
+        </View>
       )}
 
       <Modal
@@ -1253,6 +1279,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: theme.bg },
+  listHost: { flex: 1 },
   listChrome: {
     zIndex: 8,
     elevation: 12,

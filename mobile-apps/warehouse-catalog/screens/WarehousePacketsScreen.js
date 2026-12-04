@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -11,7 +13,7 @@ import {
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
-import { isWarehouseCatalogLabelPrintAllowed } from '../shared/mobileAccessManifest';
+import { isCatalogPageLabelPrintAllowed } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { buildPacketAssemblyAssignments } from '../shared/warehousePacketGrouping';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -28,17 +30,15 @@ import {
 } from '../shared/useKeepSoftKeyboardOnScanSubmit';
 import { theme } from '../shared/theme';
 import {
+  assemblyDimsDraftFromItem,
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
 } from '../shared/warehouseAssemblySpecs';
 import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
-
-const LIST_PERF = {
-  initialNumToRender: 14,
-  maxToRenderPerBatch: 10,
-  windowSize: 7,
-  removeClippedSubviews: true,
-};
+import { sumFarmProductsStockVolumeM3 } from '../shared/farmWarehouseFootprint';
+import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
+import CatalogUniformThumb from '../shared/CatalogUniformThumb';
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 
 function formatQty(value) {
   const n = Number(value);
@@ -46,7 +46,11 @@ function formatQty(value) {
   return String(Math.max(0, Math.floor(n)));
 }
 
-export default function WarehousePacketsScreen({ navigation }) {
+function qtyLineStyle(qty) {
+  return Number(qty) > 0 ? styles.qtyPositive : styles.qtyZero;
+}
+
+export default function PacketsCatalogScreen({ navigation }) {
   const {
     catalog,
     initialLoading,
@@ -58,30 +62,15 @@ export default function WarehousePacketsScreen({ navigation }) {
   } = useWarehouseCatalog();
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
+  const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_packets', userEmail);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [labelPrintItem, setLabelPrintItem] = useState(null);
-  const [draftQty, setDraftQty] = useState({});
-  const [committedQty, setCommittedQty] = useState({});
-  const qtyConfirmOpenRef = useRef(false);
+  const [inlayPacket, setInlayPacket] = useState(null);
+  const [dimsDraftById, setDimsDraftById] = useState({});
+  const [dimBusyId, setDimBusyId] = useState('');
   const searchRef = useRef(null);
   const { keepFocusAfterSubmit, stripScanTerminator } = useKeepSoftKeyboardOnScanSubmit(searchRef);
-
-  const syncQtyFromCatalog = useCallback((data) => {
-    if (!data?.packets) return;
-    const qtyMap = {};
-    (data.packets || []).forEach((p) => {
-      const onHand = data.packetWarehouseQty?.[String(p.id)] ?? 0;
-      qtyMap[String(p.id)] = formatQty(onHand);
-    });
-    setDraftQty(qtyMap);
-    setCommittedQty(qtyMap);
-  }, []);
-
-  useEffect(() => {
-    if (catalog) syncQtyFromCatalog(catalog);
-  }, [catalog, syncQtyFromCatalog]);
 
   useFocusEffect(
     useCallback(() => {
@@ -90,7 +79,7 @@ export default function WarehousePacketsScreen({ navigation }) {
   );
 
   const warehouseLocationId = catalog?.warehouseLocationId;
-  const warehouseLabel = catalog?.warehouseLocationName || 'Warehouse';
+  const warehouseLabel = catalog?.warehouseLocationName || 'Floor 1';
 
   const packetAssignments = useMemo(
     () => buildPacketAssemblyAssignments(
@@ -110,6 +99,19 @@ export default function WarehousePacketsScreen({ navigation }) {
     () => catalogStockMaps(catalog).assemblyWarehouseQty,
     [catalog],
   );
+
+  const packetOnHand = useCallback((packet) => {
+    const id = String(packet?.id || '');
+    return Math.max(0, Math.floor(Number(catalog?.packetWarehouseQty?.[id] ?? 0) || 0));
+  }, [catalog?.packetWarehouseQty]);
+
+  const packetVolumeTotals = useMemo(() => {
+    const list = (catalog?.packets || []).map(flattenPacketDimensions);
+    return sumFarmProductsStockVolumeM3(list, {
+      resolveLocQty: (item) => packetOnHand(item),
+      peers: list,
+    });
+  }, [catalog?.packets, packetOnHand]);
 
   const filteredPackets = useMemo(() => {
     const list = catalog?.packets || [];
@@ -143,234 +145,141 @@ export default function WarehousePacketsScreen({ navigation }) {
     });
   }, [catalog?.packets, search, packetIsAssigned, packetAssignments]);
 
-  const savePacketQty = useCallback(async (packet, rawValue) => {
-    if (!warehouseLocationId) {
-      setError('Warehouse location is not configured.');
-      return;
-    }
-    const qty = Math.max(0, Math.floor(Number(rawValue) || 0));
-    const id = String(packet.id);
-    const saved = formatQty(qty);
-    const prevCommitted = formatQty(committedQty[id]);
-    setError('');
-    setDraftQty((prev) => ({ ...prev, [id]: saved }));
-    setCommittedQty((prev) => ({ ...prev, [id]: saved }));
-    patchCatalog({
-      packetWarehouseQty: { [id]: qty },
-    });
+  const inlayLive = useMemo(() => {
+    if (!inlayPacket?.id) return null;
+    const row = (catalog?.packets || []).find((p) => String(p.id) === String(inlayPacket.id));
+    return flattenPacketDimensions(row || inlayPacket);
+  }, [catalog?.packets, inlayPacket]);
+
+  const openInlay = (packet) => {
+    if (!packet?.id) return;
+    const host = flattenPacketDimensions(packet);
+    const aid = String(packet.id);
+    setDimsDraftById((prev) => (
+      prev[aid] ? prev : { ...prev, [aid]: assemblyDimsDraftFromItem(host) }
+    ));
+    setInlayPacket(host);
+  };
+
+  const closeInlay = () => {
+    if (dimBusyId) return;
+    setInlayPacket(null);
+  };
+
+  const saveInlayDimensions = async (packet) => {
+    const id = String(packet?.id || '').trim();
+    if (!id || dimBusyId || !warehouseLocationId) return;
+    const host = flattenPacketDimensions(packet);
+    const draft = dimsDraftById[id] || assemblyDimsDraftFromItem(host);
+    setDimBusyId(id);
     try {
-      const result = await warehouseMobileRequest('packet-quantity-set', {
-        packet_id: packet.id,
+      const res = await warehouseMobileRequest('packet-update', {
+        packet_id: id,
+        sku: packet.sku,
+        name: packet.name,
+        packet_number: packet.packet_number,
+        qty_per_unit: packet.qty_per_unit,
         warehouse_location_id: warehouseLocationId,
-        quantity: qty,
+        dim_length: draft.dim_length === '' ? null : draft.dim_length,
+        dim_width: draft.dim_width === '' ? null : draft.dim_width,
+        dim_height: draft.dim_height === '' ? null : draft.dim_height,
       });
-      const serverQty = formatQty(result.quantity);
-      setDraftQty((prev) => ({ ...prev, [id]: serverQty }));
-      setCommittedQty((prev) => ({ ...prev, [id]: serverQty }));
-      patchCatalog(result);
-    } catch (err) {
-      setError(err?.message || 'Quantity update failed');
-      setDraftQty((prev) => ({ ...prev, [id]: prevCommitted }));
-      setCommittedQty((prev) => ({ ...prev, [id]: prevCommitted }));
-      patchCatalog({ packetWarehouseQty: { [id]: Number(prevCommitted) || 0 } });
+      const saved = flattenPacketDimensions(res?.packet || {
+        ...host,
+        dim_length: draft.dim_length,
+        dim_width: draft.dim_width,
+        dim_height: draft.dim_height,
+      });
+      patchCatalog({
+        packets: (catalog?.packets || []).map((row) => (
+          String(row.id) === id ? { ...row, ...saved } : row
+        )),
+      });
+      setInlayPacket(saved);
+      setDimsDraftById((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    } catch (e) {
+      Alert.alert('Dimensions not saved', e?.message || 'Could not save packet dimensions.');
+    } finally {
+      setDimBusyId('');
     }
-  }, [patchCatalog, committedQty, warehouseLocationId]);
-
-  const revertDraftQty = useCallback((packetId) => {
-    const id = String(packetId);
-    setDraftQty((prev) => ({
-      ...prev,
-      [id]: formatQty(committedQty[id]),
-    }));
-  }, [committedQty]);
-
-  const requestQtyChange = useCallback((packet, rawValue) => {
-    if (qtyConfirmOpenRef.current) return;
-    const id = String(packet.id);
-    const prev = Math.max(0, Math.floor(Number(committedQty[id]) || 0));
-    const next = Math.max(0, Math.floor(Number(rawValue) || 0));
-    if (next === prev) {
-      setDraftQty((p) => ({ ...p, [id]: formatQty(prev) }));
-      return;
-    }
-    const sku = String(packet.sku || '').trim() || 'Packet';
-    const name = String(packet.name || '').trim();
-    qtyConfirmOpenRef.current = true;
-    Alert.alert(
-      'Confirm quantity change',
-      `${sku}${name ? `\n${name}` : ''}\n\nChange cartons on hand from ${prev} to ${next}? Linked product stock will update to match the web portal.`,
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-          onPress: () => {
-            qtyConfirmOpenRef.current = false;
-            revertDraftQty(id);
-          },
-        },
-        {
-          text: 'Confirm',
-          onPress: () => {
-            qtyConfirmOpenRef.current = false;
-            setDraftQty((p) => ({ ...p, [id]: formatQty(next) }));
-            savePacketQty(packet, next);
-          },
-        },
-      ],
-      {
-        cancelable: true,
-        onDismiss: () => {
-          qtyConfirmOpenRef.current = false;
-          revertDraftQty(id);
-        },
-      },
-    );
-  }, [committedQty, revertDraftQty, savePacketQty]);
-
-  const bumpQty = (packet, delta) => {
-    const id = String(packet.id);
-    const current = Math.max(0, Math.floor(Number(draftQty[id]) || 0));
-    const next = Math.max(0, current + delta);
-    setDraftQty((prev) => ({ ...prev, [id]: String(next) }));
-    requestQtyChange(packet, next);
   };
 
   const renderItem = ({ item: packet }) => {
     const id = String(packet.id);
-    const products = packetAssignments.get(id) || [];
     const dimHost = flattenPacketDimensions(packet);
-    const onHand = Math.max(0, Math.floor(Number(draftQty[id] ?? catalog?.packetWarehouseQty?.[id]) || 0));
+    const onHand = packetOnHand(packet);
     const dimLine = formatAssemblyDimensions(dimHost);
     const volLine = dimLine ? formatAssemblyVolumeLine(dimHost, onHand) : '';
     return (
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.cardHeaderText}>
-            <Text style={styles.sku} numberOfLines={1}>{packet.sku}</Text>
-            <Text style={styles.name} numberOfLines={2}>{packet.name}</Text>
-            {dimLine ? <Text style={styles.dims} numberOfLines={1}>{dimLine}</Text> : null}
-            {volLine ? <Text style={styles.dims} numberOfLines={1}>{volLine}</Text> : null}
+      <View style={styles.gridCard}>
+        <View style={styles.cardPress}>
+          <View style={styles.cardBody}>
+            <View style={styles.thumbWrap}>
+              <Pressable onPress={() => openInlay(packet)}>
+                <CatalogUniformThumb uri="" />
+              </Pressable>
+              {canPrintLabel ? (
+                <View style={styles.printFab} pointerEvents="box-none">
+                  <CatalogLabelPrintIconButton
+                    onPress={() => setLabelPrintItem({
+                      name: packet.name,
+                      sku: packet.sku,
+                      defaultCopies: Math.max(1, onHand),
+                      boxLine: Math.max(1, Math.floor(Number(packet.qty_per_unit) || 0)) > 0
+                        ? `${Math.max(1, Math.floor(Number(packet.qty_per_unit) || 1))} / product`
+                        : '',
+                      dimLength: dimHost.dim_length,
+                      dimWidth: dimHost.dim_width,
+                      dimHeight: dimHost.dim_height,
+                    })}
+                  />
+                </View>
+              ) : null}
+            </View>
+            <Pressable onPress={() => openInlay(packet)}>
+            <Text style={styles.cardTitle} numberOfLines={2}>{packet.name}</Text>
+            <Text style={styles.cardSku} numberOfLines={1}>{packet.sku || '—'}</Text>
+            <Text style={styles.cardDims} numberOfLines={1}>{dimLine || ' '}</Text>
+            <Text style={styles.cardVol} numberOfLines={1}>{volLine || ' '}</Text>
+            </Pressable>
           </View>
-          <View style={styles.cardHeaderActions}>
-            {canPrintLabel ? (
-              <CatalogLabelPrintIconButton
-                onPress={() => setLabelPrintItem({
-                  name: packet.name,
-                  sku: packet.sku,
-                  defaultCopies: 1,
-                })}
-              />
-            ) : null}
-            <Pressable
-              style={styles.editBtn}
-              onPress={() => navigation.navigate('PacketForm', {
-              prefill: {
-                id: packet.id,
-                sku: packet.sku,
-                name: packet.name,
-                packet_number: packet.packet_number,
-                qty_per_unit: packet.qty_per_unit,
-                dim_length: dimHost.dim_length,
-                dim_width: dimHost.dim_width,
-                dim_height: dimHost.dim_height,
-              },
-              warehouseLocationId,
-            })}
-            accessibilityLabel="Edit packet"
-          >
-            <Text style={styles.editBtnText}>Edit</Text>
+          <Pressable onPress={() => openInlay(packet)}>
+          <View style={styles.qtyFooter}>
+            <Text style={[styles.qtyLine, qtyLineStyle(onHand)]} numberOfLines={1}>
+              Cartons Qty {formatQty(onHand)}
+            </Text>
+          </View>
           </Pressable>
-          </View>
-        </View>
-        {products.length ? (
-          <View style={styles.productBlock}>
-            <Text style={styles.productLabel}>Linked products ({warehouseLabel} units)</Text>
-            {products.map((a) => (
-              <Text key={a.id} style={styles.productLine} numberOfLines={2}>
-                {a.name}
-                <Text style={styles.productUnits}>
-                  {' '}· {formatQty(assemblyFinishedQty[String(a.id)])} units
-                </Text>
-              </Text>
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.unassigned}>Unassigned — qty is carton on-hand only</Text>
-        )}
-        <View style={styles.qtyRow}>
-          <Text style={styles.qtyCaption}>Cartons on hand</Text>
-          <View style={styles.qtyControls}>
-            <Pressable
-              style={styles.stepBtn}
-              onPress={() => bumpQty(packet, -1)}
-              accessibilityLabel="Decrease quantity"
-            >
-              <Text style={styles.stepBtnText}>−</Text>
-            </Pressable>
-            <TextInput
-              style={styles.qtyInput}
-              value={draftQty[id] ?? '0'}
-              onChangeText={(v) => setDraftQty((prev) => ({ ...prev, [id]: v.replace(/[^\d]/g, '') }))}
-              keyboardType="number-pad"
-              blurOnSubmit={false}
-              showSoftInputOnFocus
-              onBlur={() => requestQtyChange(packet, draftQty[id])}
-              onSubmitEditing={() => requestQtyChange(packet, draftQty[id])}
-            />
-            <Pressable
-              style={styles.stepBtn}
-              onPress={() => bumpQty(packet, 1)}
-              accessibilityLabel="Increase quantity"
-            >
-              <Text style={styles.stepBtnText}>+</Text>
-            </Pressable>
-          </View>
         </View>
       </View>
     );
   };
 
-  const openNewPacket = () => {
-    if (!warehouseLocationId) {
-      setError('Warehouse location is not configured.');
-      return;
-    }
-    navigation.navigate('PacketForm', {
-      prefill: {},
-      existing: false,
-      warehouseLocationId,
-    });
-  };
-
   return (
     <View style={styles.wrap}>
-      <Text style={styles.lead}>
-        Search by SKU or name. Changing cartons updates linked product stock the same way as the web portal.
-      </Text>
-      <View style={styles.toolbar}>
-        <TextInput
-          ref={searchRef}
-          style={styles.search}
-          placeholder="Search packet SKU or name…"
-          placeholderTextColor={theme.textDim}
-          value={search}
-          onChangeText={wedgeAwareTextChange(setSearch, {
-            stripScanTerminator,
-            keepFocusAfterSubmit,
-            normalize: (v) => normalizeWarehouseWedgeScanInput(v, 'packet'),
-          })}
-          autoCapitalize="none"
-          autoCorrect={false}
-          blurOnSubmit={false}
-          returnKeyType="search"
-        />
-        <Pressable
-          style={styles.addBtn}
-          onPress={openNewPacket}
-          accessibilityLabel="Add new packet"
-        >
-          <Text style={styles.addBtnText}>+</Text>
-        </Pressable>
+      <View style={styles.topToolbar}>
+        <View style={styles.searchRow}>
+          <TextInput
+            ref={searchRef}
+            style={styles.searchInput}
+            placeholder="Search packet SKU or name…"
+            placeholderTextColor={theme.textMuted}
+            value={search}
+            onChangeText={wedgeAwareTextChange(setSearch, {
+              stripScanTerminator,
+              keepFocusAfterSubmit,
+              normalize: (v) => normalizeWarehouseWedgeScanInput(v, 'packet'),
+            })}
+            autoCapitalize="none"
+            autoCorrect={false}
+            blurOnSubmit={false}
+            returnKeyType="search"
+          />
+        </View>
       </View>
       {error || catalogError ? (
         <Text style={styles.error}>{error || catalogError}</Text>
@@ -380,23 +289,173 @@ export default function WarehousePacketsScreen({ navigation }) {
       ) : (
         <FlatList
           data={filteredPackets}
+          extraData={catalog?.packetWarehouseQty}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderItem}
-          contentContainerStyle={styles.listContent}
+          numColumns={2}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={filteredPackets.length === 0 ? styles.listEmpty : styles.listContent}
+          ListHeaderComponent={(
+            <FarmWarehouseFootprintPanel
+              title="Packets"
+              hideDimensions
+              stockM3={packetVolumeTotals.stockM3}
+              capacityM3={null}
+              linesMissingDims={packetVolumeTotals.linesMissingDims}
+            />
+          )}
           keyboardShouldPersistTaps="always"
           automaticallyAdjustKeyboardInsets
           refreshing={refreshing}
-          onRefresh={() => refresh({ force: true, background: true })}
-          {...LIST_PERF}
+          onRefresh={() => refresh({ force: true, background: true, fullPackets: true })}
+          {...CATALOG_LIST_PERF}
           ListEmptyComponent={
             <Text style={styles.empty}>
               {search.trim()
                 ? 'No packets match this search.'
-                : 'No packets yet. Tap + to add a carton SKU.'}
+                : 'No packets yet.'}
             </Text>
           }
         />
       )}
+
+      <Modal visible={Boolean(inlayLive)} transparent animationType="fade" onRequestClose={closeInlay}>
+        <View style={styles.inlayBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeInlay} accessibilityLabel="Close packet" />
+          <View style={styles.inlayCard}>
+            <Text style={styles.inlayTitle}>{inlayLive?.name || 'Packet'}</Text>
+            <Text style={styles.inlaySub}>
+              Carton dimensions (cm) for this packet. Total packets volume is every carton on {warehouseLabel}.
+            </Text>
+            {inlayLive ? (() => {
+              const id = String(inlayLive.id);
+              const dimDraft = dimsDraftById[id] || assemblyDimsDraftFromItem(inlayLive);
+              const isDimBusy = dimBusyId === id;
+              const onHand = packetOnHand(inlayLive);
+              const products = packetAssignments.get(id) || [];
+              const thisVol = formatAssemblyVolumeLine(inlayLive, onHand);
+              return (
+                <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
+                  {inlayLive.sku ? <Text style={styles.inlaySku}>{inlayLive.sku}</Text> : null}
+                  <Text style={styles.routeHint}>Dimensions (cm)</Text>
+                  <View style={styles.dimEditRow}>
+                    <Text style={styles.dimLabel}>L</Text>
+                    <TextInput
+                      style={styles.dimInput}
+                      keyboardType="decimal-pad"
+                      value={dimDraft.dim_length}
+                      editable={!isDimBusy}
+                      placeholder="—"
+                      placeholderTextColor={theme.textMuted}
+                      onChangeText={(txt) =>
+                        setDimsDraftById((prev) => ({
+                          ...prev,
+                          [id]: { ...dimDraft, dim_length: txt.replace(/[^0-9.]/g, '') },
+                        }))
+                      }
+                    />
+                    <Text style={styles.dimSep}>×</Text>
+                    <Text style={styles.dimLabel}>W</Text>
+                    <TextInput
+                      style={styles.dimInput}
+                      keyboardType="decimal-pad"
+                      value={dimDraft.dim_width}
+                      editable={!isDimBusy}
+                      placeholder="—"
+                      placeholderTextColor={theme.textMuted}
+                      onChangeText={(txt) =>
+                        setDimsDraftById((prev) => ({
+                          ...prev,
+                          [id]: { ...dimDraft, dim_width: txt.replace(/[^0-9.]/g, '') },
+                        }))
+                      }
+                    />
+                    <Text style={styles.dimSep}>×</Text>
+                    <Text style={styles.dimLabel}>H</Text>
+                    <TextInput
+                      style={styles.dimInput}
+                      keyboardType="decimal-pad"
+                      value={dimDraft.dim_height}
+                      editable={!isDimBusy}
+                      placeholder="—"
+                      placeholderTextColor={theme.textMuted}
+                      onChangeText={(txt) =>
+                        setDimsDraftById((prev) => ({
+                          ...prev,
+                          [id]: { ...dimDraft, dim_height: txt.replace(/[^0-9.]/g, '') },
+                        }))
+                      }
+                    />
+                    <Text style={styles.dimUnit}>cm</Text>
+                    <Pressable
+                      style={styles.catalogSave}
+                      disabled={Boolean(dimBusyId)}
+                      onPress={() => saveInlayDimensions(inlayLive)}
+                    >
+                      <Text style={styles.catalogSaveText}>{isDimBusy ? '…' : 'Save'}</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.routeHint}>
+                    {thisVol || 'This packet volume (m³) —'}
+                  </Text>
+                  <Text style={styles.routeHint}>
+                    All packets {packetVolumeTotals.stockM3.toLocaleString('en-US', { maximumFractionDigits: 2 })} m³
+                    {packetVolumeTotals.linesMissingDims
+                      ? ` · ${packetVolumeTotals.linesMissingDims} without dims`
+                      : ''}
+                  </Text>
+                  <View style={styles.roomRow}>
+                    <View style={styles.roomHead}>
+                      <Text style={styles.roomName}>Cartons on hand</Text>
+                      <Text style={[styles.roomQty, qtyLineStyle(onHand)]}>{formatQty(onHand)}</Text>
+                    </View>
+                  </View>
+                  {products.length ? (
+                    <View style={styles.roomRow}>
+                      <Text style={styles.routeHint}>Linked products ({warehouseLabel})</Text>
+                      {products.map((a) => (
+                        <Text key={a.id} style={styles.productLine} numberOfLines={2}>
+                          {a.name}
+                          <Text style={styles.productUnits}>
+                            {' '}· {formatQty(assemblyFinishedQty[String(a.id)])} units
+                          </Text>
+                        </Text>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={styles.unassigned}>Unassigned — qty is carton on-hand only</Text>
+                  )}
+                  <Pressable
+                    style={styles.editPacketBtn}
+                    onPress={() => {
+                      closeInlay();
+                      navigation.navigate('PacketForm', {
+                        prefill: {
+                          id: inlayLive.id,
+                          sku: inlayLive.sku,
+                          name: inlayLive.name,
+                          packet_number: inlayLive.packet_number,
+                          qty_per_unit: inlayLive.qty_per_unit,
+                          dim_length: dimDraft.dim_length,
+                          dim_width: dimDraft.dim_width,
+                          dim_height: dimDraft.dim_height,
+                        },
+                        warehouseLocationId,
+                      });
+                    }}
+                  >
+                    <Text style={styles.editPacketBtnText}>Edit packet</Text>
+                  </Pressable>
+                </ScrollView>
+              );
+            })() : null}
+            <Pressable style={styles.inlayClose} onPress={closeInlay} disabled={Boolean(dimBusyId)}>
+              <Text style={styles.inlayCloseText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       <CatalogLabelPrintModal
         visible={Boolean(labelPrintItem)}
         item={labelPrintItem}
@@ -408,22 +467,14 @@ export default function WarehousePacketsScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: theme.bg },
-  lead: {
-    color: theme.textMuted,
-    fontSize: 13,
-    lineHeight: 18,
+  topToolbar: {
     paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 8,
+    paddingTop: 8,
+    paddingBottom: 4,
+    backgroundColor: theme.bg,
   },
-  toolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingBottom: 8,
-    gap: 8,
-  },
-  search: {
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  searchInput: {
     flex: 1,
     borderWidth: 1,
     borderColor: theme.border,
@@ -432,6 +483,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     color: theme.text,
     fontSize: 15,
+    backgroundColor: theme.surface,
   },
   addBtn: {
     width: 44,
@@ -444,63 +496,138 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   addBtnText: { color: '#e2e8f0', fontSize: 26, fontWeight: '300', marginTop: -2 },
-  listContent: { paddingHorizontal: 12, paddingBottom: 24 },
-  card: {
+  listContent: { paddingHorizontal: 10, paddingBottom: 24 },
+  listEmpty: { flexGrow: 1, paddingHorizontal: 10, paddingBottom: 24 },
+  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridCard: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    maxWidth: '48%',
+    minWidth: 0,
+    height: 348,
+    overflow: 'hidden',
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    padding: 12,
-    marginBottom: 10,
   },
-  cardHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  cardHeaderText: { flex: 1, minWidth: 0 },
-  cardHeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  editBtn: {
+  cardPressed: { opacity: 0.92 },
+  cardPress: { flex: 1, padding: 8, paddingBottom: 6, justifyContent: 'space-between' },
+  cardBody: { flexGrow: 1, flexShrink: 1, minHeight: 0 },
+  thumbWrap: { position: 'relative', overflow: 'hidden', borderRadius: 8 },
+  printFab: { position: 'absolute', top: 8, left: 8, zIndex: 2 },
+  cardTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 8,
+    minHeight: 36,
+    lineHeight: 18,
+  },
+  cardSku: {
+    color: '#cbd5e1',
+    fontFamily: 'monospace',
+    fontSize: 11,
+    marginTop: 4,
+    minHeight: 16,
+  },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  qtyFooter: {
+    marginTop: 4,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  qtyLine: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '800',
+    textAlign: 'center',
+    width: '100%',
+  },
+  qtyPositive: { color: '#069506' },
+  qtyZero: { color: '#B30707' },
+  inlayBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    justifyContent: 'center',
+    padding: 12,
+  },
+  inlayCard: {
+    backgroundColor: theme.surfaceElevated,
+    borderRadius: theme.radius,
+    borderWidth: 1,
+    borderColor: theme.border,
+    padding: 12,
+    maxHeight: '88%',
+    zIndex: 1,
+  },
+  inlayTitle: { fontSize: 20, fontWeight: '700', marginBottom: 6, color: theme.text },
+  inlaySub: { fontSize: 13, color: theme.textMuted, marginBottom: 12 },
+  inlayScroll: { maxHeight: 520 },
+  inlaySku: { fontSize: 12, color: theme.textMuted, marginTop: 2 },
+  routeHint: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 8 },
+  dimEditRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  dimLabel: { fontSize: 12, fontWeight: '700', color: theme.textMuted },
+  dimSep: { fontSize: 14, color: theme.textMuted },
+  dimUnit: { fontSize: 12, color: theme.textMuted, marginRight: 4 },
+  dimInput: {
+    width: 52,
+    backgroundColor: theme.surface,
+    borderColor: theme.border,
+    borderWidth: 1,
+    borderRadius: 6,
+    color: theme.text,
+    fontSize: 14,
+    textAlign: 'center',
     paddingVertical: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 4,
+  },
+  catalogSave: {
+    backgroundColor: theme.primary,
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  catalogSaveText: { color: '#0f172a', fontWeight: '800', fontSize: 12 },
+  roomRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
+    paddingVertical: 10,
+  },
+  roomHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  roomName: { color: theme.text, fontWeight: '700', fontSize: 15 },
+  roomQty: { fontSize: 16, fontWeight: '800' },
+  productLine: { color: '#cbd5e1', fontSize: 13, marginTop: 4 },
+  productUnits: { color: '#7dd3fc', fontWeight: '700' },
+  unassigned: { color: theme.textDim, fontSize: 12, marginTop: 10, fontStyle: 'italic' },
+  editPacketBtn: {
+    marginTop: 12,
+    paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: theme.primary,
-    backgroundColor: theme.surfaceElevated,
-  },
-  editBtnText: { color: '#93c5fd', fontWeight: '700', fontSize: 13 },
-  sku: { color: '#38bdf8', fontFamily: 'monospace', fontSize: 13, fontWeight: '700' },
-  name: { color: theme.text, fontSize: 15, fontWeight: '600', marginTop: 4 },
-  dims: { color: theme.textMuted, fontSize: 12, marginTop: 4 },
-  productBlock: { marginTop: 10 },
-  productLabel: { color: theme.textMuted, fontSize: 11, fontWeight: '700', marginBottom: 4 },
-  productLine: { color: '#cbd5e1', fontSize: 12, marginBottom: 2 },
-  productUnits: { color: '#7dd3fc', fontWeight: '700' },
-  unassigned: { color: theme.textDim, fontSize: 12, marginTop: 10, fontStyle: 'italic' },
-  qtyRow: { marginTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border, paddingTop: 10 },
-  qtyCaption: { color: theme.textMuted, fontSize: 12, marginBottom: 8 },
-  qtyControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 8,
-    backgroundColor: theme.surfaceElevated,
-    borderWidth: 1,
-    borderColor: theme.border,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  stepBtnText: { color: theme.text, fontSize: 22, fontWeight: '600' },
-  qtyInput: {
-    flex: 1,
-    minWidth: 72,
-    borderWidth: 1,
-    borderColor: '#334155',
+  editPacketBtnText: { color: '#93c5fd', fontWeight: '700' },
+  inlayClose: {
+    marginTop: 12,
+    paddingVertical: 12,
     borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    color: '#f8fafc',
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
+    backgroundColor: '#334155',
+    alignItems: 'center',
   },
-  rowSpinner: { marginTop: 8 },
+  inlayCloseText: { color: '#f8fafc', fontWeight: '700' },
   error: { color: theme.danger, paddingHorizontal: 12, marginBottom: 8 },
   empty: { color: theme.textDim, textAlign: 'center', marginTop: 32 },
 });

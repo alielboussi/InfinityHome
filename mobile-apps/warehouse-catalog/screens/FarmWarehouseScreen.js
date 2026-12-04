@@ -14,7 +14,11 @@ import {
   View,
 } from 'react-native';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
-import { isCatalogLocationStockIncreaseAllowed } from '../shared/mobileAccessManifest';
+import {
+  isCatalogLocationStockIncreaseAllowed,
+  isCatalogPageLabelPrintAllowed,
+} from '../shared/mobileAccessManifest';
+import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { FARM_GROUP_WAREHOUSE_DEFS } from '../vendor/repoSrc/constants/farmWarehouseLocations.js';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
@@ -34,6 +38,8 @@ import {
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
+import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
 import {
   readWarehouseFootprintCapacityM3,
@@ -203,6 +209,8 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
   onOpen,
   warehouses,
   canIncreaseStock,
+  canPrintLabel,
+  onPrintLabel,
   onPreviewImage,
   farmLocationId,
   locationFilterId,
@@ -231,17 +239,15 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
   const grand = grandFromRooms
     || Math.max(0, Math.floor(Number(group.totalFarm ?? product?.grand_qty ?? product?.farm_qty ?? product?.quantity) || 0));
   return (
-    <Pressable
-      style={({ pressed }) => [
+    <View
+      style={[
         farmCardStyles.gridCard,
-        pressed && farmCardStyles.cardPressed,
         cardBusy && farmCardStyles.cardBusy,
       ]}
-      disabled={Boolean(busyId)}
-      onPress={() => onOpen(group)}
     >
       <View style={farmCardStyles.cardPress}>
         <View style={farmCardStyles.cardBody}>
+          <View style={farmCardStyles.thumbWrap}>
           {cardImage && !canIncreaseStock ? (
             <Pressable
               onPress={() => onPreviewImage?.(cardImage, group.displayName)}
@@ -251,8 +257,19 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
               <CatalogUniformThumb uri={cardImage} />
             </Pressable>
           ) : (
-            <CatalogUniformThumb uri={cardImage} />
+            <Pressable disabled={Boolean(busyId)} onPress={() => onOpen(group)}>
+              <CatalogUniformThumb uri={cardImage} />
+            </Pressable>
           )}
+          {canPrintLabel ? (
+            <View style={farmCardStyles.printFab} pointerEvents="box-none">
+              <CatalogLabelPrintIconButton
+                onPress={() => onPrintLabel?.(group, product)}
+              />
+            </View>
+          ) : null}
+          </View>
+          <Pressable disabled={Boolean(busyId)} onPress={() => onOpen(group)}>
           <Text style={farmCardStyles.cardTitle} numberOfLines={2}>{group.displayName}</Text>
           <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
           <Text style={farmCardStyles.cardDims} numberOfLines={1}>
@@ -270,7 +287,9 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           <Text style={farmCardStyles.cardCat} numberOfLines={1}>
             {readFarmCatalogNumber(product) ? `Cat. # ${readFarmCatalogNumber(product)}` : ' '}
           </Text>
+          </Pressable>
         </View>
+        <Pressable disabled={Boolean(busyId)} onPress={() => onOpen(group)}>
         <View style={farmCardStyles.qtyFooter}>
           {rooms.map((wh) => {
             const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
@@ -287,8 +306,9 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
             </Text>
           ) : null}
         </View>
+        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 });
 
@@ -310,6 +330,8 @@ const farmCardStyles = StyleSheet.create({
   cardBusy: { opacity: 0.7 },
   cardPress: { flex: 1, padding: 6, paddingBottom: 4, justifyContent: 'space-between' },
   cardBody: { flexShrink: 1 },
+  thumbWrap: { position: 'relative' },
+  printFab: { position: 'absolute', top: 8, left: 8, zIndex: 2 },
   qtyTotal: { marginTop: 2 },
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
   cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
@@ -343,6 +365,8 @@ export default function FarmWarehouseScreen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
   const canIncreaseStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', userEmail);
+  const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_farm_1', userEmail);
+  const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [catalogDraftById, setCatalogDraftById] = useState({});
   const [routeDraftById, setRouteDraftById] = useState({});
 
@@ -437,10 +461,10 @@ export default function FarmWarehouseScreen() {
 
   const categoryFilterActive = selectedCategoryIds.size > 0;
 
-  const groups = useMemo(() => {
+  const groupsForLocation = useCallback((locId, qtyZero) => {
     const q = String(search || '').trim().toLowerCase();
     return allGroups.filter((group) => {
-      const scopeQty = farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId);
+      const scopeQty = farmGroupScopeQty(group, locId, warehouses, farmLocationId);
       if (selectedCategoryIds.size > 0) {
         const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
         if (!inCat) return false;
@@ -452,7 +476,7 @@ export default function FarmWarehouseScreen() {
             || String(item.family_sku || '').toLowerCase().includes(q),
         );
       if (!matchesSearch) return false;
-      if (qtyZeroActive) {
+      if (qtyZero) {
         if (scopeQty > 0) return false;
       } else if (scopeQty <= 0 && !q) {
         return false;
@@ -463,11 +487,25 @@ export default function FarmWarehouseScreen() {
     allGroups,
     search,
     selectedCategoryIds,
-    locationFilterId,
     warehouses,
     farmLocationId,
-    qtyZeroActive,
   ]);
+
+  const farmTabIds = useMemo(
+    () => ['', ...((warehouses.length ? warehouses : [{ id: farmLocationId || 'farm' }]).map((w) => String(w.id)))],
+    [warehouses, farmLocationId],
+  );
+  const mountedFarmTabs = useCatalogKeepAliveIds(locationFilterId, farmTabIds);
+
+  const groupsByTab = useMemo(() => {
+    const next = {};
+    farmTabIds.forEach((id) => {
+      next[id] = groupsForLocation(id, !id && qtyZeroActive);
+    });
+    return next;
+  }, [farmTabIds, groupsForLocation, qtyZeroActive]);
+
+  const groups = groupsByTab[locationFilterId] || groupsByTab[''] || [];
 
   const toggleCategoryFilterId = useCallback((id) => {
     setSelectedCategoryIds((prev) => {
@@ -506,7 +544,6 @@ export default function FarmWarehouseScreen() {
   }, [products, locationFilterId, resolveProductLocQty]);
 
   const warehouseFootprintSummaries = useMemo(() => {
-    if (!allWarehousesTab) return [];
     return warehouses.filter((wh) => String(wh.id || '').length > 8).map((wh) => {
       const vol = sumFarmProductsStockVolumeM3(products, {
         resolveLocQty: (item) => resolveProductLocQty(item, wh.id),
@@ -521,7 +558,7 @@ export default function FarmWarehouseScreen() {
         utilization: warehouseUtilizationPercent(vol.stockM3, capacityM3),
       };
     });
-  }, [allWarehousesTab, warehouses, products, resolveProductLocQty]);
+  }, [warehouses, products, resolveProductLocQty]);
 
   const allWarehousesFootprintTotals = useMemo(() => {
     let stockM3 = 0;
@@ -682,21 +719,37 @@ export default function FarmWarehouseScreen() {
     }
   };
 
-  const renderGroupCard = useCallback(
-    ({ item: group }) => (
-      <FarmGroupListRow
-        group={group}
-        busyId={busyId}
-        onOpen={openInlay}
-        warehouses={warehouses}
-        canIncreaseStock={canIncreaseStock}
-        onPreviewImage={openPhotoPreview}
-        farmLocationId={farmLocationId}
-        locationFilterId={locationFilterId}
-      />
-    ),
-    [busyId, canIncreaseStock, farmLocationId, locationFilterId, openInlay, openPhotoPreview, warehouses],
-  );
+  const openFarmLabelPrint = useCallback((group, product) => {
+    const host = product || group?.items?.[0] || {};
+    const qty = Math.max(
+      1,
+      Math.floor(Number(group?.totalFarm ?? host.grand_qty ?? host.farm_qty ?? host.quantity) || 1),
+    );
+    setLabelPrintItem({
+      name: group?.displayName || host.name,
+      sku: host.family_sku || host.sku,
+      defaultCopies: qty,
+      catalogNumber: readFarmCatalogNumber(host),
+      dimLength: host.dim_length,
+      dimWidth: host.dim_width,
+      dimHeight: host.dim_height,
+    });
+  }, []);
+
+  const renderGroupCardFor = useCallback((locId) => ({ item: group }) => (
+    <FarmGroupListRow
+      group={group}
+      busyId={busyId}
+      onOpen={openInlay}
+      warehouses={warehouses}
+      canIncreaseStock={canIncreaseStock}
+      canPrintLabel={canPrintLabel}
+      onPrintLabel={openFarmLabelPrint}
+      onPreviewImage={openPhotoPreview}
+      farmLocationId={farmLocationId}
+      locationFilterId={locId}
+    />
+  ), [busyId, canIncreaseStock, canPrintLabel, farmLocationId, openFarmLabelPrint, openInlay, openPhotoPreview, warehouses]);
 
   const hasSearch = Boolean(String(search || '').trim());
   const hasFilters = hasSearch || Boolean(locationFilterId) || categoryFilterActive;
@@ -798,32 +851,61 @@ export default function FarmWarehouseScreen() {
         <ActivityIndicator color={theme.primary} style={{ marginVertical: 16 }} />
       ) : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      <FlatList
-        style={styles.list}
-        data={groups}
-        keyExtractor={(group) => group.key}
-        ListHeaderComponent={listHeader}
-        refreshing={refreshing}
-        onRefresh={() => loadProducts({ fromPull: true })}
-        numColumns={2}
-        columnWrapperStyle={styles.gridRow}
-        contentContainerStyle={groups.length === 0 ? styles.listEmpty : styles.gridContent}
-        renderItem={renderGroupCard}
-        initialNumToRender={12}
-        maxToRenderPerBatch={16}
-        windowSize={7}
-        removeClippedSubviews
-        keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          !loading && !error ? (
-            <Text style={styles.emptyText}>
-              {hasFilters
-                ? 'No warehouse products match this search or filter.'
-                : 'No warehouse products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.'}
-            </Text>
-          ) : null
-        }
-      />
+      <View style={styles.list}>
+        {farmTabIds.map((locId) => {
+          const paneGroups = groupsByTab[locId] || [];
+          const summary = warehouseFootprintSummaries.find((row) => String(row.wh.id) === String(locId));
+          const paneHeader = !locId
+            ? (
+              <FarmWarehouseFootprintPanel
+                title="All warehouses"
+                hideDimensions
+                stockM3={allWarehousesFootprintTotals.stockM3}
+                capacityM3={allWarehousesFootprintTotals.capacityM3}
+                linesMissingDims={allWarehousesFootprintTotals.linesMissingDims}
+              />
+            )
+            : (summary ? (
+              <FarmWarehouseFootprintPanel
+                warehouse={summary.wh}
+                stockM3={summary.stockM3}
+                linesMissingDims={summary.linesMissingDims}
+                onSaved={handleWarehouseFootprintSaved}
+              />
+            ) : null);
+          return (
+            <CatalogKeepAlivePane
+              key={locId || 'all'}
+              mounted={mountedFarmTabs.has(locId)}
+              active={String(locationFilterId) === String(locId)}
+            >
+              <FlatList
+                style={styles.list}
+                data={paneGroups}
+                keyExtractor={(group) => group.key}
+                ListHeaderComponent={paneHeader}
+                refreshing={refreshing}
+                onRefresh={() => loadProducts({ fromPull: true })}
+                numColumns={2}
+                columnWrapperStyle={styles.gridRow}
+                contentContainerStyle={paneGroups.length === 0 ? styles.listEmpty : styles.gridContent}
+                renderItem={renderGroupCardFor(locId)}
+                keyboardShouldPersistTaps="handled"
+                ListEmptyComponent={
+                  !loading && !error ? (
+                    <Text style={styles.emptyText}>
+                      {hasFilters
+                        ? 'No warehouse products match this search or filter.'
+                        : 'No warehouse products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.'}
+                    </Text>
+                  ) : null
+                }
+                {...CATALOG_LIST_PERF}
+              />
+            </CatalogKeepAlivePane>
+          );
+        })}
+      </View>
 
       {/* Variant / Stock Inlay Modal */}
       <Modal visible={Boolean(inlayGroup)} transparent animationType="fade" onRequestClose={closeInlay}>
@@ -1042,6 +1124,11 @@ export default function FarmWarehouseScreen() {
         uri={photoPreview?.uri}
         title={photoPreview?.title}
         onClose={() => setPhotoPreview(null)}
+      />
+      <CatalogLabelPrintModal
+        visible={Boolean(labelPrintItem)}
+        item={labelPrintItem}
+        onClose={() => setLabelPrintItem(null)}
       />
     </View>
   );

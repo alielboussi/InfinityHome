@@ -47,11 +47,45 @@ export function isWarehouseProductFormInsertAllowed(grant) {
   return isWarehouseCatalogAddProductAllowed(grant);
 }
 
-/** /user-access — Zebra label print on warehouse catalog product/packet cards. */
+/** Pages that can show a Print Labels Yes/No on /user-access. */
+export const CATALOG_LABEL_PRINT_PAGE_IDS = Object.freeze([
+  'warehouse_products',
+  'warehouse_farm_1',
+  'warehouse_storerooms',
+  'warehouse_packets',
+]);
+
+/** /user-access — Zebra print on a catalog page (Floors uses warehouse_catalog_label_print). */
+export function isCatalogPageLabelPrintAllowed(grant, screenId, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  if (!grant) return false;
+  const id = String(screenId || '');
+  if (id === 'warehouse_products' || id === 'warehouse_floor_2' || id === 'warehouse_incomplete_products') {
+    return grant.warehouse_catalog_label_print === 'allow';
+  }
+  if (id === 'warehouse_storerooms' || LEGACY_STOREROOM_SCREEN_IDS.includes(id)) {
+    const map = grant.location_label_print || {};
+    return map.warehouse_storerooms === 'allow'
+      || map[id] === 'allow'
+      || grant.warehouse_catalog_label_print === 'allow';
+  }
+  if (id === 'warehouse_farm_1' || id === 'warehouse_packets') {
+    return grant.location_label_print?.[id] === 'allow'
+      || grant.warehouse_catalog_label_print === 'allow';
+  }
+  return grant.location_label_print?.[id] === 'allow';
+}
+
+/** True if the user may print Zebra labels on any catalog page (API gate). */
 export function isWarehouseCatalogLabelPrintAllowed(grant, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   if (!grant) return false;
-  return grant.warehouse_catalog_label_print === 'allow';
+  if (grant.warehouse_catalog_label_print === 'allow') return true;
+  const map = grant.location_label_print || {};
+  if (map.warehouse_farm_1 === 'allow' || map.warehouse_packets === 'allow' || map.warehouse_storerooms === 'allow') {
+    return true;
+  }
+  return LEGACY_STOREROOM_SCREEN_IDS.some((id) => map[id] === 'allow');
 }
 
 /** /user-access — import/upload product photo on warehouse catalog cards and product form. */
@@ -230,7 +264,6 @@ export const MOBILE_DASHBOARD_NAV_SCREEN_IDS = Object.freeze([
   'warehouse_packets',
   'warehouse_unused_packets',
   'warehouse_incomplete_products',
-  'hassan_kitwe_orders',
 ]);
 
 /** Every navigable screen (CI + defaults). */
@@ -258,7 +291,7 @@ export const MOBILE_SCREENS = Object.freeze([
   {
     id: 'warehouse_farm_1',
     label: 'Warehouses',
-    description: 'Farm, PEP, Lubambe, Factory, and Aluminium Warehouse stock — same catalog; grand total sums the SKU',
+    description: 'Farm, PEP, Lubambe, Factory, and Exterior Room stock — same catalog; grand total sums the SKU',
     permissionMatrix: true,
     supportsLocationStockAndPhoto: true,
   },
@@ -299,7 +332,7 @@ export const MOBILE_SCREENS = Object.freeze([
   {
     id: 'warehouse_packets',
     label: 'Packets',
-    description: 'Search packets and adjust warehouse carton qty',
+    description: 'Search packets and view warehouse carton qty',
     permissionMatrix: true,
   },
   {
@@ -312,18 +345,12 @@ export const MOBILE_SCREENS = Object.freeze([
     id: 'hassan_kitwe_orders',
     label: 'Hassan orders',
     description: 'Hassan Awad quote lines received into Kitwe (awaiting customer release)',
-    permissionMatrix: true,
+    permissionMatrix: false,
   },
   {
     id: 'kitwe_send_delivery',
     label: 'Send to Kitwe',
     description: 'Production app: factory truck delivery → Hassan acceptance',
-    permissionMatrix: false,
-  },
-  {
-    id: 'warehouse_scan',
-    label: 'Barcode scan',
-    description: 'Scan Code 128 or QR (inside warehouse products)',
     permissionMatrix: false,
   },
   {
@@ -370,7 +397,6 @@ const SCREEN_NAV_ROUTE = Object.freeze({
 });
 
 const WAREHOUSE_PRODUCTS_CHILD_SCREENS = Object.freeze([
-  'warehouse_scan',
   'warehouse_product_detail',
   'warehouse_packet_form',
   'warehouse_product_form',
@@ -669,9 +695,17 @@ export function defaultMobileAccessGrant() {
   });
   const locationStockIncrease = {};
   const locationPhotoUpload = {};
+  const locationLabelPrint = {
+    warehouse_farm_1: 'deny',
+    warehouse_storerooms: 'deny',
+    warehouse_packets: 'deny',
+  };
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     locationStockIncrease[id] = 'deny';
     locationPhotoUpload[id] = 'deny';
+  });
+  LEGACY_STOREROOM_SCREEN_IDS.forEach((id) => {
+    locationLabelPrint[id] = 'deny';
   });
   return {
     app: 'warehouse-catalog',
@@ -692,6 +726,7 @@ export function defaultMobileAccessGrant() {
     orders_app: 'deny',
     location_stock_increase: locationStockIncrease,
     location_photo_upload: locationPhotoUpload,
+    location_label_print: locationLabelPrint,
     screens,
   };
 }
@@ -894,8 +929,22 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   const rawPhotoUp = grant?.location_photo_upload && typeof grant.location_photo_upload === 'object'
     ? grant.location_photo_upload
     : {};
+  const rawLabelPrint = grant?.location_label_print && typeof grant.location_label_print === 'object'
+    ? grant.location_label_print
+    : {};
   merged.location_stock_increase = {};
   merged.location_photo_upload = {};
+  merged.location_label_print = {
+    warehouse_farm_1: (rawLabelPrint.warehouse_farm_1 === 'allow' || rawLabelPrint.warehouse_farm_1 === true)
+      ? 'allow'
+      : 'deny',
+    warehouse_storerooms: (rawLabelPrint.warehouse_storerooms === 'allow' || rawLabelPrint.warehouse_storerooms === true)
+      ? 'allow'
+      : 'deny',
+    warehouse_packets: (rawLabelPrint.warehouse_packets === 'allow' || rawLabelPrint.warehouse_packets === true)
+      ? 'allow'
+      : 'deny',
+  };
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     merged.location_stock_increase[id] = (
       rawStockInc[id] === 'allow' || rawStockInc[id] === true
@@ -904,6 +953,14 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
       : 'deny';
     merged.location_photo_upload[id] = (
       rawPhotoUp[id] === 'allow' || rawPhotoUp[id] === true
+    )
+      ? 'allow'
+      : 'deny';
+  });
+  LEGACY_STOREROOM_SCREEN_IDS.forEach((id) => {
+    merged.location_label_print[id] = (
+      rawLabelPrint[id] === 'allow' || rawLabelPrint[id] === true
+      || merged.location_label_print.warehouse_storerooms === 'allow'
     )
       ? 'allow'
       : 'deny';

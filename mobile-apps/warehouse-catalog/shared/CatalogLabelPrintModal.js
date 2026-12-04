@@ -25,6 +25,9 @@ export default function CatalogLabelPrintModal({
   const name = String(item?.name || '').trim();
   const sku = String(item?.sku || '').trim();
   const color = String(item?.color || '').trim();
+  const boxLine = String(item?.boxLine || item?.box_line || '').trim();
+  const boxRowKind = String(item?.boxRowKind || item?.box_row_kind || '').trim();
+  const catalogNumber = String(item?.catalogNumber || item?.catalog_number || '').trim();
   const boxUnitsPerCarton = Math.max(0, Math.floor(Number(item?.boxUnitsPerCarton) || 0));
   const photoFloor = String(item?.photoFloor || item?.photo_floor || 'floor1').trim() || 'floor1';
   const dimLength = item?.dimLength ?? item?.dim_length ?? '';
@@ -78,6 +81,9 @@ export default function CatalogLabelPrintModal({
         copies: printCopies,
         color,
         boxUnitsPerCarton,
+        boxLine,
+        boxRowKind,
+        catalogNumber,
         dimLength,
         dimWidth,
         dimHeight,
@@ -96,6 +102,9 @@ export default function CatalogLabelPrintModal({
             printedAt: label.printed_at,
             color: label.color || color,
             boxUnitsPerCarton,
+            boxLine,
+            boxRowKind,
+            catalogNumber,
             dimLength,
             dimWidth,
             dimHeight,
@@ -240,9 +249,12 @@ export default function CatalogLabelPrintModal({
 export function CatalogLabelPrintIconButton({ onPress, disabled }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={(evt) => {
+        evt?.stopPropagation?.();
+        onPress?.();
+      }}
       disabled={disabled}
-      hitSlop={8}
+      hitSlop={10}
       style={[styles.iconBtn, disabled && styles.iconBtnDisabled]}
       accessibilityLabel="Print Zebra label"
       accessibilityRole="button"

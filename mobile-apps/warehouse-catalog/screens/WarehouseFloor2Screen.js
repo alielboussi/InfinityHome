@@ -19,7 +19,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
   isCatalogLocationPhotoUploadAllowed,
-  isWarehouseCatalogLabelPrintAllowed,
+  isCatalogPageLabelPrintAllowed,
   isWarehouseFloor2CreateProductAllowed,
 } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
@@ -32,6 +32,7 @@ import {
 } from '../shared/warehouseCatalogStore';
 import { resolveWarehouseCategoryNameFromList } from '../shared/warehouseCategoryLookup';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import {
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
@@ -163,7 +164,7 @@ export default function WarehouseFloor2Screen() {
   const userEmail = useSharedMobileAccessUserEmail();
   const canUploadPhoto = isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_floor_2', userEmail);
   const canCreateFloor2Prod = isWarehouseFloor2CreateProductAllowed(grant, userEmail);
-  const canPrintLabel = isWarehouseCatalogLabelPrintAllowed(grant, userEmail);
+  const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_products', userEmail);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -532,11 +533,8 @@ export default function WarehouseFloor2Screen() {
         onRefresh={() => loadProducts({ fromPull: true })}
         contentContainerStyle={groups.length === 0 ? styles.listEmpty : styles.gridContent}
         renderItem={renderGroupCard}
-        initialNumToRender={12}
-        maxToRenderPerBatch={16}
-        windowSize={7}
-        removeClippedSubviews
         keyboardShouldPersistTaps="handled"
+        {...CATALOG_LIST_PERF}
         ListEmptyComponent={
           !loading && !error ? (
             <Text style={styles.emptyText}>

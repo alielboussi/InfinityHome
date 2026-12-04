@@ -4,10 +4,9 @@ import { apiUrl, withApiHeaders } from '../utils/apiUrl';
 import {
   buildMobileScreenAccessRow,
   defaultMobileAccessGrant,
-  FLOOR2_AND_STOREROOM_SCREEN_IDS,
+  CATALOG_LABEL_PRINT_PAGE_IDS,
   getMobilePermissionMatrixScreens,
-  isCatalogLocationPhotoUploadAllowed,
-  isCatalogLocationStockIncreaseAllowed,
+  isCatalogPageLabelPrintAllowed,
   isMobileScreenAccessAllowed,
   sanitizeMobileAccessGrantForUser,
   USER_ACCESS_CATALOG_APP_LABEL,
@@ -41,8 +40,6 @@ function normalizeGrant(raw) {
   return sanitizeMobileAccessGrantForUser(raw || defaultMobileAccessGrant(), '');
 }
 
-const LOCATION_RIGHTS_SET = new Set(FLOOR2_AND_STOREROOM_SCREEN_IDS);
-
 export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
   const [grant, setGrant] = useState(() => normalizeGrant(userRow?.mobile_access));
   const [appDisplayName, setAppDisplayName] = useState(() => userRow?.mobile_display_name || '');
@@ -63,6 +60,27 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const setPageLabelPrint = (screenId, allowed) => {
+    setGrant((prev) => {
+      if (screenId === 'warehouse_products') {
+        return {
+          ...prev,
+          warehouse_catalog_label_print: allowed ? 'allow' : 'deny',
+        };
+      }
+      const next = {
+        ...(prev.location_label_print || {}),
+        [screenId]: allowed ? 'allow' : 'deny',
+      };
+      if (screenId === 'warehouse_storerooms') {
+        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
+          next[id] = allowed ? 'allow' : 'deny';
+        });
+      }
+      return { ...prev, location_label_print: next };
+    });
+  };
+
   const setScreenAccess = (screenId, allowed) => {
     setGrant((prev) => {
       const screens = {
@@ -75,36 +93,6 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
         });
       }
       return { ...prev, screens };
-    });
-  };
-
-  const setLocationStockIncrease = (screenId, allowed) => {
-    setGrant((prev) => {
-      const next = {
-        ...(prev.location_stock_increase || {}),
-        [screenId]: allowed ? 'allow' : 'deny',
-      };
-      if (screenId === 'warehouse_storerooms') {
-        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
-          next[id] = allowed ? 'allow' : 'deny';
-        });
-      }
-      return { ...prev, location_stock_increase: next };
-    });
-  };
-
-  const setLocationPhotoUpload = (screenId, allowed) => {
-    setGrant((prev) => {
-      const next = {
-        ...(prev.location_photo_upload || {}),
-        [screenId]: allowed ? 'allow' : 'deny',
-      };
-      if (screenId === 'warehouse_storerooms') {
-        ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
-          next[id] = allowed ? 'allow' : 'deny';
-        });
-      }
-      return { ...prev, location_photo_upload: next };
     });
   };
 
@@ -142,8 +130,7 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
           </h3>
           <p className="mobile-access-panel__hint">
             Users always open the <strong>dashboard</strong> first. <strong>Yes</strong> adds a button for that screen;
-            <strong> No</strong> blocks it entirely. For <strong>Floor 2</strong> and <strong>Storerooms 1–3</strong>,
-            you can also choose whether the user can increase stock qty or upload/import photos on that page.
+            <strong> No</strong> blocks it entirely. <strong>Print Labels</strong> enables Zebra print on Floors, Warehouses, Storerooms, and Packets.
           </p>
         </div>
         <div className="mobile-access-panel__head-actions">
@@ -187,20 +174,14 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
               <tr>
                 <th className="mobile-access-matrix__screen-col">Page</th>
                 <th className="mobile-access-matrix__access-col">Access</th>
-                <th className="mobile-access-matrix__access-col">Qty Increase</th>
-                <th className="mobile-access-matrix__access-col">Image Upload</th>
                 <th className="mobile-access-matrix__access-col">Print Labels</th>
               </tr>
             </thead>
             <tbody>
               {matrixScreens.map((screen) => {
                 const allowed = isMobileScreenAccessAllowed(grant, screen.id);
-                const hasLocationRights = LOCATION_RIGHTS_SET.has(screen.id);
-                const isFloorsScreen = screen.id === 'warehouse_products';
-                const stockIncAllowed = isCatalogLocationStockIncreaseAllowed(grant, screen.id, '');
-                const photoUpAllowed = isCatalogLocationPhotoUploadAllowed(grant, screen.id, '');
-                const floor1PhotoAllowed = grant.warehouse_catalog_photo_import === 'allow';
-                const floor1LabelAllowed = grant.warehouse_catalog_label_print === 'allow';
+                const canTogglePrint = CATALOG_LABEL_PRINT_PAGE_IDS.includes(screen.id);
+                const printAllowed = isCatalogPageLabelPrintAllowed(grant, screen.id, '');
                 return (
                   <tr key={screen.id}>
                     <td className="mobile-access-matrix__screen-col" title={screen.description}>
@@ -218,58 +199,12 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                       </select>
                     </td>
                     <td className="mobile-access-matrix__access-col">
-                      {hasLocationRights ? (
+                      {canTogglePrint ? (
                         <select
                           className="mobile-access-yesno"
-                          value={stockIncAllowed ? 'yes' : 'no'}
-                          onChange={(e) => setLocationStockIncrease(screen.id, e.target.value === 'yes')}
-                          aria-label={`${screen.label} qty stock increase`}
-                        >
-                          <option value="yes">Yes</option>
-                          <option value="no">No</option>
-                        </select>
-                      ) : (
-                        <span style={{ color: 'var(--br-subtle, #64748b)' }}>—</span>
-                      )}
-                    </td>
-                    <td className="mobile-access-matrix__access-col">
-                      {isFloorsScreen ? (
-                        <select
-                          className="mobile-access-yesno"
-                          value={floor1PhotoAllowed ? 'yes' : 'no'}
-                          onChange={(e) => setGrant((prev) => ({
-                            ...prev,
-                            warehouse_catalog_photo_import: e.target.value === 'yes' ? 'allow' : 'deny',
-                          }))}
-                          aria-label="Floors image upload"
-                        >
-                          <option value="yes">Yes</option>
-                          <option value="no">No</option>
-                        </select>
-                      ) : hasLocationRights ? (
-                        <select
-                          className="mobile-access-yesno"
-                          value={photoUpAllowed ? 'yes' : 'no'}
-                          onChange={(e) => setLocationPhotoUpload(screen.id, e.target.value === 'yes')}
-                          aria-label={`${screen.label} image upload`}
-                        >
-                          <option value="yes">Yes</option>
-                          <option value="no">No</option>
-                        </select>
-                      ) : (
-                        <span style={{ color: 'var(--br-subtle, #64748b)' }}>—</span>
-                      )}
-                    </td>
-                    <td className="mobile-access-matrix__access-col">
-                      {isFloorsScreen ? (
-                        <select
-                          className="mobile-access-yesno"
-                          value={floor1LabelAllowed ? 'yes' : 'no'}
-                          onChange={(e) => setGrant((prev) => ({
-                            ...prev,
-                            warehouse_catalog_label_print: e.target.value === 'yes' ? 'allow' : 'deny',
-                          }))}
-                          aria-label="Floors print Zebra labels"
+                          value={printAllowed ? 'yes' : 'no'}
+                          onChange={(e) => setPageLabelPrint(screen.id, e.target.value === 'yes')}
+                          aria-label={`${screen.label} print Zebra labels`}
                         >
                           <option value="yes">Yes</option>
                           <option value="no">No</option>

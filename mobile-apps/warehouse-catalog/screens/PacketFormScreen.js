@@ -44,7 +44,6 @@ export default function PacketFormScreen({ route, navigation }) {
   const [dimLength, setDimLength] = useState(prefill.dim_length != null ? String(prefill.dim_length) : '');
   const [dimWidth, setDimWidth] = useState(prefill.dim_width != null ? String(prefill.dim_width) : '');
   const [dimHeight, setDimHeight] = useState(prefill.dim_height != null ? String(prefill.dim_height) : '');
-  const [initialQty, setInitialQty] = useState('0');
   const [busy, setBusy] = useState(false);
   const [skuGenBusy, setSkuGenBusy] = useState(false);
   const [error, setError] = useState('');
@@ -115,27 +114,23 @@ export default function PacketFormScreen({ route, navigation }) {
   );
 
   useEffect(() => {
-    if (!isEdit) focusSku();
-  }, [focusSku, isEdit]);
+    if (!isEdit) {
+      navigation.goBack();
+      return;
+    }
+    focusSku();
+  }, [focusSku, isEdit, navigation]);
 
   const normalizeSkuField = () => {
     const normalized = normalizeWarehousePacketScan(sku);
     if (normalized && normalized !== sku.trim()) setSku(normalized);
   };
 
-  const resetForNextPacket = () => {
-    setSku('');
-    setName('');
-    setPacketNumber('');
-    setQtyPerProduct('1');
-    setDimLength('');
-    setDimWidth('');
-    setDimHeight('');
-    setInitialQty('0');
-    keepSkuKeyboard();
-  };
-
   const onSave = async () => {
+    if (!isEdit) {
+      setError('New packets cannot be added in this app.');
+      return;
+    }
     if (!warehouseLocationId) {
       setError('Warehouse location is not configured.');
       return;
@@ -178,18 +173,6 @@ export default function PacketFormScreen({ route, navigation }) {
         navigation.goBack();
         return;
       }
-      await warehouseMobileRequest('packet-create', {
-        ...payload,
-        initial_quantity: Number(initialQty) || 0,
-      });
-      await rememberLabelName({
-        sku: normalizedSku,
-        kind: LABEL_NAME_MEMORY_KIND.PACKET,
-        name: name.trim(),
-      });
-      refreshGlobalCatalog({ force: true, background: true, fullPackets: true }).catch(() => {});
-      setNotice('Packet saved. Scan the next packet SKU.');
-      resetForNextPacket();
     } catch (err) {
       setError(err?.message || 'Save failed.');
       if (!isEdit) keepSkuKeyboard();
@@ -295,21 +278,10 @@ export default function PacketFormScreen({ route, navigation }) {
           keyboardType="decimal-pad"
           onFocus={() => scrollFieldIntoView(qtySectionY.current)}
         />
-        {!isEdit && (
-          <Field
-            label="Qty on hand (warehouse)"
-            value={initialQty}
-            onChangeText={setInitialQty}
-            keyboardType="number-pad"
-            onFocus={() => scrollFieldIntoView(qtySectionY.current)}
-          />
-        )}
       </View>
-      {isEdit ? (
-        <Text style={styles.hint}>
-          Carton on-hand qty is adjusted on the packets list. SKU, name, packet #, qty per product, and carton dimensions save here.
-        </Text>
-      ) : null}
+      <Text style={styles.hint}>
+        SKU, name, packet #, qty per product, and carton dimensions save here. Carton on-hand qty is not edited in this app.
+      </Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       <Pressable
@@ -318,7 +290,7 @@ export default function PacketFormScreen({ route, navigation }) {
         disabled={busy}
       >
         <Text style={formButtonStyles.primaryText}>
-          {busy ? 'Saving…' : isEdit ? 'Save changes' : 'Create packet'}
+          {busy ? 'Saving…' : 'Save changes'}
         </Text>
       </Pressable>
     </WarehouseCatalogFormScroll>

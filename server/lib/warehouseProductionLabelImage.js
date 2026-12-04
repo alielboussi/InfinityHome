@@ -31,6 +31,7 @@ import {
 import {
   productionLabelIncludesBoxRow,
   resolveProductionLabelBoxLine,
+  resolveProductionLabelBoxRowLabel,
 } from './warehouseProductionLabelBox.js';
 import {
   formatProductionLabelDimensionsLine,
@@ -47,7 +48,7 @@ const BORDER = '#1e3a5f';
 const COMPANY_FONT_PX = 11;
 const ROW_FONT_PX = FONT_PT;
 export function buildProductionLabelMeta({
-  name, sku, printedAt, color, boxLine, boxUnitsPerCarton, dimensionsLine, dimLength, dimWidth, dimHeight,
+  name, sku, printedAt, color, boxLine, boxUnitsPerCarton, boxRowKind, boxRowLabel, dimensionsLine, dimLength, dimWidth, dimHeight,
   photoFloor, catalogNumber, catalog_number,
 } = {}) {
   const at = printedAt ? new Date(printedAt) : new Date();
@@ -69,6 +70,7 @@ export function buildProductionLabelMeta({
     name: cleanName,
     color: cleanColor,
     box_line: cleanBoxLine,
+    box_row_label: resolveProductionLabelBoxRowLabel({ boxRowKind, boxRowLabel }),
     dimensions_line: cleanDimensions,
     catalog_number: String(catalogNumber || catalog_number || '').trim().toUpperCase(),
     image_qr_url: buildProductPhotoQrUrl(cleanSku, { photoFloor }),
@@ -172,11 +174,11 @@ function catalogBadgeSvg({ leftPx, topPx, sizePx, value }) {
 }
 
 export async function buildWarehouseProductionLabelPngBuffer({
-  name, sku, printedAt, color, boxLine, boxUnitsPerCarton, dimensionsLine, dimLength, dimWidth, dimHeight,
+  name, sku, printedAt, color, boxLine, boxUnitsPerCarton, boxRowKind, boxRowLabel, dimensionsLine, dimLength, dimWidth, dimHeight,
   photoFloor, catalogNumber, catalog_number,
 } = {}) {
   const meta = buildProductionLabelMeta({
-    name, sku, printedAt, color, boxLine, boxUnitsPerCarton, dimensionsLine, dimLength, dimWidth, dimHeight,
+    name, sku, printedAt, color, boxLine, boxUnitsPerCarton, boxRowKind, boxRowLabel, dimensionsLine, dimLength, dimWidth, dimHeight,
     photoFloor, catalogNumber, catalog_number,
   });
   const layout = computeProductionLabelLayout({
@@ -245,7 +247,7 @@ export async function buildWarehouseProductionLabelPngBuffer({
       labelXpx,
       valueXpx,
       rowYpx: textBaseline(layout.boxRowMm, ROW_TEXT_MM),
-      label: FIELD_LABELS.pack,
+      label: meta.box_row_label || FIELD_LABELS.pack,
       value: meta.box_line,
     })
     : ''}

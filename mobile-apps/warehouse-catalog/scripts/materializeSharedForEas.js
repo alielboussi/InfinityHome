@@ -51,11 +51,45 @@ function filesAreIdentical(src, dest) {
   }
 }
 
-const RETRYABLE_COPY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN']);
+const RETRYABLE_COPY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN', 'EEXIST']);
 
 function sleep(ms) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { /* sync wait — postinstall only */ }
+}
+
+function isRetryableCopyError(err) {
+  const code = String(err?.code || '').toUpperCase();
+  if (RETRYABLE_COPY_CODES.has(code)) return true;
+  if (Number(err?.errno) === 1224) return true;
+  return /user-mapped section/i.test(String(err?.message || ''));
+}
+
+function sameRealPath(a, b) {
+  try {
+    return fs.existsSync(a) && fs.existsSync(b) && fs.realpathSync(a) === fs.realpathSync(b);
+  } catch {
+    return false;
+  }
+}
+
+/** Overlay a tree without Node cpSync (Windows ERROR_USER_MAPPED_FILE / 1224). */
+function copyDirMerge(src, dest) {
+  if (!fs.existsSync(src) || sameRealPath(src, dest)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const name of fs.readdirSync(src)) {
+    if (name === '.' || name === '..' || name === 'node_modules') continue;
+    const from = path.join(src, name);
+    const to = path.join(dest, name);
+    let st;
+    try {
+      st = fs.lstatSync(from);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) copyDirMerge(from, to);
+    else if (st.isFile()) copyFileOverwrite(from, to);
+  }
 }
 
 /** Windows-safe overwrite (AV/indexer/junctions break copyFileSync). */
@@ -95,8 +129,7 @@ function copyFileOverwrite(src, dest) {
       try {
         if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
       } catch { /* ignore */ }
-      const code = String(err?.code || '').toUpperCase();
-      if (!RETRYABLE_COPY_CODES.has(code) || i >= 5) break;
+      if (!isRetryableCopyError(err) || i >= 5) break;
       sleep(80 * (i + 1));
     }
   }
@@ -171,7 +204,7 @@ function mergeCatalogSharedFromGit() {
 function snapshotCatalogSharedFromUpload() {
   if (!fs.existsSync(sharedPath)) return;
   rmDeep(catalogSharedUploadSnapshot);
-  fs.cpSync(sharedPath, catalogSharedUploadSnapshot, { recursive: true });
+  copyDirMerge(sharedPath, catalogSharedUploadSnapshot);
 }
 
 /** When git is unavailable on EAS (EAS_NO_VCS), overlay catalog-only modules from the uploaded tarball. */
@@ -321,7 +354,7 @@ function vendorCatalogRepoSrc() {
   const constantsSrc = path.join(repoSrc, 'constants');
   const constantsDest = path.join(vendorRoot, 'constants');
   if (fs.existsSync(constantsSrc)) {
-    fs.cpSync(constantsSrc, constantsDest, { recursive: true, force: true });
+    copyDirMerge(constantsSrc, constantsDest);
     for (const name of fs.readdirSync(constantsSrc)) {
       if (name.endsWith('.js')) copied.add(path.join(constantsSrc, name));
     }
@@ -349,7 +382,7 @@ function copyPinnedVendorRepoSrc() {
   const pinned = path.join(catalogRoot, 'vendor', 'repoSrc');
   if (!fs.existsSync(pinned)) return;
   fs.mkdirSync(repoSrcVendorRoot, { recursive: true });
-  fs.cpSync(pinned, repoSrcVendorRoot, { recursive: true, force: true });
+  copyDirMerge(pinned, repoSrcVendorRoot);
   console.log('[materializeSharedForEas] merged vendor/repoSrc -> shared/repoSrc');
 }
 
@@ -417,10 +450,10 @@ snapshotCatalogSharedFromUpload();
 
 // Overlay copy — never wipe shared/ while Metro is watching (rmDeep causes SHA-1 / ENOENT).
 fs.mkdirSync(sharedPath, { recursive: true });
-fs.cpSync(sharedSource, sharedPath, { recursive: true, force: true });
+copyDirMerge(sharedSource, sharedPath);
 const overlayPath = path.join(catalogRoot, 'catalog-shared-overlay');
 if (fs.existsSync(overlayPath)) {
-  fs.cpSync(overlayPath, sharedPath, { recursive: true, force: true });
+  copyDirMerge(overlayPath, sharedPath);
 }
 mergeCatalogSharedFromGit();
 mergeCatalogSharedFromUploadSnapshot();
