@@ -219,18 +219,32 @@ async function loadQuoteRoutingCandidates(sb) {
   return mapped;
 }
 
+function quoteNamesFit(jobName, quoteName) {
+  const a = normalizeMatchName(jobName);
+  const b = normalizeMatchName(quoteName);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
 function scoreQuoteCandidate(candidate, { assemblyId, assemblyName, department, quantity }) {
   let score = 0;
   const aid = String(assemblyId || '').trim();
   if (aid && candidate.assembly_ids.has(aid)) score += 12;
   const name = normalizeMatchName(assemblyName);
-  if (name && candidate.names.has(name)) score += 8;
-  else if (name && [...candidate.names].some((n) => n.includes(name) || name.includes(n))) score += 4;
+  const nameHit = Boolean(
+    name
+    && candidate.names.size
+    && (candidate.names.has(name) || [...candidate.names].some((n) => n.includes(name) || name.includes(n))),
+  );
+  if (nameHit) score += 8;
+  if (name && candidate.names.size && !nameHit) {
+    return 0;
+  }
   if (department && candidate.route && candidate.route === String(department).toLowerCase()) score += 3;
   if (candidate.awaiting) score += 4;
   if (quantity && candidate.quantity === quantity) score += 2;
   if (aid && candidate.assembly_ids.has(aid)) return score;
-  if (name && candidate.names.has(name)) return score;
+  if (nameHit) return score;
   if (score < 6) return 0;
   return score;
 }
@@ -672,22 +686,37 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     const namedLines = (quoteDisplay?.lines || []).filter((line) => String(line?.name || '').trim());
     const quoteTitle = String(quoteDisplay?.title || '').trim();
     const catalogName = String(asm?.name || '').trim();
-    const storedName = String(admin.assembly_name || job.product_name || '').trim();
-    const assembly_name = quoteTitle || storedName || catalogName;
+    const jobProductName = String(job.product_name || '').trim();
+    const storedName = String(jobProductName || admin.assembly_name || '').trim();
+    const matchingLines = namedLines.filter((line) => quoteNamesFit(jobProductName || storedName, line.name));
+    const quoteFits = Boolean(
+      matchingLines.length
+      || quoteNamesFit(jobProductName || storedName, quoteTitle),
+    );
+    const assembly_name = (matchingLines.length
+      ? matchingLines.map((line) => line.name).join(' · ')
+      : '')
+      || (quoteFits ? quoteTitle : '')
+      || storedName
+      || catalogName;
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,
       assembly_name,
       family_sku: asm?.family_sku || '',
       quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1),
-      quote_id: quote_id || null,
-      quote_number: quoteDisplay?.quote_number || admin.quote_number || meta.quote_number || job.quote_number || null,
+      quote_id: quoteFits ? (quote_id || null) : null,
+      quote_number: quoteFits
+        ? (quoteDisplay?.quote_number || admin.quote_number || meta.quote_number || job.quote_number || null)
+        : null,
       customer_name,
       customer_phone: String(admin.customer_phone || meta.customer_phone || job.customer_phone || '').trim() || null,
       showroom_order,
       customer_order,
       department: admin.department || department,
-      lines: namedLines.length ? namedLines : undefined,
+      lines: matchingLines.length
+        ? matchingLines
+        : (assembly_name ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }] : undefined),
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
     };
   });

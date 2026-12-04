@@ -72,8 +72,8 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'server/lib/warehouseDeliveryAdminQueue.js'), 'utf8')
-    .includes('quoteTitle || storedName || catalogName'),
-  'Delivery Orders must keep a product name when quote lines are empty',
+    .includes('quoteNamesFit'),
+  'Delivery Orders must keep the workshop product name when a quote match is wrong',
 );
 assert(
   mobile.includes('if (adminQueueKind) pdfBase64 = \'\''),
