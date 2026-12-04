@@ -70,6 +70,21 @@ export function isActiveProductionJobStatus(status) {
   return ACTIVE_STATUSES.has(String(status || '').trim().toLowerCase());
 }
 
+/** CSS / card color key for a flow-status label. */
+export function productionFlowStatusTone(flowStatus) {
+  const s = String(flowStatus || '').trim().toLowerCase();
+  if (s.includes('cancel')) return 'cancelled';
+  if (s.includes('ready for delivery')) return 'ready';
+  if (s.includes('with driver')) return 'driver';
+  if (s === 'delivered' || s.startsWith('delivered')) return 'delivered';
+  if (s.includes('floor 1')) return 'floor1';
+  if (s.includes('painting')) return 'painting';
+  if (s.includes('carpentry')) return 'carpentry';
+  if (s.includes('upholstery')) return 'upholstery';
+  if (s.includes('completed')) return 'completed';
+  return 'active';
+}
+
 export function productTitleForTrackingJob(row) {
   if (!row) return '—';
   return (

@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { kiosk } from './kioskStyles';
 import RunningJobElapsed, { computeJobElapsedMs } from '../shared/components/RunningJobElapsed';
 import { formatProductionElapsed } from '../shared/lib/formatProductionElapsed';
@@ -11,6 +12,34 @@ import {
   isProductionQuoteCustomerOrder,
   isProductionQuoteShowroomOrder,
 } from '../shared/quoteShowroomOrder';
+import JobHandoffTrailInlay from '../shared/components/JobHandoffTrailInlay';
+
+const STATUS_TONE_COLOR = {
+  painting: '#c4b5fd',
+  carpentry: '#fdba74',
+  upholstery: '#5eead4',
+  ready: '#34d399',
+  driver: '#fbbf24',
+  delivered: '#4ade80',
+  completed: '#86efac',
+  floor1: '#93c5fd',
+  cancelled: '#fca5a5',
+  active: '#38bdf8',
+};
+
+function flowStatusTone(flowStatus) {
+  const s = String(flowStatus || '').trim().toLowerCase();
+  if (s.includes('cancel')) return 'cancelled';
+  if (s.includes('ready for delivery')) return 'ready';
+  if (s.includes('with driver')) return 'driver';
+  if (s === 'delivered' || s.startsWith('delivered')) return 'delivered';
+  if (s.includes('floor 1')) return 'floor1';
+  if (s.includes('painting')) return 'painting';
+  if (s.includes('carpentry')) return 'carpentry';
+  if (s.includes('upholstery')) return 'upholstery';
+  if (s.includes('completed')) return 'completed';
+  return 'active';
+}
 
 const TRACKING_DEPARTMENTS = [
   { id: 'all', label: 'All' },
@@ -101,6 +130,28 @@ export default function TrackingJobCard({
   const liveRunning = row?.timer_status === 'running';
   const livePaused = row?.timer_status === 'paused';
   const jobForTimer = timerJobForElapsed(row);
+  const flash = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(flash, {
+          toValue: 0.2,
+          duration: 575,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(flash, {
+          toValue: 1,
+          duration: 575,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [flash]);
+  const tone = flowStatusTone(row?.flow_status);
   const productLine = [
     row?.product_name,
     row?.product_sku ? `SKU ${row.product_sku}` : '',
@@ -136,11 +187,20 @@ export default function TrackingJobCard({
       </View>
 
       <Text style={styles.jobTitle}>{row?.product_name || '—'}</Text>
-      <Text style={styles.statusLine}>{row?.flow_status || '—'}</Text>
+      <Animated.Text
+        style={[
+          styles.statusLine,
+          { color: STATUS_TONE_COLOR[tone] || STATUS_TONE_COLOR.active, opacity: flash },
+        ]}
+      >
+        {row?.flow_status || '—'}
+      </Animated.Text>
 
       {refLine ? <DetailRow always label="Reference" value={refLine} emphasize /> : null}
       <DetailRow always label="Product" value={productLine} emphasize />
       {row?.customer_name ? <DetailRow label="Customer" value={row.customer_name} /> : null}
+      {row?.queued_by_alias ? <DetailRow label="Sent by" value={row.queued_by_alias} /> : null}
+      <JobHandoffTrailInlay row={row} locale={locale} tUi={tUi} textAlign={textAlign} />
       <DetailRow always label="Department" value={row?.department_label} />
       <DetailRow always label="Started" value={formatDateTime(row?.started_at)} />
       <DetailRow always label="Completed" value={formatDateTime(row?.completed_at)} />
@@ -185,7 +245,7 @@ const styles = StyleSheet.create({
     color: '#0369a1',
   },
   jobTitle: { fontSize: 17, fontWeight: '800', color: '#f8fafc', marginBottom: 4 },
-  statusLine: { fontSize: 14, fontWeight: '700', color: '#38bdf8', marginBottom: 8 },
+  statusLine: { fontSize: 22, fontWeight: '900', color: '#38bdf8', marginBottom: 10, lineHeight: 26 },
   detailRow: { marginBottom: 6 },
   detailLabel: { fontSize: 12, color: '#94a3b8', fontWeight: '600' },
   detailValue: { fontSize: 14, color: '#e2e8f0' },

@@ -11,6 +11,7 @@ import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { printGroupsFromQuoteLines } from '../lib/warehouseOrderPrintGroups.js';
 import { repairInboxCustomerLabel } from '../shared/lib/productionInboxKinds';
 import { theme as appTheme } from '../shared/theme';
+import JobHandoffTrailInlay from '../shared/components/JobHandoffTrailInlay';
 
 const DEPT_THEME = {
   carpentry: { bg: '#ffedd5', fg: '#9a3412', bar: '#ea580c' },
@@ -307,6 +308,18 @@ export default function DeliveryUnifiedQueueScreen({ navigation }) {
                 ) : null}
                 <DetailLine label={tUi('cardSource', locale)} value={sourceLabel(item, locale)} textAlign={textAlign} color={theme.fg} />
                 <DetailLine label={tUi('cardCustomer', locale)} value={customerDisplay(item, locale)} textAlign={textAlign} color={appTheme.textSecondary} />
+                <DetailLine
+                  label={tUi('cardSentBy', locale)}
+                  value={textForDisplay(item.queued_by_alias, '—')}
+                  textAlign={textAlign}
+                  color={appTheme.textSecondary}
+                />
+                <JobHandoffTrailInlay
+                  row={item}
+                  locale={locale}
+                  tUi={tUi}
+                  textAlign={textAlign}
+                />
                 <DetailLine label={tUi('cardDepartment', locale)} value={departmentName(item, locale)} textAlign={textAlign} color={appTheme.textSecondary} />
                 {!isRepair ? (
                   <DetailLine

@@ -10,6 +10,7 @@ import { useProductionKioskLocale } from '../hooks/useProductionKioskLocale';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { printGroupsFromQuoteLines } from '../lib/warehouseOrderPrintGroups.js';
 import { DeliveryDestinationBadges } from '../shared/quoteProductionOrderUi';
+import JobHandoffTrailInlay from '../shared/components/JobHandoffTrailInlay';
 
 async function openStagedDelivery(navigation, row) {
   const session = await warehouseMobileRequest('delivery-session-open', {});
@@ -131,6 +132,15 @@ export default function DeliveryOrderQueueScreen({ navigation }) {
               {item.quote_number ? (
                 <Text style={[kiosk.hint, { textAlign }]}>{textForDisplay(item.quote_number, '')}</Text>
               ) : null}
+              <Text style={[kiosk.hint, { textAlign }]}>
+                {tUi('cardSentBy', locale)}: {textForDisplay(item.queued_by_alias, '—')}
+              </Text>
+              <JobHandoffTrailInlay
+                row={item}
+                locale={locale}
+                tUi={tUi}
+                textAlign={textAlign}
+              />
               <Pressable
                 style={kiosk.btnPrimaryBlock}
                 disabled={busyId === (item.production_job_id || item.quote_id || item.assembly_id)}

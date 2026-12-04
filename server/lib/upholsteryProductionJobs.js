@@ -17,6 +17,7 @@ import {
   pickAssemblyDimensionFields,
 } from './upholsteryManufacture.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
+import { HANDOFF_EVENT, stampHandoffForUser } from './jobHandoffTrailWrite.js';
 import { formatAssemblyDimensions } from '../../src/utils/warehouseAssemblySpecs.js';
 import { readWarehouseFloor2WipImageUrl } from '../../src/utils/warehouseFloor2WipImage.js';
 
@@ -157,12 +158,12 @@ export async function startUpholsteryProductionJob(sb, {
     started_at: now,
     completed_at: null,
     accepted_by: userId || null,
-    metadata: {
+    metadata: await stampHandoffForUser({
       channel: 'warehouse_production_app',
       material_usage_rows: [],
       manual_material_lines: [],
       storeroom_location_ids: storeroomLocsForRecompute.map((l) => l.id).filter(Boolean),
-    },
+    }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now),
     created_at: now,
     updated_at: now,
   });
@@ -257,10 +258,12 @@ export async function resumeUpholsteryProductionJob(sb, { jobId, userId }) {
     throw new Error('Job cannot be started');
   }
   const nowIso = new Date().toISOString();
+  const metadata = await stampHandoffForUser(job.metadata || {}, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, nowIso);
   const updated = await saveJobPatch(sb, job.id, {
     status: 'running',
     timer_started_at: nowIso,
     paused_at: null,
+    metadata,
   });
   return { job: serializeJob(updated) };
 }
@@ -295,6 +298,18 @@ function buildUpholsteryJobUnitCheckPatch(job, nextChecked) {
   return { patch, sorted };
 }
 
+async function maybeStampUpholsteryFirstStart(patch, job, userId) {
+  if (patch.status !== 'running' || !userId) return patch;
+  return {
+    ...patch,
+    metadata: await stampHandoffForUser(
+      patch.metadata || job.metadata || {},
+      HANDOFF_EVENT.RECEIVED_ACCEPTED,
+      userId,
+    ),
+  };
+}
+
 export async function toggleUpholsteryProductionJobUnit(sb, {
   jobId,
   unitIndex,
@@ -315,7 +330,8 @@ export async function toggleUpholsteryProductionJobUnit(sb, {
   }
   const nextChecked = [...set].sort((a, b) => a - b);
   const { patch } = buildUpholsteryJobUnitCheckPatch(job, nextChecked);
-  const updated = await saveJobPatch(sb, job.id, patch);
+  const stamped = await maybeStampUpholsteryFirstStart(patch, job, userId);
+  const updated = await saveJobPatch(sb, job.id, stamped);
   return { job: serializeJob(updated) };
 }
 
@@ -334,7 +350,8 @@ export async function setUpholsteryProductionJobUnitsCompleted(sb, {
   }
   const nextChecked = count === 0 ? [] : Array.from({ length: count }, (_, i) => i + 1);
   const { patch } = buildUpholsteryJobUnitCheckPatch(job, nextChecked);
-  const updated = await saveJobPatch(sb, job.id, patch);
+  const stamped = await maybeStampUpholsteryFirstStart(patch, job, userId);
+  const updated = await saveJobPatch(sb, job.id, stamped);
   return { job: serializeJob(updated) };
 }
 
@@ -533,6 +550,8 @@ export async function finishUpholsteryProductionJob(sb, {
       qty,
       department: 'upholstery',
       quoteId: linkedQuoteId || null,
+      userId,
+      queuedByAlias: labelPrintedBy,
     });
     deliveryQueued = true;
   }

@@ -5,6 +5,7 @@ import { listCarpentryCatalogProducts } from './carpentryCatalog.js';
 import { listUpholsteryCatalogProducts } from './upholsteryCatalog.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
 import { newUuid } from './uuid.js';
+import { HANDOFF_EVENT, stampHandoffForUser } from './jobHandoffTrailWrite.js';
 import {
   expandWarehouseSkuMatchKeys,
   normalizeWarehouseProductSku,
@@ -309,20 +310,21 @@ export async function sendQuoteToProduction(sb, quoteId, userId) {
   const lineSummary = (items || []).map((it) => buildProductionLineSummaryRow(it));
   const isShowroom = routing.metadata?.showroom_order === true;
 
+  const sendMeta = await stampHandoffForUser({
+    ...(routing.metadata || {}),
+    primary_assembly_id,
+    customer_name: isShowroom ? '' : customer.name,
+    customer_phone: isShowroom ? '' : customer.phone,
+    customer_order: Boolean(String(customer.name || '').trim()) && !isShowroom,
+    showroom_order: isShowroom,
+    quote_number: quote.quote_number || null,
+    lines: lineSummary,
+    last_workshop_notify_at: now,
+  }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
   const { error } = await sb.from(ROUTING).update({
     sent_to_production_at: now,
     sent_by: userId || null,
-    metadata: {
-      ...(routing.metadata || {}),
-      primary_assembly_id,
-      customer_name: isShowroom ? '' : customer.name,
-      customer_phone: isShowroom ? '' : customer.phone,
-      customer_order: Boolean(String(customer.name || '').trim()) && !isShowroom,
-      showroom_order: isShowroom,
-      quote_number: quote.quote_number || null,
-      lines: lineSummary,
-      last_workshop_notify_at: now,
-    },
+    metadata: sendMeta,
   }).eq('quote_id', String(quoteId));
   if (error) throw new Error(error.message || 'Failed to send to production');
 
@@ -664,6 +666,14 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
     || null;
   const now = new Date().toISOString();
   const runId = newUuid();
+  const runMeta = await stampHandoffForUser({
+    route: normalized,
+    production_line_set: lineSet || null,
+    channel: normalized === 'carpentry'
+      ? 'carpentry_workshop_app'
+      : (normalized === 'aluminum' ? 'aluminum_workshop' : 'warehouse_production_app'),
+    ...(primaryAssemblyId ? {} : { catalog_only_quote_lines: true }),
+  }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
   const runRow = {
     id: runId,
     source: 'quote_order',
@@ -672,21 +682,15 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
     started_at: now,
     completed_at: null,
     accepted_by: userId || null,
-    metadata: {
-      route: normalized,
-      production_line_set: lineSet || null,
-      channel: normalized === 'carpentry'
-        ? 'carpentry_workshop_app'
-        : (normalized === 'aluminum' ? 'aluminum_workshop' : 'warehouse_production_app'),
-      ...(primaryAssemblyId ? {} : { catalog_only_quote_lines: true }),
-    },
+    metadata: runMeta,
     created_at: now,
   };
   if (primaryAssemblyId) runRow.assembly_id = primaryAssemblyId;
   const { error: runErr } = await sb.from(RUNS).insert(runRow);
   if (runErr) throw new Error(runErr.message || 'Failed to start production run');
 
-  const routePatch = { updated_at: now };
+  const routeMeta = await stampHandoffForUser(meta, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
+  const routePatch = { updated_at: now, metadata: routeMeta };
   if (!split) {
     routePatch.accepted_at = now;
   } else if (!routing.accepted_at) {
@@ -789,6 +793,8 @@ export async function completeQuoteProductionOrder(sb, {
           qty: Math.max(1, Number(run.product_qty) || 1),
           route: routingRow?.route || run.metadata?.route || 'upholstery',
           quoteNumber: quoteRow?.quote_number || null,
+          userId,
+          queuedByAlias: producedBy,
         });
       }
     }
@@ -857,6 +863,8 @@ export async function completeQuoteProductionOrder(sb, {
       route: routingRow?.route || run.metadata?.route || 'upholstery',
       quoteNumber: quoteRow?.quote_number || null,
       now,
+      userId,
+      queuedByAlias: producedBy,
     });
   }
 

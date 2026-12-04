@@ -15,6 +15,7 @@ import {
   enrichManualMaterialLines,
   manualMaterialLinesNeedMetadataRepair,
 } from './productionJobMaterials.js';
+import { HANDOFF_EVENT, stampHandoffForUser } from './jobHandoffTrailWrite.js';
 
 const JOBS = 'carpentry_production_jobs';
 const RUNS = 'carpentry_production_runs';
@@ -169,6 +170,12 @@ export async function startCarpentryProductionJob(sb, {
 
   const now = new Date().toISOString();
   const jobId = newUuid();
+  const metadata = await stampHandoffForUser({
+    channel: 'carpentry_workshop_app',
+    material_usage_rows: [],
+    manual_material_lines: [],
+    storeroom_location_ids: ctx.carpentryLocs.map((l) => l.id).filter(Boolean),
+  }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
   const row = stripUndefinedDeep({
     id: jobId,
     assembly_id: ctx.productId,
@@ -181,12 +188,7 @@ export async function startCarpentryProductionJob(sb, {
     started_at: now,
     completed_at: null,
     accepted_by: userId || null,
-    metadata: {
-      channel: 'carpentry_workshop_app',
-      material_usage_rows: [],
-      manual_material_lines: [],
-      storeroom_location_ids: ctx.carpentryLocs.map((l) => l.id).filter(Boolean),
-    },
+    metadata,
     created_at: now,
     updated_at: now,
   });
@@ -213,6 +215,13 @@ export async function startCarpentryCatalogManufactureJob(sb, {
 
   const now = new Date().toISOString();
   const jobId = newUuid();
+  const metadata = await stampHandoffForUser({
+    channel: 'carpentry_workshop_app',
+    catalog_manufacture: true,
+    material_usage_rows: [],
+    manual_material_lines: [],
+    storeroom_location_ids: ctx.carpentryLocs.map((l) => l.id).filter(Boolean),
+  }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
   const row = stripUndefinedDeep({
     id: jobId,
     assembly_id: ctx.productId,
@@ -225,13 +234,7 @@ export async function startCarpentryCatalogManufactureJob(sb, {
     started_at: now,
     completed_at: null,
     accepted_by: userId || null,
-    metadata: {
-      channel: 'carpentry_workshop_app',
-      catalog_manufacture: true,
-      material_usage_rows: [],
-      manual_material_lines: [],
-      storeroom_location_ids: ctx.carpentryLocs.map((l) => l.id).filter(Boolean),
-    },
+    metadata,
     created_at: now,
     updated_at: now,
   });
@@ -303,10 +306,12 @@ export async function resumeCarpentryProductionJob(sb, { jobId, userId }) {
   if (job.status === 'running') return { job: await serializeCarpentryJobForClient(sb, job) };
   if (job.status !== 'paused' && job.status !== 'ready') throw new Error('Job cannot be started');
   const nowIso = new Date().toISOString();
+  const metadata = await stampHandoffForUser(job.metadata || {}, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, nowIso);
   const updated = await saveJobPatch(sb, job.id, {
     status: 'running',
     timer_started_at: nowIso,
     paused_at: null,
+    metadata,
   });
   return { job: await serializeCarpentryJobForClient(sb, updated) };
 }
@@ -477,6 +482,8 @@ export async function finishCarpentryProductionJob(sb, {
       qty,
       department: 'carpentry',
       quoteId: linkedQuoteId || null,
+      userId,
+      queuedByAlias: producedBy,
     });
     deliveryQueued = true;
   }

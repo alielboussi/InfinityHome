@@ -7,6 +7,7 @@ import {
   collapseProductionTrackingDisplayRows,
   isProductionTrackingRowHidden,
 } from './productionTrackingListUi';
+import { reconstructHandoffTrail } from './jobHandoffTrail.js';
 
 function assemblyKey(department, job) {
   if (department === 'upholstery') {
@@ -57,6 +58,21 @@ export function jobToTrackingRow(department, job) {
     showroom_order: showroom,
     customer_order: customer,
     catalog_manufacture: meta.catalog_manufacture === true || job.catalog_manufacture === true,
+    sent_by_alias: String(job.sent_by_alias || meta.sent_by_name || '').trim() || null,
+    queued_by_alias: String(
+      meta.delivery_admin?.queued_by_alias || meta.delivery_queued_by_alias || '',
+    ).trim() || null,
+    handoff_trail: reconstructHandoffTrail({
+      department,
+      storedTrail: meta.handoff_trail,
+      sentByAlias: job.sent_by_alias || meta.sent_by_name,
+      acceptedByAlias: job.accepted_by_alias || '',
+      paintingAcceptedAlias: meta.painting_accepted_by_alias,
+      queuedByAlias: meta.delivery_admin?.queued_by_alias || meta.delivery_queued_by_alias,
+      driverName: meta.delivery_admin?.driver_name,
+      deliveredByAlias: meta.delivery_admin?.delivered_by_alias,
+      adminStage: meta.delivery_admin?.stage,
+    }),
   };
 }
 

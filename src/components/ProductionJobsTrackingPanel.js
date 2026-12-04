@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FaPause, FaPlay } from 'react-icons/fa';
 import { fetchProductionJobsTracking, approveProductionFloor1Credit } from '../services/productionJobsTrackingApi';
 import { formatWarehouseAdminDateTime } from '../utils/warehouseAdminFormat';
-import { productionDepartmentLabel } from '../utils/productionJobFlowStatus';
+import { productionDepartmentLabel, productionFlowStatusTone } from '../utils/productionJobFlowStatus';
 import RunningProductionJobElapsed from './RunningProductionJobElapsed';
 import { formatProductionElapsed } from '../utils/formatProductionElapsed';
 import { computeTrackingJobElapsedMs } from './RunningProductionJobElapsed';
@@ -17,6 +17,7 @@ import {
   isProductionQuoteCustomerOrder,
   isProductionQuoteShowroomOrder,
 } from '../utils/quoteShowroomOrder';
+import { formatHandoffTrailLine, reconstructHandoffTrail } from '../utils/jobHandoffTrail.js';
 
 function trackingRowAsQuote(row) {
   const quote = {
@@ -47,6 +48,46 @@ function TrackingDetailLine({ label, value, always = false }) {
     <div className="production-tracking-card__line">
       <span className="production-tracking-card__line-label">{label}</span>
       <span className="production-tracking-card__line-value">{display || '—'}</span>
+    </div>
+  );
+}
+
+function ProductionTrackingHandoffInlay({ row }) {
+  const steps = reconstructHandoffTrail({
+    department: row?.department,
+    storedTrail: row?.handoff_trail,
+    sentByAlias: row?.sent_by_alias,
+    acceptedByAlias: row?.accepted_by_alias,
+    paintingAcceptedAlias: row?.painting_accepted_by_alias,
+    queuedByAlias: row?.queued_by_alias,
+    driverName: row?.driver_name,
+    deliveredByAlias: row?.delivered_by_alias,
+    adminStage: row?.delivery_admin_stage,
+  });
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="production-tracking-card__handoff">
+      <button
+        type="button"
+        className="production-tracking-card__handoff-btn"
+        onClick={() => setOpen((v) => !v)}
+      >
+        Handoff trail {open ? '▴' : '▾'}
+      </button>
+      {open ? (
+        <div className="production-tracking-card__handoff-panel">
+          {steps.length ? steps.map((step, idx) => (
+            <div key={`${step.key}-${idx}`}>
+              {idx > 0 ? <div className="production-tracking-card__handoff-arrow">↡</div> : null}
+              <div className="production-tracking-card__handoff-line">
+                {formatHandoffTrailLine(step)}
+              </div>
+            </div>
+          )) : (
+            <div className="production-tracking-card__handoff-line">No handoff history yet</div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -111,13 +152,20 @@ function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
       </div>
 
       <div className="production-tracking-card__title">{row.product_name || '—'}</div>
-      <div className="production-tracking-card__status">{row.flow_status || '—'}</div>
+      <div
+        className={`production-tracking-card__status production-tracking-card__status--${productionFlowStatusTone(row.flow_status)}`}
+      >
+        {row.flow_status || '—'}
+      </div>
+
+      <ProductionTrackingHandoffInlay row={row} />
 
       <div className="production-tracking-card__lines">
         {refLine ? <TrackingDetailLine label="Reference" value={refLine} always /> : null}
         {productLine ? <TrackingDetailLine label="Product" value={productLine} always /> : null}
         {row.customer_name ? <TrackingDetailLine label="Customer" value={row.customer_name} /> : null}
         {row.customer_phone ? <TrackingDetailLine label="Phone" value={row.customer_phone} /> : null}
+        {row.queued_by_alias ? <TrackingDetailLine label="Sent by" value={row.queued_by_alias} /> : null}
         <TrackingDetailLine
           label="Started"
           value={row.started_at ? formatWarehouseAdminDateTime(row.started_at) : ''}

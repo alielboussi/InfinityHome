@@ -456,11 +456,36 @@
   color: var(--dash-text, #1f2733);
 }
 
+@keyframes production-tracking-status-flash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.18; }
+}
+
 .production-tracking-card__status {
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 1.55rem;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  margin-bottom: 12px;
   color: #0369a1;
-  margin-bottom: 10px;
+  animation: production-tracking-status-flash 1.15s ease-in-out infinite;
+}
+
+.production-tracking-card__status--painting { color: #6d28d9; }
+.production-tracking-card__status--carpentry { color: #ea580c; }
+.production-tracking-card__status--upholstery { color: #0d9488; }
+.production-tracking-card__status--ready { color: #059669; }
+.production-tracking-card__status--driver { color: #d97706; }
+.production-tracking-card__status--delivered { color: #15803d; }
+.production-tracking-card__status--completed { color: #16a34a; }
+.production-tracking-card__status--floor1 { color: #2563eb; }
+.production-tracking-card__status--cancelled { color: #dc2626; }
+.production-tracking-card__status--active { color: #0369a1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .production-tracking-card__status {
+    animation: none;
+  }
 }
 
 .production-tracking-card__lines {
@@ -507,6 +532,44 @@
   font-weight: 800;
   color: #0369a1;
   font-variant-numeric: tabular-nums;
+}
+
+.production-tracking-card__handoff {
+  margin: 0 0 12px;
+}
+
+.production-tracking-card__handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.production-tracking-card__handoff-panel {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.production-tracking-card__handoff-line {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.4;
+}
+
+.production-tracking-card__handoff-arrow {
+  color: #64748b;
+  font-size: 16px;
+  margin: 2px 0;
 }
 
 body.enterprise-theme .production-tracking-page .production-tracking-card__type-badge {

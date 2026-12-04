@@ -7,6 +7,7 @@ import {
   collapseProductionTrackingDisplayRows,
   sortProductionTrackingJobs,
 } from '../../src/utils/productionTrackingListUi.js';
+import { reconstructHandoffTrail } from '../../src/utils/jobHandoffTrail.js';
 
 const TABLES = Object.freeze({
   upholstery: 'upholstery_production_jobs',
@@ -85,13 +86,20 @@ function factoryOrderFlags(row, meta = {}) {
   };
 }
 
-function toTrackingRow(department, row) {
+function toTrackingRow(department, row, aliasByUid = new Map()) {
   const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   const qty = Math.max(1, Math.floor(Number(row.product_qty) || 1));
   const flowStatus = computeProductionFlowStatus(department, row);
   const quoteId = String(meta.carpentry_quote_id || meta.quote_id || '').trim() || null;
   const quoteLineId = String(meta.quote_line_id || '').trim() || null;
   const flags = factoryOrderFlags(row, meta);
+  const acceptedAlias = aliasByUid.get(String(row.accepted_by || '').trim()) || '';
+  const sentByAlias = String(meta.sent_by_name || meta.sent_by_alias || row.sent_by_alias || '').trim();
+  const queuedByAlias = String(
+    meta.delivery_admin?.queued_by_alias
+    || meta.delivery_queued_by_alias
+    || '',
+  ).trim() || null;
   return {
     id: String(row.id),
     track_kind: 'factory',
@@ -125,6 +133,21 @@ function toTrackingRow(department, row) {
     showroom_order: flags.showroom_order,
     customer_order: flags.customer_order,
     catalog_manufacture: flags.catalog_manufacture,
+    queued_by_alias: queuedByAlias,
+    sent_by_alias: sentByAlias || null,
+    accepted_by_alias: acceptedAlias || null,
+    painting_accepted_by_alias: String(meta.painting_accepted_by_alias || '').trim() || null,
+    handoff_trail: reconstructHandoffTrail({
+      department,
+      storedTrail: meta.handoff_trail,
+      sentByAlias,
+      acceptedByAlias: acceptedAlias,
+      paintingAcceptedAlias: meta.painting_accepted_by_alias,
+      queuedByAlias,
+      driverName: meta.delivery_admin?.driver_name,
+      deliveredByAlias: meta.delivery_admin?.delivered_by_alias,
+      adminStage: meta.delivery_admin?.stage,
+    }),
   };
 }
 
@@ -201,6 +224,21 @@ async function listQuoteOrdersForTracking(sb) {
       floor1_awaiting_hassan: meta.floor1_awaiting_hassan === true
         && meta.floor1_order_fulfillment !== true,
       production_locked: meta.production_locked === true || Boolean(routing.completed_at),
+      queued_by_alias: String(
+        meta.delivery_admin?.queued_by_alias
+        || meta.delivery_queued_by_alias
+        || meta.sent_by_name
+        || '',
+      ).trim() || null,
+      handoff_trail: reconstructHandoffTrail({
+        department: route,
+        storedTrail: meta.handoff_trail,
+        sentByAlias: meta.sent_by_name,
+        queuedByAlias: meta.delivery_admin?.queued_by_alias || meta.delivery_queued_by_alias,
+        driverName: meta.delivery_admin?.driver_name,
+        deliveredByAlias: meta.delivery_admin?.delivered_by_alias,
+        adminStage: meta.delivery_admin?.stage,
+      }),
     });
   }
   return out;
@@ -299,20 +337,39 @@ export async function listProductionJobsForTracking(sb, {
   ]);
 
   const quoteById = new Map((quoteRows || []).map((q) => [String(q.quote_id || ''), q]));
+  const aliasByUid = new Map();
+  const uids = [...new Set(
+    [...upholstery, ...carpentry, ...painting]
+      .map((row) => String(row?.accepted_by || '').trim())
+      .filter(Boolean),
+  )];
+  if (uids.length) {
+    try {
+      const { getLoginAccessRecord } = await import('./loginAccess.js');
+      const { resolveWarehouseMobileDisplayName } = await import('../../src/utils/warehouseMobileDisplayName.js');
+      await Promise.all(uids.map(async (uid) => {
+        const record = await getLoginAccessRecord(uid);
+        const name = String(resolveWarehouseMobileDisplayName({ id: uid }, record) || '').trim();
+        if (name) aliasByUid.set(uid, name);
+      }));
+    } catch {
+      /* trail still reconstructs from stored names */
+    }
+  }
 
   const merged = [];
 
   for (const row of upholstery) {
     if (isCancelledFactoryJob(row)) continue;
-    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('upholstery', row), quoteById));
+    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('upholstery', row, aliasByUid), quoteById));
   }
   for (const row of carpentry) {
     if (isCancelledFactoryJob(row)) continue;
-    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('carpentry', row), quoteById));
+    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('carpentry', row, aliasByUid), quoteById));
   }
   for (const row of painting) {
     if (isCancelledFactoryJob(row)) continue;
-    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('painting', row), quoteById));
+    merged.push(applyQuoteCustomerToFactoryRow(toTrackingRow('painting', row, aliasByUid), quoteById));
   }
 
   for (const row of quoteRows) {

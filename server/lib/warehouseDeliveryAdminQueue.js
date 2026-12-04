@@ -13,6 +13,11 @@ import {
   deliveryEntrySentToCustomer,
   deliveryEntrySkipKitweRetailCatalog,
 } from '../../src/utils/warehouseDelivery.js';
+import {
+  HANDOFF_EVENT,
+  appendHandoffTrail,
+  reconstructHandoffTrail,
+} from '../../src/utils/jobHandoffTrail.js';
 
 async function returnStockMutations() {
   return import('./warehouseReturnStock.js');
@@ -38,6 +43,33 @@ function buildAdminPatch(kind, stage, extra = {}) {
       ...extra,
     },
   };
+}
+
+async function resolveQueuedByAlias(userId) {
+  const uid = String(userId || '').trim();
+  if (!uid) return '';
+  try {
+    const { getLoginAccessRecord } = await import('./loginAccess.js');
+    const { resolveWarehouseMobileDisplayName } = await import('../../src/utils/warehouseMobileDisplayName.js');
+    const record = await getLoginAccessRecord(uid);
+    return String(resolveWarehouseMobileDisplayName({ id: uid }, record) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function readDeliveryQueuedByAlias(meta, job = null) {
+  const parsed = meta && typeof meta === 'object' ? meta : {};
+  const admin = parsed.delivery_admin && typeof parsed.delivery_admin === 'object'
+    ? parsed.delivery_admin
+    : {};
+  return String(
+    admin.queued_by_alias
+    || parsed.delivery_queued_by_alias
+    || parsed.sent_by_name
+    || job?.sent_by_alias
+    || '',
+  ).trim() || null;
 }
 
 /** Workshop repair timer stopped — register for Delivery app / admin (no warehouse floors). */
@@ -367,6 +399,8 @@ export async function registerProductionJobAwaitingDriver(sb, {
   department,
   quoteId = null,
   quoteNumber = null,
+  userId = null,
+  queuedByAlias = '',
   now = new Date().toISOString(),
 }) {
   const meta = jobRow?.metadata || {};
@@ -395,6 +429,10 @@ export async function registerProductionJobAwaitingDriver(sb, {
   const catalogProductName = String(jobRow?.product_name || assemblyName || '').trim();
   const quoteTitle = String(quoteDisplay.title || '').trim();
   const orderName = String(quoteTitle || catalogProductName || '').trim();
+  const queuedAlias = String(queuedByAlias || '').trim()
+    || await resolveQueuedByAlias(userId)
+    || readDeliveryQueuedByAlias(meta, jobRow)
+    || '';
   const patch = {
     ...meta,
     ...(customerFields.showroom_order ? { showroom_order: true } : {}),
@@ -403,6 +441,13 @@ export async function registerProductionJobAwaitingDriver(sb, {
       customer_name: customerFields.customer_name,
       customer_phone: customerFields.customer_phone,
     } : {}),
+    delivery_queued_by_alias: queuedAlias || null,
+    handoff_trail: appendHandoffTrail(
+      meta.handoff_trail,
+      HANDOFF_EVENT.SENT_TO_DELIVERY,
+      queuedAlias,
+      now,
+    ),
     ...buildAdminPatch(DELIVERY_ADMIN_KIND.ORDER, DELIVERY_ADMIN_STAGE.AWAITING_DRIVER, {
       registered_at: now,
       production_job_id: String(jobRow.id),
@@ -412,6 +457,8 @@ export async function registerProductionJobAwaitingDriver(sb, {
       department,
       quote_id: resolvedQuoteId,
       quote_number: quoteNumber || quoteDisplay.quote_number || customerFields.quote_number,
+      queued_by_alias: queuedAlias || null,
+      queued_by_user_id: String(userId || '').trim() || null,
       ...(customerFields.customer_name ? {
         customer_name: customerFields.customer_name,
         customer_phone: customerFields.customer_phone,
@@ -468,6 +515,8 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
   qty,
   route,
   quoteNumber = null,
+  userId = null,
+  queuedByAlias = '',
   now = new Date().toISOString(),
 }) {
   const { data: routing } = await sb
@@ -491,6 +540,10 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
     || (prev.manual_material_lines || []).some(
       (row) => String(row?.warehouse_location_id || '') === String(WAREHOUSE_FROM_LOCATION_ID),
     );
+  const queuedAlias = String(queuedByAlias || '').trim()
+    || await resolveQueuedByAlias(userId)
+    || readDeliveryQueuedByAlias(prev)
+    || '';
   await sb.from(QUOTE_ROUTING).update({
     metadata: {
       ...prev,
@@ -504,6 +557,13 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
       ...(customerName ? { customer_name: customerName, customer_phone: customerPhone } : {}),
       ...(showroomOrder ? { showroom_order: true, customer_order: false } : {}),
       ...(!showroomOrder && customerName ? { customer_order: true } : {}),
+      delivery_queued_by_alias: queuedAlias || null,
+      handoff_trail: appendHandoffTrail(
+        prev.handoff_trail,
+        HANDOFF_EVENT.SENT_TO_DELIVERY,
+        queuedAlias,
+        now,
+      ),
       ...buildAdminPatch(DELIVERY_ADMIN_KIND.ORDER, DELIVERY_ADMIN_STAGE.AWAITING_DRIVER, {
         registered_at: now,
         quote_id: String(quoteId),
@@ -512,6 +572,8 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
         assembly_name: assemblyName,
         quantity,
         department: String(route || 'upholstery').toLowerCase(),
+        queued_by_alias: queuedAlias || null,
+        queued_by_user_id: String(userId || '').trim() || null,
         ...(showroomOrder ? { showroom_order: true, customer_order: false } : {}),
         ...(!showroomOrder && customerName ? {
           customer_order: true,
@@ -670,6 +732,18 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
   )).filter(Boolean))];
   const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, quoteIds);
 
+  const aliasByUid = new Map();
+  const missingUids = [...new Set(awaiting.map(({ job, meta, admin }) => String(
+    admin.queued_by_user_id
+    || meta.sent_by_user_id
+    || job.accepted_by
+    || job.completed_by
+    || '',
+  ).trim()).filter(Boolean))];
+  await Promise.all(missingUids.map(async (uid) => {
+    aliasByUid.set(uid, await resolveQueuedByAlias(uid));
+  }));
+
   return awaiting.map(({ job, meta, admin, asmId }) => {
     const asm = asmById.get(asmId);
     const showroom_order = admin.showroom_order === true || meta.showroom_order === true;
@@ -718,6 +792,22 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
         ? matchingLines
         : (assembly_name ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }] : undefined),
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
+      queued_by_alias: readDeliveryQueuedByAlias(meta, job)
+        || aliasByUid.get(String(admin.queued_by_user_id || meta.sent_by_user_id || job.accepted_by || job.completed_by || '').trim())
+        || null,
+      handoff_trail: reconstructHandoffTrail({
+        department,
+        storedTrail: meta.handoff_trail,
+        sentByAlias: meta.sent_by_name,
+        acceptedByAlias: aliasByUid.get(String(job.accepted_by || '').trim()) || '',
+        paintingAcceptedAlias: meta.painting_accepted_by_alias,
+        queuedByAlias: readDeliveryQueuedByAlias(meta, job)
+          || aliasByUid.get(String(admin.queued_by_user_id || meta.sent_by_user_id || job.accepted_by || job.completed_by || '').trim())
+          || '',
+        driverName: admin.driver_name,
+        deliveredByAlias: admin.delivered_by_alias,
+        adminStage: admin.stage,
+      }),
     };
   });
 }
@@ -767,6 +857,7 @@ async function listPartialQuoteDeliveryHolds(sb) {
           ordered_qty: ordered,
         }],
         delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
+        queued_by_alias: String(hold.queued_by_alias || '').trim() || readDeliveryQueuedByAlias(meta),
         partial_quote_hold_id: hold.id,
         partial: true,
       });
@@ -813,6 +904,16 @@ async function listQuoteOrdersAwaitingDriver(sb) {
       department: admin.department || row.route || 'upholstery',
       lines,
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
+      queued_by_alias: readDeliveryQueuedByAlias(meta),
+      handoff_trail: reconstructHandoffTrail({
+        department: admin.department || row.route || 'upholstery',
+        storedTrail: meta.handoff_trail,
+        sentByAlias: meta.sent_by_name,
+        queuedByAlias: readDeliveryQueuedByAlias(meta),
+        driverName: admin.driver_name,
+        deliveredByAlias: admin.delivered_by_alias,
+        adminStage: admin.stage,
+      }),
     });
   }
   return out;
@@ -891,6 +992,10 @@ function mergeDuplicateOrderRows(rows) {
       quote_number: preferJob.quote_number || other.quote_number || null,
       customer_name: preferJob.customer_name || other.customer_name || null,
       customer_phone: preferJob.customer_phone || other.customer_phone || null,
+      queued_by_alias: preferJob.queued_by_alias || other.queued_by_alias || null,
+      handoff_trail: (preferJob.handoff_trail && preferJob.handoff_trail.length)
+        ? preferJob.handoff_trail
+        : (other.handoff_trail || []),
       lines: (preferJob.lines && preferJob.lines.length) ? preferJob.lines : other.lines,
     });
   }
@@ -1035,6 +1140,13 @@ async function hydrateQuoteCustomerAndNumber(sb, rows) {
       customer_name: customerName,
       customer_phone: customerPhone,
       customer_order: row.showroom_order === true ? false : (row.customer_order === true || Boolean(customerName)),
+      queued_by_alias: String(
+        row.queued_by_alias
+        || routingMeta.delivery_admin?.queued_by_alias
+        || routingMeta.delivery_queued_by_alias
+        || routingMeta.sent_by_name
+        || '',
+      ).trim() || null,
     };
   });
 }
@@ -1118,6 +1230,12 @@ export async function advanceAdminQueueOnDeliverySubmit(sb, entries, {
 
     const patchCollected = (prev) => ({
       ...(prev || {}),
+      handoff_trail: appendHandoffTrail(
+        prev?.handoff_trail,
+        HANDOFF_EVENT.COLLECTED,
+        driverLabel,
+        submittedAt,
+      ),
       ...buildAdminPatch(DELIVERY_ADMIN_KIND.ORDER, DELIVERY_ADMIN_STAGE.COLLECTED_BY_DRIVER, {
         collected_at: submittedAt,
         driver_name: driverLabel,

@@ -16,6 +16,7 @@ import { resolveWarehouseMobileDisplayName } from '../../src/utils/warehouseMobi
 import { quoteItemLineImageUrl, quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
 import { formatQuoteOrderLinesTitle, mapQuoteItemsToOrderDisplayLines } from './quoteOrderDisplayName.js';
 import { getLoginAccessRecord } from './loginAccess.js';
+import { HANDOFF_EVENT, appendHandoffTrail } from '../../src/utils/jobHandoffTrail.js';
 
 const JOBS = 'painting_production_jobs';
 const RUNS = 'carpentry_production_runs';
@@ -30,6 +31,15 @@ async function paintingSenderNameForUserId(userId) {
   const record = await getLoginAccessRecord(uid);
   const name = resolveWarehouseMobileDisplayName({ id: uid }, record);
   return name || null;
+}
+
+function seedPaintingHandoffTrail(sentByName, now) {
+  return appendHandoffTrail(
+    appendHandoffTrail([], HANDOFF_EVENT.RECEIVED_ACCEPTED, sentByName, now),
+    HANDOFF_EVENT.SENT_TO_PAINTING,
+    sentByName,
+    now,
+  );
 }
 
 function formatCarpentryQuoteProductTitle(items, { quoteNumber = '' } = {}) {
@@ -451,6 +461,7 @@ export async function sendAssemblyToPaintingDepartment(sb, {
       floor2_deducted_qty: qty,
       floor2_location_id: floor2LocationId,
       sent_by_name: sentByName,
+      handoff_trail: seedPaintingHandoffTrail(sentByName, now),
     },
     created_at: now,
     updated_at: now,
@@ -588,6 +599,7 @@ export async function sendCarpentryQuoteToPaintingDepartment(sb, {
       virtual_hold: inventory_source === 'virtual_hold',
       floor2_location_id: floor2LocationId,
       sent_by_name: sentByName,
+      handoff_trail: seedPaintingHandoffTrail(sentByName, now),
     },
     created_at: now,
     updated_at: now,
@@ -732,6 +744,7 @@ export async function sendPartialCarpentryQuoteLineToPainting(sb, {
       virtual_hold: inventory_source === 'virtual_hold',
       floor2_location_id: floor2LocationId,
       sent_by_name: sentByName,
+      handoff_trail: seedPaintingHandoffTrail(sentByName, now),
     },
     created_at: now,
     updated_at: now,
@@ -861,10 +874,22 @@ export async function resumePaintingProductionJob(sb, { jobId, userId }) {
   if (job.status === 'running') return { job: await serializePaintingJobForClient(sb, job) };
   if (job.status !== 'paused' && job.status !== 'ready') throw new Error('Job cannot be started');
   const nowIso = new Date().toISOString();
+  const painterAlias = await paintingSenderNameForUserId(userId);
   const updated = await saveJobPatch(sb, job.id, {
     status: 'running',
     timer_started_at: nowIso,
     paused_at: null,
+    metadata: {
+      ...(job.metadata || {}),
+      painting_accepted_by_alias: painterAlias || job.metadata?.painting_accepted_by_alias || null,
+      painting_accepted_by_user_id: String(userId || '').trim() || null,
+      handoff_trail: appendHandoffTrail(
+        job.metadata?.handoff_trail,
+        HANDOFF_EVENT.PAINTING_ACCEPTED,
+        painterAlias,
+        nowIso,
+      ),
+    },
   });
   return { job: await serializePaintingJobForClient(sb, updated) };
 }
@@ -966,6 +991,8 @@ export async function finishPaintingProductionJob(sb, {
       department: 'painting',
       quoteId: job.metadata?.quote_id || job.metadata?.carpentry_quote_id || null,
       quoteNumber: job.metadata?.quote_number || null,
+      userId,
+      queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || '',
     });
     deliveryAdminAwaiting = true;
   }
@@ -1136,6 +1163,19 @@ export async function setPaintingProductionJobUnitsCompleted(sb, {
   }
   const nextChecked = count === 0 ? [] : Array.from({ length: count }, (_, i) => i + 1);
   const { patch } = buildPaintingJobUnitCheckPatch(job, nextChecked);
+  if (patch.status === 'running' && userId) {
+    const painterAlias = await paintingSenderNameForUserId(userId);
+    patch.metadata = {
+      ...(patch.metadata || job.metadata || {}),
+      painting_accepted_by_alias: painterAlias || null,
+      painting_accepted_by_user_id: String(userId).trim(),
+      handoff_trail: appendHandoffTrail(
+        patch.metadata?.handoff_trail || job.metadata?.handoff_trail,
+        HANDOFF_EVENT.PAINTING_ACCEPTED,
+        painterAlias,
+      ),
+    };
+  }
   const updated = await saveJobPatch(sb, job.id, patch);
   return { job: await serializePaintingJobForClient(sb, updated) };
 }

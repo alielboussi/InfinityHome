@@ -171,6 +171,15 @@ const UI_STRINGS = {
   trackingFilterStatus: { en: 'Status', ar: 'الحالة' },
   trackingSectionInProgress: { en: 'In progress', ar: 'قيد التنفيذ' },
   trackingSectionCompleted: { en: 'Completed', ar: 'مكتمل' },
+  handoffTrailBtn: { en: 'Handoff trail', ar: 'مسار التسليم' },
+  handoffTrailEmpty: { en: 'No handoff history yet', ar: 'لا يوجد مسار تسليم بعد' },
+  handoffTrailTitle: { en: 'Order handoff', ar: 'تسليم الطلب' },
+  handoff_received_accepted: { en: '{alias} received & accepted the order', ar: '{alias} استلم الطلب وقبله' },
+  handoff_sent_to_painting: { en: '{alias} sent the order for painting', ar: '{alias} أرسل الطلب للدهانات' },
+  handoff_painting_accepted: { en: '{alias} accepted the order for painting', ar: '{alias} قبل الطلب في الدهانات' },
+  handoff_sent_to_delivery: { en: '{alias} sent the order to the delivery queue', ar: '{alias} أرسل الطلب إلى طابور التوصيل' },
+  handoff_collected_by_driver: { en: '{alias} collected the order', ar: '{alias} استلم الطلب للتوصيل' },
+  handoff_delivered: { en: '{alias} delivered the order', ar: '{alias} سلّم الطلب' },
 };
 
 export function tUi(key, locale = 'en') {

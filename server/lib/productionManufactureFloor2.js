@@ -6,6 +6,7 @@ import {
 } from './storeroomBomDeduction.js';
 import { newUuid } from './uuid.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
+import { HANDOFF_EVENT, stampHandoffForUser } from './jobHandoffTrailWrite.js';
 
 const LOCATIONS = 'locations';
 const JOBS_UPHOLSTERY = 'upholstery_production_jobs';
@@ -123,7 +124,7 @@ export async function pushFloor2ToProductionJob(sb, {
     started_at: now,
     completed_at: null,
     accepted_by: userId || null,
-    metadata: {
+    metadata: await stampHandoffForUser({
       channel: 'warehouse_production_app',
       floor2_push: true,
       floor2_deduct_on_finish: false,
@@ -132,7 +133,7 @@ export async function pushFloor2ToProductionJob(sb, {
       material_usage_rows: [],
       manual_material_lines: [],
       storeroom_location_ids: [],
-    },
+    }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now),
     created_at: now,
     updated_at: now,
   });
