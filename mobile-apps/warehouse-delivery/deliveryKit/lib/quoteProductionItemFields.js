@@ -567,20 +567,25 @@ export function formatQuoteItemAccessoriesPdfLine(it) {
   return `Included Accessories : ${fields.accessories.join(', ')}`;
 }
 
-/** Order-facing product name: Hassan/quote text first, catalog `name` last. */
+function namesMatch(a, b) {
+  const left = String(a || '').trim().toLowerCase();
+  const right = String(b || '').trim().toLowerCase();
+  return Boolean(left && right && left === right);
+}
+
+/** Order-facing product name: Hassan/quote product first; warehouse catalog `name` last. */
 export function quoteLineOrderDisplayName(line, quoteProduct = null) {
-  const override = String(line?.name_override || '').trim();
-  if (override) return override;
+  const catalog = String(line?.name || '').trim();
+  const override = String(line?.name_override || line?.display_name || '').trim();
   const fromQuoteProduct = String(
     quoteProduct?.name
     || line?.quote_product_name
-    || line?.product_name
     || '',
   ).trim();
+  if (override && !namesMatch(override, catalog)) return override;
   if (fromQuoteProduct) return fromQuoteProduct;
-  const display = String(line?.display_name || '').trim();
-  if (display) return display;
-  return String(line?.name || '').trim();
+  if (override) return override;
+  return catalog;
 }
 
 /** Line row stored on quote_production_routing.metadata.lines and returned to workshop apps. */

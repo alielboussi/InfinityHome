@@ -359,6 +359,21 @@ if (JSON.stringify(groups).includes('undefined')) throw new Error('sanitized pri
 
 execSync(
   `node --input-type=module -e "
+import { quoteLineOrderDisplayName } from './src/utils/quoteProductionItemFields.js';
+const catalog = '4pcs Nesting Table';
+const quoteProduct = { name: 'Nesting Tables 4pcs Oak' };
+if (quoteLineOrderDisplayName({ name: catalog, name_override: catalog }, quoteProduct) !== quoteProduct.name) {
+  throw new Error('delivery/order name must use quotation product, not catalog fallback');
+}
+if (quoteLineOrderDisplayName({ name: catalog, name_override: 'wardrobe (bedroom)' }) !== 'wardrobe (bedroom)') {
+  throw new Error('Hassan name_override must still win when it is not the catalog name');
+}
+"`,
+  { cwd: root, stdio: 'pipe' },
+);
+
+execSync(
+  `node --input-type=module -e "
 import { printGroupsFromQuoteLines, whatsAppProductGroupsFromPrintGroups } from './src/utils/warehouseDeliveryPrintGroups.js';
 import { buildDeliveryNotePrintHtml } from './src/utils/buildDeliveryNotePrintHtml.js';
 import { buildWarehouseDeliveryWhatsAppMessage } from './src/utils/buildWarehouseDeliveryWhatsAppMessage.js';

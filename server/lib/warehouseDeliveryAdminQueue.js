@@ -378,10 +378,11 @@ export async function registerProductionJobAwaitingDriver(sb, {
   const quoteDisplay = resolvedQuoteId
     ? await loadQuoteOrderDisplayLines(sb, resolvedQuoteId)
     : { title: '', quote_number: null };
+  const catalogProductName = String(jobRow?.product_name || assemblyName || '').trim();
+  const quoteTitle = String(quoteDisplay.title || '').trim();
   const orderName = String(
-    quoteDisplay.title
-    || (resolvedQuoteId ? (jobRow?.product_name || '') : '')
-    || (!resolvedQuoteId ? assemblyName : '')
+    quoteTitle
+    || (!resolvedQuoteId ? catalogProductName : '')
     || '',
   ).trim();
   const patch = {
@@ -665,8 +666,12 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     const quoteTitle = String(quoteDisplay?.title || '').trim();
     const catalogName = String(asm?.name || '').trim();
     const storedName = String(admin.assembly_name || job.product_name || '').trim();
+    const storedIsCatalog = Boolean(
+      catalogName && storedName && storedName.toLowerCase() === catalogName.toLowerCase(),
+    );
     const assembly_name = quoteTitle
-      || (!quote_id ? (storedName || catalogName) : storedName);
+      || (storedName && !storedIsCatalog ? storedName : '')
+      || (!quote_id ? (storedName || catalogName) : '');
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,

@@ -17,7 +17,10 @@ export function formatQuoteOrderLinesTitle(lines) {
 async function attachQuoteProducts(sb, items) {
   const list = Array.isArray(items) ? items : [];
   const qpIds = [...new Set(
-    list.map((it) => String(it?.quote_product_id || '').trim()).filter(Boolean),
+    list.flatMap((it) => [
+      String(it?.quote_product_id || '').trim(),
+      String(it?.product_id || '').trim(),
+    ]).filter(Boolean),
   )];
   if (!qpIds.length) return new Map();
   const { data: qps } = await sb
@@ -30,9 +33,11 @@ async function attachQuoteProducts(sb, items) {
 export function mapQuoteItemsToOrderDisplayLines(items, productById = new Map()) {
   return (Array.isArray(items) ? items : [])
     .map((it) => {
+      const qp = productById.get(String(it?.quote_product_id || ''))
+        || productById.get(String(it?.product_id || ''));
       const name = quoteLineOrderDisplayName(
-        it,
-        productById.get(String(it?.quote_product_id || '')),
+        { ...it, quote_product_name: it?.quote_product_name || qp?.name },
+        qp,
       );
       if (!name) return null;
       return {
