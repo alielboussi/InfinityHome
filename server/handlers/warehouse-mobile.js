@@ -1347,6 +1347,26 @@ async function opCatalogFarmUpdateDimensions(body, user) {
   });
 }
 
+async function opCatalogFarmSetWarehouseFootprint(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Setting warehouse size is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { setFarmWarehouseFootprint } = await import('../lib/farmWarehouseDelivery.js');
+  return setFarmWarehouseFootprint(getService(), {
+    locationId: body.location_id || body.locationId,
+    lengthM: body.length_m ?? body.lengthM,
+    widthM: body.width_m ?? body.widthM,
+    heightM: body.height_m ?? body.heightM,
+  });
+}
+
 async function opCatalogFarmSetDeliveryRoutes(body, user) {
   const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
   if (
@@ -1555,8 +1575,8 @@ async function opCatalogStoreroomsCombinedList(user) {
 
   const sb = getService();
   const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }] = await Promise.all([
-    sb.from('locations').select('id, name'),
-    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata, image_url, thumbnail_url, cover_image_url, photo_url'),
+    sb.from('locations').select('id, name, metadata'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata, image_url, thumbnail_url, cover_image_url, photo_url, dim_length, dim_width, dim_height'),
   ]);
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
   if (aErr) throw new Error(aErr.message || 'Failed to load materials');
@@ -1615,13 +1635,22 @@ async function opCatalogStoreroomsCombinedList(user) {
       family_sku: String(asm.family_sku || '').trim(),
       uom: parseStoreroomMaterialMeta(asm).default_uom || '',
       image_url: image,
+      dim_length: asm.dim_length,
+      dim_width: asm.dim_width,
+      dim_height: asm.dim_height,
       qty_by_location: qtyByLocation,
       grand_qty: grand,
     });
   }
 
   const materials = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
-  return { storerooms, materials };
+  const { readWarehouseFootprintCapacityM3 } = await import('../../src/utils/farmWarehouseFootprint.js');
+  const roomsWithFootprint = storerooms.map((room) => ({
+    ...room,
+    warehouse_footprint: room.metadata?.warehouse_footprint || null,
+    capacity_m3: readWarehouseFootprintCapacityM3(room),
+  }));
+  return { storerooms: roomsWithFootprint, materials };
 }
 
 async function opCatalogStoreroomList(body, user) {
@@ -5886,6 +5915,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-update-dimensions':
         result = await opCatalogFarmUpdateDimensions(body, user);
+        break;
+      case 'catalog-farm-set-warehouse-footprint':
+        result = await opCatalogFarmSetWarehouseFootprint(body, user);
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);

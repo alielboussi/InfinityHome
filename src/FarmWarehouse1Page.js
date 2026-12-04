@@ -21,6 +21,7 @@ import {
   fetchFarmCatalogList,
   getCachedCarpentryCatalog,
   getCachedFarmCatalogList,
+  invalidateFarmCatalogList,
   postSetFarmProductStock,
   postSetFarmProductName,
   postSetFarmDeliveryRoutes,
@@ -34,7 +35,10 @@ import {
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import { buildFarmWarehouseCandidates } from './utils/farmWarehouseCatalogView';
 import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
-import { getCachedProductionPortalSnapshot } from './utils/loadProductionPortalCatalogInputs';
+import {
+  getCachedProductionPortalSnapshot,
+  invalidateProductionPortalSnapshotCache,
+} from './utils/loadProductionPortalCatalogInputs';
 import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
@@ -63,6 +67,13 @@ import {
   resolveFarmUnitsPerCarton,
 } from './utils/farmBoxStock';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
+import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
+import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprintAllSummary';
+import {
+  readWarehouseFootprintCapacityM3,
+  sumFarmWarehouseStockVolumeM3,
+  warehouseUtilizationPercent,
+} from './utils/farmWarehouseFootprint';
 
 const UNCATEGORIZED_FILTER = '__uncategorized__';
 
@@ -321,6 +332,98 @@ export default function FarmWarehouse1Page({
     qtyZeroActive,
   ]);
 
+  const rowsByAssemblyId = useMemo(() => {
+    const map = new Map();
+    rows.forEach((row) => {
+      const aid = String(row.assembly_id || row.id || '');
+      if (aid) map.set(aid, row);
+    });
+    return map;
+  }, [rows]);
+
+  const footprintStockFamilyGroups = useMemo(() => {
+    if (isAllWarehouses || !activeWarehouse.id) return [];
+    return stockFamilyGroups.filter((group) => {
+      const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
+      const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
+      return isFarmProductListedAtWarehouse(
+        source || group.rows?.[0],
+        activeWarehouse.id,
+        farmLocationId,
+        { qtyZero: false },
+      );
+    });
+  }, [stockFamilyGroups, rows, activeWarehouse.id, isAllWarehouses, farmLocationId]);
+
+  const footprintStockVolume = useMemo(
+    () => sumFarmWarehouseStockVolumeM3(footprintStockFamilyGroups, {
+      assemblyById,
+      rowsByAssemblyId,
+      locationQtyByAssembly,
+      activeLocationId: activeWarehouse.id,
+      isAllWarehouses: false,
+    }),
+    [
+      footprintStockFamilyGroups,
+      assemblyById,
+      rowsByAssemblyId,
+      locationQtyByAssembly,
+      activeWarehouse.id,
+    ],
+  );
+
+  const handleWarehouseFootprintSaved = useCallback((locationId, metadata) => {
+    const lid = String(locationId || '');
+    invalidateFarmCatalogList();
+    invalidateProductionPortalSnapshotCache();
+    setWarehouses((prev) => prev.map((w) => (
+      String(w.id) === lid ? { ...w, metadata } : w
+    )));
+  }, []);
+
+  const warehouseFootprintSummaries = useMemo(() => {
+    if (!isAllWarehouses || !warehouses.length) return [];
+    return warehouses.map((wh) => {
+      const groups = stockFamilyGroups.filter((group) => {
+        const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
+        const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
+        return isFarmProductListedAtWarehouse(
+          source || group.rows?.[0],
+          wh.id,
+          farmLocationId,
+          { qtyZero: false },
+        );
+      });
+      const qtyMap = new Map();
+      rows.forEach((row) => {
+        const aid = String(row.assembly_id || row.id || '');
+        if (!aid) return;
+        qtyMap.set(aid, qtyAtLocation(row, wh.id));
+      });
+      const vol = sumFarmWarehouseStockVolumeM3(groups, {
+        assemblyById,
+        rowsByAssemblyId,
+        locationQtyByAssembly: qtyMap,
+        isAllWarehouses: false,
+      });
+      const capacityM3 = readWarehouseFootprintCapacityM3(wh);
+      return {
+        warehouse: wh,
+        stockM3: vol.stockM3,
+        capacityM3,
+        utilization: warehouseUtilizationPercent(vol.stockM3, capacityM3),
+      };
+    });
+  }, [
+    isAllWarehouses,
+    warehouses,
+    stockFamilyGroups,
+    rows,
+    farmLocationId,
+    assemblyById,
+    rowsByAssemblyId,
+  ]);
+
   const farmBulkLabelRows = useMemo(
     () => filteredStockFamilyGroups.map((group) => {
       const row = (group.rows || [])[0];
@@ -408,18 +511,21 @@ export default function FarmWarehouse1Page({
           baseMap.set(String(a.id), { ...prev, ...a });
         }
       });
-      let locRows = snap?.portalInputs?.locations || [];
-      if (!locRows.length) {
-        const locRes = await db.from('locations').select('id, name, metadata');
-        locRows = locRes.data || [];
+      const locRes = await db.from('locations').select('id, name, metadata');
+      let locRows = locRes.data?.length ? locRes.data : (snap?.portalInputs?.locations || []);
+      if (locRes.error && !locRows.length) {
+        throw new Error(locRes.error.message || 'Failed to load warehouse locations');
       }
       const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
       const farmLoc = resolveFarmWarehouse1Location(locRows || []);
       if (!farmLoc?.id) {
         throw new Error('Farm Warehouse 1 location is missing — run node scripts/ensureFarmWarehouseLocation.js');
       }
-      if (nextWarehouses.length < FARM_GROUP_WAREHOUSE_DEFS.length) {
-        nextWarehouses = listFarmGroupWarehouseLocations(locRows || []);
+      const groupWarehouses = listFarmGroupWarehouseLocations(locRows || []);
+      if (groupWarehouses.length) {
+        nextWarehouses = groupWarehouses;
+      } else if (nextWarehouses.length < FARM_GROUP_WAREHOUSE_DEFS.length) {
+        nextWarehouses = groupWarehouses;
       }
       const locIds = [floor2Loc?.id, ...nextWarehouses.map((w) => w.id)].filter(Boolean).map(String);
       let invRows = Array.isArray(snap?.portalInputs?.inventory) ? snap.portalInputs.inventory : [];
@@ -883,6 +989,25 @@ export default function FarmWarehouse1Page({
           );
         })}
       </div>
+
+      {!loading && isAllWarehouses && warehouseFootprintSummaries.length > 0 ? (
+        <FarmWarehouseFootprintAllSummary
+          summaries={warehouseFootprintSummaries}
+          onSelectWarehouse={goWarehouseChip}
+        />
+      ) : null}
+
+      {!loading && !isAllWarehouses && activeWarehouse.id ? (
+        <FarmWarehouseFootprintPanel
+          warehouse={activeWarehouse}
+          stockM3={footprintStockVolume.stockM3}
+          linesWithVolume={footprintStockVolume.linesWithVolume}
+          linesMissingDims={footprintStockVolume.linesMissingDims}
+          canEdit={canIncreaseFarmStock}
+          onSaved={handleWarehouseFootprintSaved}
+          onError={(msg) => { if (msg) setError(msg); }}
+        />
+      ) : null}
 
       {loading ? <p>Loading…</p> : null}
 

@@ -418,6 +418,36 @@ export async function postSetFarmDeliveryRoutes(assemblyId, routes) {
   throw new Error(payload?.error || `Farm routes save failed (${resp.status})`);
 }
 
+export async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heightM }) {
+  const id = String(locationId || '').trim();
+  if (!id) throw new Error('location_id is required.');
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(await staffAuthHeaders()),
+  };
+  const resp = await fetch(apiUrl('/api/warehouse-mobile'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      op: 'catalog-farm-set-warehouse-footprint',
+      location_id: id,
+      length_m: lengthM,
+      width_m: widthM,
+      height_m: heightM,
+    }),
+  });
+  const { payload } = await parseResponse(resp);
+  if (resp.ok && payload?.ok !== false) {
+    cacheClear(FARM_LIST_CACHE_KEY);
+    return {
+      ok: true,
+      location_id: id,
+      metadata: payload?.metadata || null,
+    };
+  }
+  throw new Error(payload?.error || `Warehouse size save failed (${resp.status})`);
+}
+
 export async function postSetFarmProductName(assemblyId, name) {
   const trimmed = String(name || '').trim();
   if (!trimmed) throw new Error('Product name cannot be empty.');

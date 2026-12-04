@@ -162,11 +162,11 @@ export default function ScanScreen({ navigation, route }) {
         onChangeText={wedgeAwareTextChange(setManual, {
           stripScanTerminator,
           keepFocusAfterSubmit,
-          transform: (v) => v.toUpperCase(),
         })}
         placeholder="SKU / barcode"
         placeholderTextColor="#64748b"
-        autoCapitalize="characters"
+        autoCapitalize="none"
+        autoCorrect={false}
         autoComplete="off"
         blurOnSubmit={false}
         showSoftInputOnFocus

@@ -47,7 +47,15 @@ const mustInclude = [
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', '!locationFilterId'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-set-catalog-number'],
   ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'catalog-farm-update-dimensions'],
-  ['src/FarmWarehouse1Page.js', 'WarehouseAssemblyInlineSpecs'],
+  ['mobile-apps/warehouse-catalog/screens/FarmWarehouseScreen.js', 'FarmWarehouseFootprintPanel'],
+  ['mobile-apps/warehouse-catalog/shared/components/FarmWarehouseFootprintPanel.js', 'Stock on list'],
+  ['mobile-apps/warehouse-catalog/shared/components/FarmWarehouseFootprintPanel.js', 'Warehouse capacity'],
+  ['src/FarmWarehouse1Page.js', 'FarmWarehouseFootprintPanel'],
+  ['src/FarmWarehouse1Page.js', 'FarmWarehouseFootprintAllSummary'],
+  ['src/FarmWarehouse1Page.js', 'listFarmGroupWarehouseLocations(locRows'],
+  ['src/components/FarmWarehouseFootprintPanel.js', 'postSetFarmWarehouseFootprint'],
+  ['src/services/carpentryCatalogApi.js', 'catalog-farm-set-warehouse-footprint'],
+  ['server/lib/farmWarehouseDelivery.js', 'setFarmWarehouseFootprint'],
   ['src/utils/farmBoardCatalogNumber.js', 'Melamine Boards 16mm'],
   ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'Image.getSize'],
   ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'resizeMode="stretch"'],
@@ -59,7 +67,7 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-name', 'catalog-farm-update-dimensions', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-name', 'catalog-farm-update-dimensions', 'catalog-farm-set-warehouse-footprint', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 

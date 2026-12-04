@@ -30,11 +30,9 @@ import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { useWarehouseCatalog } from '../shared/WarehouseCatalogContext';
 import { catalogStockMaps } from '../shared/warehouseCatalogStockMaps';
-import { buildWarehouseAssemblyLeftoverQtyMap } from '../shared/repoSrc/utils/warehouseSetMath.js';
 import {
   expandWarehouseSkuMatchKeys,
   normalizeWarehousePacketScan,
-  normalizeWarehouseCatalogSearchQuery,
   normalizeWarehouseProductSku,
   normalizeWarehouseWedgeScanInput,
 } from '../shared/warehouseScanResolver';
@@ -69,12 +67,13 @@ import {
 import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
 import {
   buildWarehouseCatalogSetEntries,
-  collectSetComponentAssemblyIds,
+  collectFactorySetComponentAssemblyIds,
   expandKeyProduct,
   expandKeySet,
   expandKeySetPackets,
 } from '../shared/warehouseCatalogSetList';
 import { isWarehouseFloorProductListed } from '../shared/warehouseFloorListFilter';
+import { buildWarehouseFloorLeftoverByScope } from '../shared/warehouseFloorLeftoverMaps';
 
 const LIST_PERF = {
   initialNumToRender: 12,
@@ -85,31 +84,6 @@ const LIST_PERF = {
 
 const UNCATEGORIZED_CATEGORY_KEY = '__none__';
 const CARD_BODY_HEIGHT = 348;
-
-function mergeQtyMaps(a, b) {
-  const out = { ...(a || {}) };
-  Object.keys(b || {}).forEach((id) => {
-    out[id] = Math.max(0, Math.floor(Number(out[id]) || 0))
-      + Math.max(0, Math.floor(Number(b[id]) || 0));
-  });
-  return out;
-}
-
-function leftoverMapForQty(qtyMap, setItems, assemblies) {
-  const locIds = [...new Set((setItems || []).map((row) => String(row.location_id || '').trim()).filter(Boolean))];
-  if (!locIds.length) {
-    return buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies);
-  }
-  const merged = {};
-  locIds.forEach((locationId) => {
-    const part = buildWarehouseAssemblyLeftoverQtyMap(qtyMap, setItems, assemblies, { locationId });
-    Object.entries(part).forEach(([id, qty]) => {
-      const n = Math.max(0, Math.floor(Number(qty) || 0));
-      merged[id] = merged[id] == null ? n : Math.min(merged[id], n);
-    });
-  });
-  return merged;
-}
 
 function assemblyCategoryKey(assembly, categoryIndex) {
   const raw = assembly?.category_id;
@@ -217,23 +191,23 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   );
 
   const setComponentIds = useMemo(
-    () => collectSetComponentAssemblyIds(catalog?.setItems),
-    [catalog?.setItems],
+    () => collectFactorySetComponentAssemblyIds(
+      catalog?.setItems,
+      catalog?.warehouseLocationId,
+    ),
+    [catalog?.setItems, catalog?.warehouseLocationId],
   );
 
-  const leftoverByScope = useMemo(() => {
-    const assemblies = catalog?.assemblies || [];
-    const setItems = catalog?.setItems || [];
-    const floor1 = leftoverMapForQty(assemblyWarehouseQty, setItems, assemblies);
-    const floor2 = leftoverMapForQty(assemblyFloor2Qty, setItems, assemblies);
-    return {
-      floor1,
-      floor2,
-      all: mergeQtyMaps(floor1, floor2),
-    };
-  }, [
+  const leftoverByScope = useMemo(() => buildWarehouseFloorLeftoverByScope({
+    floor1QtyMap: assemblyWarehouseQty,
+    floor2QtyMap: assemblyFloor2Qty,
+    setItems: catalog?.setItems || [],
+    assemblies: catalog?.assemblies || [],
+    recipeLocationId: catalog?.warehouseLocationId,
+  }), [
     catalog?.assemblies,
     catalog?.setItems,
+    catalog?.warehouseLocationId,
     assemblyWarehouseQty,
     assemblyFloor2Qty,
   ]);
@@ -247,11 +221,11 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   }, [leftoverByScope]);
 
   const leftoverQtyForList = useCallback((assemblyId) => {
-    const id = String(assemblyId);
-    if (floorFilter === 'floor2') return Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
-    if (floorFilter === 'floor1') return Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
-    return Math.max(0, Math.floor(Number(leftoverByScope.all[id]) || 0));
-  }, [floorFilter, leftoverByScope]);
+    const extra = leftoverFloorPair(assemblyId);
+    if (floorFilter === 'floor2') return extra.floor2;
+    if (floorFilter === 'floor1') return extra.floor1;
+    return extra.floor1 + extra.floor2;
+  }, [floorFilter, leftoverFloorPair]);
 
   const catalogSetEntries = useMemo(() => {
     if (catalogMode !== 'complete') return [];
@@ -849,14 +823,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
           onChangeText={wedgeAwareTextChange(setSearch, {
             normalize: (v) => normalizeWarehouseWedgeScanInput(v, 'auto'),
           })}
-          autoCapitalize="characters"
+          autoCapitalize="none"
           autoCorrect={false}
-          onBlur={() => {
-            const v = search.trim();
-            if (!v || /\s/.test(v)) return;
-            const normalized = normalizeWarehouseCatalogSearchQuery(v);
-            if (normalized && normalized !== v) setSearch(normalized);
-          }}
         />
         <Pressable
           style={[styles.filterBtn, categoryFilterActive && styles.filterBtnActive]}

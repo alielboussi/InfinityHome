@@ -24,6 +24,16 @@ import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { theme } from '../shared/theme';
+import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
+import {
+  readWarehouseFootprintCapacityM3,
+  sumFarmProductsStockVolumeM3,
+  warehouseUtilizationPercent,
+} from '../shared/farmWarehouseFootprint';
+import {
+  formatAssemblyDimensions,
+  formatAssemblyVolumeLine,
+} from '../shared/warehouseAssemblySpecs';
 
 function formatQty(value) {
   const n = Number(value);
@@ -60,6 +70,8 @@ export default function WarehouseStoreroomScreen() {
   const [selectedId, setSelectedId] = useState('');
   const [qtyDraftByKey, setQtyDraftByKey] = useState({});
   const [photoPreview, setPhotoPreview] = useState(null);
+  const [locationFilterId, setLocationFilterId] = useState('');
+  const allStoreroomsTab = !locationFilterId;
 
   const loadMaterials = useCallback(async ({ fromPull = false } = {}) => {
     const hasCached = materialsRef.current.length > 0;
@@ -90,13 +102,18 @@ export default function WarehouseStoreroomScreen() {
 
   const filtered = useMemo(() => {
     const q = String(search || '').trim().toLowerCase();
-    if (!q) return materials;
-    return materials.filter(
-      (item) => String(item.name || '').toLowerCase().includes(q)
+    return materials.filter((item) => {
+      const matchesSearch = !q
+        || String(item.name || '').toLowerCase().includes(q)
         || String(item.family_sku || '').toLowerCase().includes(q)
-        || String(item.uom || '').toLowerCase().includes(q),
-    );
-  }, [materials, search]);
+        || String(item.uom || '').toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+      if (!locationFilterId) return true;
+      const qty = Math.max(0, Math.floor(Number(item?.qty_by_location?.[locationFilterId]) || 0));
+      if (qty > 0) return true;
+      return Boolean(q);
+    });
+  }, [materials, search, locationFilterId]);
 
   const selectedMaterial = useMemo(
     () => materials.find((m) => String(m.assembly_id || m.id) === selectedId) || null,
@@ -106,6 +123,79 @@ export default function WarehouseStoreroomScreen() {
   const roomQty = useCallback((item, room) => (
     Math.max(0, Math.floor(Number(item?.qty_by_location?.[room.id]) || 0))
   ), []);
+
+  const activeStoreroom = useMemo(
+    () => storerooms.find((r) => String(r.id) === String(locationFilterId)) || null,
+    [storerooms, locationFilterId],
+  );
+
+  const footprintStockVolume = useMemo(() => {
+    if (!locationFilterId) return null;
+    return sumFarmProductsStockVolumeM3(materials, {
+      resolveLocQty: (item) => Math.max(0, Math.floor(Number(item?.qty_by_location?.[locationFilterId]) || 0)),
+      peers: materials,
+    });
+  }, [materials, locationFilterId]);
+
+  const allStoreroomsFootprintTotals = useMemo(() => {
+    if (!allStoreroomsTab) return { stockM3: 0, capacityM3: null, linesMissingDims: 0 };
+    let stockM3 = 0;
+    let capacitySum = 0;
+    let hasCapacity = false;
+    let linesMissingDims = 0;
+    storerooms.forEach((room) => {
+      const vol = sumFarmProductsStockVolumeM3(materials, {
+        resolveLocQty: (item) => Math.max(0, Math.floor(Number(item?.qty_by_location?.[room.id]) || 0)),
+        peers: materials,
+      });
+      stockM3 += vol.stockM3;
+      linesMissingDims += vol.linesMissingDims;
+      const cap = readWarehouseFootprintCapacityM3(room);
+      if (cap != null && Number.isFinite(cap)) {
+        capacitySum += cap;
+        hasCapacity = true;
+      }
+    });
+    const capacityM3 = hasCapacity ? capacitySum : null;
+    return {
+      stockM3,
+      capacityM3,
+      linesMissingDims,
+      utilization: warehouseUtilizationPercent(stockM3, capacityM3),
+    };
+  }, [allStoreroomsTab, storerooms, materials]);
+
+  const listHeader = useMemo(() => {
+    if (loading && materials.length === 0) return null;
+    if (allStoreroomsTab) {
+      return (
+        <FarmWarehouseFootprintPanel
+          title="All storerooms"
+          hideDimensions
+          stockM3={allStoreroomsFootprintTotals.stockM3}
+          capacityM3={allStoreroomsFootprintTotals.capacityM3}
+          linesMissingDims={allStoreroomsFootprintTotals.linesMissingDims}
+        />
+      );
+    }
+    if (activeStoreroom?.id) {
+      return (
+        <FarmWarehouseFootprintPanel
+          warehouse={activeStoreroom}
+          stockM3={footprintStockVolume?.stockM3 ?? 0}
+          linesMissingDims={footprintStockVolume?.linesMissingDims ?? 0}
+        />
+      );
+    }
+    return null;
+  }, [
+    loading,
+    materials.length,
+    allStoreroomsTab,
+    allStoreroomsFootprintTotals,
+    activeStoreroom,
+    footprintStockVolume,
+  ]);
 
   const openModal = (item) => {
     if (busyKey || photoBusyId || !item) return;
@@ -206,16 +296,23 @@ export default function WarehouseStoreroomScreen() {
   };
 
   const renderCard = ({ item }) => {
-    const id = String(item.assembly_id || item.id);
     const cardImage = resolveProductImageUrl(item?.image_url);
-    const grand = Math.max(0, Math.floor(Number(item.grand_qty) || 0));
+    const rooms = locationFilterId
+      ? storerooms.filter((r) => String(r.id) === String(locationFilterId))
+      : storerooms;
+    const grand = rooms.reduce((sum, room) => sum + roomQty(item, room), 0)
+      || Math.max(0, Math.floor(Number(item.grand_qty) || 0));
+    const volumeQty = locationFilterId
+      ? (rooms[0] ? roomQty(item, rooms[0]) : 0)
+      : grand;
+    const uom = String(item.uom || '').trim();
     return (
       <Pressable
         style={({ pressed }) => [styles.gridCard, pressed && styles.cardPressed]}
         onPress={() => openModal(item)}
       >
         <View style={styles.cardPress}>
-          <View style={styles.cardMain}>
+          <View style={styles.cardBody}>
             <View style={styles.thumbWrap}>
               {cardImage && !canIncreaseStock ? (
                 <Pressable
@@ -231,19 +328,38 @@ export default function WarehouseStoreroomScreen() {
             </View>
             <Text style={styles.cardTitle} numberOfLines={2}>{item.name}</Text>
             <Text style={styles.cardSku} numberOfLines={1}>{item.family_sku || '—'}</Text>
+            <Text style={styles.cardDims} numberOfLines={1}>
+              {formatAssemblyDimensions(item) || ' '}
+            </Text>
+            <Text style={styles.cardVol} numberOfLines={1}>
+              {formatAssemblyVolumeLine(item, volumeQty) || ' '}
+            </Text>
+            <Text style={styles.cardUom} numberOfLines={1}>
+              {uom ? `UOM ${uom}` : ' '}
+            </Text>
           </View>
           <View style={styles.qtyFooter}>
-            {storerooms.map((room) => {
+            {rooms.map((room) => {
               const qty = roomQty(item, room);
+              if (locationFilterId && qty <= 0) {
+                return (
+                  <Text key={room.id} style={[styles.qtyLine, qtyLineStyle(0)]} numberOfLines={1}>
+                    {room.label} Qty {formatQty(qty)}
+                  </Text>
+                );
+              }
+              if (!locationFilterId && qty <= 0) return null;
               return (
                 <Text key={room.id} style={[styles.qtyLine, qtyLineStyle(qty)]} numberOfLines={1}>
                   {room.label} Qty {formatQty(qty)}
                 </Text>
               );
             })}
-            <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={1}>
-              Total {formatQty(grand)}
-            </Text>
+            {!locationFilterId ? (
+              <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={1}>
+                Total {formatQty(grand)}
+              </Text>
+            ) : null}
           </View>
         </View>
       </Pressable>
@@ -268,6 +384,38 @@ export default function WarehouseStoreroomScreen() {
         autoCorrect={false}
         autoCapitalize="none"
       />
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.locationChipRow}
+      >
+        <Pressable
+          style={[styles.locationChip, !locationFilterId && styles.locationChipActive]}
+          onPress={() => setLocationFilterId('')}
+          accessibilityRole="button"
+          accessibilityState={{ selected: !locationFilterId }}
+        >
+          <Text style={[styles.locationChipText, !locationFilterId && styles.locationChipTextActive]}>
+            All
+          </Text>
+        </Pressable>
+        {storerooms.map((room) => {
+          const selected = String(locationFilterId) === String(room.id);
+          return (
+            <Pressable
+              key={room.id}
+              style={[styles.locationChip, selected && styles.locationChipActive]}
+              onPress={() => setLocationFilterId(selected ? '' : String(room.id))}
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+            >
+              <Text style={[styles.locationChipText, selected && styles.locationChipTextActive]}>
+                {room.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
       {loading && materials.length === 0 ? (
         <ActivityIndicator color={theme.primary} style={{ marginVertical: 16 }} />
       ) : null}
@@ -276,6 +424,7 @@ export default function WarehouseStoreroomScreen() {
         style={styles.list}
         data={filtered}
         keyExtractor={(item) => String(item.assembly_id || item.id)}
+        ListHeaderComponent={listHeader}
         numColumns={2}
         columnWrapperStyle={styles.gridRow}
         refreshing={refreshing}
@@ -400,21 +549,37 @@ const styles = StyleSheet.create({
   listEmpty: { flexGrow: 1, justifyContent: 'center' },
   listContent: { paddingHorizontal: 10, paddingBottom: 24 },
   gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  locationChipRow: { paddingHorizontal: 12, paddingBottom: 8, gap: 8 },
+  locationChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.surface,
+  },
+  locationChipActive: { borderColor: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.15)' },
+  locationChipText: { color: theme.textMuted, fontWeight: '700', fontSize: 13 },
+  locationChipTextActive: { color: '#38bdf8' },
   gridCard: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 0,
     maxWidth: '48%',
     minWidth: 0,
+    height: 348,
+    overflow: 'hidden',
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    overflow: 'hidden',
   },
   cardPressed: { opacity: 0.92 },
-  cardPress: { flex: 1, padding: 8, paddingBottom: 6, justifyContent: 'space-between' },
-  cardMain: { flexGrow: 1 },
+  cardPress: { flex: 1, padding: 6, paddingBottom: 4, justifyContent: 'space-between' },
+  cardBody: { flexShrink: 1 },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardUom: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2, minHeight: 15 },
   thumbWrap: { position: 'relative' },
   thumb: { width: '100%', aspectRatio: 1, borderRadius: 8, backgroundColor: '#ffffff' },
   thumbEmpty: {
@@ -423,23 +588,25 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: theme.surface,
   },
-  cardTitle: { color: theme.text, fontSize: 14, fontWeight: '700', marginTop: 8 },
-  cardSku: { color: theme.textMuted, fontSize: 12, marginTop: 2 },
+  cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
+  cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
   qtyFooter: {
-    marginTop: 8,
-    paddingTop: 8,
+    marginTop: 4,
+    paddingTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
-    width: '100%',
+    justifyContent: 'flex-end',
+    flexGrow: 0,
+    flexShrink: 0,
   },
   qtyLine: {
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '800',
     textAlign: 'center',
     width: '100%',
-    marginTop: 2,
+    paddingHorizontal: 2,
   },
   qtyTotal: { marginTop: 6 },
   qtyPositive: { color: '#069506' },

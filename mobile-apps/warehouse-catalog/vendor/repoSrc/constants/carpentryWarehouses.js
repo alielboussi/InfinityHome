@@ -39,6 +39,7 @@ export function listStoreroomLocations(allLocations) {
       name,
       storeroom_index: index,
       label: storeroomLabelForWarehouseIndex(index),
+      metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
     });
   }
   return [...byIndex.values()].sort((a, b) => a.storeroom_index - b.storeroom_index);

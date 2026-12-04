@@ -35,6 +35,12 @@ import {
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
 import { theme } from '../shared/theme';
+import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
+import {
+  readWarehouseFootprintCapacityM3,
+  sumFarmProductsStockVolumeM3,
+  warehouseUtilizationPercent,
+} from '../shared/farmWarehouseFootprint';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
 const UNCATEGORIZED_KEY = '__uncategorized__';
@@ -148,11 +154,18 @@ function mergeWarehouseSlots(apiList, farmLocationId) {
       const label = String(w.label || w.name || '').toLowerCase();
       return key === d.key || label === d.label.toLowerCase() || (d.key === 'farm' && String(w.id) === String(farmLocationId));
     });
+    const metadata = hit?.metadata && typeof hit.metadata === 'object' ? { ...hit.metadata } : {};
+    if (hit?.warehouse_footprint && typeof hit.warehouse_footprint === 'object') {
+      metadata.warehouse_footprint = hit.warehouse_footprint;
+    }
     return {
       id: String(hit?.id || (d.key === 'farm' ? farmLocationId : '') || d.key),
       key: d.key,
       label: d.label,
       name: d.name,
+      metadata,
+      warehouse_footprint: metadata.warehouse_footprint || hit?.warehouse_footprint || null,
+      capacity_m3: hit?.capacity_m3 ?? hit?.capacityM3 ?? null,
     };
   });
 }
@@ -473,6 +486,106 @@ export default function FarmWarehouseScreen() {
     setSelectedCategoryIds(new Set());
   }, []);
 
+  const resolveProductLocQty = useCallback((item, whId) => {
+    const fakeGroup = {
+      items: [item],
+      qtyByLocation: item.qty_by_location || {},
+      totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
+    };
+    return farmGroupScopeQty(fakeGroup, whId || '', warehouses, farmLocationId);
+  }, [warehouses, farmLocationId]);
+
+  const activeWarehouseRecord = useMemo(
+    () => warehouses.find((w) => String(w.id) === String(locationFilterId)),
+    [warehouses, locationFilterId],
+  );
+
+  const footprintStockVolume = useMemo(() => {
+    if (!locationFilterId) return null;
+    return sumFarmProductsStockVolumeM3(products, {
+      resolveLocQty: (item) => resolveProductLocQty(item, locationFilterId),
+      peers: products,
+    });
+  }, [products, locationFilterId, resolveProductLocQty]);
+
+  const warehouseFootprintSummaries = useMemo(() => {
+    if (!allWarehousesTab) return [];
+    return warehouses.filter((wh) => String(wh.id || '').length > 8).map((wh) => {
+      const vol = sumFarmProductsStockVolumeM3(products, {
+        resolveLocQty: (item) => resolveProductLocQty(item, wh.id),
+        peers: products,
+      });
+      const capacityM3 = readWarehouseFootprintCapacityM3(wh);
+      return {
+        wh,
+        stockM3: vol.stockM3,
+        capacityM3,
+        linesMissingDims: vol.linesMissingDims,
+        utilization: warehouseUtilizationPercent(vol.stockM3, capacityM3),
+      };
+    });
+  }, [allWarehousesTab, warehouses, products, resolveProductLocQty]);
+
+  const allWarehousesFootprintTotals = useMemo(() => {
+    let stockM3 = 0;
+    let capacitySum = 0;
+    let hasCapacity = false;
+    let linesMissingDims = 0;
+    warehouseFootprintSummaries.forEach((row) => {
+      stockM3 += Number(row.stockM3) || 0;
+      linesMissingDims += Number(row.linesMissingDims) || 0;
+      if (row.capacityM3 != null && Number.isFinite(Number(row.capacityM3))) {
+        capacitySum += Number(row.capacityM3);
+        hasCapacity = true;
+      }
+    });
+    const capacityM3 = hasCapacity ? capacitySum : null;
+    return {
+      stockM3,
+      capacityM3,
+      linesMissingDims,
+      utilization: warehouseUtilizationPercent(stockM3, capacityM3),
+    };
+  }, [warehouseFootprintSummaries]);
+
+  const handleWarehouseFootprintSaved = useCallback(() => {}, []);
+
+  const listHeader = useMemo(() => {
+    if (loading && products.length === 0) return null;
+    if (allWarehousesTab) {
+      return (
+        <FarmWarehouseFootprintPanel
+          title="All warehouses"
+          hideDimensions
+          stockM3={allWarehousesFootprintTotals.stockM3}
+          capacityM3={allWarehousesFootprintTotals.capacityM3}
+          linesMissingDims={allWarehousesFootprintTotals.linesMissingDims}
+        />
+      );
+    }
+    if (locationFilterId && activeWarehouseRecord?.id) {
+      return (
+        <FarmWarehouseFootprintPanel
+          warehouse={activeWarehouseRecord}
+          stockM3={footprintStockVolume?.stockM3 ?? 0}
+          linesMissingDims={footprintStockVolume?.linesMissingDims ?? 0}
+          onSaved={handleWarehouseFootprintSaved}
+        />
+      );
+    }
+    return null;
+  }, [
+    loading,
+    products.length,
+    allWarehousesTab,
+    warehouseFootprintSummaries,
+    allWarehousesFootprintTotals,
+    locationFilterId,
+    activeWarehouseRecord,
+    footprintStockVolume,
+    handleWarehouseFootprintSaved,
+  ]);
+
   const openPhotoPreview = useCallback((uri, title) => {
     const src = String(uri || '').trim();
     if (!src) return;
@@ -787,6 +900,7 @@ export default function FarmWarehouseScreen() {
         style={styles.list}
         data={groups}
         keyExtractor={(group) => group.key}
+        ListHeaderComponent={listHeader}
         refreshing={refreshing}
         onRefresh={() => loadProducts({ fromPull: true })}
         numColumns={2}

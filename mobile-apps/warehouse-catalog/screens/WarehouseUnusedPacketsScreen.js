@@ -162,7 +162,7 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
         onChangeText={wedgeAwareTextChange(setSearch, {
           normalize: (v) => normalizeWarehouseWedgeScanInput(v, 'packet'),
         })}
-        autoCapitalize="characters"
+        autoCapitalize="none"
         autoCorrect={false}
       />
       {catalogError ? <Text style={styles.error}>{catalogError}</Text> : null}

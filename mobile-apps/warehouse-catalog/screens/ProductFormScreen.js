@@ -401,13 +401,13 @@ export default function ProductFormScreen({ route, navigation }) {
   const handlePacketSearchChange = useCallback((text) => {
     const raw = String(text || '');
     const hadTerminator = /[\r\n\t]/.test(raw) || /[\u0000-\u001F]$/.test(raw);
-    let next = stripPacketSearchTerminator(raw).toUpperCase();
-    if (!/\s/.test(next)) {
+    let next = stripPacketSearchTerminator(raw);
+    const prevLen = packetSearchPrevLenRef.current;
+    const burst = next.length >= 8 && next.length - prevLen >= 8;
+    if (!/\s/.test(next) && (hadTerminator || burst)) {
       const wedgeNorm = normalizeWarehouseWedgeScanInput(next, 'packet');
       if (wedgeNorm) next = wedgeNorm;
     }
-    const prevLen = packetSearchPrevLenRef.current;
-    const burst = next.length >= 8 && next.length - prevLen >= 8;
     packetSearchPrevLenRef.current = next.length;
     packetSearchRef.current = next;
     setPacketSearch(next);
@@ -973,7 +973,8 @@ export default function ProductFormScreen({ route, navigation }) {
             placeholderTextColor="#64748b"
             value={packetSearch}
             onChangeText={handlePacketSearchChange}
-            autoCapitalize="characters"
+            autoCapitalize="none"
+            autoCorrect={false}
             blurOnSubmit={false}
             showSoftInputOnFocus
             returnKeyType="done"

@@ -343,16 +343,9 @@ export default function WarehousePacketsScreen({ navigation }) {
           onChangeText={wedgeAwareTextChange(setSearch, {
             stripScanTerminator,
             keepFocusAfterSubmit,
-            transform: (v) => v.toUpperCase(),
             normalize: (v) => normalizeWarehouseWedgeScanInput(v, 'packet'),
           })}
-          onBlur={() => {
-            const v = search.trim();
-            if (!v || /\s/.test(v)) return;
-            const normalized = normalizeWarehousePacketScan(v);
-            if (normalized && normalized !== v) setSearch(normalized);
-          }}
-          autoCapitalize="characters"
+          autoCapitalize="none"
           autoCorrect={false}
           blurOnSubmit={false}
           returnKeyType="search"

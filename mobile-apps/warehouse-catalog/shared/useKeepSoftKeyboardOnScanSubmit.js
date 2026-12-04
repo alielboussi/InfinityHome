@@ -52,6 +52,8 @@ export function wedgeAwareTextChange(setter, {
   keepFocusAfterSubmit,
   transform,
   normalize,
+  /** When false (default), SKU normalize runs only after a wedge terminator — not per keystroke. */
+  liveNormalize = false,
   onWedgeComplete,
 } = {}) {
   return (text) => {
@@ -59,7 +61,7 @@ export function wedgeAwareTextChange(setter, {
     const hadTerminator = /[\r\n\t]/.test(raw) || /[\u0000-\u001F]$/.test(raw);
     let next = stripScanTerminator ? stripScanTerminator(text) : String(text || '');
     if (transform) next = transform(next);
-    if (normalize && !shouldSkipLiveBarcodeNormalize(next)) {
+    if (normalize && !shouldSkipLiveBarcodeNormalize(next) && (liveNormalize || hadTerminator)) {
       const normalized = normalize(next);
       if (normalized) next = normalized;
     }

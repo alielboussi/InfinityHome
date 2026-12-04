@@ -3,7 +3,19 @@ import { Navigate, useParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
-import { CARPENTRY_WAREHOUSE_NAMES, storeroomLabelForWarehouseIndex } from './constants/carpentryWarehouses';
+import {
+  CARPENTRY_WAREHOUSE_NAMES,
+  listStoreroomLocations,
+  storeroomLabelForWarehouseIndex,
+} from './constants/carpentryWarehouses';
+import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
+import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprintAllSummary';
+import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
+import { assemblyVolumeM3 } from './utils/warehouseAssemblySpecs';
+import {
+  readWarehouseFootprintCapacityM3,
+  warehouseUtilizationPercent,
+} from './utils/farmWarehouseFootprint';
 import { parseStoreroomMaterialMeta } from './utils/productionPortalCatalog';
 import { generateRandomWarehouseSku16, WAREHOUSE_RANDOM_SKU_LENGTH } from './utils/warehouseRandomSku';
 import { useMaterialUomOptions } from './hooks/useMaterialUomOptions';
@@ -21,16 +33,26 @@ function isStoreroomMaterialAssembly(assembly) {
   return assembly?.metadata?.storeroom?.is_storeroom_material === true;
 }
 
-export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, embedInHub = false } = {}) {
+export default function CarpentryWarehouseStockPage({
+  warehouseIndexOverride,
+  embedInHub = false,
+  roomKey,
+  onRoomChange,
+} = {}) {
   const { index } = useParams();
-  const warehouseIndex = warehouseIndexOverride != null ? Number(warehouseIndexOverride) : Number(index);
-  const indexValid = Number.isFinite(warehouseIndex) && warehouseIndex >= 1 && warehouseIndex <= 3;
-  const locationName = indexValid ? CARPENTRY_WAREHOUSE_NAMES[warehouseIndex - 1] : '';
-  const pageTitle = storeroomLabelForWarehouseIndex(warehouseIndex) || locationName;
+  const room = String(roomKey ?? warehouseIndexOverride ?? index ?? 'all');
+  const isAllRooms = room === 'all';
+  const warehouseIndex = isAllRooms ? 0 : Number(room);
+  const indexValid = isAllRooms || (Number.isFinite(warehouseIndex) && warehouseIndex >= 1 && warehouseIndex <= 3);
+  const locationName = (!isAllRooms && indexValid) ? CARPENTRY_WAREHOUSE_NAMES[warehouseIndex - 1] : '';
+  const pageTitle = isAllRooms
+    ? 'All storerooms'
+    : (storeroomLabelForWarehouseIndex(warehouseIndex) || locationName);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [locationId, setLocationId] = useState('');
+  const [storerooms, setStorerooms] = useState([]);
   const [rows, setRows] = useState([]);
   const [materialName, setMaterialName] = useState('');
   const [materialSku, setMaterialSku] = useState(() => generateRandomWarehouseSku16());
@@ -57,23 +79,29 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
   }, [defaultUom, createUom]);
 
   const load = useCallback(async () => {
-    if (!indexValid || !locationName) return;
+    if (!indexValid) return;
     setLoading(true);
     setError('');
     try {
-      const { data: locs, error: locErr } = await db.from('locations').select('id, name');
+      const { data: locs, error: locErr } = await db.from('locations').select('id, name, metadata');
       if (locErr) throw new Error(locErr.message || 'Failed to load locations');
-      const loc = (locs || []).find((l) => String(l.name || '').trim() === locationName);
-      if (!loc?.id) {
+      const rooms = listStoreroomLocations(locs || []);
+      setStorerooms(rooms);
+      const activeRoom = isAllRooms
+        ? null
+        : (rooms.find((r) => r.storeroom_index === warehouseIndex)
+          || rooms.find((r) => String(r.name || '').trim() === locationName));
+      if (!isAllRooms && !activeRoom?.id) {
         setError(`Location "${locationName}" not found. Run node scripts/seedCarpentryWarehouseLocations.js`);
         setRows([]);
         return;
       }
-      setLocationId(String(loc.id));
+      setLocationId(String(activeRoom?.id || ''));
+      const locIds = isAllRooms ? rooms.map((r) => r.id) : [activeRoom.id];
       const { data: inv, error: invErr } = await db
         .from('warehouse_assembly_inventory')
-        .select('assembly_id, quantity')
-        .eq('location_id', loc.id);
+        .select('assembly_id, quantity, location_id')
+        .in('location_id', locIds);
       if (invErr) throw new Error(invErr.message || 'Failed to load stock');
       const invRows = inv || [];
       const ids = [...new Set(invRows.map((r) => r.assembly_id).filter(Boolean))];
@@ -81,26 +109,36 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
       if (ids.length) {
         const { data: assemblies, error: aErr } = await db
           .from('warehouse_assemblies')
-          .select('id, name, family_sku, metadata')
+          .select('id, name, family_sku, metadata, dim_length, dim_width, dim_height')
           .in('id', ids);
         if (aErr) throw new Error(aErr.message || 'Failed to load products');
         assemblyById = new Map((assemblies || []).map((a) => [String(a.id), a]));
       }
-      const tableRows = invRows
-        .map((r) => {
-          const asm = assemblyById.get(String(r.assembly_id));
-          if (!asm || !isStoreroomMaterialAssembly(asm)) return null;
-          const uom = parseStoreroomMaterialMeta(asm).default_uom;
-          return {
-            assembly_id: r.assembly_id,
-            quantity: Number(r.quantity) || 0,
-            sku: asm?.family_sku || '—',
-            name: asm?.name || r.assembly_id,
-            default_uom: uom,
-          };
-        })
-        .filter(Boolean)
-        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      const grouped = new Map();
+      invRows.forEach((r) => {
+        const aid = String(r.assembly_id || '');
+        const asm = assemblyById.get(aid);
+        if (!aid || !asm || !isStoreroomMaterialAssembly(asm)) return;
+        const prev = grouped.get(aid) || {
+          assembly_id: aid,
+          sku: asm.family_sku || '—',
+          name: asm.name || aid,
+          default_uom: parseStoreroomMaterialMeta(asm).default_uom,
+          dim_length: asm.dim_length,
+          dim_width: asm.dim_width,
+          dim_height: asm.dim_height,
+          qty_by_location: {},
+        };
+        const lid = String(r.location_id || '');
+        prev.qty_by_location[lid] = (prev.qty_by_location[lid] || 0) + (Number(r.quantity) || 0);
+        grouped.set(aid, prev);
+      });
+      const tableRows = [...grouped.values()].map((row) => {
+        const quantity = isAllRooms
+          ? Object.values(row.qty_by_location).reduce((sum, n) => sum + (Number(n) || 0), 0)
+          : (Number(row.qty_by_location[activeRoom.id]) || 0);
+        return { ...row, quantity };
+      }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
       setRows(tableRows);
       const drafts = {};
       tableRows.forEach((row) => {
@@ -112,7 +150,7 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
     } finally {
       setLoading(false);
     }
-  }, [indexValid, locationName]);
+  }, [indexValid, isAllRooms, warehouseIndex, locationName]);
 
   useEffect(() => {
     if (indexValid) load();
@@ -350,8 +388,60 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
     return uomLabelByCode.get(key) || labelFromMaterialUomCode(key) || key;
   };
 
+  const goRoom = (next) => {
+    if (typeof onRoomChange === 'function') onRoomChange(String(next));
+  };
+
+  const activeStoreroom = useMemo(
+    () => storerooms.find((r) => r.storeroom_index === warehouseIndex) || null,
+    [storerooms, warehouseIndex],
+  );
+
+  const footprintStockVolume = useMemo(() => {
+    let stockM3 = 0;
+    let linesMissingDims = 0;
+    let linesWithVolume = 0;
+    rows.forEach((row) => {
+      const qty = Math.max(0, Number(row.quantity) || 0);
+      if (qty <= 0) return;
+      const m3 = assemblyVolumeM3(row, qty);
+      if (m3 == null) {
+        linesMissingDims += 1;
+        return;
+      }
+      stockM3 += m3;
+      linesWithVolume += 1;
+    });
+    return { stockM3, linesMissingDims, linesWithVolume };
+  }, [rows]);
+
+  const storeroomFootprintSummaries = useMemo(() => {
+    if (!isAllRooms) return [];
+    return storerooms.map((room) => {
+      let stockM3 = 0;
+      rows.forEach((row) => {
+        const qty = Math.max(0, Number(row.qty_by_location?.[room.id]) || 0);
+        if (qty <= 0) return;
+        const m3 = assemblyVolumeM3(row, qty);
+        if (m3 != null) stockM3 += m3;
+      });
+      const capacityM3 = readWarehouseFootprintCapacityM3(room);
+      return {
+        warehouse: { ...room, key: String(room.storeroom_index) },
+        stockM3,
+        capacityM3,
+        utilization: warehouseUtilizationPercent(stockM3, capacityM3),
+      };
+    });
+  }, [isAllRooms, storerooms, rows]);
+
+  const handleStoreroomFootprintSaved = useCallback((locationId, metadata) => {
+    const lid = String(locationId || '');
+    setStorerooms((prev) => prev.map((r) => (String(r.id) === lid ? { ...r, metadata } : r)));
+  }, []);
+
   if (!indexValid) {
-    return <Navigate to="/warehouse-storerooms?room=1" replace />;
+    return <Navigate to="/warehouse-storerooms?room=all" replace />;
   }
 
   return (
@@ -366,6 +456,54 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
         . Carpentry and upholstery BOMs use this stock. Adjust on-hand qty in the table below.
       </p>
 
+      <div className="catalog-location-chip-row" role="tablist" aria-label="Storeroom">
+        <button
+          type="button"
+          role="tab"
+          className={`catalog-location-chip${isAllRooms ? ' is-on' : ''}`}
+          onClick={() => goRoom('all')}
+          aria-selected={isAllRooms}
+        >
+          All
+        </button>
+        {storerooms.map((room) => {
+          const selected = !isAllRooms && room.storeroom_index === warehouseIndex;
+          return (
+            <button
+              key={room.id}
+              type="button"
+              role="tab"
+              className={`catalog-location-chip${selected ? ' is-on' : ''}`}
+              onClick={() => goRoom(String(room.storeroom_index))}
+              aria-selected={selected}
+            >
+              {room.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {!loading && isAllRooms && storeroomFootprintSummaries.length > 0 ? (
+        <FarmWarehouseFootprintAllSummary
+          summaries={storeroomFootprintSummaries}
+          onSelectWarehouse={(key) => goRoom(key)}
+        />
+      ) : null}
+
+      {!loading && !isAllRooms && activeStoreroom?.id ? (
+        <FarmWarehouseFootprintPanel
+          warehouse={activeStoreroom}
+          stockM3={footprintStockVolume.stockM3}
+          linesWithVolume={footprintStockVolume.linesWithVolume}
+          linesMissingDims={footprintStockVolume.linesMissingDims}
+          canEdit
+          onSaved={handleStoreroomFootprintSaved}
+          onError={(msg) => { if (msg) setError(msg); }}
+        />
+      ) : null}
+
+      {isAllRooms ? null : (
+      <>
       <section className="kitwe-create-form" style={{ marginBottom: 24, maxWidth: 720 }}>
         <h2 style={{ fontSize: '1.1rem', marginBottom: 12 }}>Create new material</h2>
         <form onSubmit={submitCreate}>
@@ -502,6 +640,8 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
           </div>
         </form>
       </section>
+      </>
+      )}
 
       <h2 style={{ fontSize: '1.1rem', marginBottom: 8 }}>On hand</h2>
       {loading ? <p>Loading…</p> : null}
@@ -567,7 +707,16 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
                         autoComplete="off"
                       />
                     ) : (
-                      row.name
+                      <>
+                        <div>{row.name}</div>
+                        <WarehouseAssemblyInlineSpecs
+                          assembly={{ id: row.assembly_id, ...row }}
+                          stockQty={row.quantity}
+                          canEdit={!isAllRooms}
+                          onUpdated={() => load()}
+                          onError={(msg) => setError(msg || 'Failed to save dimensions')}
+                        />
+                      </>
                     )}
                   </td>
                   <td className="col-uom">
@@ -587,7 +736,22 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
                     )}
                   </td>
                   <td className="col-qty">
-                    {isEditing ? (
+                    {isAllRooms ? (
+                      <div className="farm-warehouse-qty-lines">
+                        {storerooms.map((room) => {
+                          const qty = Math.max(0, Number(row.qty_by_location?.[room.id]) || 0);
+                          if (qty <= 0) return null;
+                          return (
+                            <div key={room.id} className="farm-warehouse-qty-line is-positive">
+                              {room.label} Qty {qty}
+                            </div>
+                          );
+                        })}
+                        <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${row.quantity > 0 ? ' is-positive' : ' is-zero'}`}>
+                          Total {row.quantity}
+                        </div>
+                      </div>
+                    ) : isEditing ? (
                       <input
                         type="number"
                         min={0}
@@ -610,7 +774,7 @@ export default function CarpentryWarehouseStockPage({ warehouseIndexOverride, em
                   </td>
                   <td className="col-actions">
                     <div className="kitwe-row-actions">
-                      {isEditing ? (
+                      {isAllRooms ? null : isEditing ? (
                         <>
                           <button
                             type="button"

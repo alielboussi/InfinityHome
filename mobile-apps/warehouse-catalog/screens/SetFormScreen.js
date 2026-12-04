@@ -118,6 +118,8 @@ export default function SetFormScreen({ navigation }) {
         value={setSearch}
         onChangeText={setSetSearch}
         placeholder="Search product name or SKU…"
+        autoCapitalize="none"
+        autoCorrect={false}
       />
       {setSearch.trim() ? (
         filteredProducts.map((a) => {

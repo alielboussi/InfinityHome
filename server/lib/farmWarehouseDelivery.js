@@ -1,6 +1,7 @@
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import {
   FARM_GROUP_WAREHOUSE_DEFS,
+  farmGroupWarehouseDefForLocation,
   listFarmGroupWarehouseLocations,
   listFarmWarehouseLocations,
   resolveFarmWarehouse1Location,
@@ -31,6 +32,7 @@ import {
 } from '../../src/utils/farmBoxStock.js';
 import { ensureFarmGroupWarehouses, ensureFarmWarehouseLocation } from './ensureFarmWarehouseLocation.js';
 import { KITWE_LOCATION_ID, WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import { parseStoreroomIndexFromLocationName } from '../../src/constants/carpentryWarehouses.js';
 import {
   isFarmBoardCatalogCategory,
   normalizeFarmCatalogNumber,
@@ -43,6 +45,11 @@ import {
   normalizeFarmDeliveryRoutes,
   readFarmDeliveryRoutes,
 } from '../../src/utils/farmDeliveryRoutes.js';
+import {
+  mergeWarehouseFootprintMetadata,
+  parseWarehouseFootprintMeters,
+  readWarehouseFootprintCapacityM3,
+} from '../../src/utils/farmWarehouseFootprint.js';
 
 export async function resolveFarmWarehouseIds(sb) {
   const { data: locRows, error } = await sb.from('locations').select('id, name, metadata');
@@ -71,12 +78,18 @@ export async function resolveFarmWarehouseIds(sb) {
       id: String(l.id),
       name: String(l.name || '').trim() || 'Farm',
     })),
-    farmGroupLocations: farmGroupLocations.map((l) => ({
-      id: String(l.id),
-      name: String(l.name || '').trim() || l.label || 'Warehouse',
-      label: l.label || l.name || 'Warehouse',
-      key: l.key || '',
-    })),
+    farmGroupLocations: farmGroupLocations.map((l) => {
+      const loc = (locRows || []).find((r) => String(r.id) === String(l.id));
+      const metaFromRow = loc?.metadata && typeof loc.metadata === 'object' ? loc.metadata : {};
+      const metaFromList = l.metadata && typeof l.metadata === 'object' ? l.metadata : {};
+      return {
+        id: String(l.id),
+        name: String(l.name || '').trim() || l.label || 'Warehouse',
+        label: l.label || l.name || 'Warehouse',
+        key: l.key || '',
+        metadata: { ...metaFromRow, ...metaFromList },
+      };
+    }),
   };
 }
 
@@ -381,6 +394,52 @@ export async function setFarmProductDimensions(sb, { assemblyId, dimLength, dimW
     dim_width: data.dim_width,
     dim_height: data.dim_height,
   };
+}
+
+export async function setFarmWarehouseFootprint(sb, {
+  locationId,
+  lengthM,
+  widthM,
+  heightM,
+  length_m,
+  width_m,
+  height_m,
+} = {}) {
+  const id = String(locationId || '').trim();
+  if (!id) throw new Error('location_id is required.');
+  const { data: loc, error: loadErr } = await sb
+    .from('locations')
+    .select('id, name, metadata')
+    .eq('id', id)
+    .maybeSingle();
+  if (loadErr) throw new Error(loadErr.message || 'Failed to load warehouse');
+  if (!loc?.id) throw new Error('Warehouse location not found.');
+  const isFarmGroup = Boolean(farmGroupWarehouseDefForLocation(loc));
+  const isStoreroom = parseStoreroomIndexFromLocationName(loc.name) >= 1;
+  if (!isFarmGroup && !isStoreroom) {
+    throw new Error('Size can only be set on farm warehouses or carpentry storerooms.');
+  }
+  const anyDim = [lengthM, widthM, heightM, length_m, width_m, height_m].some(
+    (v) => String(v ?? '').trim() !== '',
+  );
+  const parsed = anyDim
+    ? parseWarehouseFootprintMeters(
+      lengthM ?? length_m,
+      widthM ?? width_m,
+      heightM ?? height_m,
+    )
+    : null;
+  if (anyDim && !parsed) {
+    throw new Error('Warehouse size must be three positive numbers in metres (length × width × height).');
+  }
+  const metadata = mergeWarehouseFootprintMetadata(loc.metadata, parsed);
+  const now = new Date().toISOString();
+  const { error: updErr } = await sb
+    .from('locations')
+    .update({ metadata, updated_at: now })
+    .eq('id', id);
+  if (updErr) throw new Error(updErr.message || 'Failed to save warehouse size');
+  return { location_id: id, metadata };
 }
 
 export async function lookupFarmCatalogNumberBySku(sb, sku) {
@@ -773,9 +832,21 @@ export async function submitFarmDeliverySimple(sb, body, user) {
 
 export async function catalogFarmList(sb) {
   const { floor2Id, farmId, farmGroupLocations } = await resolveFarmWarehouseIds(sb);
-  const warehouses = Array.isArray(farmGroupLocations) && farmGroupLocations.length
+  const { data: locFresh } = await sb.from('locations').select('id, name, metadata');
+  const warehouses = (Array.isArray(farmGroupLocations) && farmGroupLocations.length
     ? farmGroupLocations
-    : [{ id: farmId, name: 'Farm Warehouse 1', label: 'Farm', key: 'farm' }];
+    : [{ id: farmId, name: 'Farm Warehouse 1', label: 'Farm', key: 'farm' }]
+  ).map((w) => {
+    const loc = (locFresh || []).find((r) => String(r.id) === String(w.id));
+    const fromLoc = loc?.metadata && typeof loc.metadata === 'object' ? loc.metadata : {};
+    const fromWh = w.metadata && typeof w.metadata === 'object' ? w.metadata : {};
+    const metadata = { ...fromLoc, ...fromWh };
+    const locForFootprint = { ...w, metadata, warehouse_footprint: metadata.warehouse_footprint || null };
+    return {
+      ...locForFootprint,
+      capacity_m3: readWarehouseFootprintCapacityM3(locForFootprint),
+    };
+  });
   const locIds = [...new Set([floor2Id, ...warehouses.map((w) => w.id)].filter(Boolean))];
   const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, { data: catRows }] = await Promise.all([
     sb.from('warehouse_assemblies').select('id, name, family_sku, item_kind, metadata, category_id, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton'),

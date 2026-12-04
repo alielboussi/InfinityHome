@@ -60,6 +60,7 @@ export async function ensureFarmGroupWarehouses(sb) {
         name: def.name,
         label: def.label,
         key: def.key,
+        metadata: hit.metadata && typeof hit.metadata === 'object' ? hit.metadata : {},
       });
       continue;
     }

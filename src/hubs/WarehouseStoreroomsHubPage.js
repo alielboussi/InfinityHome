@@ -5,17 +5,22 @@ import { usePortalHubView } from '../hooks/usePortalHubView';
 import CarpentryWarehouseStockPage from '../CarpentryWarehouseStockPage';
 import { storeroomLabelForWarehouseIndex } from '../constants/carpentryWarehouses';
 
-const ROOM_OPTIONS = [1, 2, 3].map((n) => ({
-  value: String(n),
-  label: storeroomLabelForWarehouseIndex(n) || `Storeroom ${n}`,
-}));
+const ROOM_OPTIONS = [
+  { value: 'all', label: 'All' },
+  ...[1, 2, 3].map((n) => ({
+    value: String(n),
+    label: storeroomLabelForWarehouseIndex(n) || `Storeroom ${n}`,
+  })),
+];
 
 export default function WarehouseStoreroomsHubPage() {
-  const [room, setRoom] = usePortalHubView('room', ROOM_OPTIONS, '1');
+  const [room, setRoom] = usePortalHubView('room', ROOM_OPTIONS, 'all');
   const index = Number(room);
+  const isAll = room === 'all';
+  const indexValid = isAll || (Number.isFinite(index) && index >= 1 && index <= 3);
 
-  if (!Number.isFinite(index) || index < 1 || index > 3) {
-    return <Navigate to="/warehouse-storerooms?room=1" replace />;
+  if (!indexValid) {
+    return <Navigate to="/warehouse-storerooms?room=all" replace />;
   }
 
   return (
@@ -29,7 +34,12 @@ export default function WarehouseStoreroomsHubPage() {
           onViewChange={setRoom}
         />
       </div>
-      <CarpentryWarehouseStockPage warehouseIndexOverride={index} embedInHub />
+      <CarpentryWarehouseStockPage
+        warehouseIndexOverride={isAll ? 'all' : index}
+        roomKey={room}
+        onRoomChange={setRoom}
+        embedInHub
+      />
     </div>
   );
 }
