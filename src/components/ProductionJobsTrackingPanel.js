@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FaPause, FaPlay } from 'react-icons/fa';
 import { fetchProductionJobsTracking, approveProductionFloor1Credit } from '../services/productionJobsTrackingApi';
 import { formatWarehouseAdminDateTime } from '../utils/warehouseAdminFormat';
-import { productionDepartmentLabel, productionFlowStatusTone } from '../utils/productionJobFlowStatus';
+import { productionDepartmentLabel, productionFlowStatusColor, productionFlowStatusTone } from '../utils/productionJobFlowStatus';
 import RunningProductionJobElapsed from './RunningProductionJobElapsed';
 import { formatProductionElapsed } from '../utils/formatProductionElapsed';
 import { computeTrackingJobElapsedMs } from './RunningProductionJobElapsed';
@@ -154,6 +154,7 @@ function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
       <div className="production-tracking-card__title">{row.product_name || '—'}</div>
       <div
         className={`production-tracking-card__status production-tracking-card__status--${productionFlowStatusTone(row.flow_status)}`}
+        style={{ color: productionFlowStatusColor(row.flow_status) }}
       >
         {row.flow_status || '—'}
       </div>
@@ -227,9 +228,11 @@ export default function ProductionJobsTrackingPanel({
   const [showCompleted, setShowCompleted] = useState(defaultProgress === 'all' && !inProgressOnly);
   const [approveBusyId, setApproveBusyId] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const res = await fetchProductionJobsTracking({
         department: department === 'all' ? undefined : department,
@@ -237,10 +240,12 @@ export default function ProductionJobsTrackingPanel({
       });
       setRows(Array.isArray(res.jobs) ? res.jobs : []);
     } catch (err) {
-      setError(err?.message || 'Failed to load production jobs.');
-      setRows([]);
+      if (!silent) {
+        setError(err?.message || 'Failed to load production jobs.');
+        setRows([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [department, trackKind]);
 
@@ -262,6 +267,22 @@ export default function ProductionJobsTrackingPanel({
   };
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void load({ silent: true });
+    };
+    const id = setInterval(tick, 4000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [load]);
 
   const filtered = useMemo(() => applyProductionTrackingFilters(rows, {
     search,

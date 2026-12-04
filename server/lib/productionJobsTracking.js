@@ -46,15 +46,15 @@ function deliveryAdminStage(meta) {
 function quoteOrderFlowStatus(routing, run) {
   const meta = routing?.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
   const deptWord = productionDepartmentLabel(routing?.route);
+  const stage = deliveryAdminStage(meta);
+  if (stage === 'delivery_completed') return 'Delivered';
+  if (stage === 'collected_by_driver') return 'With driver';
+  if (stage === 'awaiting_driver') return 'Ready For Delivery';
   if (routing?.completed_at) {
     const floor1Fulfill = meta.floor1_order_fulfillment === true;
     if (!floor1Fulfill && (meta.pending_floor1_credit?.assembly_id || meta.floor1_awaiting_hassan === true)) {
       return 'Awaiting Floor 1 approval';
     }
-    const stage = deliveryAdminStage(meta);
-    if (stage === 'awaiting_driver') return 'Ready For Delivery';
-    if (stage === 'collected_by_driver') return 'With driver';
-    if (stage === 'delivery_completed') return 'Delivered';
     return 'Production complete';
   }
   if (routing?.accepted_at || run?.started_at) {
@@ -299,11 +299,24 @@ async function loadTableJobs(sb, table) {
   return data || [];
 }
 
+const DELIVERY_FLOW_RANK = Object.freeze({
+  'ready for delivery': 1,
+  'with driver': 2,
+  delivered: 3,
+});
+
+function deliveryFlowRank(flowStatus) {
+  return DELIVERY_FLOW_RANK[String(flowStatus || '').trim().toLowerCase()] || 0;
+}
+
 function applyQuoteCustomerToFactoryRow(row, quoteById) {
   const qid = String(row?.quote_id || '').trim();
   if (!qid) return row;
   const q = quoteById.get(qid);
   if (!q) return row;
+  const quoteRank = deliveryFlowRank(q.flow_status);
+  const jobRank = deliveryFlowRank(row.flow_status);
+  const useQuoteDelivery = quoteRank > jobRank;
   return {
     ...row,
     quote_number: row.quote_number || q.quote_number || null,
@@ -311,6 +324,11 @@ function applyQuoteCustomerToFactoryRow(row, quoteById) {
     customer_phone: row.customer_phone || q.customer_phone || null,
     showroom_order: row.showroom_order === true || q.showroom_order === true,
     customer_order: row.customer_order === true || q.customer_order === true,
+    flow_status: useQuoteDelivery ? q.flow_status : row.flow_status,
+    queued_by_alias: row.queued_by_alias || q.queued_by_alias || null,
+    handoff_trail: (useQuoteDelivery && Array.isArray(q.handoff_trail) && q.handoff_trail.length)
+      ? q.handoff_trail
+      : row.handoff_trail,
   };
 }
 

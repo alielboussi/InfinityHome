@@ -5,6 +5,7 @@ import {
   computeProductionFlowStatus,
   productionDepartmentLabel,
 } from '../src/utils/productionJobFlowStatus.js';
+import { isProductionTrackingJobCompleted } from '../src/utils/productionTrackingListUi.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'assertion failed');
@@ -43,5 +44,18 @@ const delivered = computeProductionFlowStatus('painting', {
 assert(delivered === 'Delivered', delivered);
 
 assert(productionDepartmentLabel('carpentry') === 'Carpentry', 'dept label');
+
+assert(
+  !isProductionTrackingJobCompleted({ flow_status: 'Ready For Delivery', completed_at: '2026-01-01', timer_status: 'completed' }),
+  'Ready For Delivery stays on the live Jobs list',
+);
+assert(
+  !isProductionTrackingJobCompleted({ flow_status: 'With driver', completed_at: '2026-01-01', timer_status: 'completed' }),
+  'With driver stays on the live Jobs list',
+);
+assert(
+  isProductionTrackingJobCompleted({ flow_status: 'Delivered', completed_at: '2026-01-01', timer_status: 'completed' }),
+  'Delivered is completed',
+);
 
 console.log('verifyProductionJobFlowStatus: ok');

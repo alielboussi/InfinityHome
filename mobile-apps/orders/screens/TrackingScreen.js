@@ -58,7 +58,11 @@ export default function TrackingScreen({ navigation, allowed, accessHint, onRefr
     }
   }, [allowed, locale, department, trackKind]);
 
-  useFocusEffect(useCallback(() => { void load({ silent: warmedRef.current }); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load({ silent: warmedRef.current });
+    const id = setInterval(() => { void load({ silent: true }); }, 4000);
+    return () => clearInterval(id);
+  }, [load]));
 
   useEffect(() => {
     if (warmedRef.current) void load({ silent: false });

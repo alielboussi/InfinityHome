@@ -1327,6 +1327,12 @@ export async function finalizeAdminQueueOnKitweAccept(sb, lines, {
 
     const completedPatch = (prev, kind) => ({
       ...(prev || {}),
+      handoff_trail: appendHandoffTrail(
+        prev?.handoff_trail,
+        HANDOFF_EVENT.DELIVERED,
+        String(prev?.delivery_admin?.driver_name || prev?.delivery_admin?.delivered_by_alias || '').trim(),
+        acceptedAt,
+      ),
       delivery_admin: {
         ...(prev?.delivery_admin || {}),
         kind,
