@@ -380,11 +380,7 @@ export async function registerProductionJobAwaitingDriver(sb, {
     : { title: '', quote_number: null };
   const catalogProductName = String(jobRow?.product_name || assemblyName || '').trim();
   const quoteTitle = String(quoteDisplay.title || '').trim();
-  const orderName = String(
-    quoteTitle
-    || (!resolvedQuoteId ? catalogProductName : '')
-    || '',
-  ).trim();
+  const orderName = String(quoteTitle || catalogProductName || '').trim();
   const patch = {
     ...meta,
     ...(customerFields.showroom_order ? { showroom_order: true } : {}),
@@ -593,6 +589,16 @@ function jobFinishDestination(meta, admin) {
 }
 
 function jobListedOnDeliveryQueue(job, meta, admin) {
+  const status = String(job?.status || '').trim().toLowerCase();
+  if (status === 'cancelled') return false;
+  const adminStage = String(admin?.stage || '').trim().toLowerCase();
+  if (adminStage === 'cancelled' || meta?.cancelled_at) return false;
+  if (
+    adminStage === DELIVERY_ADMIN_STAGE.COLLECTED_BY_DRIVER
+    || adminStage === DELIVERY_ADMIN_STAGE.DELIVERY_COMPLETED
+  ) {
+    return false;
+  }
   const dest = jobFinishDestination(meta, admin);
   if (dest !== 'delivery') return false;
   const awaiting = rowAwaitingDriver(admin) || meta?.ready_for_delivery_app === true;
@@ -600,7 +606,7 @@ function jobListedOnDeliveryQueue(job, meta, admin) {
     const kind = String(admin?.kind || DELIVERY_ADMIN_KIND.ORDER).toLowerCase();
     return kind === DELIVERY_ADMIN_KIND.ORDER || !admin?.kind;
   }
-  return true;
+  return !adminStage;
 }
 
 async function listCompletedJobsAwaitingDriver(sb, table, department) {
@@ -663,15 +669,11 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       || String(runQuoteById.get(String(meta.production_run_id || '')) || '').trim()
       || null;
     const quoteDisplay = quote_id ? quoteDisplayById.get(quote_id) : null;
+    const namedLines = (quoteDisplay?.lines || []).filter((line) => String(line?.name || '').trim());
     const quoteTitle = String(quoteDisplay?.title || '').trim();
     const catalogName = String(asm?.name || '').trim();
     const storedName = String(admin.assembly_name || job.product_name || '').trim();
-    const storedIsCatalog = Boolean(
-      catalogName && storedName && storedName.toLowerCase() === catalogName.toLowerCase(),
-    );
-    const assembly_name = quoteTitle
-      || (storedName && !storedIsCatalog ? storedName : '')
-      || (!quote_id ? (storedName || catalogName) : '');
+    const assembly_name = quoteTitle || storedName || catalogName;
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,
@@ -685,7 +687,7 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       showroom_order,
       customer_order,
       department: admin.department || department,
-      lines: quoteDisplay?.lines?.length ? quoteDisplay.lines : undefined,
+      lines: namedLines.length ? namedLines : undefined,
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
     };
   });

@@ -37,9 +37,9 @@ export function computeProductionFlowStatus(department, job) {
       if (dest === 'floor1' || meta.floor1_credited === true) {
         return 'Sent to Floor 1 for Storage';
       }
-      if (stage === 'awaiting_driver' || dest === 'delivery') return 'Ready For Delivery';
-      if (stage === 'collected_by_driver') return 'With driver';
       if (stage === 'delivery_completed') return 'Delivered';
+      if (stage === 'collected_by_driver') return 'With driver';
+      if (stage === 'awaiting_driver' || dest === 'delivery') return 'Ready For Delivery';
       return 'Completed';
     }
     return 'In Painting';

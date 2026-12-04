@@ -35,7 +35,7 @@ export function isProductionTrackingJobCompleted(row) {
   const timer = String(row.timer_status || '').trim().toLowerCase();
   if (timer === 'completed') return true;
   const flow = String(row.flow_status || '').trim().toLowerCase();
-  if (flow === 'delivered' || flow === 'production complete') return true;
+  if (flow === 'delivered' || flow === 'with driver' || flow === 'production complete') return true;
   return false;
 }
 

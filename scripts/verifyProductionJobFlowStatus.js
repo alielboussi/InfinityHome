@@ -30,6 +30,18 @@ const delivery = computeProductionFlowStatus('painting', {
 });
 assert(delivery === 'Ready For Delivery', delivery);
 
+const withDriver = computeProductionFlowStatus('painting', {
+  status: 'completed',
+  metadata: { finish_destination: 'delivery', delivery_admin: { stage: 'collected_by_driver' } },
+});
+assert(withDriver === 'With driver', withDriver);
+
+const delivered = computeProductionFlowStatus('painting', {
+  status: 'completed',
+  metadata: { finish_destination: 'delivery', delivery_admin: { stage: 'delivery_completed' } },
+});
+assert(delivered === 'Delivered', delivered);
+
 assert(productionDepartmentLabel('carpentry') === 'Carpentry', 'dept label');
 
 console.log('verifyProductionJobFlowStatus: ok');

@@ -38,7 +38,7 @@ export function mapQuoteItemsToOrderDisplayLines(items, productById = new Map())
       const name = quoteLineOrderDisplayName(
         { ...it, quote_product_name: it?.quote_product_name || qp?.name },
         qp,
-      );
+      ) || String(it?.description || '').trim();
       if (!name) return null;
       return {
         id: it.id || null,

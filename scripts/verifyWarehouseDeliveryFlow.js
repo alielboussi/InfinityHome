@@ -71,6 +71,11 @@ assert(
   'production jobs in the delivery queue must show quotation line names, not catalog assemblies',
 );
 assert(
+  fs.readFileSync(path.join(root, 'server/lib/warehouseDeliveryAdminQueue.js'), 'utf8')
+    .includes('quoteTitle || storedName || catalogName'),
+  'Delivery Orders must keep a product name when quote lines are empty',
+);
+assert(
   mobile.includes('if (adminQueueKind) pdfBase64 = \'\''),
   'order/repair WhatsApp must rebuild PDF on the server from quote/repair lines',
 );
@@ -459,6 +464,16 @@ assert(
 assert(
   deliveryQueue.includes('hydrateQuoteCustomerAndNumber'),
   'Delivery Orders must hydrate quote number and customer name',
+);
+assert(
+  deliveryQueue.includes("status === 'cancelled'")
+  && deliveryQueue.includes("adminStage === 'cancelled'"),
+  'Delivery Orders must omit cancelled production jobs',
+);
+assert(
+  deliveryQueue.includes('DELIVERY_ADMIN_STAGE.COLLECTED_BY_DRIVER')
+  && deliveryQueue.includes('DELIVERY_ADMIN_STAGE.DELIVERY_COMPLETED'),
+  'Delivery Orders must omit jobs already collected or delivered',
 );
 assert(
   deliveryQueue.includes('jobListedOnDeliveryQueue')

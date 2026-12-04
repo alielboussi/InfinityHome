@@ -78,6 +78,16 @@ function customerDisplay(row, locale) {
   return name || '—';
 }
 
+function namedQuoteProductLines(row) {
+  const lines = Array.isArray(row?.lines)
+    ? row.lines.filter((line) => String(line?.name || '').trim())
+    : [];
+  if (lines.length) return lines;
+  const name = String(row?.assembly_name || '').trim();
+  if (!name || name === String(row?.assembly_id || '').trim()) return [];
+  return [{ name, quantity: Math.max(1, Number(row?.quantity) || 1) }];
+}
+
 function quoteDisplay(row) {
   return formatQuoteLabel(row?.quote_number) || '—';
 }
@@ -277,6 +287,7 @@ export default function DeliveryUnifiedQueueScreen({ navigation }) {
             const isRepair = item._kind === 'repair';
             const dept = departmentKey(item);
             const theme = DEPT_THEME[dept] || DEPT_THEME.other;
+            const productLines = namedQuoteProductLines(item);
             return (
               <View style={[styles.orderCard, { borderLeftColor: theme.bar }]}>
                 <View style={[styles.deptBadge, { backgroundColor: theme.bg }]}>
@@ -287,17 +298,13 @@ export default function DeliveryUnifiedQueueScreen({ navigation }) {
                 {isRepair ? (
                   <Text style={[styles.hero, { textAlign }]}>{textForDisplay(item.return_number || '—', '—')}</Text>
                 ) : null}
-                {!isRepair && Array.isArray(item.lines) && item.lines.length ? (
-                  item.lines.map((line, idx) => (
-                    <Text key={`${line.name}-${idx}`} style={[styles.productLine, { textAlign }]}>
+                {!isRepair ? (
+                  (productLines.length ? productLines : [{ name: '', quantity: item.quantity }]).map((line, idx) => (
+                    <Text key={`${line.name || 'product'}-${idx}`} style={[styles.productLine, { textAlign }]}>
                       {textForDisplay(line.name, '—')} × {Math.max(1, Number(line.quantity) || 1)}
                     </Text>
                   ))
-                ) : (
-                  <Text style={[styles.productLine, { textAlign }]}>
-                    {textForDisplay(item.assembly_name, '—')} × {item.quantity}
-                  </Text>
-                )}
+                ) : null}
                 <DetailLine label={tUi('cardSource', locale)} value={sourceLabel(item, locale)} textAlign={textAlign} color={theme.fg} />
                 <DetailLine label={tUi('cardCustomer', locale)} value={customerDisplay(item, locale)} textAlign={textAlign} color={appTheme.textSecondary} />
                 <DetailLine label={tUi('cardDepartment', locale)} value={departmentName(item, locale)} textAlign={textAlign} color={appTheme.textSecondary} />
