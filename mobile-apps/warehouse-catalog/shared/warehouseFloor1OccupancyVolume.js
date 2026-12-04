@@ -12,6 +12,7 @@ import {
   isSetAssembly,
   isStoreroomMaterialAssembly,
 } from './warehouseCatalogProductCompleteness.js';
+import { farmProductHasFloor1Route } from './farmDeliveryRoutes.js';
 
 function emptyVol() {
   return { stockM3: 0, linesWithVolume: 0, linesMissingDims: 0 };
@@ -34,7 +35,8 @@ function skipFloor1Host(assembly) {
   if (!assembly) return true;
   if (isStoreroomMaterialAssembly(assembly)) return true;
   const meta = assembly.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
-  if (meta.farm_catalog === true || meta.farm_warehouse_product === true) return true;
+  const isFarm = meta.farm_catalog === true || meta.farm_warehouse_product === true;
+  if (isFarm && !farmProductHasFloor1Route(assembly)) return true;
   return false;
 }
 

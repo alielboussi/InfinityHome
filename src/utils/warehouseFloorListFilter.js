@@ -2,12 +2,20 @@
  * Floor 1 / Floor 2 share SKUs. Default lists only on-hand at the selected floor
  * (All = qty on either floor). qtyZero lists products with 0 on both floors; it
  * applies only on the All tab.
+ * listOnFloor1WhenZero: farm products with a Floor 1 route stay on Floor 1 at qty 0.
  */
-export function isWarehouseFloorProductListed(floor1Qty, floor2Qty, floorFilter, { qtyZero = false } = {}) {
+export function isWarehouseFloorProductListed(floor1Qty, floor2Qty, floorFilter, {
+  qtyZero = false,
+  listOnFloor1WhenZero = false,
+} = {}) {
   const f1 = Math.max(0, Math.floor(Number(floor1Qty) || 0));
   const f2 = Math.max(0, Math.floor(Number(floor2Qty) || 0));
   const filter = String(floorFilter || '').trim().toLowerCase();
   const allTab = !filter || filter === 'all';
+  if (listOnFloor1WhenZero && (allTab || filter === 'floor1')) {
+    if (qtyZero && allTab) return f1 <= 0 && f2 <= 0;
+    return true;
+  }
   if (qtyZero && allTab) {
     return f1 <= 0 && f2 <= 0;
   }

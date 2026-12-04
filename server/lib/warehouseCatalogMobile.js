@@ -26,6 +26,7 @@ import {
   messageForSharedSkuInsertError,
 } from '../../src/utils/farmWarehouseCatalogView.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
+import { farmProductHasFloor1Route } from '../../src/utils/farmDeliveryRoutes.js';
 import {
   validateSetComponentAssembly,
   isWarehouseSetAssembly,
@@ -302,7 +303,9 @@ export async function fetchCatalogForMobile(sb, options = {}) {
 
   const assemblies = (assembliesResult.data || []).filter((row) => {
     const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
-    return meta.farm_catalog !== true && meta.farm_warehouse_product !== true;
+    const isFarm = meta.farm_catalog === true || meta.farm_warehouse_product === true;
+    if (!isFarm) return true;
+    return farmProductHasFloor1Route(row);
   });
   const assemblyPackets = assemblyPacketsResult.data;
   const packets = await loadMobileCatalogPackets(sb, assemblyPackets, packetLoad);

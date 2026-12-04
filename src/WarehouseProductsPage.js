@@ -56,6 +56,7 @@ import {
   isUncategorizedWarehouseProduct,
 } from './utils/warehouseCatalogProductCompleteness';
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import { farmProductHasFloor1Route } from './utils/farmDeliveryRoutes';
 import { isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
@@ -373,7 +374,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     }
     const includeSets = !isIncompleteView && !isUncategorizedView;
     const base = (assemblies || []).filter((a) => {
-      if (isFarmCatalogAssembly(a) || isWarehouseAccessorySubcategory(a)) return false;
+      if (isWarehouseAccessorySubcategory(a)) return false;
+      if (isFarmCatalogAssembly(a)) return farmProductHasFloor1Route(a);
       if (isWarehouseSetAssembly(a)) return includeSets;
       return true;
     });
@@ -532,7 +534,10 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         warehouseSetStockContext.qtyById.get(id) ?? 0,
         floor2QtyById.get(id) ?? 0,
         floorFilter,
-        { qtyZero: qtyZeroActive },
+        {
+          qtyZero: qtyZeroActive,
+          listOnFloor1WhenZero: farmProductHasFloor1Route(a),
+        },
       );
     };
     const base = warehouseCatalogProducts.filter((a) => passesCategory(a) && applyFloor(a));
@@ -1212,8 +1217,14 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                         </strong>
                       ) : !isIncompleteView && !isUncategorizedView && !isSetsView ? (
                         <div className="farm-warehouse-qty-lines">
-                          {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0 ? (
-                            <div className="farm-warehouse-qty-line is-positive">
+                          {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
+                            || farmProductHasFloor1Route(assembly) ? (
+                            <div className={`farm-warehouse-qty-line${
+                              (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
+                                ? ' is-positive'
+                                : ' is-zero'
+                            }`}
+                            >
                               Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
                             </div>
                           ) : null}

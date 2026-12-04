@@ -84,6 +84,7 @@ import {
   expandKeySetPackets,
 } from '../shared/warehouseCatalogSetList';
 import { isWarehouseFloorProductListed } from '../shared/warehouseFloorListFilter';
+import { farmProductHasFloor1Route } from '../shared/farmDeliveryRoutes';
 import { buildWarehouseFloorLeftoverByScope } from '../shared/warehouseFloorLeftoverMaps';
 import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
@@ -266,6 +267,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         if (extra.floor1 <= 0 && extra.floor2 <= 0 && !qtyZeroActive) return false;
       }
       const pktList = packetsByAssembly.get(String(a.id)) || [];
+      if (farmProductHasFloor1Route(a)) return catalogMode === 'complete';
       if (catalogMode === 'incomplete') {
         return isIncompletePacketBomProduct(a, pktList);
       }
@@ -298,7 +300,10 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       const floor2 = Number(
         (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
       );
-      if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, { qtyZero: qtyZeroActive })) return;
+      if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, {
+        qtyZero: qtyZeroActive,
+        listOnFloor1WhenZero: farmProductHasFloor1Route(a),
+      })) return;
       const key = assemblyCategoryKey(a, categoryIndex);
       counts.set(key, (counts.get(key) || 0) + 1);
     });
@@ -421,7 +426,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         const floor2 = Number(
           (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
         );
-        return isWarehouseFloorProductListed(floor1, floor2, paneFloor, { qtyZero: paneQtyZero });
+        return isWarehouseFloorProductListed(floor1, floor2, paneFloor, {
+          qtyZero: paneQtyZero,
+          listOnFloor1WhenZero: farmProductHasFloor1Route(
+            row.listKind === 'set' ? row.entry.setAssembly : row.assembly,
+          ),
+        });
       });
     }
     if (raw) {

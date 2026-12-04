@@ -46,3 +46,13 @@ export function farmProductAllowsDeliveryRoute(row, destRaw) {
   if (!routes.length) return true;
   return routes.includes(dest);
 }
+
+/** Farm catalog product with Floor 1 checked on its routes — listed on Floor 1 even at qty 0. */
+export function farmProductHasFloor1Route(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const isFarm = meta.farm_catalog === true || meta.farm_warehouse_product === true
+    || row?.farm_catalog === true
+    || row?.farm_warehouse_product === true;
+  if (!isFarm) return false;
+  return readFarmDeliveryRoutes(row).includes('floor1');
+}

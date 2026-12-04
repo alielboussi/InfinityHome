@@ -82,10 +82,16 @@ assert(
   'farm list must keep mattress / high-gloss / set farm products so routes can save',
 );
 assert(farmView.includes('findAssemblyBySkuInScope'), 'farm catalog must match SKUs per farm vs warehouse scope');
+assert(farmView.includes('dim_length'), 'Factory to Farm catalog rows include product dimensions');
+assert(farmView.includes('debit_disabled'), 'Factory to Farm marks Floor 2 debit disabled when qty < 0');
+assert(farmView.includes('readWarehouseFloor2WipImageUrl'), 'Factory to Farm uses Floor 2 WIP images');
 assert(farmView.includes('copyFloor2IdentityForFarmProduct'), 'farm create must copy identity from matching Floor 2 SKU');
 
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
 assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
+assert(farmDel.includes('findOrCreateFloor1AssemblyFromFarm'), 'farm send to Floor 1 clones warehouse product when SKU is missing');
+assert(farmDel.includes('insertWarehouseCloneFromFarm'), 'farm→Floor 1 clone copies name, SKU, photo, dims, colors');
+assert(farmDel.includes('floor1Catalog: true'), 'farm→Floor 1 credit uses Floor 1 catalog clone');
 assert(farmDel.includes('debitMatchingSkuAtLocation'), 'farm send must debit all warehouses sharing the SKU');
 assert(farmDel.includes('creditMatchingSkuAtLocation'), 'farm send must credit the matching SKU at the destination warehouse');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
@@ -137,6 +143,11 @@ assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per wa
 assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 1/Floor 2 routes');
 const farmRoutesSrc = fs.readFileSync(path.join(root, 'src/utils/farmDeliveryRoutes.js'), 'utf8');
 assert(farmRoutesSrc.includes("'floor1'"), 'farm routes include Floor 1');
+assert(farmRoutesSrc.includes('farmProductHasFloor1Route'), 'farm Floor 1 route helper for warehouse list');
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('farmProductHasFloor1Route'),
+  'web Floor 1 lists farm products that have a Floor 1 route',
+);
 assert(farmPage.includes('listFarmGroupWarehouseLocations'), 'web farm page must load farm group warehouses');
 assert(farmPage.includes('warehouseKey'), 'web farm page must open one warehouse at a time');
 assert(farmPage.includes('farmInventoryBoxCount'), 'farm stock editor uses box qty like Floor 1');
@@ -166,6 +177,7 @@ assert(catalogFarmUi.includes('formatAssemblyVolumeLine'), 'catalog farm cards s
 const catalogFloor1Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseProductsScreen.js'), 'utf8');
 const floorListFilter = fs.readFileSync(path.join(root, 'src/utils/warehouseFloorListFilter.js'), 'utf8');
 assert(floorListFilter.includes('isWarehouseFloorProductListed'), 'floor 1/2 list filter helper');
+assert(floorListFilter.includes('listOnFloor1WhenZero'), 'Floor 1 keeps farm-routed products at qty 0');
 assert(catalogFloor1Ui.includes('isWarehouseFloorProductListed'), 'catalog floors hide zero-qty on the other floor');
 assert(catalogFloor1Ui.includes("label: 'Floor 1'"), 'catalog floors chips include Floor 1');
 assert(catalogFloor1Ui.includes("label: 'Floor 2'"), 'catalog floors chips include Floor 2');
@@ -173,7 +185,7 @@ assert(
   catalogFloor1Ui.includes('height: 348') || catalogFloor1Ui.includes('CARD_BODY_HEIGHT'),
   'catalog floor cards match warehouse card height',
 );
-assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 lists only on-hand at Floor 1');
+assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 uses floor list filter');
 assert(fs.readFileSync(path.join(root, 'src/WarehouseFloor2Page.js'), 'utf8').includes('group.totalQty'), 'web Floor 2 hides zero qty');
 assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
 assert(catalogFarmUi.includes('cardVol'), 'catalog farm cards reserve volume line height');
@@ -210,6 +222,19 @@ const farmOnly = {
 };
 assert(isFarmCatalogAssembly(farmOnly));
 assert(!isFarmCatalogAssembly(floor2));
+const { farmProductHasFloor1Route } = await import('../src/utils/farmDeliveryRoutes.js');
+const { isWarehouseFloorProductListed } = await import('../src/utils/warehouseFloorListFilter.js');
+const farmFloor1 = {
+  ...farmOnly,
+  metadata: { farm_catalog: true, farm_delivery_routes: ['floor1', 'kitwe'] },
+};
+assert(farmProductHasFloor1Route(farmFloor1), 'explicit Floor 1 route');
+assert(!farmProductHasFloor1Route(farmOnly), 'legacy empty routes do not dump all farm products onto Floor 1');
+assert(
+  isWarehouseFloorProductListed(0, 0, 'floor1', { listOnFloor1WhenZero: true }),
+  'farm Floor 1 route products stay listed at qty 0',
+);
+assert(!isWarehouseFloorProductListed(0, 4, 'floor1'), 'other products still hide on Floor 1 at qty 0');
 const farmRows = buildFarmWarehouseCandidates(
   [floor2, farmOnly],
   [{ assembly_id: 'w1', location_id: 'L2', quantity: 9 }],

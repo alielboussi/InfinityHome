@@ -121,10 +121,11 @@ async function insertFinishedProduct(sb, {
   const id = newUuid();
   let metadata = farmCatalog
     ? farmCatalogMetadata(sourceMetadata && typeof sourceMetadata === 'object' ? sourceMetadata : {})
-    : { ...(sourceMetadata && typeof sourceMetadata === 'object' ? sourceMetadata : {}) };
+    : warehouseProductMetadataFromFarm(sourceMetadata);
   if (!farmCatalog) {
     delete metadata.farm_catalog;
     delete metadata.farm_warehouse_product;
+    delete metadata.farm_delivery_routes;
   }
   const row = {
     id,
@@ -176,6 +177,11 @@ async function debitMatchingSkuAtLocation(sb, {
   const need = Math.max(0, Math.floor(Number(quantity) || 0));
   if (need < 1) return [];
   const have = await sumSkuQtyAtLocation(sb, assemblies, sku, locationId);
+  if (have < 0) {
+    throw new Error(
+      `Cannot debit Floor 2 for ${label || sku}: stock is ${have}.`,
+    );
+  }
   if (have < need) {
     throw new Error(
       `Insufficient stock for ${label || sku} (need ${need}, have ${have} across matching SKUs).`,
@@ -210,13 +216,70 @@ async function creditMatchingSkuAtLocation(sb, {
   locationId,
   quantity,
   farmCatalog,
+  floor1Catalog = false,
 }) {
   const sku = normalizeWarehouseProductSku(line?.sku || sourceAsm?.family_sku || '');
   const dest = farmCatalog
     ? await findOrCreateFarmAssemblyFromWarehouse(sb, sourceAsm, { ...line, sku })
-    : await findOrCreateFloor2AssemblyFromFarm(sb, sourceAsm, { ...line, sku });
+    : floor1Catalog
+      ? await findOrCreateFloor1AssemblyFromFarm(sb, sourceAsm, { ...line, sku })
+      : await findOrCreateFloor2AssemblyFromFarm(sb, sourceAsm, { ...line, sku });
   await adjustAssemblyStock(sb, dest.id, locationId, quantity);
   return dest;
+}
+
+function warehouseProductMetadataFromFarm(sourceMetadata) {
+  const meta = sourceMetadata && typeof sourceMetadata === 'object' && !Array.isArray(sourceMetadata)
+    ? { ...sourceMetadata }
+    : {};
+  delete meta.farm_catalog;
+  delete meta.farm_warehouse_product;
+  delete meta.farm_delivery_routes;
+  const portal = String(meta.create_portal || '').trim().toLowerCase();
+  if (!portal || portal.includes('farm')) meta.create_portal = 'warehouse-products';
+  return meta;
+}
+
+async function copyAssemblyColorLinks(sb, fromId, toId) {
+  const src = String(fromId || '').trim();
+  const dest = String(toId || '').trim();
+  if (!src || !dest || src === dest) return;
+  const { data } = await sb
+    .from('warehouse_assembly_colors')
+    .select('color_id')
+    .eq('assembly_id', src);
+  const rows = [...new Set((data || []).map((row) => String(row.color_id || '').trim()).filter(Boolean))]
+    .map((color_id) => ({ assembly_id: dest, color_id }));
+  if (!rows.length) return;
+  await sb.from('warehouse_assembly_colors').upsert(rows, { onConflict: 'assembly_id,color_id' });
+}
+
+async function insertWarehouseCloneFromFarm(sb, farmAsm, line) {
+  const sku = normalizeWarehouseProductSku(line?.sku || farmAsm?.family_sku || '');
+  try {
+    const row = await insertFinishedProduct(sb, {
+      name: line?.name || farmAsm?.name,
+      sku,
+      imageUrl: farmImageUrl(farmAsm || {}) || farmAsm?.image_url || farmAsm?.thumbnail_url,
+      categoryId: farmAsm?.category_id,
+      farmCatalog: false,
+      sourceMetadata: farmAsm?.metadata,
+      dimLength: farmAsm?.dim_length,
+      dimWidth: farmAsm?.dim_width,
+      dimHeight: farmAsm?.dim_height,
+      unitsPerCarton: farmAsm?.units_per_carton,
+    });
+    try {
+      await copyAssemblyColorLinks(sb, farmAsm?.id, row.id);
+    } catch (err) {
+      console.warn('[farmWarehouseDelivery] clone colors:', err?.message || err);
+    }
+    return row;
+  } catch (err) {
+    const hit = findAssemblyBySkuInScope(await loadAssembliesForFarmSku(sb), sku, { farmCatalog: false });
+    if (hit) return hit;
+    throw err;
+  }
 }
 
 /** /kitwe-products row for this SKU (listed Kitwe product, else warehouse / Floor 2 match). */
@@ -241,17 +304,17 @@ async function findOrCreateFloor2AssemblyFromFarm(sb, farmAsm, line) {
   const all = await loadAssembliesForFarmSku(sb);
   const hit = findAssemblyBySkuInScope(all, sku, { farmCatalog: false });
   if (hit) return hit;
-  return insertFinishedProduct(sb, {
-    name: line?.name || farmAsm?.name,
-    sku,
-    imageUrl: farmImageUrl(farmAsm || {}) || farmAsm?.image_url,
-    categoryId: farmAsm?.category_id,
-    farmCatalog: false,
-    sourceMetadata: farmAsm?.metadata,
-    dimLength: farmAsm?.dim_length,
-    dimWidth: farmAsm?.dim_width,
-    dimHeight: farmAsm?.dim_height,
-  });
+  return insertWarehouseCloneFromFarm(sb, farmAsm, { ...line, sku });
+}
+
+/** Floor 1 catalog row for this farm SKU — clone name/SKU/photo/dims/colors when missing. */
+async function findOrCreateFloor1AssemblyFromFarm(sb, farmAsm, line) {
+  if (farmAsm && !isFarmCatalogAssembly(farmAsm)) return farmAsm;
+  const sku = normalizeWarehouseProductSku(line?.sku || farmAsm?.family_sku || '');
+  const all = await loadAssembliesForFarmSku(sb);
+  const hit = findAssemblyBySkuInScope(all, sku, { farmCatalog: false });
+  if (hit) return hit;
+  return insertWarehouseCloneFromFarm(sb, farmAsm, { ...line, sku });
 }
 
 async function findOrCreateFarmAssemblyFromWarehouse(sb, warehouseAsm, line) {
@@ -576,7 +639,8 @@ export async function fetchCatalogForFarmDelivery(sb) {
   if (aErr) throw new Error(aErr.message || 'Failed to load Floor 2 assembly stock');
 
   const eligible = buildFarmSendCatalogRows(base.assemblies || [], asmInv || [], floor2Id);
-  const eligibleIds = new Set(eligible.map((r) => String(r.assembly_id || r.id)));
+  const eligibleById = new Map(eligible.map((r) => [String(r.assembly_id || r.id), r]));
+  const eligibleIds = new Set(eligibleById.keys());
 
   const bound = attachWarehouseStockTotals({
     ...base,
@@ -594,7 +658,18 @@ export async function fetchCatalogForFarmDelivery(sb) {
 
   return {
     ...bound,
-    assemblies: (bound.assemblies || []).filter((a) => eligibleIds.has(String(a.id))),
+    assemblies: (bound.assemblies || []).filter((a) => eligibleIds.has(String(a.id))).map((a) => {
+      const extra = eligibleById.get(String(a.id)) || {};
+      return {
+        ...a,
+        floor2_qty: extra.floor2_qty,
+        floor2_image_url: extra.floor2_image_url || '',
+        dim_length: a.dim_length ?? extra.dim_length ?? null,
+        dim_width: a.dim_width ?? extra.dim_width ?? null,
+        dim_height: a.dim_height ?? extra.dim_height ?? null,
+        debit_disabled: extra.debit_disabled === true,
+      };
+    }),
     farm_delivery_floor2_id: floor2Id,
   };
 }
@@ -602,7 +677,7 @@ export async function fetchCatalogForFarmDelivery(sb) {
 export async function farmSendCatalog(sb) {
   const { floor2Id } = await resolveFarmWarehouseIds(sb);
   const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }] = await Promise.all([
-    sb.from('warehouse_assemblies').select('id, name, family_sku, item_kind, metadata, category_id, image_url'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, item_kind, metadata, category_id, image_url, dim_length, dim_width, dim_height'),
     sb.from('warehouse_assembly_inventory').select('assembly_id, quantity, location_id').eq('location_id', floor2Id),
   ]);
   if (aErr) throw new Error(aErr.message || 'Failed to load catalog');
@@ -1179,7 +1254,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   for (const line of lines) {
     const { data: farmAsm } = await sb
       .from('warehouse_assemblies')
-      .select('id, name, family_sku, item_kind, metadata, image_url, category_id, units_per_carton')
+      .select('id, name, family_sku, item_kind, metadata, image_url, thumbnail_url, category_id, units_per_carton, dim_length, dim_width, dim_height')
       .eq('id', line.assembly_id)
       .maybeSingle();
     const split = farmDeliveryBoxesAndPieces(farmAsm, line.quantity, skuAssemblies);
@@ -1219,6 +1294,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         locationId: floor1Id,
         quantity: moveQty,
         farmCatalog: false,
+        floor1Catalog: true,
       });
       creditAssemblyId = String(credited.id);
     } else if (toFloor2) {
