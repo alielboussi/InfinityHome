@@ -48,4 +48,17 @@ if (productionNamesConflict('High Class', 'High Class 3 Seater')) {
   process.exit(1);
 }
 
+if (!productionNamesConflict('Rosa', 'Rosa Dining Chair - Mukwa')) {
+  console.error('[verifyProductionCatalogNameCheck] suggesting Rosa must clash with Rosa Dining Chair - Mukwa');
+  process.exit(1);
+}
+if (!productionNamesConflict('Rosa Dining Chair', 'Rosa Dining Chair - Mukwa')) {
+  console.error('[verifyProductionCatalogNameCheck] same product line with wood suffix must clash');
+  process.exit(1);
+}
+if (productionNamesConflict('Maya', 'Rosa Dining Chair - Mukwa')) {
+  console.error('[verifyProductionCatalogNameCheck] unrelated girl name should not clash with Rosa chair');
+  process.exit(1);
+}
+
 console.log('[verifyProductionCatalogNameCheck] ok');

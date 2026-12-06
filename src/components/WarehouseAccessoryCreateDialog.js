@@ -7,6 +7,11 @@ import {
 import {
   listAccessorySubcategories,
 } from '../utils/warehouseAccessoryCatalog';
+import {
+  checkProductionProductName,
+  suggestUnusedProductionBaseName,
+} from '../services/warehouseProductionApi';
+import { formatProductionNameClashMessage } from '../utils/productionNameClashUi';
 
 export default function WarehouseAccessoryCreateDialog({
   open,
@@ -16,6 +21,7 @@ export default function WarehouseAccessoryCreateDialog({
 }) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [nameGenBusy, setNameGenBusy] = useState(false);
   const [error, setError] = useState('');
   const [assemblies, setAssemblies] = useState([]);
   const [name, setName] = useState('');
@@ -74,6 +80,12 @@ export default function WarehouseAccessoryCreateDialog({
     setSaving(true);
     setError('');
     try {
+      const nameCheck = await checkProductionProductName(name);
+      if (nameCheck?.taken) {
+        setError(formatProductionNameClashMessage(nameCheck));
+        setSaving(false);
+        return;
+      }
       await saveWarehouseAccessory({
         name,
         qty,
@@ -129,6 +141,29 @@ export default function WarehouseAccessoryCreateDialog({
           <span>Name</span>
           <input className="quotes-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Gold tassel fringe" />
         </label>
+        <div className="warehouse-generate-sku-row" style={{ marginTop: -4, marginBottom: 12 }}>
+          <button
+            type="button"
+            className="warehouse-generate-sku-btn"
+            disabled={nameGenBusy || saving}
+            onClick={async () => {
+              if (nameGenBusy || saving) return;
+              setNameGenBusy(true);
+              setError('');
+              try {
+                const next = await suggestUnusedProductionBaseName();
+                if (!next) throw new Error('Could not generate a name.');
+                setName(next);
+              } catch (err) {
+                setError(err?.message || 'Could not generate a name.');
+              } finally {
+                setNameGenBusy(false);
+              }
+            }}
+          >
+            {nameGenBusy ? 'Generating…' : 'Suggest a name'}
+          </button>
+        </div>
         <label className="warehouse-field">
           <span>Qty</span>
           <input

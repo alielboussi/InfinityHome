@@ -10,6 +10,11 @@ import {
 import { normalizeWarehousePacketScan } from './utils/warehouseScanResolver';
 import { LABEL_NAME_MEMORY_KIND } from './utils/warehouseLabelOcrName';
 import { rememberLabelNameSync } from './utils/warehouseLabelNameMemory';
+import {
+  checkProductionProductName,
+  suggestUnusedProductionBaseName,
+} from './services/warehouseProductionApi';
+import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
 
 const emptyPacketForm = {
   sku: '',
@@ -32,6 +37,7 @@ export default function WarehousePacketEditPage() {
   const [packetForm, setPacketForm] = useState(emptyPacketForm);
   const [saving, setSaving] = useState(false);
   const [skuGenBusy, setSkuGenBusy] = useState(false);
+  const [nameGenBusy, setNameGenBusy] = useState(false);
   const [saveNotice, setSaveNotice] = useState('');
   const skuInputRef = useRef(null);
 
@@ -104,6 +110,24 @@ export default function WarehousePacketEditPage() {
     return Math.max(0, parseInt(trimmed, 10));
   };
 
+  const handleGeneratePacketName = async () => {
+    if (nameGenBusy || saving) return;
+    setNameGenBusy(true);
+    setError('');
+    setSaveNotice('');
+    try {
+      const next = await suggestUnusedProductionBaseName({
+        excludePacketId: isNew ? '' : packetId,
+      });
+      if (!next) throw new Error('Could not generate a name.');
+      setPacketForm((f) => ({ ...f, name: next }));
+    } catch (err) {
+      setError(err?.message || 'Could not generate a name.');
+    } finally {
+      setNameGenBusy(false);
+    }
+  };
+
   const handleGenerateSku = async () => {
     setSkuGenBusy(true);
     setError('');
@@ -141,6 +165,14 @@ export default function WarehousePacketEditPage() {
       const existing = !isNew
         ? (packets || []).find((p) => String(p.id) === String(packetId))
         : null;
+      const nameCheck = await checkProductionProductName(packetForm.name, {
+        excludePacketId: isNew ? '' : packetId,
+      });
+      if (nameCheck?.taken) {
+        setError(formatProductionNameClashMessage(nameCheck));
+        setSaving(false);
+        return;
+      }
       const packetPayload = {
         ...packetForm,
         sku: normalizedSku,
@@ -287,6 +319,17 @@ export default function WarehousePacketEditPage() {
               value={packetForm.name}
               onChange={(e) => setPacketForm((f) => ({ ...f, name: e.target.value }))}
             />
+            <div className="warehouse-generate-sku-row">
+              <button
+                type="button"
+                className="warehouse-generate-sku-btn"
+                onClick={handleGeneratePacketName}
+                disabled={nameGenBusy || saving}
+                title="Suggest a production first name from the same list as Factory manufacture"
+              >
+                {nameGenBusy ? 'Generating…' : 'Suggest a name'}
+              </button>
+            </div>
           </div>
           <div className="form-row" style={{ flexWrap: 'wrap' }}>
             <div className="warehouse-field" style={{ flex: '1 1 120px' }}>

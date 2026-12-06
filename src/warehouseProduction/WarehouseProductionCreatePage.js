@@ -4,8 +4,9 @@ import {
   createProductionPacket,
   fetchProductionCatalog,
   fetchProductionSuggestedBaseName,
-  isProductionPacketNameTaken,
+  checkProductionProductName,
 } from '../services/warehouseProductionApi';
+import { formatProductionNameClashMessage } from '../utils/productionNameClashUi';
 import {
   buildProductionItemName,
   normalizeProductionNameInput,
@@ -98,12 +99,10 @@ export default function WarehouseProductionCreatePage() {
   };
 
   const ensureProductNameAvailable = async (fullName) => {
-    const taken = await isProductionPacketNameTaken(fullName);
-    if (taken) {
-      setError(tUi('duplicateName', locale));
-      return false;
-    }
-    return true;
+    const check = await checkProductionProductName(fullName);
+    if (!check?.taken) return true;
+    setError(formatProductionNameClashMessage(check, tUi('duplicateName', locale)));
+    return false;
   };
 
   const onSelectPreset = (value) => {

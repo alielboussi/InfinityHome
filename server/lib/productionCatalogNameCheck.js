@@ -3,10 +3,12 @@
  * Shop/POS Products List is a separate catalog and must not block or receive warehouse creates.
  */
 import {
+  existingNameUsesProductionGirlBase,
   extractProductionBaseName,
   matchProductionGirlNameFromPool,
   normalizeProductionNameInput,
   normalizeWarehousePacketNameKey,
+  readProductionGirlBaseKey,
 } from '../../src/utils/productionItemName.js';
 
 function productionNameHasSeatPreset(name) {
@@ -24,6 +26,12 @@ function shopBareNameBlocksProductionPreset(proposedName) {
   return Boolean(matchProductionGirlNameFromPool(base));
 }
 
+function stripCatalogVariantSuffix(name) {
+  const normalized = normalizeProductionNameInput(name);
+  const at = normalized.lastIndexOf(' - ');
+  return at > 0 ? normalized.slice(0, at).trim() : normalized;
+}
+
 export function productionNamesConflict(proposedName, existingName) {
   const proposed = String(proposedName || '').trim();
   const existing = String(existingName || '').trim();
@@ -32,6 +40,16 @@ export function productionNamesConflict(proposedName, existingName) {
   const fullA = normalizeWarehousePacketNameKey(proposed);
   const fullB = normalizeWarehousePacketNameKey(existing);
   if (fullA && fullA === fullB) return true;
+
+  const strippedA = normalizeWarehousePacketNameKey(stripCatalogVariantSuffix(proposed));
+  const strippedB = normalizeWarehousePacketNameKey(stripCatalogVariantSuffix(existing));
+  if (strippedA && strippedA === strippedB) return true;
+
+  const girlProposed = readProductionGirlBaseKey(proposed);
+  const proposedIsBareGirl = Boolean(matchProductionGirlNameFromPool(proposed));
+  if (proposedIsBareGirl && girlProposed && existingNameUsesProductionGirlBase(existing, girlProposed)) {
+    return true;
+  }
 
   const baseA = normalizeWarehousePacketNameKey(extractProductionBaseName(proposed));
   const baseB = normalizeWarehousePacketNameKey(extractProductionBaseName(existing));

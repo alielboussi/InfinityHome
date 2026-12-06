@@ -134,10 +134,35 @@ function allPresetSuffixes() {
     .sort((a, b) => b.length - a.length);
 }
 
+/** First-name key from a catalog title (Rosa from "Rosa Dining Chair - Mukwa"). */
+export function readProductionGirlBaseKey(productName) {
+  const normalized = normalizeProductionNameInput(productName);
+  if (!normalized) return '';
+  const extracted = extractProductionBaseName(normalized);
+  const fromExtract = matchProductionGirlNameFromPool(extracted);
+  if (fromExtract) return normalizeWarehousePacketNameKey(fromExtract);
+  const first = String(extracted || normalized).trim().split(/\s+/)[0] || '';
+  const fromFirst = matchProductionGirlNameFromPool(first);
+  return fromFirst ? normalizeWarehousePacketNameKey(fromFirst) : '';
+}
+
+export function existingNameUsesProductionGirlBase(existingName, girlKey) {
+  const key = normalizeWarehousePacketNameKey(girlKey);
+  if (!key) return false;
+  const full = normalizeWarehousePacketNameKey(existingName);
+  if (!full) return false;
+  if (full === key || full.startsWith(`${key} `)) return true;
+  const extracted = normalizeWarehousePacketNameKey(extractProductionBaseName(existingName));
+  if (extracted === key || extracted.startsWith(`${key} `)) return true;
+  return String(full.split(/\s+/)[0] || '') === key;
+}
+
 /** Strip product-type suffix to get the line base name. */
 export function extractProductionBaseName(productName) {
-  const n = normalizeProductionNameInput(productName);
+  let n = normalizeProductionNameInput(productName);
   if (!n) return '';
+  const variantAt = n.lastIndexOf(' - ');
+  if (variantAt > 0) n = n.slice(0, variantAt).trim();
   for (const preset of allPresetSuffixes()) {
     const suffix = ` ${preset}`;
     if (n.toLowerCase().endsWith(suffix.toLowerCase())) {

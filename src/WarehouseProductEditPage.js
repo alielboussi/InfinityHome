@@ -56,6 +56,11 @@ import {
   setItemsAssemblyLocationKey,
 } from './utils/warehouseSetItems';
 import { formatWarehouseAssemblySelectLabel } from './utils/warehouseProductionLabelColor';
+import {
+  checkProductionProductName,
+  suggestUnusedProductionBaseName,
+} from './services/warehouseProductionApi';
+import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
 
 const emptyProductForm = {
   name: '',
@@ -135,6 +140,7 @@ export default function WarehouseProductEditPage() {
   const [productForm, setProductForm] = useState(emptyProductForm);
   const [saving, setSaving] = useState(false);
   const [skuGenBusy, setSkuGenBusy] = useState(false);
+  const [nameGenBusy, setNameGenBusy] = useState(false);
   const [packetPickSearch, setPacketPickSearch] = useState('');
   const [setComponentPickerOpen, setSetComponentPickerOpen] = useState(null);
   const [setComponentRowQuery, setSetComponentRowQuery] = useState({});
@@ -569,6 +575,23 @@ export default function WarehouseProductEditPage() {
     }
   };
 
+  const handleGenerateProductName = useCallback(async () => {
+    if (nameGenBusy || saving) return;
+    setNameGenBusy(true);
+    setError('');
+    try {
+      const next = await suggestUnusedProductionBaseName({
+        excludeAssemblyId: isNew ? '' : productId,
+      });
+      if (!next) throw new Error('Could not generate a name.');
+      setProductForm((f) => ({ ...f, name: next }));
+    } catch (err) {
+      setError(err?.message || 'Could not generate a name.');
+    } finally {
+      setNameGenBusy(false);
+    }
+  }, [isNew, nameGenBusy, productId, saving]);
+
   const handleGenerateProductSku = useCallback(async () => {
     setSkuGenBusy(true);
     setError('');
@@ -628,6 +651,15 @@ export default function WarehouseProductEditPage() {
       const normalizedSku = normalizeWarehouseProductSku(productForm.family_sku);
       if (!normalizedSku) {
         setError('Product SKU is required.');
+        setSaving(false);
+        saveInFlightRef.current = false;
+        return;
+      }
+      const nameCheck = await checkProductionProductName(productForm.name, {
+        excludeAssemblyId: isNew ? '' : productId,
+      });
+      if (nameCheck?.taken) {
+        setError(formatProductionNameClashMessage(nameCheck));
         setSaving(false);
         saveInFlightRef.current = false;
         return;
@@ -931,6 +963,17 @@ export default function WarehouseProductEditPage() {
                 value={productForm.name}
                 onChange={(e) => setProductForm((f) => ({ ...f, name: e.target.value }))}
               />
+              <div className="warehouse-generate-sku-row">
+                <button
+                  type="button"
+                  className="warehouse-generate-sku-btn"
+                  onClick={handleGenerateProductName}
+                  disabled={nameGenBusy || saving}
+                  title="Suggest a production first name from the same list as Factory / Floor 2 manufacture"
+                >
+                  {nameGenBusy ? 'Generating…' : 'Suggest a name'}
+                </button>
+              </div>
             </div>
             <div>
               <label htmlFor="wh-product-turkish-name">Turkish Name</label>

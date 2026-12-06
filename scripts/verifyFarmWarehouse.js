@@ -139,6 +139,9 @@ assert(farmPage.includes('kitwe-catalog-product-row__category-link'), 'farm list
 assert(farmPage.includes('placeholder="Cat. #"'), 'farm list must allow Cat. # on every product');
 assert(!farmDel.includes('Catalog numbers are only for Melamine'), 'farm Cat. # is not limited to 16mm boards');
 const farmCreatePage = fs.readFileSync(path.join(root, 'src/WarehouseProductEditPage.js'), 'utf8');
+assert(farmCreatePage.includes('suggestUnusedProductionBaseName'), 'warehouse/floor/farm product create suggests unused production names');
+assert(farmCreatePage.includes('checkProductionProductName'), 'warehouse product save blocks duplicate names like carpentry create');
+assert(farmCreatePage.includes('Suggest a name'), 'warehouse product form offers Suggest a name');
 assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes length cm');
 assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');
 assert(farmCreatePage.includes('dim_length'), 'farm create form stores dim_length');

@@ -86,19 +86,52 @@ export async function fetchProductionSuggestedBaseName({ preset } = {}) {
 }
 
 export async function isProductionPacketNameTaken(name, options = {}) {
+  const check = await checkProductionProductName(name, options);
+  return Boolean(check?.taken);
+}
+
+/** Same clash check as carpentry / upholstery Create (warehouse products + packets). */
+export async function checkProductionProductName(name, options = {}) {
   const trimmed = String(name || '').trim();
-  if (!trimmed) return false;
+  if (!trimmed) return { taken: false, name: '' };
   try {
-    const payload = await productionOp('packet-name-check', {
+    return await productionOp('packet-name-check', {
       name: trimmed,
       exclude_packet_id: options.excludePacketId,
+      exclude_assembly_id: options.excludeAssemblyId,
     });
-    return Boolean(payload.taken);
   } catch (err) {
     if (!isUnknownWarehouseOpError(err?.message)) throw err;
     const { isWarehousePacketNameTaken } = await import('./warehouseCatalog');
-    return isWarehousePacketNameTaken(trimmed, options);
+    const taken = await isWarehousePacketNameTaken(trimmed, options);
+    return { taken, name: trimmed, existing_kind: taken ? 'packet' : undefined };
   }
+}
+
+/** Pick an unused production first name (same pool + clash rules as workshop create). */
+export async function suggestUnusedProductionBaseName(options = {}) {
+  const { fetchUniqueRandomProductionBaseName } = await import('../utils/productionItemName');
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    let baseName = '';
+    if (attempt === 0) {
+      try {
+        const suggested = await fetchProductionSuggestedBaseName({ preset: options.preset });
+        baseName = String(suggested?.baseName || '').trim();
+      } catch (err) {
+        if (!isUnknownWarehouseOpError(err?.message)) throw err;
+      }
+    }
+    if (!baseName) {
+      baseName = await fetchUniqueRandomProductionBaseName(async (candidate) => {
+        const check = await checkProductionProductName(candidate, options);
+        return Boolean(check?.taken);
+      });
+      return baseName;
+    }
+    const check = await checkProductionProductName(baseName, options);
+    if (!check?.taken) return baseName;
+  }
+  throw new Error('Could not find an unused name. Enter one manually.');
 }
 
 export async function fetchProductionKioskAccess() {
