@@ -56,6 +56,9 @@ export default function WarehouseCatalogBulkLabelDialog({
           boxUnitsPerCarton: row.boxUnitsPerCarton,
           catalogNumber: row.catalogNumber,
           photoFloor: row.photoFloor,
+          dimLength: row.dimLength,
+          dimWidth: row.dimWidth,
+          dimHeight: row.dimHeight,
         };
       })
       .filter(Boolean);

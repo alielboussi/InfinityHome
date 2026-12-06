@@ -448,6 +448,9 @@ export default function FarmWarehouse1Page({
         defaultCopies: stockOnHand,
         catalogNumber: readFarmCatalogNumber({ ...asm, ...source }),
         photoFloor: 'floor1',
+        dimLength: asm?.dim_length ?? source?.dim_length,
+        dimWidth: asm?.dim_width ?? source?.dim_width,
+        dimHeight: asm?.dim_height ?? source?.dim_height,
       };
     }).filter((r) => r.assemblyId && r.sku && r.name),
     [filteredStockFamilyGroups, assemblyById, rows, locationQtyByAssembly, activeWarehouse.id],
@@ -494,6 +497,9 @@ export default function FarmWarehouse1Page({
           copies: job.copies,
           catalogNumber: job.catalogNumber,
           photoFloor: job.photoFloor || 'floor1',
+          dimLength: job.dimLength,
+          dimWidth: job.dimWidth,
+          dimHeight: job.dimHeight,
         });
       }
       setBulkLabelOpen(false);

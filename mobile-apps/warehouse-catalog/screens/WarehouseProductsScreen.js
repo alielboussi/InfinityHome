@@ -615,7 +615,15 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       assembly: assemblyForColor,
       sku: labelSku,
     });
-    setLabelPrintItem({ name: labelName, sku: labelSku, defaultCopies: 1, color });
+    setLabelPrintItem({
+      name: labelName,
+      sku: labelSku,
+      defaultCopies: 1,
+      color,
+      dimLength: assemblyForColor?.dim_length,
+      dimWidth: assemblyForColor?.dim_width,
+      dimHeight: assemblyForColor?.dim_height,
+    });
   };
 
   const importProductPhoto = async (assembly) => {

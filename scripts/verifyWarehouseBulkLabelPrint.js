@@ -79,7 +79,7 @@ const { pathToFileURL } = require('url');
 
   const dialogRows = buildWarehouseBulkLabelDialogRows(
     [
-      { id: 'a1', name: 'Sofa', family_sku: 'SKU1' },
+      { id: 'a1', name: 'Sofa', family_sku: 'SKU1', dim_length: 80, dim_width: 40, dim_height: 90 },
       { id: 'a2', name: 'Chair', family_sku: 'SKU2' },
     ],
     {
@@ -96,6 +96,20 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(sofa.defaultCopies, 5);
   assert.strictEqual(chair.stockOnHand, 0);
   assert.strictEqual(chair.defaultCopies, 0);
+  assert.strictEqual(sofa.dimLength, 80);
+  assert.strictEqual(sofa.dimWidth, 40);
+  assert.strictEqual(sofa.dimHeight, 90);
+
+  const farmPage = require('fs').readFileSync(
+    path.join(__dirname, '../src/FarmWarehouse1Page.js'),
+    'utf8',
+  );
+  assert(farmPage.includes('dimLength: job.dimLength'), 'farm bulk print sends product dimensions');
+  const dialog = require('fs').readFileSync(
+    path.join(__dirname, '../src/components/WarehouseCatalogBulkLabelDialog.js'),
+    'utf8',
+  );
+  assert(dialog.includes('dimLength: row.dimLength'), 'bulk dialog forwards dimensions to print jobs');
 
   const page = require('fs').readFileSync(
     path.join(__dirname, '../src/WarehouseProductsPage.js'),

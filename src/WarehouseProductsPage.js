@@ -612,6 +612,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       defaultCopies,
       color,
       boxUnitsPerCarton: Math.max(0, Math.floor(Number(boxUnitsPerCarton) || 0)),
+      dimLength: assembly?.dim_length,
+      dimWidth: assembly?.dim_width,
+      dimHeight: assembly?.dim_height,
     });
   };
 
@@ -658,6 +661,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
           copies: job.copies,
           color: job.color,
           boxUnitsPerCarton: job.boxUnitsPerCarton,
+          dimLength: job.dimLength,
+          dimWidth: job.dimWidth,
+          dimHeight: job.dimHeight,
         });
         const warn = String(result?.labelPrintWarning || '').trim();
         if (warn) warnings.push(`${job.sku}: ${warn}`);

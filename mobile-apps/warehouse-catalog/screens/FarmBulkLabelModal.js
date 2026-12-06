@@ -33,6 +33,9 @@ export default function FarmBulkLabelModal({
       stockOnHand: Math.max(0, Math.floor(Number(
         p.stockOnHand ?? p.quantity ?? p.farm_qty ?? p.grand_qty ?? 0,
       ) || 0)),
+      dimLength: p.dim_length ?? p.dimLength,
+      dimWidth: p.dim_width ?? p.dimWidth,
+      dimHeight: p.dim_height ?? p.dimHeight,
     })).filter((r) => r.id && r.sku && r.name),
     [products],
   );
@@ -75,6 +78,9 @@ export default function FarmBulkLabelModal({
         sku: sample.sku,
         catalogNumber: sample.catalogNumber,
         photoFloor: 'floor1',
+        dimLength: sample.dimLength,
+        dimWidth: sample.dimWidth,
+        dimHeight: sample.dimHeight,
       });
       const png = prev?.label_preview_png_base64 || '';
       if (!png) throw new Error('Could not build label preview.');
@@ -107,6 +113,9 @@ export default function FarmBulkLabelModal({
           copies,
           catalogNumber: job.catalogNumber,
           photoFloor: 'floor1',
+          dimLength: job.dimLength,
+          dimWidth: job.dimWidth,
+          dimHeight: job.dimHeight,
         });
         count += copies;
         lastPng = result?.labelPreviewPngBase64 || lastPng;
@@ -116,6 +125,9 @@ export default function FarmBulkLabelModal({
               name: job.name,
               sku: job.sku,
               catalogNumber: job.catalogNumber,
+              dimLength: job.dimLength,
+              dimWidth: job.dimWidth,
+              dimHeight: job.dimHeight,
             });
             lastPng = prev?.label_preview_png_base64 || lastPng;
           } catch {

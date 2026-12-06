@@ -7,6 +7,14 @@ import {
 
 export { assemblyUsesWarehouseBoxLabels } from './warehouseDeliveryBoxUnits.js';
 
+export function warehouseLabelDimensionFields(assembly) {
+  return {
+    dimLength: assembly?.dim_length ?? assembly?.dimLength ?? '',
+    dimWidth: assembly?.dim_width ?? assembly?.dimWidth ?? '',
+    dimHeight: assembly?.dim_height ?? assembly?.dimHeight ?? '',
+  };
+}
+
 export function warehouseProductLabelCopiesAtLocation(assembly, warehouseLocationId, finishedStockByAssembly) {
   if (!assembly || !warehouseLocationId) return 0;
   const stockMap = finishedStockByAssembly?.get(String(assembly.id));
@@ -84,6 +92,7 @@ export function buildWarehouseBulkLabelPrintJobs(assemblies, {
       color,
       copies: plan.copies,
       boxUnitsPerCarton: plan.usesBoxLabels ? plan.boxUnitsPerCarton : 0,
+      ...warehouseLabelDimensionFields(assembly),
     });
   });
   return jobs;
@@ -135,6 +144,7 @@ export function buildWarehouseBulkLabelDialogRows(assemblies, {
       stockOnHand,
       defaultCopies: plan?.copies ?? stockOnHand,
       boxUnitsPerCarton: plan?.usesBoxLabels ? plan.boxUnitsPerCarton : 0,
+      ...warehouseLabelDimensionFields(assembly),
     });
   });
   rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
