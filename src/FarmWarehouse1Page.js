@@ -25,9 +25,8 @@ import {
   postSetFarmProductStock,
   postSetFarmProductName,
   postSetFarmDeliveryRoutes,
-  postDuplicateFarmProduct,
 } from './services/carpentryCatalogApi';
-import { deleteWarehouseAssembly } from './services/warehouseCatalog';
+import { deleteWarehouseAssembly, duplicateFarmCatalogAssembly } from './services/warehouseCatalog';
 import {
   FARM_GROUP_WAREHOUSE_DEFS,
   listFarmGroupWarehouseLocations,
@@ -171,6 +170,7 @@ export default function FarmWarehouse1Page({
   const [warehouses, setWarehouses] = useState(() =>
     FARM_GROUP_WAREHOUSE_DEFS.map((d) => ({ id: d.key, name: d.name, label: d.label, key: d.key })),
   );
+  const [pinnedAssemblyIds, setPinnedAssemblyIds] = useState(() => new Set());
   const [categoryDialogAssembly, setCategoryDialogAssembly] = useState(null);
   const [nameEdit, setNameEdit] = useState(null);
   const nameInputRef = useRef(null);
@@ -179,6 +179,7 @@ export default function FarmWarehouse1Page({
   const rowSaveLockRef = useRef(false);
   const liveAssemblyPatchRef = useRef(new Map());
   const liveQtyByLocRef = useRef(new Map());
+  const pinnedAssemblyIdsRef = useRef(new Set());
 
   const patchFarmAssemblyLocal = useCallback((assemblyId, patch) => {
     const id = String(assemblyId || '').trim();
@@ -300,7 +301,7 @@ export default function FarmWarehouse1Page({
     return stockFamilyGroups.filter((group) => {
       const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
       const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
-      const listed = isFarmProductListedAtWarehouse(
+      const listed = pinnedAssemblyIds.has(aid) || isFarmProductListedAtWarehouse(
         source || group.rows?.[0],
         isAllWarehouses ? '' : activeWarehouse.id,
         farmLocationId,
@@ -308,8 +309,8 @@ export default function FarmWarehouse1Page({
       );
       const asm = assemblyById.get(aid);
       if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
-      const name = String(asm?.name || '').toLowerCase();
-      const sku = String(asm?.family_sku || '').toLowerCase();
+      const name = String(asm?.name || source?.name || '').toLowerCase();
+      const sku = String(asm?.family_sku || source?.family_sku || '').toLowerCase();
       const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
       const matchesSearch = !q
         || String(group.familyBase || '').toLowerCase().includes(q)
@@ -331,6 +332,7 @@ export default function FarmWarehouse1Page({
     isAllWarehouses,
     farmLocationId,
     qtyZeroActive,
+    pinnedAssemblyIds,
   ]);
 
   const rowsByAssemblyId = useMemo(() => {
@@ -629,6 +631,23 @@ export default function FarmWarehouse1Page({
         const prev = baseMap.get(id) || { id };
         baseMap.set(id, { ...prev, ...patch });
       });
+      const present = new Set(candidates.map((row) => String(row.assembly_id || row.id || '')));
+      pinnedAssemblyIdsRef.current.forEach((id) => {
+        if (!id || present.has(id)) return;
+        const patch = liveAssemblyPatchRef.current.get(id) || baseMap.get(id);
+        if (!patch) return;
+        candidates.push({
+          ...patch,
+          id,
+          assembly_id: id,
+          farm_qty: 0,
+          grand_qty: 0,
+          quantity: 0,
+          qty_by_location: patch.qty_by_location || {},
+          farm_catalog: true,
+        });
+        present.add(id);
+      });
       const nextRows = candidates.map((row) => {
         const id = String(row.assembly_id || row.id || '');
         const patch = liveAssemblyPatchRef.current.get(id);
@@ -727,10 +746,38 @@ export default function FarmWarehouse1Page({
     setBusyId(`dup-${id}`);
     setError('');
     try {
-      const saved = await postDuplicateFarmProduct(id);
+      const saved = await duplicateFarmCatalogAssembly(id);
+      const newId = String(saved?.id || '').trim();
       const sku = String(saved?.family_sku || '').trim();
-      if (sku) setSearch(sku);
-      await load({ forceFresh: true });
+      if (!newId) throw new Error('Duplicate did not return a product.');
+      pinnedAssemblyIdsRef.current.add(newId);
+      setPinnedAssemblyIds(new Set(pinnedAssemblyIdsRef.current));
+      setSearch('');
+      patchFarmAssemblyLocal(newId, {
+        ...asm,
+        ...saved,
+        id: newId,
+        family_sku: sku,
+        farm_catalog: true,
+      });
+      setRows((prev) => {
+        if (prev.some((row) => String(row.assembly_id || row.id) === newId)) return prev;
+        const source = prev.find((row) => String(row.assembly_id || row.id) === id) || {};
+        return [{
+          ...source,
+          ...saved,
+          id: newId,
+          assembly_id: newId,
+          family_sku: sku,
+          name: saved.name || source.name || asm?.name,
+          farm_qty: 0,
+          grand_qty: 0,
+          quantity: 0,
+          qty_by_location: {},
+          farm_catalog: true,
+        }, ...prev];
+      });
+      await load({ forceFresh: true, silent: true });
     } catch (err) {
       setError(err?.message || 'Failed to duplicate farm product');
     } finally {

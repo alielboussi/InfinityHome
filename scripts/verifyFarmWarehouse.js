@@ -133,7 +133,7 @@ assert(farmPage.includes('void saveFarmProductName'), 'web farm page saves name 
 assert(farmPage.includes('patchFarmAssemblyLocal'), 'farm name/dims/category patch the list immediately');
 assert(farmPage.includes('liveAssemblyPatchRef'), 'farm reloads must not replace live edits with stale catalog');
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
-assert(farmPage.includes('postDuplicateFarmProduct'), 'farm list Duplicate copies product with a new SKU');
+assert(farmPage.includes('duplicateFarmCatalogAssembly'), 'farm list Duplicate copies product with a new SKU');
 assert(farmPage.includes('Duplicate'), 'farm list offers Duplicate next to Edit');
 assert(farmPage.includes('kitwe-catalog-product-row__category-link'), 'farm list must assign category');
 assert(farmPage.includes('placeholder="Cat. #"'), 'farm list must allow Cat. # on every product');
