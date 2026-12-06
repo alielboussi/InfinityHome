@@ -43,6 +43,7 @@ import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
 import WarehouseCatalogBulkLabelDialog from './components/WarehouseCatalogBulkLabelDialog';
+import { WarehouseBulkLabelSelectCheckbox } from './components/WarehouseCatalogBulkLabelToolbar';
 import { printWarehouseProductionLabel } from './services/warehouseProductionApi';
 import { FaTag } from 'react-icons/fa';
 import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
@@ -167,6 +168,7 @@ export default function FarmWarehouse1Page({
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [bulkLabelOpen, setBulkLabelOpen] = useState(false);
   const [bulkLabelBusy, setBulkLabelBusy] = useState(false);
+  const [bulkLabelSelected, setBulkLabelSelected] = useState(() => new Set());
   const [warehouses, setWarehouses] = useState(() =>
     FARM_GROUP_WAREHOUSE_DEFS.map((d) => ({ id: d.key, name: d.name, label: d.label, key: d.key })),
   );
@@ -177,6 +179,7 @@ export default function FarmWarehouse1Page({
   const nameDraftRef = useRef('');
   const nameSaveLockRef = useRef(false);
   const rowSaveLockRef = useRef(false);
+  const farmDupLockRef = useRef(false);
   const liveAssemblyPatchRef = useRef(new Map());
   const liveQtyByLocRef = useRef(new Map());
   const pinnedAssemblyIdsRef = useRef(new Set());
@@ -427,23 +430,57 @@ export default function FarmWarehouse1Page({
     rowsByAssemblyId,
   ]);
 
-  const farmBulkLabelRows = useMemo(
+  const farmBulkLabelCandidates = useMemo(
     () => filteredStockFamilyGroups.map((group) => {
       const row = (group.rows || [])[0];
       const aid = String(row?.assembly_id || group.assemblyIds?.[0] || '');
       const asm = assemblyById.get(aid);
       const source = rows.find((r) => String(r.assembly_id || r.id) === aid) || row || {};
+      const locQty = locationQtyByAssembly.get(aid)
+        ?? qtyAtLocation(source, activeWarehouse.id);
+      const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
+      const stockOnHand = farmInventoryBoxCount(locQty, per);
       return {
         assemblyId: aid,
         name: String(asm?.name || group.familyBase || '').trim() || aid,
         sku: String(asm?.family_sku || '').trim(),
-        defaultCopies: 0,
+        stockOnHand,
+        defaultCopies: stockOnHand,
         catalogNumber: readFarmCatalogNumber({ ...asm, ...source }),
         photoFloor: 'floor1',
       };
     }).filter((r) => r.assemblyId && r.sku && r.name),
-    [filteredStockFamilyGroups, assemblyById, rows],
+    [filteredStockFamilyGroups, assemblyById, rows, locationQtyByAssembly, activeWarehouse.id],
   );
+
+  const farmBulkLabelIds = useMemo(
+    () => new Set(farmBulkLabelCandidates.map((r) => r.assemblyId)),
+    [farmBulkLabelCandidates],
+  );
+
+  const farmBulkLabelRows = useMemo(
+    () => farmBulkLabelCandidates.filter((r) => bulkLabelSelected.has(r.assemblyId)),
+    [farmBulkLabelCandidates, bulkLabelSelected],
+  );
+
+  const farmBulkAllSelected = farmBulkLabelIds.size > 0
+    && [...farmBulkLabelIds].every((id) => bulkLabelSelected.has(id));
+  const farmBulkSomeSelected = !farmBulkAllSelected
+    && [...farmBulkLabelIds].some((id) => bulkLabelSelected.has(id));
+
+  const handleFarmBulkSelectAll = (checked) => {
+    setBulkLabelSelected(checked ? new Set(farmBulkLabelIds) : new Set());
+  };
+
+  const handleFarmBulkToggleOne = (assemblyId, checked) => {
+    const key = String(assemblyId);
+    setBulkLabelSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
 
   const handleFarmBulkLabelPrint = async (jobs) => {
     if (!jobs?.length || bulkLabelBusy) return;
@@ -737,12 +774,16 @@ export default function FarmWarehouse1Page({
   };
 
   const handleDuplicateFarmProduct = async (assemblyId) => {
-    if (!canIncreaseFarmStock) return;
+    if (!canIncreaseFarmStock || farmDupLockRef.current) return;
     const id = String(assemblyId || '').trim();
     if (!id) return;
     const asm = assemblyById.get(id);
     const name = asm?.name || id;
-    if (!window.confirm(`Duplicate "${name}" with a new SKU? Stock on the copy starts at 0.`)) return;
+    farmDupLockRef.current = true;
+    if (!window.confirm(`Duplicate "${name}" with a new SKU? Stock on the copy starts at 0.`)) {
+      farmDupLockRef.current = false;
+      return;
+    }
     setBusyId(`dup-${id}`);
     setError('');
     try {
@@ -777,10 +818,10 @@ export default function FarmWarehouse1Page({
           farm_catalog: true,
         }, ...prev];
       });
-      await load({ forceFresh: true, silent: true });
     } catch (err) {
       setError(err?.message || 'Failed to duplicate farm product');
     } finally {
+      farmDupLockRef.current = false;
       setBusyId('');
     }
   };
@@ -1103,24 +1144,44 @@ export default function FarmWarehouse1Page({
                 : `Current stock at ${activeWarehouse.label}`}
             </span>
             {canPrintLabels ? (
-              <button
-                type="button"
-                className="warehouse-label-print-btn"
-                onClick={() => setBulkLabelOpen(true)}
-                title="Bulk print farm labels"
-                aria-label="Bulk print farm labels"
-              >
-                <FaTag aria-hidden />
-              </button>
+              <div className="farm-stock-heading__bulk">
+                <label className="farm-stock-heading__select-all" title="Select all products in this list">
+                  <input
+                    type="checkbox"
+                    className="products-bulk-checkbox warehouse-bulk-print-checkbox"
+                    checked={farmBulkAllSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = Boolean(farmBulkSomeSelected);
+                    }}
+                    disabled={bulkLabelBusy || farmBulkLabelIds.size === 0}
+                    onChange={(e) => handleFarmBulkSelectAll(e.target.checked)}
+                    aria-label="Select all products for bulk print"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="warehouse-label-print-btn"
+                  onClick={() => setBulkLabelOpen(true)}
+                  disabled={bulkLabelBusy || farmBulkLabelRows.length < 1}
+                  title="Bulk print labels for selected products"
+                  aria-label="Bulk print farm labels"
+                >
+                  <FaTag aria-hidden />
+                </button>
+                {bulkLabelSelected.size > 0 ? (
+                  <span className="farm-stock-heading__selected">{bulkLabelSelected.size} selected</span>
+                ) : null}
+              </div>
             ) : null}
           </h2>
           <div className="kitwe-catalog-product-rows kitwe-catalog-product-rows--farm" role="list">
             <div
               className={`kitwe-catalog-product-rows__header kitwe-catalog-product-rows__header--floor2 kitwe-catalog-product-rows__header--farm-cat${
                 showFarmActions ? '' : ' kitwe-catalog-product-rows__header--floor2-readonly'
-              }`}
+              }${canPrintLabels ? ' kitwe-catalog-product-rows__header--farm-bulk' : ''}`}
               aria-hidden
             >
+              {canPrintLabels ? <span className="kitwe-catalog-product-rows__header-bulk" /> : null}
               <span>Photo</span>
               <span>SKU</span>
               <span>Product</span>
@@ -1140,8 +1201,10 @@ export default function FarmWarehouse1Page({
               const locQty = locationQtyByAssembly.get(aid)
                 ?? qtyAtLocation(source, activeWarehouse.id);
               const farmPeers = [...assemblyById.values()];
+              const perBox = resolveFarmUnitsPerCarton(asm || source, farmPeers);
               const volumeQty = farmDimensionVolumeQty(asm || source, locQty, farmPeers);
-              const boxed = resolveFarmUnitsPerCarton(asm || source, farmPeers) > 1;
+              const boxed = perBox > 1;
+              const labelCopies = farmInventoryBoxCount(locQty, perBox);
               const displayName = String(asm?.name || group.familyBase || '').trim() || aid;
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
@@ -1150,9 +1213,20 @@ export default function FarmWarehouse1Page({
                   key={group.key}
                   className={`kitwe-catalog-product-row kitwe-catalog-product-row--floor2 kitwe-catalog-product-row--farm-cat${
                     showFarmActions ? '' : ' kitwe-catalog-product-row--floor2-readonly'
-                  }`}
+                  }${canPrintLabels ? ' kitwe-catalog-product-row--farm-bulk' : ''}`}
                   role="listitem"
                 >
+                  {canPrintLabels ? (
+                    <div className="kitwe-catalog-product-row__bulk-check">
+                      <WarehouseBulkLabelSelectCheckbox
+                        assemblyId={aid}
+                        checked={bulkLabelSelected.has(aid)}
+                        copies={labelCopies}
+                        disabled={bulkLabelBusy}
+                        onChange={handleFarmBulkToggleOne}
+                      />
+                    </div>
+                  ) : null}
                   <div className="kitwe-catalog-product-row__wip">
                     <WarehouseFloor2WipThumbnail
                       assembly={{
@@ -1306,10 +1380,10 @@ export default function FarmWarehouse1Page({
                         <button
                           type="button"
                           className="kitwe-btn kitwe-btn-secondary kitwe-btn-compact"
-                          disabled={busyId === `dup-${aid}`}
+                          disabled={Boolean(busyId) && String(busyId).startsWith('dup-')}
                           onClick={() => handleDuplicateFarmProduct(aid)}
                         >
-                          {busyId === `dup-${aid}` ? '…' : 'Duplicate'}
+                          {String(busyId || '').startsWith('dup-') ? '…' : 'Duplicate'}
                         </button>
                       ) : null}
                       {canIncreaseFarmStock ? (
@@ -1345,7 +1419,7 @@ export default function FarmWarehouse1Page({
         open={bulkLabelOpen}
         rows={farmBulkLabelRows}
         busy={bulkLabelBusy}
-        hint="All farm products in this list. Set print qty per product. Color # prints on Melamine / MDF 16mm labels when assigned."
+        hint="Selected products with current on-hand qty as print copies. Adjust per product if needed. Color # prints on Melamine / MDF 16mm labels when assigned."
         onClose={() => setBulkLabelOpen(false)}
         onPrint={handleFarmBulkLabelPrint}
       />

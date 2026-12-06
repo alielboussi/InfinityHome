@@ -9,6 +9,7 @@ const { pathToFileURL } = require('url');
   const modUrl = pathToFileURL(path.join(__dirname, '../src/utils/warehouseBulkLabelPrint.js')).href;
   const {
     buildWarehouseBulkLabelPrintJobs,
+    buildWarehouseBulkLabelDialogRows,
     warehouseProductLabelCopiesAtLocation,
   } = await import(modUrl);
 
@@ -76,11 +77,34 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(noPktJobs[0].copies, 2);
   assert.strictEqual(noPktJobs[0].boxUnitsPerCarton, 2);
 
+  const dialogRows = buildWarehouseBulkLabelDialogRows(
+    [
+      { id: 'a1', name: 'Sofa', family_sku: 'SKU1' },
+      { id: 'a2', name: 'Chair', family_sku: 'SKU2' },
+    ],
+    {
+      warehouseLocationId: loc,
+      finishedStockByAssembly: stock,
+      colorsByAssembly: new Map(),
+      selectedIds: new Set(['a1', 'a2']),
+    },
+  );
+  assert.strictEqual(dialogRows.length, 2);
+  const sofa = dialogRows.find((r) => r.assemblyId === 'a1');
+  const chair = dialogRows.find((r) => r.assemblyId === 'a2');
+  assert.strictEqual(sofa.stockOnHand, 5);
+  assert.strictEqual(sofa.defaultCopies, 5);
+  assert.strictEqual(chair.stockOnHand, 0);
+  assert.strictEqual(chair.defaultCopies, 0);
+
   const page = require('fs').readFileSync(
     path.join(__dirname, '../src/WarehouseProductsPage.js'),
     'utf8',
   );
-  assert(page.includes('WarehouseCatalogBulkLabelToolbar'), 'bulk label toolbar required');
+  assert(
+    page.includes('WarehouseBulkLabelSelectCheckbox') || page.includes('WarehouseCatalogBulkLabelToolbar'),
+    'bulk label select required',
+  );
 
   console.log('verifyWarehouseBulkLabelPrint: ok');
 })().catch((err) => {

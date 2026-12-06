@@ -18,7 +18,7 @@ export default function WarehouseCatalogListChrome({
         <label className="warehouse-catalog-list-chrome__select-all" title="Select all products on every page">
           <input
             type="checkbox"
-            className="products-bulk-checkbox"
+            className="products-bulk-checkbox warehouse-bulk-print-checkbox"
             checked={selectAllChecked}
             ref={(el) => {
               if (el) el.indeterminate = Boolean(selectAllIndeterminate);

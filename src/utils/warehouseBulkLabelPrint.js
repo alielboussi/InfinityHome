@@ -122,12 +122,18 @@ export function buildWarehouseBulkLabelDialogRows(assemblies, {
       assembly,
       colorsByAssembly?.get(id) || [],
     );
+    const stockOnHand = warehouseProductLabelCopiesAtLocation(
+      assembly,
+      warehouseLocationId,
+      finishedStockByAssembly,
+    );
     rows.push({
       assemblyId: id,
       name,
       sku,
       color,
-      defaultCopies: plan?.copies ?? 0,
+      stockOnHand,
+      defaultCopies: plan?.copies ?? stockOnHand,
       boxUnitsPerCarton: plan?.usesBoxLabels ? plan.boxUnitsPerCarton : 0,
     });
   });

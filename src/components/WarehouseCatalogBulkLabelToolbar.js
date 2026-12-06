@@ -59,7 +59,7 @@ export default function WarehouseCatalogBulkLabelToolbar({
       <label className="warehouse-catalog-bulk-label-bar__select-all">
         <input
           type="checkbox"
-          className="products-bulk-checkbox"
+          className="products-bulk-checkbox warehouse-bulk-print-checkbox"
           checked={allSelected}
           disabled={disabled || busy || selectableIds.size === 0}
           onChange={(e) => onToggleAll(e.target.checked, selectableIds)}
@@ -97,7 +97,7 @@ export function WarehouseBulkLabelSelectCheckbox({
     >
       <input
         type="checkbox"
-        className="products-bulk-checkbox"
+        className="products-bulk-checkbox warehouse-bulk-print-checkbox"
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(assemblyId, e.target.checked)}

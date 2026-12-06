@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { paginateList } from './WarehouseCatalogListPager';
 
-const DIALOG_PAGE_SIZE = 10;
+const DIALOG_PAGE_SIZE = 100;
 
 export default function WarehouseCatalogBulkLabelDialog({
   open,
@@ -82,26 +82,38 @@ export default function WarehouseCatalogBulkLabelDialog({
           Bulk print labels
         </h2>
         <p className="warehouse-field-hint" style={{ marginTop: 0 }}>
-          {hint || 'Default quantity is warehouse stock at this location. Adjust copies per product, then print.'}
+          {hint || 'Every selected product is listed. Labels default to current on-hand qty. Adjust copies, then print.'}
         </p>
+        {(rows || []).length > 0 ? (
+          <p className="warehouse-field-hint" style={{ marginTop: 0 }}>
+            {(rows || []).length} product{(rows || []).length === 1 ? '' : 's'}
+            {' · '}
+            {(rows || []).reduce((sum, row) => (
+              sum + Math.max(0, Math.floor(Number(qtyById[String(row.assemblyId)]) || 0))
+            ), 0)} labels
+          </p>
+        ) : null}
 
+        <div className="warehouse-bulk-label-dialog__table-wrap">
         <table className="pos-table warehouse-bulk-label-dialog__table">
           <thead>
             <tr>
               <th>Product</th>
               <th>SKU</th>
               <th>Color #</th>
+              <th>On stock</th>
               <th>Labels to print</th>
             </tr>
           </thead>
           <tbody>
             {pagination.items.length === 0 ? (
-              <tr><td colSpan={4}>No products selected.</td></tr>
+              <tr><td colSpan={5}>No products selected.</td></tr>
             ) : pagination.items.map((row) => (
               <tr key={row.assemblyId}>
                 <td>{row.name}</td>
                 <td><code>{row.sku}</code></td>
-                <td>{row.catalogNumber ? <code>{row.catalogNumber}</code> : '—'}</td>
+                <td>{row.catalogNumber ? <code>{row.catalogNumber}</code> : (row.color || '—')}</td>
+                <td>{Math.max(0, Math.floor(Number(row.stockOnHand ?? row.defaultCopies) || 0))}</td>
                 <td>
                   <input
                     type="number"
@@ -117,6 +129,7 @@ export default function WarehouseCatalogBulkLabelDialog({
             ))}
           </tbody>
         </table>
+        </div>
 
         {pagination.pageCount > 1 ? (
           <div className="warehouse-catalog-pager warehouse-bulk-label-dialog__pager">

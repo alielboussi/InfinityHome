@@ -601,12 +601,17 @@ body.enterprise-theme .production-tracking-page .production-tracking-card__type-
   gap: 8px;
 }
 .warehouse-bulk-label-dialog {
-  max-width: 640px;
-  width: min(96vw, 640px);
+  max-width: 760px;
+  width: min(96vw, 760px);
+}
+.warehouse-bulk-label-dialog__table-wrap {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  margin: 12px 0;
 }
 .warehouse-bulk-label-dialog__table {
   width: 100%;
-  margin: 12px 0;
+  margin: 0;
 }
 .warehouse-bulk-label-dialog__qty {
   width: 88px;
@@ -8370,6 +8375,34 @@ body.enterprise-theme .products-list-row--duplicate td {
   font-size: 10px !important;
   font-weight: 800 !important;
   line-height: 1 !important;
+  transform: none !important;
+  pointer-events: none;
+}
+
+input.warehouse-bulk-print-checkbox.products-bulk-checkbox,
+body.enterprise-theme input.warehouse-bulk-print-checkbox.products-bulk-checkbox {
+  width: 12px !important;
+  height: 12px !important;
+  min-width: 12px !important;
+  min-height: 12px !important;
+  max-width: 12px !important;
+  max-height: 12px !important;
+  flex: 0 0 12px;
+  border-radius: 50% !important;
+  border-width: 1.5px !important;
+}
+
+input.warehouse-bulk-print-checkbox.products-bulk-checkbox:checked::after,
+body.enterprise-theme input.warehouse-bulk-print-checkbox.products-bulk-checkbox:checked::after {
+  content: '' !important;
+  width: 6px !important;
+  height: 6px !important;
+  margin: auto !important;
+  inset: 0 !important;
+  border-radius: 50% !important;
+  background: #00b4d8 !important;
+  color: transparent !important;
+  font-size: 0 !important;
   transform: none !important;
   pointer-events: none;
 }

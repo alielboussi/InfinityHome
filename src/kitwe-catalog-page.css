@@ -1432,6 +1432,20 @@ body.enterprise-theme .kitwe-catalog-product-row__wip button.warehouse-assembly-
     minmax(0, 0.55fr);
 }
 
+.kitwe-catalog-product-rows__header.kitwe-catalog-product-rows__header--floor2.kitwe-catalog-product-rows__header--farm-cat.kitwe-catalog-product-rows__header--farm-bulk,
+.kitwe-catalog-product-row.kitwe-catalog-product-row--floor2.kitwe-catalog-product-row--farm-cat.kitwe-catalog-product-row--farm-bulk {
+  grid-template-columns:
+    22px
+    72px
+    minmax(0, 0.55fr)
+    minmax(0, 1.15fr)
+    minmax(0, 0.65fr)
+    52px
+    minmax(0, 0.85fr)
+    minmax(0, 0.42fr)
+    minmax(0, 0.55fr);
+}
+
 .kitwe-catalog-product-row.kitwe-catalog-product-row--floor2.kitwe-catalog-product-row--farm-cat {
   border-color: #e2e8f0;
 }
@@ -1586,6 +1600,46 @@ body.enterprise-theme .kitwe-catalog-product-row--farm-cat .kitwe-catalog-produc
     52px
     minmax(0, 0.85fr)
     minmax(0, 0.42fr);
+}
+
+.kitwe-catalog-product-rows__header--farm-cat.kitwe-catalog-product-rows__header--floor2-readonly.kitwe-catalog-product-rows__header--farm-bulk,
+.kitwe-catalog-product-row--farm-cat.kitwe-catalog-product-row--floor2-readonly.kitwe-catalog-product-row--farm-bulk {
+  grid-template-columns:
+    22px
+    72px
+    minmax(0, 0.55fr)
+    minmax(0, 1.15fr)
+    minmax(0, 0.65fr)
+    52px
+    minmax(0, 0.85fr)
+    minmax(0, 0.42fr);
+}
+
+.kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__bulk-check,
+.kitwe-catalog-product-rows__header--farm-cat .kitwe-catalog-product-rows__header-bulk {
+  overflow: visible;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.farm-stock-heading__bulk {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.farm-stock-heading__select-all {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  cursor: pointer;
+}
+
+.farm-stock-heading__selected {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #64748b;
 }
 
 .kitwe-catalog-product-row--farm-cat .kitwe-catalog-product-row__catalog,
@@ -2026,6 +2080,30 @@ body.enterprise-theme .farm-stock-on-hand .kitwe-btn-compact {
     grid-template-columns: 96px 1fr;
     grid-template-rows: auto auto;
     row-gap: 6px;
+  }
+
+  .kitwe-catalog-product-row--farm-cat.kitwe-catalog-product-row--farm-bulk {
+    grid-template-columns: 22px 96px 1fr;
+  }
+
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__bulk-check {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__thumb,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__wip {
+    grid-column: 2;
+  }
+
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__name,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__sku,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__category,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__catalog,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__routes,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__meta,
+  .kitwe-catalog-product-row--farm-bulk .kitwe-catalog-product-row__actions {
+    grid-column: 3;
   }
 
   .kitwe-catalog-product-row__thumb,
