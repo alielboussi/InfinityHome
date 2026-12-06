@@ -1428,6 +1428,23 @@ async function opCatalogFarmStockAdjust(body, user) {
   });
 }
 
+async function opCatalogFarmDuplicate(body, user) {
+  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  if (
+    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    && !canManageCatalog(user)
+    && !isLoginAccessAdmin(user?.email)
+  ) {
+    const err = new Error('Duplicating farm products is disabled for your account in User Access.');
+    err.status = 403;
+    throw err;
+  }
+  const { duplicateFarmCatalogProduct } = await import('../lib/farmWarehouseDelivery.js');
+  return duplicateFarmCatalogProduct(getService(), {
+    assemblyId: body.assembly_id || body.assemblyId || body.source_assembly_id,
+  });
+}
+
 async function opCatalogFarmCreate(body, user) {
   const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
   if (
@@ -5996,6 +6013,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);
+        break;
+      case 'catalog-farm-duplicate':
+        result = await opCatalogFarmDuplicate(body, user);
         break;
       case 'farm-send-catalog':
       case 'farm-delivery-catalog':

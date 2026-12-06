@@ -105,6 +105,7 @@ async function insertFinishedProduct(sb, {
   name,
   sku,
   imageUrl,
+  thumbnailUrl,
   categoryId,
   farmCatalog,
   sourceMetadata,
@@ -112,6 +113,7 @@ async function insertFinishedProduct(sb, {
   dimWidth,
   dimHeight,
   unitsPerCarton,
+  turkishName,
 }) {
   const familySku = normalizeWarehouseProductSku(sku);
   if (!familySku) throw new Error('SKU is required.');
@@ -144,6 +146,10 @@ async function insertFinishedProduct(sb, {
     created_at: now,
     updated_at: now,
   };
+  const thumb = String(thumbnailUrl || '').trim();
+  if (thumb) row.thumbnail_url = thumb;
+  const turkish = String(turkishName || '').trim();
+  if (turkish) row.turkish_name = turkish;
   const { error } = await sb.from('warehouse_assemblies').insert(row);
   if (error) {
     const floor2 = farmCatalog
@@ -219,11 +225,13 @@ async function creditMatchingSkuAtLocation(sb, {
   floor1Catalog = false,
 }) {
   const sku = normalizeWarehouseProductSku(line?.sku || sourceAsm?.family_sku || '');
-  const dest = farmCatalog
-    ? await findOrCreateFarmAssemblyFromWarehouse(sb, sourceAsm, { ...line, sku })
-    : floor1Catalog
-      ? await findOrCreateFloor1AssemblyFromFarm(sb, sourceAsm, { ...line, sku })
-      : await findOrCreateFloor2AssemblyFromFarm(sb, sourceAsm, { ...line, sku });
+  const dest = farmCatalog && sourceAsm?.id && isFarmCatalogAssembly(sourceAsm)
+    ? sourceAsm
+    : farmCatalog
+      ? await findOrCreateFarmAssemblyFromWarehouse(sb, sourceAsm, { ...line, sku })
+      : floor1Catalog
+        ? await findOrCreateFloor1AssemblyFromFarm(sb, sourceAsm, { ...line, sku })
+        : await findOrCreateFloor2AssemblyFromFarm(sb, sourceAsm, { ...line, sku });
   await adjustAssemblyStock(sb, dest.id, locationId, quantity);
   return dest;
 }
@@ -591,6 +599,57 @@ export async function createFarmCatalogProduct(sb, {
     assembly_id: created.id,
     farm_qty: qty,
     farm_location_id: farmId,
+  };
+}
+
+/** Copy a farm catalog product (photo, dims, category, Cat. #, routes) onto a new random SKU. Stock starts at 0. */
+export async function duplicateFarmCatalogProduct(sb, { assemblyId }) {
+  const aid = String(assemblyId || '').trim();
+  if (!aid) throw new Error('assembly_id is required.');
+  const { data: source, error } = await sb
+    .from('warehouse_assemblies')
+    .select('*')
+    .eq('id', aid)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load product');
+  if (!source || !isFarmCatalogAssembly(source)) {
+    throw new Error('Farm product not found.');
+  }
+  const all = await loadAssembliesForFarmSku(sb);
+  let familySku = '';
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const candidate = generateRandomWarehouseSku16();
+    if (!findAssemblyBySkuInScope(all, candidate, { farmCatalog: true })) {
+      familySku = candidate;
+      break;
+    }
+  }
+  if (!familySku) throw new Error('Could not allocate a new SKU.');
+  const created = await insertFinishedProduct(sb, {
+    name: source.name,
+    sku: familySku,
+    imageUrl: source.image_url || farmImageUrl(source),
+    thumbnailUrl: source.thumbnail_url,
+    categoryId: source.category_id,
+    farmCatalog: true,
+    sourceMetadata: source.metadata,
+    dimLength: source.dim_length,
+    dimWidth: source.dim_width,
+    dimHeight: source.dim_height,
+    unitsPerCarton: source.units_per_carton,
+    turkishName: source.turkish_name,
+  });
+  try {
+    await copyAssemblyColorLinks(sb, source.id, created.id);
+  } catch (err) {
+    console.warn('[farmWarehouseDelivery] duplicate colors:', err?.message || err);
+  }
+  return {
+    assembly: created,
+    assembly_id: created.id,
+    family_sku: familySku,
+    source_assembly_id: source.id,
+    farm_qty: 0,
   };
 }
 
@@ -1141,6 +1200,14 @@ function isFarmFloor2Dest(destRaw) {
   return normalizeFarmDeliveryRouteKey(destRaw) === 'floor2';
 }
 
+export function farmReturnSubmitUserMessage(err) {
+  const msg = String(err?.message || err || '').trim();
+  if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value/i.test(msg)) {
+    return 'Could not save the delivery note. Farm and destination qty were restored. Try Send again.';
+  }
+  return msg || 'Failed to submit farm return';
+}
+
 /**
  * Farm → Factory warehouse (same SKU, debit Farm / credit Factory) or Farm → Kitwe (credit on Hassan accept).
  * Driver + signature required. A4 PDF + WhatsApp share from the app.
@@ -1250,7 +1317,27 @@ export async function submitFarmReturnDelivery(sb, body, user) {
   const entries = [];
   let totalQty = 0;
   const shareGroups = [];
+  const stockReversals = [];
+  const recomputeIds = [farmId];
+  if (toWarehouse && factoryId) recomputeIds.push(factoryId);
+  if (toFloor1 && floor1Id) recomputeIds.push(floor1Id);
+  if (toFloor2 && floor2Id) recomputeIds.push(floor2Id);
 
+  const rollbackFarmReturnStock = async () => {
+    for (const undo of stockReversals.slice().reverse()) {
+      try {
+        await undo();
+      } catch (undoErr) {
+        console.warn('[farmWarehouseDelivery] rollback failed:', undoErr?.message || undoErr);
+      }
+    }
+    await Promise.all(recomputeIds.map((loc) => recomputeWarehouseLocationStockServer(sb, loc)));
+  };
+
+  const dispatchedBy = String(body.dispatched_by_name || body.dispatchedByName || user?.user_metadata?.full_name || user?.full_name || '').trim();
+  let resolvedSignatureUrl = signatureUrl;
+
+  try {
   for (const line of lines) {
     const { data: farmAsm } = await sb
       .from('warehouse_assemblies')
@@ -1269,13 +1356,19 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     const storedAsBoxes = kitwePieces
       && haveStored > 0
       && haveStored % split.unitsPerCarton !== 0;
-    await debitMatchingSkuAtLocation(sb, {
+    const debitQty = storedAsBoxes ? split.boxes : moveQty;
+    const taken = await debitMatchingSkuAtLocation(sb, {
       assemblies: skuAssemblies,
       sku: line.sku || farmAsm?.family_sku,
       locationId: farmId,
-      quantity: storedAsBoxes ? split.boxes : moveQty,
+      quantity: debitQty,
       preferAssemblyId: line.assembly_id,
       label: line.name || farmAsm?.name,
+    });
+    stockReversals.push(async () => {
+      for (const row of taken) {
+        await adjustAssemblyStock(sb, row.assembly_id, farmId, row.quantity);
+      }
     });
     let creditAssemblyId = line.assembly_id;
     if (toWarehouse) {
@@ -1287,6 +1380,9 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         farmCatalog: true,
       });
       creditAssemblyId = String(credited.id);
+      stockReversals.push(async () => {
+        await adjustAssemblyStock(sb, creditAssemblyId, factoryId, -moveQty);
+      });
     } else if (toFloor1) {
       const credited = await creditMatchingSkuAtLocation(sb, {
         sourceAsm: farmAsm,
@@ -1297,6 +1393,9 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         floor1Catalog: true,
       });
       creditAssemblyId = String(credited.id);
+      stockReversals.push(async () => {
+        await adjustAssemblyStock(sb, creditAssemblyId, floor1Id, -moveQty);
+      });
     } else if (toFloor2) {
       const credited = await creditMatchingSkuAtLocation(sb, {
         sourceAsm: farmAsm,
@@ -1306,6 +1405,9 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         farmCatalog: false,
       });
       creditAssemblyId = String(credited.id);
+      stockReversals.push(async () => {
+        await adjustAssemblyStock(sb, creditAssemblyId, floor2Id, -moveQty);
+      });
     } else if (toKitwe) {
       const kitweAsm = await findOrCreateKitweProductsAssemblyFromFarm(sb, farmAsm, line);
       creditAssemblyId = String(kitweAsm.id);
@@ -1340,8 +1442,8 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         stock_deduct_location_id: farmId,
         stock_credit_location_id: creditLocationId,
         credit_destination: destKey,
-        credit_portal: farmDeliveryCreditPortal(destKey) || undefined,
-        kitwe_products_credit: toKitwe || undefined,
+        ...(farmDeliveryCreditPortal(destKey) ? { credit_portal: farmDeliveryCreditPortal(destKey) } : {}),
+        ...(toKitwe ? { kitwe_products_credit: true } : {}),
         ...kitweBoxMeta,
       },
     });
@@ -1352,16 +1454,11 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     });
   }
 
-  const recomputeIds = [farmId];
-  if (toWarehouse) recomputeIds.push(factoryId);
-  if (toFloor1) recomputeIds.push(floor1Id);
-  if (toFloor2) recomputeIds.push(floor2Id);
   await Promise.all(recomputeIds.map((loc) => recomputeWarehouseLocationStockServer(sb, loc)));
 
   const { error: entErr } = await sb.from('warehouse_delivery_entries').insert(entries);
   if (entErr) throw new Error(entErr.message || 'Failed to save transfer lines');
 
-  let resolvedSignatureUrl = signatureUrl;
   if (!resolvedSignatureUrl && signatureBase64) {
     const { uploadBufferToFirebaseStorage, firebaseStoragePublicUrl } = await import('./firebaseStorage.js');
     const buffer = Buffer.from(signatureBase64.replace(/^data:image\/\w+;base64,/, ''), 'base64');
@@ -1375,7 +1472,6 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     resolvedSignatureUrl = firebaseStoragePublicUrl('warehouse-delivery-signatures', objectPath) || '';
   }
 
-  const dispatchedBy = String(body.dispatched_by_name || body.dispatchedByName || user?.user_metadata?.full_name || user?.full_name || '').trim();
   const metadata = {
     ...(session.metadata || {}),
     document_kind: 'farm_return',
@@ -1385,7 +1481,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     farm_to_floor2: toFloor2,
     farm_to_factory: toWarehouse,
     credit_destination: destKey,
-    credit_portal: farmDeliveryCreditPortal(destKey) || undefined,
+    ...(farmDeliveryCreditPortal(destKey) ? { credit_portal: farmDeliveryCreditPortal(destKey) } : {}),
     driver_name: driverName,
     driver_signature_url: resolvedSignatureUrl,
     dispatched_by_name: dispatchedBy,
@@ -1394,7 +1490,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     submitted_at: now,
     skip_print: false,
     hassan_alert_pending: toKitwe,
-    hassan_alert_at: toKitwe ? now : undefined,
+    ...(toKitwe ? { hassan_alert_at: now } : {}),
   };
 
   const { error: updErr } = await sb
@@ -1410,6 +1506,10 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     })
     .eq('id', sessionId);
   if (updErr) throw new Error(updErr.message || 'Failed to submit farm return');
+  } catch (err) {
+    await rollbackFarmReturnStock();
+    throw new Error(farmReturnSubmitUserMessage(err));
+  }
 
   let labelJobIds = [];
   if (toWarehouse) {

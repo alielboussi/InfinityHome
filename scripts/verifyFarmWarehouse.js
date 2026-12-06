@@ -59,6 +59,7 @@ const mustInclude = [
   ['src/FarmWarehouse1Page.js', 'listFarmGroupWarehouseLocations(locRows'],
   ['src/components/FarmWarehouseFootprintPanel.js', 'postSetFarmWarehouseFootprint'],
   ['src/services/carpentryCatalogApi.js', 'catalog-farm-set-warehouse-footprint'],
+  ['src/services/carpentryCatalogApi.js', 'catalog-farm-duplicate'],
   ['server/lib/farmWarehouseDelivery.js', 'setFarmWarehouseFootprint'],
   ['src/utils/farmBoardCatalogNumber.js', 'Melamine Boards 16mm'],
   ['mobile-apps/warehouse-catalog/shared/CatalogUniformThumb.js', 'Image.getSize'],
@@ -71,7 +72,7 @@ for (const [rel, needle] of mustInclude) {
 }
 
 const wm = fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8');
-['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-name', 'catalog-farm-update-dimensions', 'catalog-farm-set-warehouse-footprint', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
+['catalog-farm-list', 'catalog-farm-create', 'catalog-farm-duplicate', 'catalog-farm-set-catalog-number', 'catalog-farm-set-delivery-routes', 'catalog-farm-update-name', 'catalog-farm-update-dimensions', 'catalog-farm-set-warehouse-footprint', 'farm-delivery-submit', 'farm-delivery-catalog', 'farm-return-catalog', 'farm-return-submit', 'catalog-storerooms-list'].forEach((op) => {
   assert(wm.includes(`'${op}'`), `warehouse-mobile missing op ${op}`);
 });
 
@@ -92,6 +93,8 @@ assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper 
 assert(farmDel.includes('findOrCreateFloor1AssemblyFromFarm'), 'farm send to Floor 1 clones warehouse product when SKU is missing');
 assert(farmDel.includes('insertWarehouseCloneFromFarm'), 'farm→Floor 1 clone copies name, SKU, photo, dims, colors');
 assert(farmDel.includes('floor1Catalog: true'), 'farm→Floor 1 credit uses Floor 1 catalog clone');
+assert(farmDel.includes('stockReversals'), 'farm send must restore qty if the delivery note fails to save');
+assert(farmDel.includes('farmReturnSubmitUserMessage'), 'farm send must hide Firestore undefined errors');
 assert(farmDel.includes('debitMatchingSkuAtLocation'), 'farm send must debit all warehouses sharing the SKU');
 assert(farmDel.includes('creditMatchingSkuAtLocation'), 'farm send must credit the matching SKU at the destination warehouse');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
@@ -111,6 +114,7 @@ assert(farmDel.includes('farmCatalogMetadata'), 'saving farm routes must keep fa
 assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
 assert(farmDel.includes('setFarmProductName'), 'farm products can save product name');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
+assert(farmDel.includes('duplicateFarmCatalogProduct'), 'farm catalog duplicate copies details onto a new SKU');
 assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory/Exterior Room');
 assert(farmDel.includes('FARM_GROUP_WAREHOUSE_DEFS.length'), 'farm list ensures all group warehouses including Exterior Room');
 assert(farmDel.includes('grand_qty'), 'warehouses page must expose SKU grand total');
@@ -129,6 +133,8 @@ assert(farmPage.includes('void saveFarmProductName'), 'web farm page saves name 
 assert(farmPage.includes('patchFarmAssemblyLocal'), 'farm name/dims/category patch the list immediately');
 assert(farmPage.includes('liveAssemblyPatchRef'), 'farm reloads must not replace live edits with stale catalog');
 assert(farmPage.includes('/edit?portal=warehouse-farm-1'), 'Farm list must offer Edit after save');
+assert(farmPage.includes('postDuplicateFarmProduct'), 'farm list Duplicate copies product with a new SKU');
+assert(farmPage.includes('Duplicate'), 'farm list offers Duplicate next to Edit');
 assert(farmPage.includes('kitwe-catalog-product-row__category-link'), 'farm list must assign category');
 assert(farmPage.includes('placeholder="Cat. #"'), 'farm list must allow Cat. # on every product');
 assert(!farmDel.includes('Catalog numbers are only for Melamine'), 'farm Cat. # is not limited to 16mm boards');

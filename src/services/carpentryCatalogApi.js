@@ -389,6 +389,35 @@ export async function postCreateFarmProduct({ name, sku, quantity, dim_length, d
   });
 }
 
+export async function postDuplicateFarmProduct(assemblyId) {
+  const id = String(assemblyId || '').trim();
+  if (!id) throw new Error('assembly_id is required.');
+  invalidateProductionPortalSnapshotCache();
+  cacheClear(FARM_LIST_CACHE_KEY);
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(await staffAuthHeaders()),
+  };
+  const resp = await fetch(apiUrl('/api/warehouse-mobile'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      op: 'catalog-farm-duplicate',
+      assembly_id: id,
+    }),
+  });
+  const { payload } = await parseResponse(resp);
+  if (resp.ok && payload?.ok !== false) {
+    return {
+      ok: true,
+      assembly_id: payload?.assembly_id,
+      family_sku: payload?.family_sku,
+      assembly: payload?.assembly || null,
+    };
+  }
+  throw new Error(payload?.error || `Duplicate farm product failed (${resp.status})`);
+}
+
 export async function postSetFarmDeliveryRoutes(assemblyId, routes) {
   const id = String(assemblyId || '').trim();
   if (!id) throw new Error('assembly_id is required.');

@@ -25,6 +25,7 @@ import {
   postSetFarmProductStock,
   postSetFarmProductName,
   postSetFarmDeliveryRoutes,
+  postDuplicateFarmProduct,
 } from './services/carpentryCatalogApi';
 import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import {
@@ -716,6 +717,27 @@ export default function FarmWarehouse1Page({
     patchFarmAssemblyLocal(assemblyId, patch);
   };
 
+  const handleDuplicateFarmProduct = async (assemblyId) => {
+    if (!canIncreaseFarmStock) return;
+    const id = String(assemblyId || '').trim();
+    if (!id) return;
+    const asm = assemblyById.get(id);
+    const name = asm?.name || id;
+    if (!window.confirm(`Duplicate "${name}" with a new SKU? Stock on the copy starts at 0.`)) return;
+    setBusyId(`dup-${id}`);
+    setError('');
+    try {
+      const saved = await postDuplicateFarmProduct(id);
+      const sku = String(saved?.family_sku || '').trim();
+      if (sku) setSearch(sku);
+      await load({ forceFresh: true });
+    } catch (err) {
+      setError(err?.message || 'Failed to duplicate farm product');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   const handleDeleteFarmProduct = async (assemblyId) => {
     if (!canIncreaseFarmStock) return;
     const id = String(assemblyId || '').trim();
@@ -1231,6 +1253,16 @@ export default function FarmWarehouse1Page({
                           )}
                         >
                           Edit
+                        </button>
+                      ) : null}
+                      {canIncreaseFarmStock ? (
+                        <button
+                          type="button"
+                          className="kitwe-btn kitwe-btn-secondary kitwe-btn-compact"
+                          disabled={busyId === `dup-${aid}`}
+                          onClick={() => handleDuplicateFarmProduct(aid)}
+                        >
+                          {busyId === `dup-${aid}` ? '…' : 'Duplicate'}
                         </button>
                       ) : null}
                       {canIncreaseFarmStock ? (
