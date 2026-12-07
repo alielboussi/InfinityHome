@@ -8,6 +8,8 @@ import {
   sortProductionTrackingJobs,
 } from '../../src/utils/productionTrackingListUi.js';
 import { reconstructHandoffTrail } from '../../src/utils/jobHandoffTrail.js';
+import { loadQuoteOrderDisplayLinesByIds } from './quoteOrderDisplayName.js';
+import { quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
 
 const TABLES = Object.freeze({
   upholstery: 'upholstery_production_jobs',
@@ -167,6 +169,7 @@ async function listQuoteOrdersForTracking(sb) {
     .eq('source', 'quote_order')
     .in('quote_id', quoteIds);
   const runByQuote = new Map((runs || []).map((r) => [String(r.quote_id), r]));
+  const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, quoteIds);
   const out = [];
   for (const routing of routes || []) {
     const qid = String(routing.quote_id);
@@ -176,7 +179,15 @@ async function listQuoteOrdersForTracking(sb) {
     const route = String(routing.route || 'upholstery').toLowerCase();
     const lines = Array.isArray(meta.lines) ? meta.lines : [];
     const firstLine = lines[0] || {};
-    const productName = String(firstLine.name || meta.quote_number || `Quote ${qid.slice(0, 8)}`).trim();
+    const quoteDisplay = quoteDisplayById.get(qid);
+    const routingLineName = quoteLineOrderDisplayName(firstLine);
+    const productName = String(
+      quoteDisplay?.title
+      || routingLineName
+      || firstLine.name
+      || meta.quote_number
+      || `Quote ${qid.slice(0, 8)}`
+    ).trim();
     const showroom = meta.showroom_order === true;
     const customerName = showroom ? '' : String(meta.customer_name || '').trim();
     let timerStatus = 'ready';
@@ -319,6 +330,7 @@ function applyQuoteCustomerToFactoryRow(row, quoteById) {
   const useQuoteDelivery = quoteRank > jobRank;
   return {
     ...row,
+    product_name: q.product_name || row.product_name,
     quote_number: row.quote_number || q.quote_number || null,
     customer_name: row.customer_name || q.customer_name || null,
     customer_phone: row.customer_phone || q.customer_phone || null,

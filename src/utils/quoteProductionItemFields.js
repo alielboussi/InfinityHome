@@ -581,12 +581,13 @@ export function quoteLineOrderDisplayName(line, quoteProduct = null) {
   const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
   const catalog = String(line?.name || '').trim();
   const override = String(
-    line?.name_override || line?.display_name || meta.name_override || '',
+    line?.name_override || line?.display_name || meta.name_override || meta.quote_order_name || '',
   ).trim();
   const fromQuoteProduct = String(
     quoteProduct?.name
     || line?.quote_product_name
     || meta.quote_product_name
+    || meta.quote_order_name
     || '',
   ).trim();
   if (override && !namesMatch(override, catalog)) return override;

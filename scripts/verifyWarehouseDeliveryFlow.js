@@ -72,8 +72,13 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'server/lib/warehouseDeliveryAdminQueue.js'), 'utf8')
-    .includes('quoteNamesFit'),
-  'Delivery Orders must keep the workshop product name when a quote match is wrong',
+    .includes('quoteTitle'),
+  'Delivery Orders must use quotation line names, not catalog fallback',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/quoteOrderDisplayName.js'), 'utf8')
+    .includes('applyQuoteOrderDisplayNamesToDeliveryEntries'),
+  'Hassan deliveries must overlay quote product names onto catalog entry names',
 );
 assert(
   mobile.includes('if (adminQueueKind) pdfBase64 = \'\''),

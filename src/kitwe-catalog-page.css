@@ -154,12 +154,13 @@
 
 .kitwe-catalog-table {
   width: 100%;
-  min-width: 1020px;
+  min-width: 1096px;
   table-layout: fixed;
   border-collapse: collapse;
 }
 
 .kitwe-catalog-table col.kitwe-col-expand { width: 48px; }
+.kitwe-catalog-table col.kitwe-col-photo { width: 76px; }
 .kitwe-catalog-table col.kitwe-col-sku { width: 118px; }
 .kitwe-catalog-table col.kitwe-col-product { width: 22%; }
 .kitwe-catalog-table col.kitwe-col-category { width: 132px; }
@@ -461,6 +462,59 @@
 .kitwe-catalog-table .col-bulk {
   width: 2.25rem;
   text-align: center;
+}
+
+.kitwe-catalog-table .col-photo {
+  padding: 8px 6px;
+  vertical-align: middle;
+}
+
+.kitwe-catalog-row-thumb {
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+  margin: 0 auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.kitwe-catalog-row-thumb.has-image {
+  background: #ffffff;
+}
+
+.kitwe-catalog-row-thumb__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  display: block;
+  background: #ffffff;
+}
+
+.kitwe-catalog-row-thumb__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.kitwe-catalog-row-thumb__placeholder-icon {
+  font-size: 1.05rem;
+  opacity: 0.75;
 }
 
 .kitwe-catalog-bulk-label-bar {

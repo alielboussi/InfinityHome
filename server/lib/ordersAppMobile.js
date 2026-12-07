@@ -24,6 +24,11 @@ import {
   WAREHOUSE_RETURN_DELIVERY_SOURCES,
   WAREHOUSE_TO_LOCATION_ID,
 } from '../../src/utils/warehouseDelivery.js';
+import { deliverySessionQuoteId } from '../../src/utils/quoteCustomerOrder.js';
+import {
+  applyQuoteOrderDisplayNamesToDeliveryEntries,
+  loadQuoteOrderDisplayLinesByIds,
+} from './quoteOrderDisplayName.js';
 import { acceptWarehouseDeliveryServer } from './warehouseDeliveryAccept.js';
 import {
   createWarehouseReturnOrder,
@@ -471,7 +476,18 @@ export async function opOrdersDeliveriesList(sb) {
   });
   const sessions = sortDeliverySessions([...byId.values()]).slice(0, 200);
   const entriesBySession = await loadDeliveryEntriesBySession(sb, sessions.map((s) => s.id));
-  return { sessions, entriesBySession };
+  const quoteIds = sessions.map((session) => (
+    deliverySessionQuoteId(session, entriesBySession[String(session.id)] || [])
+  )).filter(Boolean);
+  const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, quoteIds);
+  const namedEntries = {};
+  Object.entries(entriesBySession).forEach(([sid, entries]) => {
+    const session = sessions.find((s) => String(s.id) === String(sid));
+    const qid = deliverySessionQuoteId(session, entries);
+    const lines = qid ? (quoteDisplayById.get(qid)?.lines || []) : [];
+    namedEntries[sid] = applyQuoteOrderDisplayNamesToDeliveryEntries(entries, lines);
+  });
+  return { sessions, entriesBySession: namedEntries };
 }
 
 export async function opOrdersDeliveryGet(sb, body) {
@@ -485,7 +501,11 @@ export async function opOrdersDeliveryGet(sb, body) {
   if (error) throw new Error(error.message || 'Failed to load delivery.');
   if (!session) throw new Error('Delivery not found.');
   const entriesBySession = await loadDeliveryEntriesBySession(sb, [sessionId]);
-  return { session, entries: entriesBySession[sessionId] || [] };
+  const entries = entriesBySession[sessionId] || [];
+  const qid = deliverySessionQuoteId(session, entries);
+  const quoteDisplayById = qid ? await loadQuoteOrderDisplayLinesByIds(sb, [qid]) : new Map();
+  const lines = qid ? (quoteDisplayById.get(qid)?.lines || []) : [];
+  return { session, entries: applyQuoteOrderDisplayNamesToDeliveryEntries(entries, lines) };
 }
 
 export async function opOrdersDeliveryReceiverCheck(sb, body, user) {

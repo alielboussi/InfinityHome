@@ -19,5 +19,7 @@ assert(
 assert(page.includes('kitwe-expand-btn'), 'Kitwe page must render set expand control');
 assert(page.includes('kitwe-set-panel'), 'Kitwe page must render set component inlay panel');
 assert(page.includes('KITWE_PRODUCTS_SET_DISPLAY_LOCKED'), 'KitweProductsPage must reference lock marker');
+assert(page.includes('pickKitweCatalogProductImageUrl'), 'Kitwe products must show Floor 1 catalog photos');
+assert(page.includes('No image'), 'Kitwe products must keep a no-image thumbnail');
 
 console.log('verifyKitweProductsSetDisplay: ok');

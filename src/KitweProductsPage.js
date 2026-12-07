@@ -52,6 +52,8 @@ import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
 import { recomputeWarehouseLocationStock } from './services/warehouseTransfer';
 import useDebouncedValue from './hooks/useDebouncedValue';
 import { listHassanKitweQuoteInbound } from './services/warehouseDeliveryMobileApi';
+import { buildFloor1CatalogImageLookupBySku } from './utils/warehouseFloor1CatalogImage';
+import { pickKitweCatalogProductImageUrl } from './utils/kitweCatalogFamilyCardImage';
 
 const emptyLine = () => ({ component_assembly_id: '', quantity: 1 });
 
@@ -334,6 +336,25 @@ export default function KitweProductsPage() {
     const sets = setRows.map((row) => ({ kind: 'set', ...row }));
     return [...products, ...sets].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }, [productRows, setRows]);
+
+  const floor1ImageLookup = useMemo(
+    () => ({ bySku: buildFloor1CatalogImageLookupBySku(assemblies) }),
+    [assemblies],
+  );
+
+  const kitweRowFloor1ImageUrl = useCallback((row) => {
+    const fromRow = pickKitweCatalogProductImageUrl(row, floor1ImageLookup);
+    if (fromRow) return fromRow;
+    if (row?.kind !== 'set') return '';
+    for (const c of row.components || []) {
+      const comp = (assemblies || []).find(
+        (a) => String(a.id) === String(c.component_assembly_id),
+      );
+      const hit = pickKitweCatalogProductImageUrl(comp, floor1ImageLookup);
+      if (hit) return hit;
+    }
+    return '';
+  }, [assemblies, floor1ImageLookup]);
 
   const allBulkKeys = useMemo(
     () => catalogRows.map((row) => kitweCatalogRowBulkKey(row)),
@@ -667,6 +688,7 @@ export default function KitweProductsPage() {
     const isOpen = isSet && expandedSetIds.has(String(row.id));
     const canExpandSet = isSet && components.length > 0;
     const bulkKey = kitweCatalogRowBulkKey(row);
+    const imageUrl = kitweRowFloor1ImageUrl(row);
 
     return (
       <React.Fragment key={bulkKey}>
@@ -680,6 +702,21 @@ export default function KitweProductsPage() {
               onChange={(e) => handleBulkToggle(row, e.target.checked)}
               aria-label={`Select ${row.name}`}
             />
+          </td>
+          <td className="col-photo">
+            <div
+              className={`kitwe-catalog-row-thumb${imageUrl ? ' has-image' : ''}`}
+              title={imageUrl ? 'Floor 1 catalog photo' : 'No image'}
+            >
+              {imageUrl ? (
+                <img src={imageUrl} alt="" className="kitwe-catalog-row-thumb__img" />
+              ) : (
+                <span className="kitwe-catalog-row-thumb__placeholder">
+                  <span className="kitwe-catalog-row-thumb__placeholder-icon" aria-hidden>▦</span>
+                  <span>No image</span>
+                </span>
+              )}
+            </div>
           </td>
           <td className="col-sku" title={row.family_sku || ''}>{row.family_sku || '—'}</td>
           <td className="col-product">
@@ -806,7 +843,7 @@ export default function KitweProductsPage() {
         </tr>
         {canExpandSet && isOpen ? (
           <tr className="kitwe-set-detail-row">
-            <td colSpan={8}>
+            <td colSpan={9}>
               <div className="kitwe-set-panel">
                 <div className="kitwe-set-panel__title">Products in this set</div>
                 <p className="kitwe-set-panel__hint">
@@ -1073,6 +1110,7 @@ export default function KitweProductsPage() {
       <table className="kitwe-catalog-table">
         <colgroup>
           <col className="kitwe-col-bulk" />
+          <col className="kitwe-col-photo" />
           <col className="kitwe-col-sku" />
           <col className="kitwe-col-product" />
           <col className="kitwe-col-category" />
@@ -1096,6 +1134,7 @@ export default function KitweProductsPage() {
                 aria-label="Select all rows"
               />
             </th>
+            <th className="col-photo">Photo</th>
             <th className="col-sku">SKU</th>
             <th className="col-product">Product</th>
             <th className="col-category">Category</th>
@@ -1110,7 +1149,7 @@ export default function KitweProductsPage() {
             catalogRows.map((row) => renderCatalogRow(row))
           ) : (
             <tr>
-              <td colSpan={8} className="kitwe-empty-hint">
+              <td colSpan={9} className="kitwe-empty-hint">
                 No Kitwe products or sets yet. Accept a factory delivery into Kitwe, create a product, or build a set.
               </td>
             </tr>

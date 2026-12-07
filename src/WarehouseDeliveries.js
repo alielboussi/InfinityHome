@@ -43,6 +43,10 @@ import {
 } from './services/warehouseDeliveryMobileApi';
 import { applyPortalSnapshot, cacheSet, PORTAL_SWR_TTL_MS } from './utils/staleCache';
 import { getCurrentUser, canPerformWarehouseKitweReceiver, canManageCatalog } from './accessControl';
+import {
+  applyQuoteOrderDisplayNamesToDeliveryEntries,
+  mapQuoteItemsToOrderDisplayLines,
+} from './utils/quoteOrderDisplayName';
 
 const formatDateTime = (value) => {
   if (!value) return '-';
@@ -94,6 +98,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
   const [sessions, setSessions] = useState([]);
   const [entriesBySession, setEntriesBySession] = useState({});
   const [routingsByQuoteId, setRoutingsByQuoteId] = useState(() => new Map());
+  const [quoteDisplayById, setQuoteDisplayById] = useState(() => new Map());
   const [editQtyMap, setEditQtyMap] = useState({});
   const [destStockByProduct, setDestStockByProduct] = useState(new Map());
   const [loading, setLoading] = useState(true);
@@ -275,12 +280,38 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
       }
       setRoutingsByQuoteId(routingMap);
 
+      let quoteLinesMap = new Map();
+      if (quoteIds.size) {
+        const { data: quoteItems } = await db
+          .from('quotation_items')
+          .select('*')
+          .in('quotation_id', [...quoteIds]);
+        const qpIds = [...new Set((quoteItems || []).map((it) => String(it.quote_product_id || it.product_id || '').trim()).filter(Boolean))];
+        let productById = new Map();
+        if (qpIds.length) {
+          const { data: qps } = await db.from('quotation_products').select('id, name').in('id', qpIds);
+          productById = new Map((qps || []).map((p) => [String(p.id), p]));
+        }
+        const itemsByQuote = new Map();
+        (quoteItems || []).forEach((it) => {
+          const qid = String(it.quotation_id || '').trim();
+          if (!qid) return;
+          if (!itemsByQuote.has(qid)) itemsByQuote.set(qid, []);
+          itemsByQuote.get(qid).push(it);
+        });
+        itemsByQuote.forEach((items, qid) => {
+          quoteLinesMap.set(qid, mapQuoteItemsToOrderDisplayLines(items, productById));
+        });
+      }
+      setQuoteDisplayById(quoteLinesMap);
+
       cacheSet(
         adminMode ? 'warehouse:deliveries:admin:v1' : 'warehouse:deliveries:receiver:v1',
         {
           sessions: sessionsList,
           entriesBySession: grouped,
           routingsByQuoteId: Object.fromEntries(routingMap),
+          quoteDisplayById: Object.fromEntries(quoteLinesMap),
         },
         PORTAL_SWR_TTL_MS,
       );
@@ -382,6 +413,9 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
       if (snap?.routingsByQuoteId && typeof snap.routingsByQuoteId === 'object') {
         setRoutingsByQuoteId(new Map(Object.entries(snap.routingsByQuoteId)));
       }
+      if (snap?.quoteDisplayById && typeof snap.quoteDisplayById === 'object') {
+        setQuoteDisplayById(new Map(Object.entries(snap.quoteDisplayById)));
+      }
     }, setLoading);
     loadDeliveries({ silent: had });
   }, [loadDeliveries, adminMode]);
@@ -394,6 +428,16 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
     }, ms);
     return () => clearInterval(id);
   }, [loadDeliveries, canAccept, busyId, printBusyId, pdfBusyId]);
+
+  const namedDeliveryEntries = useCallback((session, entries) => {
+    const qid = deliverySessionQuoteId(session, entries);
+    const fromQuote = qid ? (quoteDisplayById.get(qid) || []) : [];
+    const routing = qid ? routingsByQuoteId.get(qid) : null;
+    const lines = fromQuote.length
+      ? fromQuote
+      : (Array.isArray(routing?.lines) ? routing.lines : []);
+    return applyQuoteOrderDisplayNamesToDeliveryEntries(entries, lines);
+  }, [quoteDisplayById, routingsByQuoteId]);
 
   const displaySessions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -425,7 +469,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
     setPdfBusyId(session.id);
     setError('');
     try {
-      const entries = entriesBySession[String(session.id)] || [];
+      const entries = namedDeliveryEntries(session, entriesBySession[String(session.id)] || []);
       const blob = await buildWarehouseDeliveryPdf({
         session,
         entries: groupWarehouseDisplayLines(entries),
@@ -446,7 +490,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
     setPrintBusyId(session.id);
     setError('');
     try {
-      const entries = entriesBySession[String(session.id)] || [];
+      const entries = namedDeliveryEntries(session, entriesBySession[String(session.id)] || []);
       const html = await buildWarehouseDeliveryNoteHtml({
         session,
         entries,
@@ -614,7 +658,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
       setError('Only submitted deliveries can be sent to WhatsApp.');
       return;
     }
-    const entries = entriesBySession[String(session.id)] || [];
+    const entries = namedDeliveryEntries(session, entriesBySession[String(session.id)] || []);
     if (!entries.length) {
       setError('Add delivery lines before sending WhatsApp.');
       return;
@@ -792,7 +836,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
 
         <div className="warehouse-deliveries-grid">
           {displaySessions.map((session) => {
-            const entries = entriesBySession[String(session.id)] || [];
+            const entries = namedDeliveryEntries(session, entriesBySession[String(session.id)] || []);
             const { total, confirmed } = deliveryEntryReceiverProgress(entries);
             const tickRows = warehouseDeliveryReceiverTickRows(entries);
             const receivedCount = tickRows.filter((e) => deliveryEntryReceived(e)).length;
@@ -902,7 +946,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
         </div>
 
         {openSessionId && sessions.filter((s) => String(s.id) === openSessionId).map((session) => {
-          const entries = entriesBySession[String(session.id)] || [];
+          const entries = namedDeliveryEntries(session, entriesBySession[String(session.id)] || []);
           const displayLines = groupWarehouseDisplayLines(entries);
           const pending = isWarehousePending(session.status);
           const completed = isWarehouseCompleted(session.status);

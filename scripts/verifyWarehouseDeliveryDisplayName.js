@@ -27,6 +27,29 @@ const groups = buildDeliveryPrintGroupsFromEntries([{
   metadata: { assembly_id: 'set1', assembly_name: 'Recliner 3+2 Set', finished_unit: true, units: 1 },
 }], formatter);
 
+const {
+  applyQuoteOrderDisplayNamesToDeliveryEntries,
+  pickQuoteOrderDisplayName,
+} = require('../src/utils/quoteOrderDisplayName.js');
+
+assert.strictEqual(
+  pickQuoteOrderDisplayName(
+    [{ name: 'Shoe Rack', name_override: 'Shoe Rack' }],
+    'asm-nesting',
+    '4pcs Nesting Table',
+  ),
+  'Shoe Rack',
+  'quote order name must win over catalog fallback',
+);
+
+const overlaid = applyQuoteOrderDisplayNamesToDeliveryEntries([{
+  kind: 'assembly',
+  name: '4pcs Nesting Table',
+  metadata: { assembly_id: 'asm-nesting', assembly_name: '4pcs Nesting Table', finished_unit: true },
+}], [{ name: 'Shoe Rack', name_override: 'Shoe Rack' }]);
+assert.strictEqual(overlaid[0].name, 'Shoe Rack');
+assert.strictEqual(overlaid[0].metadata.assembly_name, 'Shoe Rack');
+
 const quoteKept = formatter.displayName('wardrobe (bedroom)', 'set1');
 assert.strictEqual(
   quoteKept,

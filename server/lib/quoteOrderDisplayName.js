@@ -1,18 +1,16 @@
-import { quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
+import {
+  applyQuoteOrderDisplayNamesToDeliveryEntries,
+  formatQuoteOrderLinesTitle,
+  mapQuoteItemsToOrderDisplayLines,
+  pickQuoteOrderDisplayName,
+} from '../../src/utils/quoteOrderDisplayName.js';
 
-export function formatQuoteOrderLinesTitle(lines) {
-  const parts = (Array.isArray(lines) ? lines : [])
-    .map((line) => {
-      const name = String(line?.name || '').trim();
-      if (!name) return '';
-      const qty = Math.max(1, Math.floor(Number(line.quantity) || 1));
-      return qty > 1 ? `${name} ×${qty}` : name;
-    })
-    .filter(Boolean);
-  if (!parts.length) return '';
-  if (parts.length === 1) return parts[0];
-  return parts.join(' · ');
-}
+export {
+  applyQuoteOrderDisplayNamesToDeliveryEntries,
+  formatQuoteOrderLinesTitle,
+  mapQuoteItemsToOrderDisplayLines,
+  pickQuoteOrderDisplayName,
+};
 
 async function attachQuoteProducts(sb, items) {
   const list = Array.isArray(items) ? items : [];
@@ -28,25 +26,6 @@ async function attachQuoteProducts(sb, items) {
     .select('id, name')
     .in('id', qpIds);
   return new Map((qps || []).map((p) => [String(p.id), p]));
-}
-
-export function mapQuoteItemsToOrderDisplayLines(items, productById = new Map()) {
-  return (Array.isArray(items) ? items : [])
-    .map((it) => {
-      const qp = productById.get(String(it?.quote_product_id || ''))
-        || productById.get(String(it?.product_id || ''));
-      const name = quoteLineOrderDisplayName(
-        { ...it, quote_product_name: it?.quote_product_name || qp?.name },
-        qp,
-      ) || String(it?.description || '').trim();
-      if (!name) return null;
-      return {
-        id: it.id || null,
-        name,
-        quantity: Math.max(1, Math.floor(Number(it.quantity) || 1)),
-      };
-    })
-    .filter(Boolean);
 }
 
 export async function loadQuoteOrderDisplayLines(sb, quoteId) {

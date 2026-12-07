@@ -762,15 +762,8 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     const catalogName = String(asm?.name || '').trim();
     const jobProductName = String(job.product_name || '').trim();
     const storedName = String(jobProductName || admin.assembly_name || '').trim();
-    const matchingLines = namedLines.filter((line) => quoteNamesFit(jobProductName || storedName, line.name));
-    const quoteFits = Boolean(
-      matchingLines.length
-      || quoteNamesFit(jobProductName || storedName, quoteTitle),
-    );
-    const assembly_name = (matchingLines.length
-      ? matchingLines.map((line) => line.name).join(' · ')
-      : '')
-      || (quoteFits ? quoteTitle : '')
+    const assembly_name = quoteTitle
+      || namedLines.map((line) => line.name).join(' · ')
       || storedName
       || catalogName;
     return {
@@ -779,8 +772,8 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       assembly_name,
       family_sku: asm?.family_sku || '',
       quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1),
-      quote_id: quoteFits ? (quote_id || null) : null,
-      quote_number: quoteFits
+      quote_id: quote_id || null,
+      quote_number: quote_id
         ? (quoteDisplay?.quote_number || admin.quote_number || meta.quote_number || job.quote_number || null)
         : null,
       customer_name,
@@ -788,8 +781,8 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       showroom_order,
       customer_order,
       department: admin.department || department,
-      lines: matchingLines.length
-        ? matchingLines
+      lines: namedLines.length
+        ? namedLines
         : (assembly_name ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }] : undefined),
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
       queued_by_alias: readDeliveryQueuedByAlias(meta, job)
