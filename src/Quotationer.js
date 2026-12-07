@@ -83,6 +83,20 @@ function htmlToPlainPreview(html) {
   return (el.textContent || el.innerText || '').replace(/\s+/g, ' ').trim();
 }
 
+function htmlToEditableText(html) {
+  if (!html) return '';
+  const raw = String(html);
+  if (!/[<>]/.test(raw)) return raw;
+  const withBreaks = raw
+    .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+    .replace(/<\s*\/\s*p\s*>/gi, '\n')
+    .replace(/<\s*p[^>]*>/gi, '');
+  if (typeof document === 'undefined') return withBreaks.replace(/<[^>]+>/g, '');
+  const el = document.createElement('div');
+  el.innerHTML = withBreaks;
+  return el.textContent || el.innerText || '';
+}
+
 const ENT_BTN_PRIMARY = 'stock-periods-btn stock-periods-btn-primary';
 const ENT_BTN_SECONDARY = 'stock-periods-btn stock-periods-btn-secondary';
 const QUOTATION_LIST_CACHE_KEY = 'quotationer:list:v6';
@@ -1031,15 +1045,6 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
     [quoteUser],
   );
 
-  const normalizeDescription = (text) => {
-    const plain = htmlToPlainPreview(text);
-    const parts = String(plain || '')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
-    return parts.join(' ');
-  };
-
   const resetToNewQuote = React.useCallback(() => {
     setQuote({ ...defaultQuote });
     setItems([]);
@@ -1270,7 +1275,7 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
       id: 'local-' + Math.random().toString(36).slice(2),
       quote_product_id: qp.id,
       name: qp.name,
-      description: normalizeDescription(qp.description),
+      description: htmlToEditableText(qp.description || ''),
       unit_id: qp.unit_id,
       quantity: 1,
       unit_price: Number(qp.price || 0),
@@ -1433,7 +1438,7 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
   const getNormalizedItems = () => items.map(it => ({
     ...it,
     name: it.name || '',
-    description: normalizeDescription(it.description || ''),
+    description: htmlToEditableText(it.description || ''),
     quantity: resolveQuoteLineQuantity(it.quantity, it.unit_price),
     unit_id: it.unit_id ? Number(it.unit_id) : null,
     unit_price: it.unit_price === '' ? 0 : Number(it.unit_price || 0),
@@ -2261,7 +2266,7 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
                             rows={2}
                             value={it.description || ''}
                             disabled={locked}
-                            onChange={e => updateItem(it.id, { description: normalizeDescription(e.target.value) })}
+                            onChange={e => updateItem(it.id, { description: e.target.value })}
                             placeholder={
                               allowLineImages
                                 ? 'Description — paste copied images here (multiple photos allowed)'
@@ -2633,44 +2638,32 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
 }
 
 function QuoteDescriptionDialog({ open, value, onClose, onSave }) {
-  const editorRef = React.useRef(null);
+  const [draft, setDraft] = React.useState('');
 
   React.useEffect(() => {
-    if (!open || !editorRef.current) return;
-    editorRef.current.innerHTML = value || '';
-    editorRef.current.focus();
-  }, [open, value]);
-
-  const exec = (command, valueArg = null) => {
-    editorRef.current?.focus();
-    try {
-      document.execCommand(command, false, valueArg);
-    } catch {}
-  };
+    if (!open) return;
+    setDraft(htmlToEditableText(value));
+  }, [open]);
 
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
     <div className="quote-desc-dialog-overlay" onClick={onClose}>
       <div className="quote-desc-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Edit description">
-        <div className="quote-desc-dialog-toolbar">
-          <button type="button" onClick={() => exec('bold')}><strong>B</strong></button>
-          <button type="button" onClick={() => exec('italic')}><em>I</em></button>
-          <button type="button" onClick={() => exec('underline')}><u>U</u></button>
-          <button type="button" onClick={() => exec('insertUnorderedList')}>Bullets</button>
-        </div>
-        <div
-          ref={editorRef}
+        <textarea
           className="quote-desc-dialog-editor"
-          contentEditable
-          suppressContentEditableWarning
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Description"
+          autoFocus
         />
         <div className="quote-desc-dialog-footer">
           <button type="button" className="quote-desc-dialog-cancel" onClick={onClose}>Cancel</button>
           <button
             type="button"
             className="quote-desc-dialog-save"
-            onClick={() => onSave(editorRef.current?.innerHTML || '')}
+            onClick={() => onSave(draft)}
           >
             Save
           </button>
@@ -3017,23 +3010,23 @@ function QuoteProductsView({ onBackHome }) {
         name: form.name,
         price: Number(form.price || 0),
         unit_id: form.unit_id ? form.unit_id : null,
-        description: form.description || null,
+        description: form.description ?? '',
       };
       if (editingId) {
         await fetchQuotationWrite('update-product', { id: editingId, ...payload });
       } else {
-        await fetchQuotationWrite('create-product', payload);
+        const created = await fetchQuotationWrite('create-product', payload);
+        const newId = created?.row?.id || created?.id;
+        if (newId) setEditingId(String(newId));
       }
       invalidateQuoteProductCatalogCache();
-      setForm({ name: '', description: '', price: '', currency: 'K', unit_id: '' });
-      setEditingId('');
       await fetchProducts(tableSearch);
     } catch (e2) {
       alert((editingId ? 'Update' : 'Save') + ' failed: ' + (e2.message || e2));
     }
   };
 
-  const startEdit = (product) => {
+  const startEdit = (product, { openDescription = false } = {}) => {
     setEditingId(product.id);
     setForm({
       name: product.name || '',
@@ -3042,6 +3035,7 @@ function QuoteProductsView({ onBackHome }) {
       currency: 'K',
       unit_id: product.unit_id == null ? '' : String(product.unit_id),
     });
+    if (openDescription) setDescDialogOpen(true);
   };
 
   const cancelEdit = () => {
@@ -3196,7 +3190,13 @@ function QuoteProductsView({ onBackHome }) {
                     <td style={tableCellStyle}>{p.name}</td>
                     <td style={tableCellStyle}>{hassanQuoteUnitDisplayLabel(units.find(u => u.id === p.unit_id)) || '-'}</td>
                     <td style={{ ...tableCellStyle, textAlign: 'right' }}>{Number(p.price || 0).toFixed(2)}</td>
-                    <td style={tableCellStyle}>{htmlToPlainPreview(p.description) || '-'}</td>
+                    <td
+                      style={{ ...tableCellStyle, cursor: 'pointer' }}
+                      onClick={() => startEdit(p, { openDescription: true })}
+                      title="Edit description"
+                    >
+                      {htmlToPlainPreview(p.description) || '-'}
+                    </td>
                     <td style={tableCellStyle}>{p.active ? 'Yes' : 'No'}</td>
                     <td style={{ ...tableCellStyle, width: '5.5cm' }}>
                       <div className="quotes-table-actions">

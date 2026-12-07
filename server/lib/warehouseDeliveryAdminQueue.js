@@ -528,6 +528,29 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
   const lines = quoteRoutingLineItems(prev);
   const assemblyName = quoteLinesDisplayName(lines, '');
   const quantity = quoteLinesTotalQty(lines, qty);
+  const realAssemblyId = String(
+    assemblyId || prev.primary_assembly_id || lines.find((line) => line.assembly_id)?.assembly_id || '',
+  ).trim();
+  const quotationItemId = String(lines[0]?.id || '').trim() || null;
+  let quoteProductId = String(lines[0]?.quote_product_id || '').trim() || null;
+  if (!quoteProductId && quotationItemId) {
+    const { data: itemRow } = await sb
+      .from('quotation_items')
+      .select('id, quote_product_id')
+      .eq('id', quotationItemId)
+      .maybeSingle();
+    quoteProductId = String(itemRow?.quote_product_id || '').trim() || null;
+  }
+  let carpentryRunId = String(prev.carpentry_run_id || '').trim() || null;
+  if (!carpentryRunId) {
+    const { data: runRows } = await sb
+      .from('carpentry_production_runs')
+      .select('id, completed_at')
+      .eq('quote_id', String(quoteId))
+      .limit(8);
+    const runRow = (runRows || []).find((row) => row?.completed_at) || (runRows || [])[0];
+    carpentryRunId = String(runRow?.id || '').trim() || null;
+  }
   const customerFields = await resolveQuoteOrderCustomer(sb, quoteId);
   const resolvedQuoteNumber = quoteNumber
     || prev.quote_number
@@ -568,8 +591,11 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
         registered_at: now,
         quote_id: String(quoteId),
         quote_number: resolvedQuoteNumber,
-        assembly_id: String(assemblyId || prev.primary_assembly_id || ''),
+        assembly_id: realAssemblyId,
         assembly_name: assemblyName,
+        quotation_item_id: quotationItemId,
+        quote_product_id: quoteProductId,
+        carpentry_run_id: carpentryRunId,
         quantity,
         department: String(route || 'upholstery').toLowerCase(),
         queued_by_alias: queuedAlias || null,
@@ -592,7 +618,7 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
   }).eq('quote_id', String(quoteId));
 
   const result = {
-    assembly_id: String(assemblyId),
+    assembly_id: realAssemblyId,
     assembly_name: assemblyName,
     quote_id: String(quoteId),
     quote_number: resolvedQuoteNumber,
@@ -873,18 +899,20 @@ async function listQuoteOrdersAwaitingDriver(sb) {
     if (!rowAwaitingDriver(admin)) continue;
     if (routingAlreadyLeftDriverQueue(meta)) continue;
     const lines = quoteRoutingLineItems(meta);
+    const qid = String(row.quote_id || admin.quote_id || '').trim();
     const asmId = String(
       admin.assembly_id
       || meta.primary_assembly_id
-      || lines.find((line) => line.assembly_id)?.assembly_id
+      || lines.find((line) => line.assembly_id || line.floor2_assembly_id)?.assembly_id
+      || lines.find((line) => line.floor2_assembly_id)?.floor2_assembly_id
       || '',
     ).trim();
-    if (!asmId) continue;
+    if (!qid) continue;
     const showroom_order = meta.showroom_order === true || admin.showroom_order === true;
     const customer_name = String(admin.customer_name || meta.customer_name || '').trim() || null;
     const customer_order = !showroom_order && (admin.customer_order === true || meta.customer_order === true || Boolean(customer_name));
     out.push({
-      quote_id: String(row.quote_id),
+      quote_id: qid,
       assembly_id: asmId,
       assembly_name: quoteLinesDisplayName(lines, admin.assembly_name || ''),
       family_sku: '',
@@ -897,6 +925,9 @@ async function listQuoteOrdersAwaitingDriver(sb) {
       department: admin.department || row.route || 'upholstery',
       lines,
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
+      quotation_item_id: admin.quotation_item_id || lines[0]?.id || null,
+      quote_product_id: admin.quote_product_id || lines[0]?.quote_product_id || null,
+      carpentry_run_id: admin.carpentry_run_id || meta.carpentry_run_id || null,
       queued_by_alias: readDeliveryQueuedByAlias(meta),
       handoff_trail: reconstructHandoffTrail({
         department: admin.department || row.route || 'upholstery',
@@ -921,7 +952,10 @@ export async function assertAdminQueueDeliveryHold(sb, {
 } = {}) {
   const need = Math.max(1, Math.floor(Number(requiredQty) || 1));
   const aid = String(assemblyId || '').trim();
-  if (!aid) throw new Error('Unknown product in shipment.');
+  const orderQuoteId = String(orderStaging?.quote_id || '').trim();
+  if (!aid && !repairStaging && !orderQuoteId) {
+    throw new Error('Unknown product in shipment.');
+  }
 
   if (repairStaging) {
     const rid = String(repairStaging.return_order_id || '').trim();
@@ -942,7 +976,13 @@ export async function assertAdminQueueDeliveryHold(sb, {
   }
 
   if (orderStaging) {
-    if (String(orderStaging.assembly_id) !== aid) {
+    const heldAsm = String(orderStaging.assembly_id || '').trim();
+    if (aid && heldAsm && heldAsm !== aid) {
+      throw new Error('Order product does not match shipment.');
+    }
+    if (orderQuoteId && !aid && !heldAsm) {
+      /* catalog-only quote order — identity is quote_id */
+    } else if (!orderQuoteId && heldAsm !== aid) {
       throw new Error('Order product does not match shipment.');
     }
     const held = Math.max(1, Number(orderStaging.quantity) || 1);

@@ -13002,6 +13002,7 @@ body.enterprise-theme .quotes-create-page .quotes-table--create-lines thead th {
   font-size: 13px;
   line-height: 1.35;
   resize: vertical;
+  white-space: pre-wrap;
   box-shadow: none;
 }
 .quotes-line-cell {
@@ -14006,6 +14007,13 @@ body.enterprise-theme .quotes-products-page .quotes-products-form-row > .quotes-
   color: #1f2937;
   line-height: 1.5;
   outline: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  resize: vertical;
+  width: 100%;
+  border: none;
+  font: inherit;
+  box-sizing: border-box;
 }
 .quote-desc-dialog-editor:focus {
   box-shadow: inset 0 0 0 2px #e8f0fb;

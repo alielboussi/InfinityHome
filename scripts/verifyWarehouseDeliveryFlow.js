@@ -487,6 +487,14 @@ assert(
   'Delivery Orders must include Hassan quote completions from carpentry/upholstery',
 );
 assert(
+  deliveryQueue.includes('if (!qid) continue'),
+  'quote delivery queue must keep catalog-only orders that have a real quote_id',
+);
+assert(
+  !/if \(!asmId\) continue/.test(deliveryQueue.split('async function listQuoteOrdersAwaitingDriver')[1] || ''),
+  'quote delivery queue must not drop rows that have no warehouse assembly_id',
+);
+assert(
   deliveryQueue.includes('hydrateQuoteCustomerAndNumber'),
   'Delivery Orders must hydrate quote number and customer name',
 );

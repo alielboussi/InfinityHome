@@ -4541,9 +4541,73 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
       continue;
     }
 
-    const assemblyId = String(group.assembly_id || '');
+    const assemblyId = String(group.assembly_id || '').trim();
     const units = Math.max(1, Number(group.units) || 1);
-    const assembly = assemblyById.get(assemblyId);
+    const groupJobId = String(group.production_job_id || group.productionJobId || '').trim();
+    const groupQuoteId = String(group.quote_id || group.quoteId || '').trim();
+    let orderStagingEarly = null;
+    if (!isFarmDelivery) {
+      if (groupJobId) {
+        orderStagingEarly = orderRows.find((row) => String(row.production_job_id || '') === groupJobId) || null;
+      }
+      if (!orderStagingEarly && groupQuoteId) {
+        orderStagingEarly = orderRows.find((row) => String(row.quote_id || '') === groupQuoteId) || null;
+      }
+    }
+    const assembly = assemblyId ? assemblyById.get(assemblyId) : null;
+    if (!assembly && orderStagingEarly && (groupQuoteId || orderStagingEarly.quote_id)) {
+      const finishedChecked = group.finished_driver_checked === true
+        || scanLineDriverChecked({
+          driver_checked: group.finished_driver_checked,
+          driver_checked_at: group.finished_driver_checked_at,
+        });
+      if (!finishedChecked) {
+        throw new Error('Finished product not confirmed');
+      }
+      await assertAdminQueueDeliveryHold(sb, {
+        repairStaging: null,
+        orderStaging: orderStagingEarly,
+        assemblyId,
+        requiredQty: units,
+      });
+      totalCartons += units;
+      const driverCheckedAt = group.finished_driver_checked_at || now;
+      const orderDisplayName = String(
+        group.assembly_name || orderStagingEarly.assembly_name || '',
+      ).trim();
+      const quoteLine = Array.isArray(orderStagingEarly.lines) ? orderStagingEarly.lines[0] : null;
+      entries.push({
+        id: newUuid(),
+        session_id: sessionId,
+        kind: 'assembly',
+        name: orderDisplayName,
+        sku: null,
+        quantity: units,
+        metadata: stripUndefinedMetadata({
+          assembly_id: assemblyId || null,
+          assembly_name: orderDisplayName,
+          finished_unit: true,
+          units,
+          driver_checked_at: driverCheckedAt,
+          receiver_checked_at: null,
+          admin_queue_delivery: true,
+          delivery_admin_hold: true,
+          production_job_id: orderStagingEarly.production_job_id || null,
+          quote_id: orderStagingEarly.quote_id || groupQuoteId || null,
+          quote_number: orderStagingEarly.quote_number || group.quote_number || null,
+          quotation_item_id: quoteLine?.id || null,
+          quote_product_id: quoteLine?.quote_product_id || null,
+          customer_name: orderStagingEarly.customer_name || group.customer_name || null,
+          customer_phone: orderStagingEarly.customer_phone || group.customer_phone || null,
+          showroom_order: orderStagingEarly.showroom_order === true || group.showroom_order === true,
+          customer_order: !(orderStagingEarly.showroom_order === true || group.showroom_order === true)
+            && (orderStagingEarly.customer_order === true
+              || Boolean(String(orderStagingEarly.customer_name || group.customer_name || '').trim())),
+          partial_quote_hold_id: group.partial_quote_hold_id || group.partialQuoteHoldId || null,
+        }),
+      });
+      continue;
+    }
     if (!assembly) throw new Error('Unknown product in shipment.');
 
     const packetRows = byAssembly.get(assemblyId) || [];
