@@ -508,6 +508,7 @@ function patchDeliveryHubI18n(filePath) {
     ["cardSentBy", "  cardSentBy: { en: 'Sent by', ar: 'أرسله' },"],
     ["handoffTrailBtn", "  handoffTrailBtn: { en: 'Handoff trail', ar: 'مسار التسليم' },"],
     ["handoffTrailTitle", "  handoffTrailTitle: { en: 'Order handoff', ar: 'تسليم الطلب' },"],
+    ["handoffTrailEmpty", "  handoffTrailEmpty: { en: 'No handoff history yet', ar: 'لا يوجد مسار تسليم بعد' },"],
     ["handoff_received_accepted", "  handoff_received_accepted: { en: '{alias} received & accepted the order', ar: '{alias} استلم الطلب وقبله' },"],
     ["handoff_sent_to_painting", "  handoff_sent_to_painting: { en: '{alias} sent the order for painting', ar: '{alias} أرسل الطلب للدهانات' },"],
     ["handoff_painting_accepted", "  handoff_painting_accepted: { en: '{alias} accepted the order for painting', ar: '{alias} قبل الطلب في الدهانات' },"],
