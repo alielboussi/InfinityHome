@@ -100,15 +100,27 @@ export function putQuoteDisplayLookup(lookup, { quoteId, quoteNumber, lines } = 
   return map;
 }
 
+function firstNonEmptyLookupLines(lookup, keys) {
+  for (const raw of keys) {
+    const k = String(raw || '').trim();
+    if (!k || !lookup.has(k)) continue;
+    const lines = lookup.get(k);
+    if (Array.isArray(lines) && lines.length) return lines;
+  }
+  return [];
+}
+
 export function getQuoteDisplayLines(lookup, quoteId, quoteNumber) {
   if (!(lookup instanceof Map)) return [];
   const id = String(quoteId || '').trim();
-  if (id && lookup.has(id)) return lookup.get(id) || [];
   const num = String(quoteNumber || '').trim();
-  if (num && lookup.has(num)) return lookup.get(num) || [];
   const key = normalizeQuoteNumberKey(num);
-  if (key && lookup.has(key)) return lookup.get(key) || [];
-  return [];
+  return firstNonEmptyLookupLines(lookup, [
+    id,
+    num,
+    key,
+    key ? `QT#${key}` : '',
+  ]);
 }
 
 export function pickQuoteOrderDisplayName(quoteLines, _assemblyId = '', fallback = '') {

@@ -61,7 +61,7 @@ export async function loadQuoteOrderDisplayLookupForDeliveries(sb, { quoteIds = 
   const lookup = {};
   const put = (key, lines) => {
     const k = String(key || '').trim();
-    if (!k || !Array.isArray(lines)) return;
+    if (!k || !Array.isArray(lines) || !lines.length) return;
     lookup[k] = lines;
   };
   for (const [qid, row] of byId) {

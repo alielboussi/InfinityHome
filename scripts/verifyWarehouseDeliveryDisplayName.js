@@ -71,6 +71,17 @@ const lookup = putQuoteDisplayLookup(new Map(), {
 });
 assert.strictEqual(getQuoteDisplayLines(lookup, '', 'QT#338')[0].name, 'Shoe Rack');
 
+const staleQuoteId = putQuoteDisplayLookup(new Map(lookup), {
+  quoteId: '9997451d-c7cc-43cc-b593-1463a57fd257',
+  quoteNumber: '',
+  lines: [],
+});
+assert.strictEqual(
+  getQuoteDisplayLines(staleQuoteId, '9997451d-c7cc-43cc-b593-1463a57fd257', 'QT#338')[0].name,
+  'Shoe Rack',
+  'stale/missing session quote_id must not hide the QT# order name',
+);
+
 const quoteKept = formatter.displayName('wardrobe (bedroom)', 'set1');
 assert.strictEqual(
   quoteKept,
