@@ -237,6 +237,24 @@ export function filterAssembliesForDeliveryFloor2Farm(catalog) {
 `;
     changed = true;
   }
+  if (!s.includes('export function farmSendFloor2Qty')) {
+    s = `${s.trimEnd()}
+
+export function farmSendFloor2Qty(catalog, assembly) {
+  const id = String(assembly?.id || '').trim();
+  if (!id) return 0;
+  const { assemblyWarehouseQty } = catalogStockMaps(catalog || {});
+  const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+  if (!Number.isFinite(qty)) return 0;
+  return Math.trunc(qty);
+}
+
+export function farmSendFloor2DebitDisabled(catalog, assembly) {
+  return farmSendFloor2Qty(catalog, assembly) < 0;
+}
+`;
+    changed = true;
+  }
   if (changed) writePatchFile(filePath, s);
 }
 

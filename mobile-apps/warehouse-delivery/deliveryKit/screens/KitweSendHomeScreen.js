@@ -26,6 +26,8 @@ import { filterAssembliesForDeliverySearch } from '../lib/deliveryCatalogSearch'
 import {
   deliveryWarehouseAssemblyIdSet,
   filterAssembliesForDeliveryFloor1Only,
+  farmSendFloor2DebitDisabled,
+  farmSendFloor2Qty,
   filterAssembliesForDeliveryFloor2Farm,
   filterAssembliesForDeliveryWarehouse,
   filterAssembliesToDeliveryWarehouse,
@@ -50,6 +52,7 @@ import { getProductionDispatcherLabelSync } from '../lib/productionDispatcherLab
 const KITWE_SEND_SCROLL_STUB = [{ id: '__kitwe_send_scroll__' }];
 import { tUi } from '../lib/productionKioskI18n';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
+import { pickManufactureFloor2ImageUrl } from '../shared/manufactureFloor2Image';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { fetchWarehouseCatalogCached, loadPersistedWarehouseCatalog } from '../shared/warehouseCatalogStore';
 import { mapFarmWarehouseSetupError, warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -313,15 +316,21 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
 
   const openFarmQtyModal = useCallback((assembly, extra = {}) => {
     if (!assembly?.id) return;
-    const id = String(assembly.id);
-    const maxQty = Math.max(0, Math.floor(Number(catalog?.assemblyWarehouseQty?.[id] ?? 0) || 0));
+    const maxQty = farmSendFloor2Qty(catalog, assembly);
+    if (farmSendFloor2DebitDisabled(catalog, assembly) || maxQty < 1) {
+      Alert.alert(
+        tUi('deliveryFarmAlertInsufficient', locale),
+        tUi('deliveryFarmAlertAvailable', locale).replace('{n}', String(maxQty)),
+      );
+      return;
+    }
     setError('');
     setFarmQtyModal({
       assembly,
       maxQty,
       packet: extra.packet || null,
     });
-  }, [catalog]);
+  }, [catalog, locale]);
 
   const confirmFarmQtyAdd = useCallback((qtyRaw) => {
     const modal = farmQtyModal;
@@ -330,7 +339,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     const id = String(assembly.id);
     const qty = Math.max(1, Math.floor(Number(qtyRaw) || 0));
     const maxQty = modal.maxQty ?? 0;
-    if (maxQty > 0 && qty > maxQty) {
+    if (maxQty < 1 || qty > maxQty) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
         tUi('deliveryFarmAlertAvailable', locale).replace('{n}', String(maxQty)),
@@ -1009,15 +1018,23 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   }, [draftAssemblyId, draftSetId, filtered, isFarmFlow]);
 
   const farmGridImageUrl = useCallback(
-    (a) => resolveProductImageUrl(
-      a?.floor2_image_url
-      || a?.image_url
-      || a?.metadata?.warehouse_floor2_wip_image_url
-      || a?.metadata?.floor2_wip_image_url
-      || '',
-    ),
+    (a) => resolveProductImageUrl(pickManufactureFloor2ImageUrl(a) || ''),
     [],
   );
+
+  const farmGridQtyLabel = useCallback(
+    (a) => `Qty ${farmSendFloor2Qty(catalog, a)}`,
+    [catalog],
+  );
+
+  const farmGridDisabled = useCallback(
+    (a) => farmSendFloor2DebitDisabled(catalog, a),
+    [catalog],
+  );
+
+  const onFarmGridSelect = useCallback((a) => {
+    openFarmQtyModal(a);
+  }, [openFarmQtyModal]);
 
   const renderFarmGridItem = useCallback(({ item }) => {
     const id = deliveryWarehouseGridKey(item);
@@ -1026,11 +1043,13 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       <DeliveryWarehouseGridCard
         item={item}
         selected={selected}
-        onSelect={selectAssemblyForDraft}
+        disabled={farmGridDisabled(item)}
+        onSelect={onFarmGridSelect}
         getImageUrl={farmGridImageUrl}
+        getQtyLabel={farmGridQtyLabel}
       />
     );
-  }, [draftAssemblyId, farmGridImageUrl, selectAssemblyForDraft]);
+  }, [draftAssemblyId, farmGridDisabled, farmGridImageUrl, farmGridQtyLabel, onFarmGridSelect]);
 
   const kitweListHeader = (
           <>
@@ -1488,7 +1507,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
           keyExtractor={deliveryWarehouseGridKey}
           numColumns={2}
           columnWrapperStyle={styles.farmGridRow}
-          extraData={draftAssemblyId}
+          extraData={`${draftAssemblyId}:${filtered.length}`}
           contentContainerStyle={[styles.wrap, { paddingBottom: listBottomPad }]}
           ListHeaderComponent={kitweListHeader}
           ListFooterComponent={kitweListFooter}

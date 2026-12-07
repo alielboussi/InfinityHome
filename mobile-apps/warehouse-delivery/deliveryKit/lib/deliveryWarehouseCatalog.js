@@ -129,10 +129,20 @@ export function filterAssembliesForDeliveryFloor2Farm(catalog) {
     const farmMeta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
     if (farmMeta.farm_catalog === true || farmMeta.farm_warehouse_product === true) return false;
     const id = String(assembly.id);
-    const qty = Math.max(
-      0,
-      Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0) || 0,
-    );
-    return qty > 0;
+    const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+    return Number.isFinite(qty) && Math.trunc(qty) !== 0;
   });
+}
+
+export function farmSendFloor2Qty(catalog, assembly) {
+  const id = String(assembly?.id || '').trim();
+  if (!id) return 0;
+  const { assemblyWarehouseQty } = catalogStockMaps(catalog || {});
+  const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+  if (!Number.isFinite(qty)) return 0;
+  return Math.trunc(qty);
+}
+
+export function farmSendFloor2DebitDisabled(catalog, assembly) {
+  return farmSendFloor2Qty(catalog, assembly) < 0;
 }
