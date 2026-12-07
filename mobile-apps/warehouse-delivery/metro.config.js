@@ -71,6 +71,32 @@ function finishResolve(result) {
   return result;
 }
 
+/**
+ * After materialize rm+copy, Metro's haste map can miss deliveryKit files until restart.
+ * Resolve ./deliveryKit and ../deliveryKit from disk when the file exists.
+ */
+function resolveDeliveryKitRelative(context, moduleName) {
+  if (!moduleName || moduleName[0] !== '.') return null;
+  const origin = context.originModulePath;
+  if (!origin) return null;
+  const abs = path.resolve(path.dirname(origin), moduleName);
+  const combined = normalizePath(abs);
+  if (!combined.includes('/deliverykit/')) return null;
+  const candidates = path.extname(abs)
+    ? [abs]
+    : [`${abs}.js`, `${abs}.jsx`, path.join(abs, 'index.js')];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        return { type: 'sourceFile', filePath };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null;
+}
+
 const config = getDefaultConfig(projectRoot);
 applySingletonPackageMetro(config);
 
@@ -119,6 +145,9 @@ const expoApplicationSafeShim = path.join(projectRoot, 'shared', 'expoApplicatio
 const priorResolve = config.resolver.resolveRequest;
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const kitRelative = resolveDeliveryKitRelative(context, moduleName);
+  if (kitRelative) return finishResolve(kitRelative);
+
   const singleton = maybeSingletonResolve(context, moduleName, platform, priorResolve, metroResolve, projectRoot);
   if (singleton) return finishResolve(singleton);
 
