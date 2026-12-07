@@ -416,6 +416,25 @@ function patchDeliveryHubI18n(filePath) {
   const original = fs.readFileSync(filePath, 'utf8');
   let s = original;
   const extraFarmAndOrders = [
+    ["deliveryHubTitle", "  deliveryHubTitle: { en: 'Delivery', ar: 'التسليم' },"],
+    ["sentDeliveriesSearchNoMatch", "  sentDeliveriesSearchNoMatch: { en: 'No deliveries match your search.', ar: 'لا توجد تسليمات مطابقة للبحث.' },"],
+    ["dashFloor1Deliveries", "  dashFloor1Deliveries: { en: 'Floor 1 Deliveries', ar: 'تسليمات الطابق 1' },"],
+    ["dashFarmDeliveries", "  dashFarmDeliveries: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },"],
+    ["dashDeliveryRepairs", "  dashDeliveryRepairs: { en: 'Repairs', ar: 'إصلاحات' },"],
+    ["dashDeliveryOrders", "  dashDeliveryOrders: { en: 'Orders', ar: 'طلبات' },"],
+    ["deliveryRepairQueueEmpty", "  deliveryRepairQueueEmpty: { en: 'No repairs waiting for a driver.', ar: 'لا توجد إصلاحات بانتظار السائق.' },"],
+    ["deliveryOrderQueueEmpty", "  deliveryOrderQueueEmpty: { en: 'No finished orders waiting for a driver.', ar: 'لا توجد طلبات منتهية بانتظار السائق.' },"],
+    ["deliveryRepairKindLabel", "  deliveryRepairKindLabel: { en: 'Repair', ar: 'إصلاح' },"],
+    ["deliveryRepairDeliverBtn", "  deliveryRepairDeliverBtn: { en: 'Deliver repair', ar: 'تسليم الإصلاح' },"],
+    ["deliveryOrderDeliverBtn", "  deliveryOrderDeliverBtn: { en: 'Deliver order', ar: 'تسليم الطلب' },"],
+    ["deliveryCustomerAddBtn", "  deliveryCustomerAddBtn: { en: 'Add customer driver', ar: 'إضافة سائق العميل' },"],
+    ["customerDriverSave", "  customerDriverSave: { en: 'Save', ar: 'حفظ' },"],
+    ["sentDeliveriesSearchPlaceholder", "  sentDeliveriesSearchPlaceholder: { en: 'Search #, customer name, or type (Floor 1 / Repair / Order / Sold)…', ar: 'ابحث بالرقم أو اسم الزبون أو النوع (الطابق 1 / إصلاح / طلب / مباع)…' },"],
+    ["sentDeliveryKindFloor1", "  sentDeliveryKindFloor1: { en: 'Floor 1', ar: 'الطابق 1' },"],
+    ["sentDeliveryKindRepair", "  sentDeliveryKindRepair: { en: 'Repair', ar: 'إصلاح' },"],
+    ["sentDeliveryKindOrder", "  sentDeliveryKindOrder: { en: 'Order', ar: 'طلب' },"],
+    ["sentDeliveryKindSold", "  sentDeliveryKindSold: { en: 'Sold', ar: 'مباع' },"],
+    ["dashUnifiedOrders", "  dashUnifiedOrders: { en: 'Orders', ar: 'الطلبات' },"],
     ["dashFloor2ToFarm", "  dashFloor2ToFarm: { en: 'Factory to Farm', ar: 'من المصنع إلى المزرعة' },"],
     ["deliveryFloor2ToFarmSignatureTitle", "  deliveryFloor2ToFarmSignatureTitle: { en: 'Factory to Farm — signature', ar: 'من المصنع إلى المزرعة — التوقيع' },"],
     ["deliveryFarmContinue", "  deliveryFarmContinue: { en: 'Continue', ar: 'متابعة' },"],
@@ -576,7 +595,10 @@ function patchDeliveryHubI18n(filePath) {
     if (s !== original) writePatchFile(filePath, s);
     return;
   }
-  if (s.includes('deliveryHubTab_repairs') && s.includes('deliveryRepairQueueEmpty')) return;
+  if (s.includes('deliveryHubTab_repairs') && s.includes('deliveryRepairQueueEmpty')) {
+    if (s !== original) writePatchFile(filePath, s);
+    return;
+  }
   const ordersLine = "  deliveryHubTab_orders: { en: 'Orders', ar: 'طلبات' },";
   const queueExtra = `
   deliveryRepairQueueEmpty: {

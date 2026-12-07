@@ -536,7 +536,7 @@ try {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, ent.name);
       if (ent.isDirectory() && ent.name !== 'node_modules') walkJs(p, acc);
-      else if (/\.js$/.test(ent.name)) acc.push(p);
+      else if (/\.js$/.test(ent.name) && !ent.name.endsWith('.snippet.js')) acc.push(p);
     }
     return acc;
   }
