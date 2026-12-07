@@ -287,13 +287,22 @@ export async function syncKitweCatalogForDeliveryAssemblies(sb, {
 
   const { data: assemblies } = await sb
     .from('warehouse_assemblies')
-    .select('id, name, family_sku, retail_product_id, category_id')
+    .select('id, name, family_sku, retail_product_id, category_id, item_kind, metadata')
     .in('id', [...assemblyUnits.keys()]);
+
+  const { data: setItems } = await sb.from('warehouse_set_items').select('set_assembly_id, component_assembly_id, location_id');
+  const { isKitwePortalSetRecipeComponent } = await import('../../src/utils/kitwePortalSetDeliveryAbsorb.js');
+  const { data: allAssembliesForSets } = await sb
+    .from('warehouse_assemblies')
+    .select('id, item_kind, metadata');
 
   for (const assembly of assemblies || []) {
     const aid = String(assembly.id);
     const units = assemblyUnits.get(aid) || 0;
     if (units < 1) continue;
+    if (isKitwePortalSetRecipeComponent(aid, allAssembliesForSets || assemblies, setItems || [])) {
+      continue;
+    }
 
     const already = Number(mirroredBefore[aid]) || 0;
     const catalogDelta = units - already;

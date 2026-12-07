@@ -108,7 +108,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
   const [isIpadSafari, setIsIpadSafari] = useState(() => detectIpadSafari());
   const [openSessionId, setOpenSessionId] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => (adminMode ? 'all' : 'pending'));
   const [currentUserId, setCurrentUserId] = useState('');
   const [cancelBusyId, setCancelBusyId] = useState('');
   const [removeBusyId, setRemoveBusyId] = useState('');
@@ -396,17 +396,24 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
   }, [loadDeliveries, canAccept, busyId, printBusyId, pdfBusyId]);
 
   const displaySessions = useMemo(() => {
-    if (!adminMode) return sessions;
     const q = search.trim().toLowerCase();
     return sessions.filter((s) => {
       const status = String(s.status || '').toLowerCase();
-      if (statusFilter === 'all') {
-        if (status === 'draft' || status === 'cancelled') return false;
-      } else if (statusFilter !== 'pending' && statusFilter !== 'completed') {
-        if (status !== statusFilter) return false;
+      if (!adminMode) {
+        if (statusFilter === 'completed') {
+          if (!isWarehouseCompleted(status)) return false;
+        } else if (!isWarehousePending(status)) {
+          return false;
+        }
+      } else {
+        if (statusFilter === 'all') {
+          if (status === 'draft' || status === 'cancelled') return false;
+        } else if (statusFilter !== 'pending' && statusFilter !== 'completed') {
+          if (status !== statusFilter) return false;
+        }
+        if (statusFilter === 'pending' && !isWarehousePending(status)) return false;
+        if (statusFilter === 'completed' && !isWarehouseCompleted(status)) return false;
       }
-      if (statusFilter === 'pending' && !isWarehousePending(status)) return false;
-      if (statusFilter === 'completed' && !isWarehouseCompleted(status)) return false;
       if (!q) return true;
       const hay = `${s.delivery_number || ''} ${s.id} ${s.created_by_email || ''} ${s.status || ''}`.toLowerCase();
       return hay.includes(q);
@@ -718,10 +725,30 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
         <p style={{ color: PAGE_THEME.muted, marginBottom: 16, lineHeight: 1.5, marginTop: 0 }}>
           {adminMode
             ? 'Factory → Kitwe deliveries (same receive flow as Kitwe on iPad): tick items, accept stock, PDFs. Search and filters include admin cleanup for drafts. Auto-refresh every '
-            : 'Factory → Kitwe deliveries from the Production app, plus return shipments (WHR) and customer return deliveries (CR) when they use the delivery flow. Accepted sessions stay on this list for PDFs and review. Auto-refresh every '}
+            : 'Factory → Kitwe deliveries from the Production app, plus return shipments (WHR) and customer return deliveries (CR) when they use the delivery flow. Open deliveries stay on this list; use Completed deliveries for accepted history. Auto-refresh every '}
           {refreshSeconds} seconds.
         </p>
-        {adminMode ? (
+        {!adminMode ? (
+          <div className="warehouse-deliveries-toolbar" style={{ marginBottom: 16 }}>
+            {statusFilter === 'completed' ? (
+              <button
+                type="button"
+                className="action-button btn-tier-secondary"
+                onClick={() => setStatusFilter('pending')}
+              >
+                Open deliveries
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="action-button btn-tier-secondary"
+                onClick={() => setStatusFilter('completed')}
+              >
+                Completed deliveries
+              </button>
+            )}
+          </div>
+        ) : (
           <div className="warehouse-deliveries-toolbar" style={{ marginBottom: 16 }}>
             <input
               type="search"
@@ -743,7 +770,7 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
               <option value="failed">Failed</option>
             </select>
           </div>
-        ) : null}
+        )}
         {!canAccept && sessionUser && !adminMode ? (
           <div style={{ color: '#b45309', marginBottom: 12, fontWeight: 600 }}>
             Packet confirmation is limited to Hassan Awad (Kitwe), login-access admin, or localhost testing on this page (
@@ -755,7 +782,11 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
         {error && <div className="report-error" style={{ marginBottom: 12 }}>{error}</div>}
         {!loading && displaySessions.length === 0 && (
           <div style={{ color: PAGE_THEME.muted, fontWeight: 500 }}>
-            {adminMode ? 'No deliveries found.' : 'No deliveries yet.'}
+            {adminMode
+              ? 'No deliveries found.'
+              : statusFilter === 'completed'
+                ? 'No completed deliveries.'
+                : 'No open deliveries.'}
           </div>
         )}
 

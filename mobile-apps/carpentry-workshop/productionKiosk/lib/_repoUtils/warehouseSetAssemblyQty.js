@@ -1,7 +1,10 @@
 /**
  * Warehouse sets on Floor 1: increasing set qty consumes component products per factory recipe.
  */
-import { WAREHOUSE_FACTORY_LOCATION_ID } from '../_repoConstants/warehouseShowroomLocations.js';
+import {
+  isWarehouseKitShowroomLocation,
+  WAREHOUSE_FACTORY_LOCATION_ID,
+} from '../_repoConstants/warehouseShowroomLocations.js';
 import { assemblyDerivesWarehouseStockFromPackets } from './warehouseAssemblyMath.js';
 import { buildPacketsByAssembly } from './warehouseAssemblyPacketPool.js';
 import {
@@ -234,12 +237,21 @@ export async function applyWarehouseSetQuantityFromRecipe(
     allPackets: allPackets || [],
     packetInvRows: packetInvRows || [],
   });
-  const leftover = buildWarehouseAssemblyLeftoverQtyMap(
-    qtyRecord,
-    setItems || [],
-    assemblies || [],
-    { locationId: locId },
-  );
+  const leftover = isWarehouseKitShowroomLocation(locId)
+    ? Object.fromEntries(
+      (assemblies || [])
+        .filter((a) => !isWarehouseSetAssembly(a))
+        .map((a) => [
+          String(a.id),
+          Math.max(0, Math.floor(Number(qtyRecord[String(a.id)]) || 0)),
+        ]),
+    )
+    : buildWarehouseAssemblyLeftoverQtyMap(
+      qtyRecord,
+      setItems || [],
+      assemblies || [],
+      { locationId: locId },
+    );
 
   const packetsByAssembly = buildPacketsByAssembly(assemblyPacketRows || [], allPackets || []);
   const assemblyById = new Map((assemblies || []).map((a) => [String(a.id), a]));

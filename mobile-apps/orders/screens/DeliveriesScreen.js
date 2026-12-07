@@ -74,6 +74,7 @@ export default function DeliveriesScreen({ navigation, allowed, accessHint, onRe
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [showCompleted, setShowCompleted] = useState(false);
   const [openId, setOpenId] = useState('');
   const [acceptBusyId, setAcceptBusyId] = useState('');
   const revertRef = useRef({});
@@ -104,15 +105,19 @@ export default function DeliveriesScreen({ navigation, allowed, accessHint, onRe
 
   const displaySessions = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter((s) => [
-      s.delivery_number,
-      s.status,
-      s.created_by_email,
-      s.metadata?.driver_name,
-      s.metadata?.customer_name,
-    ].some((v) => String(v || '').toLowerCase().includes(q)));
-  }, [sessions, search]);
+    return sessions.filter((s) => {
+      const completed = isWarehouseCompleted(s.status);
+      if (showCompleted ? !completed : completed) return false;
+      if (!q) return true;
+      return [
+        s.delivery_number,
+        s.status,
+        s.created_by_email,
+        s.metadata?.driver_name,
+        s.metadata?.customer_name,
+      ].some((v) => String(v || '').toLowerCase().includes(q));
+    });
+  }, [sessions, search, showCompleted]);
 
   const patchEntry = (sessionId, entryId, metadata) => {
     setEntriesBySession((prev) => ({
@@ -272,6 +277,14 @@ export default function DeliveriesScreen({ navigation, allowed, accessHint, onRe
       onRefreshAccess={onRefreshAccess}
     >
       <Text style={kiosk.hint}>{tUi('warehouseDeliveriesIntro', locale)}</Text>
+      <Pressable
+        style={[kiosk.btn, { marginBottom: 10 }]}
+        onPress={() => { setShowCompleted((v) => !v); setOpenId(''); }}
+      >
+        <Text style={kiosk.btnText}>
+          {showCompleted ? tUi('openDeliveries', locale) : tUi('completedDeliveries', locale)}
+        </Text>
+      </Pressable>
       <TextInput
         value={search}
         onChangeText={setSearch}
@@ -329,7 +342,11 @@ export default function DeliveriesScreen({ navigation, allowed, accessHint, onRe
               </View>
             );
           })}
-          {!displaySessions.length ? <Text style={kiosk.hint}>{tUi('empty', locale)}</Text> : null}
+          {!displaySessions.length ? (
+            <Text style={kiosk.hint}>
+              {showCompleted ? tUi('completedDeliveriesEmpty', locale) : tUi('openDeliveriesEmpty', locale)}
+            </Text>
+          ) : null}
         </ScrollView>
       )}
     </OrdersScreenShell>

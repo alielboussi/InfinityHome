@@ -193,6 +193,16 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/verifyKitwePortalSetDeliveryAbsorb.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[kitwe-portal-set-delivery-absorb:fail] verifyKitwePortalSetDeliveryAbsorb.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyWarehouseCatalogSetStock.js', {
     cwd: process.cwd(),
     stdio: 'inherit',

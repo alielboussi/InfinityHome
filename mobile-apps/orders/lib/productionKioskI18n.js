@@ -174,9 +174,13 @@ const UI_STRINGS = {
     ar: 'منتجات المزرعة مع الصور والمخزون — للعرض فقط (بدون تعديل أو حذف).',
   },
   warehouseDeliveriesIntro: {
-    en: 'Tick products and packets, then accept delivery into Kitwe (Customer / Showroom orders).',
-    ar: 'حدد المنتجات والطرود ثم اقبل التوصيل إلى كيتوي (طلبات العملاء أو الصالة).',
+    en: 'Tick products and packets, then accept delivery into Kitwe (Customer / Showroom orders). Completed deliveries are hidden until you open them.',
+    ar: 'حدد المنتجات والطرود ثم اقبل التوصيل إلى كيتوي (طلبات العملاء أو الصالة). التوصيلات المكتملة مخفية حتى تفتحها.',
   },
+  completedDeliveries: { en: 'Completed deliveries', ar: 'التوصيلات المكتملة' },
+  openDeliveries: { en: 'Open deliveries', ar: 'التوصيلات المفتوحة' },
+  completedDeliveriesEmpty: { en: 'No completed deliveries.', ar: 'لا توجد توصيلات مكتملة.' },
+  openDeliveriesEmpty: { en: 'No open deliveries.', ar: 'لا توجد توصيلات مفتوحة.' },
   productionTrackingIntro: {
     en: 'Factory jobs, quote & showroom orders, and repairs — flow status and live timers.',
     ar: 'وظائف المصنع وطلبات العروض والصالة والإصلاحات — حالة التدفق والمؤقتات.',

@@ -287,6 +287,11 @@ export async function acceptWarehouseDeliveryServer(sb, sessionId, { acceptedBy,
   await finalizeAdminQueueOnKitweAccept(sb, toReceive, { acceptedAt: now });
   await syncWarehouseStockAfterDeliveryReceive(sb, moved);
 
+  if (touchedAssemblyIds.length && !isReturnShipment) {
+    const { absorbDeliveredComponentsIntoKitwePortalSets } = await import('./kitwePortalSetDeliveryAbsorb.js');
+    await absorbDeliveredComponentsIntoKitwePortalSets(sb, touchedAssemblyIds, { now });
+  }
+
   const kitweQtyAfterStockAccept = touchedAssemblyIds.length
     ? await readKitweAssemblyInventoryQtyMap(sb, touchedAssemblyIds)
     : null;

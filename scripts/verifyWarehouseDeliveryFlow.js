@@ -122,6 +122,11 @@ assert(
   'set-component finished units must be Kitwe tick rows',
 );
 assert(deliveries.includes('WAREHOUSE_RECEIVER_LIST_STATUSES'), 'Hassan page must load completed deliveries for history');
+assert(deliveries.includes('Completed deliveries'), 'Hassan deliveries must offer a completed-history button');
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/orders/screens/DeliveriesScreen.js'), 'utf8').includes('completedDeliveries'),
+  'Orders app deliveries must offer completed history',
+);
 assert(
   !deliveries.includes('Send to customer'),
   'Hassan accept page must not offer send-to-customer (Kitwe receive only)',
