@@ -38,6 +38,7 @@ import {
 } from './utils/warehouseDeliveryNotePrint';
 import {
   acceptWarehouseDeliverySession,
+  listDeliveryQuoteOrderNames,
   setDeliveryEntryReceiverCheck,
   cancelWarehouseDeliverySession,
   discardWarehouseDeliveryDraft,
@@ -47,9 +48,7 @@ import { getCurrentUser, canPerformWarehouseKitweReceiver, canManageCatalog } fr
 import {
   applyQuoteOrderDisplayNamesToDeliveryEntries,
   getQuoteDisplayLines,
-  mapQuoteItemsToOrderDisplayLines,
   preferQuoteOrderDisplayLines,
-  putQuoteDisplayLookup,
   quoteDisplayLinesFromRoutingMeta,
   quoteNumberLookupVariants,
 } from './utils/quoteOrderDisplayName';
@@ -301,32 +300,16 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
       setRoutingsByQuoteId(routingMap);
 
       let quoteLinesMap = new Map();
-      if (quoteIds.size) {
-        const [{ data: quoteItems }, { data: quoteHeads }] = await Promise.all([
-          db.from('quotation_items').select('*').in('quotation_id', [...quoteIds]),
-          db.from('quotations').select('id, quote_number').in('id', [...quoteIds]),
-        ]);
-        const qpIds = [...new Set((quoteItems || []).map((it) => String(it.quote_product_id || it.product_id || '').trim()).filter(Boolean))];
-        let productById = new Map();
-        if (qpIds.length) {
-          const { data: qps } = await db.from('quotation_products').select('id, name').in('id', qpIds);
-          productById = new Map((qps || []).map((p) => [String(p.id), p]));
-        }
-        const itemsByQuote = new Map();
-        (quoteItems || []).forEach((it) => {
-          const qid = String(it.quotation_id || '').trim();
-          if (!qid) return;
-          if (!itemsByQuote.has(qid)) itemsByQuote.set(qid, []);
-          itemsByQuote.get(qid).push(it);
+      try {
+        const named = await listDeliveryQuoteOrderNames({
+          quoteIds: [...quoteIds],
+          quoteNumbers: [...quoteNumbers],
         });
-        const numberById = new Map((quoteHeads || []).map((q) => [String(q.id), q.quote_number]));
-        [...quoteIds].forEach((qid) => {
-          const itemLines = mapQuoteItemsToOrderDisplayLines(itemsByQuote.get(qid) || [], productById);
-          const routingLines = quoteDisplayLinesFromRoutingMeta(routingMap.get(qid));
-          const lines = preferQuoteOrderDisplayLines(itemLines, routingLines);
-          const quoteNumber = numberById.get(qid) || '';
-          putQuoteDisplayLookup(quoteLinesMap, { quoteId: qid, quoteNumber, lines });
+        Object.entries(named?.lookup || {}).forEach(([key, lines]) => {
+          if (key) quoteLinesMap.set(String(key), Array.isArray(lines) ? lines : []);
         });
+      } catch (nameErr) {
+        console.warn('[warehouse-deliveries] quote order names', nameErr);
       }
       setQuoteDisplayById(quoteLinesMap);
 

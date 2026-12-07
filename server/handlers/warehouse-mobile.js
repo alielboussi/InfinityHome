@@ -102,7 +102,7 @@ import {
   whatsAppProductGroupsFromPrintGroups,
 } from '../../src/utils/warehouseDeliveryPrintGroups.js';
 import { buildProductionLineSummaryRow, quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
-import { loadQuoteOrderDisplayLines } from '../lib/quoteOrderDisplayName.js';
+import { loadQuoteOrderDisplayLines, loadQuoteOrderDisplayLookupForDeliveries } from '../lib/quoteOrderDisplayName.js';
 import {
   isWarehouseSetDeliveryGroup,
   resolveSetComponentsForDelivery,
@@ -5390,6 +5390,21 @@ async function opDeliveryAccept(body, user) {
   return result;
 }
 
+async function opDeliveryQuoteOrderNames(body, user) {
+  if (!canWarehouseDeliveryReceiverActions(user)) {
+    const err = new Error('Only Hassan or catalog admin can load delivery quote names.');
+    err.status = 403;
+    throw err;
+  }
+  const quoteIds = Array.isArray(body?.quote_ids) ? body.quote_ids : [];
+  const quoteNumbers = Array.isArray(body?.quote_numbers) ? body.quote_numbers : [];
+  const lookup = await loadQuoteOrderDisplayLookupForDeliveries(getService(), {
+    quoteIds,
+    quoteNumbers,
+  });
+  return { lookup };
+}
+
 async function opReturnKitweProductsList(user) {
   await assertWarehouseReturnCreator(user);
   return listKitweReturnProductOptions(getService());
@@ -5690,6 +5705,9 @@ export default async function handler(req, res) {
         break;
       case 'delivery-accept':
         result = await opDeliveryAccept(body, user);
+        break;
+      case 'delivery-quote-order-names':
+        result = await opDeliveryQuoteOrderNames(body, user);
         break;
       case 'return-kitwe-products-list':
         result = await opReturnKitweProductsList(user);

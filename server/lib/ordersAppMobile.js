@@ -27,9 +27,9 @@ import {
 import { deliverySessionQuoteId, deliverySessionQuoteNumber } from '../../src/utils/quoteCustomerOrder.js';
 import {
   applyQuoteOrderDisplayNamesToDeliveryEntries,
-  loadQuoteOrderDisplayLinesByIds,
-  resolveQuoteIdsForDeliveryDisplay,
+  loadQuoteOrderDisplayLookupForDeliveries,
 } from './quoteOrderDisplayName.js';
+import { getQuoteDisplayLines } from '../../src/utils/quoteOrderDisplayName.js';
 import { acceptWarehouseDeliveryServer } from './warehouseDeliveryAccept.js';
 import {
   createWarehouseReturnOrder,
@@ -486,17 +486,17 @@ export async function opOrdersDeliveriesList(sb) {
     if (qid) quoteIds.push(qid);
     if (qn) quoteNumbers.push(qn);
   });
-  const resolvedIds = await resolveQuoteIdsForDeliveryDisplay(sb, quoteIds, quoteNumbers);
-  const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, resolvedIds);
+  const lookup = await loadQuoteOrderDisplayLookupForDeliveries(sb, { quoteIds, quoteNumbers });
+  const lookupMap = new Map(Object.entries(lookup || {}));
   const namedEntries = {};
   Object.entries(entriesBySession).forEach(([sid, entries]) => {
     const session = sessions.find((s) => String(s.id) === String(sid));
     const qid = deliverySessionQuoteId(session, entries);
     const qn = deliverySessionQuoteNumber(session, entries);
-    const display = (qid && quoteDisplayById.get(qid))
-      || [...quoteDisplayById.values()].find((row) => String(row?.quote_number || '').trim() === String(qn || '').trim())
-      || null;
-    namedEntries[sid] = applyQuoteOrderDisplayNamesToDeliveryEntries(entries, display?.lines || []);
+    namedEntries[sid] = applyQuoteOrderDisplayNamesToDeliveryEntries(
+      entries,
+      getQuoteDisplayLines(lookupMap, qid, qn),
+    );
   });
   return { sessions, entriesBySession: namedEntries };
 }
@@ -515,13 +515,18 @@ export async function opOrdersDeliveryGet(sb, body) {
   const entries = entriesBySession[sessionId] || [];
   const qid = deliverySessionQuoteId(session, entries);
   const qn = deliverySessionQuoteNumber(session, entries);
-  const resolvedIds = await resolveQuoteIdsForDeliveryDisplay(sb, qid ? [qid] : [], qn ? [qn] : []);
-  const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, resolvedIds);
-  const display = (qid && quoteDisplayById.get(qid))
-    || [...quoteDisplayById.values()].find((row) => String(row?.quote_number || '').trim() === String(qn || '').trim())
-    || quoteDisplayById.values().next().value
-    || null;
-  return { session, entries: applyQuoteOrderDisplayNamesToDeliveryEntries(entries, display?.lines || []) };
+  const lookup = await loadQuoteOrderDisplayLookupForDeliveries(sb, {
+    quoteIds: qid ? [qid] : [],
+    quoteNumbers: qn ? [qn] : [],
+  });
+  const lookupMap = new Map(Object.entries(lookup || {}));
+  return {
+    session,
+    entries: applyQuoteOrderDisplayNamesToDeliveryEntries(
+      entries,
+      getQuoteDisplayLines(lookupMap, qid, qn),
+    ),
+  };
 }
 
 export async function opOrdersDeliveryReceiverCheck(sb, body, user) {

@@ -86,6 +86,16 @@ assert(
   'Hassan deliveries must resolve quotes by QT number when quote_id is missing',
 );
 assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseDeliveries.js'), 'utf8')
+    .includes('listDeliveryQuoteOrderNames'),
+  'Hassan deliveries must load quote product names via the warehouse API, not client catalog rows',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8')
+    .includes('delivery-quote-order-names'),
+  'warehouse-mobile must expose delivery quote order names',
+);
+assert(
   mobile.includes('if (adminQueueKind) pdfBase64 = \'\''),
   'order/repair WhatsApp must rebuild PDF on the server from quote/repair lines',
 );

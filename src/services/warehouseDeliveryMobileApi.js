@@ -69,6 +69,13 @@ export function listHassanKitweQuoteInbound() {
   return warehouseDeliveryMobileOp('orders-kitwe-hassan-inbound');
 }
 
+export function listDeliveryQuoteOrderNames({ quoteIds = [], quoteNumbers = [] } = {}) {
+  return warehouseDeliveryMobileOp('delivery-quote-order-names', {
+    quote_ids: quoteIds,
+    quote_numbers: quoteNumbers,
+  });
+}
+
 export function acceptWarehouseDeliverySession(sessionId) {
   return warehouseDeliveryMobileOp('delivery-accept', { session_id: sessionId });
 }
@@ -84,6 +91,10 @@ export function submitWarehouseDelivery(body) {
 }
 
 export const FULFILLMENT_WEB_DRIVER_NAME = 'Fulfillment desk (web)';
+
+export function printDeliveryNoteToEpson(body) {
+  return warehouseDeliveryMobileOp('delivery-note-cloud-print', body);
+}
 
 /** Hassan mirror / catalog admin — next mobile session gets WHD0000000001. */
 export function resetWarehouseDeliveryNumberSequence() {
