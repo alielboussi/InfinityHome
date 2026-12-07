@@ -93,7 +93,7 @@ const QUOTE_UNIT_CATALOG_CACHE_KEY = 'quotationer:quote-units:v1';
 const QUOTATION_CACHE_TTL_MS = 10 * 60 * 1000;
 const CANONICAL_APP_ORIGIN = (process.env.REACT_APP_CANONICAL_ORIGIN || 'https://www.infinity-home.online').replace(/\/+$/, '');
 
-function QuoteLineImageThumb({ url }) {
+function QuoteLineImageThumb({ url, onRemove }) {
   const [src, setSrc] = React.useState('');
   React.useEffect(() => {
     let cancelled = false;
@@ -112,12 +112,39 @@ function QuoteLineImageThumb({ url }) {
     );
   }
   return (
-    <img
-      src={src}
-      alt=""
-      style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6 }}
-    />
+    <span className="quotes-line-image-thumb">
+      <img
+        src={src}
+        alt=""
+        style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 6, display: 'block' }}
+      />
+      {typeof onRemove === 'function' ? (
+        <button
+          type="button"
+          className="quotes-line-image-thumb__remove"
+          aria-label="Remove photo"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onRemove(url);
+          }}
+        >
+          ×
+        </button>
+      ) : null}
+    </span>
   );
+}
+
+function quoteLineImageList(item) {
+  const urls = [];
+  const push = (val) => {
+    const url = String(val || '').trim();
+    if (url && !urls.includes(url)) urls.push(url);
+  };
+  if (Array.isArray(item?.line_image_urls)) item.line_image_urls.forEach(push);
+  push(item?.line_image_url);
+  return urls;
 }
 
 async function uploadQuoteProductionDrawing(quoteId, file) {
@@ -2214,6 +2241,10 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
                   const showUpholsteryMeta = canManageProductionRouting && productionRoute === 'upholstery';
                   const showCarpentryMeta = canManageProductionRouting && productionRoute === 'carpentry';
                   const showAluminumMeta = canManageProductionRouting && productionRoute === 'aluminum';
+                  const allowLineImages = Boolean(
+                    hassanOrderCreateLayout || showCarpentryMeta || showUpholsteryMeta || showAluminumMeta,
+                  );
+                  const lineImages = quoteLineImageList(it);
                   return (
                     <tr key={it.id} className="quotes-line-row">
                       <td style={tableCellStyle} className="quotes-line-item-cell">
@@ -2232,12 +2263,12 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
                             disabled={locked}
                             onChange={e => updateItem(it.id, { description: normalizeDescription(e.target.value) })}
                             placeholder={
-                              showCarpentryMeta || showUpholsteryMeta
-                                ? 'Description — paste a copied image here to attach line reference'
+                              allowLineImages
+                                ? 'Description — paste copied images here (multiple photos allowed)'
                                 : 'Description'
                             }
                             onPaste={async (e) => {
-                              if (locked || !(showCarpentryMeta || showUpholsteryMeta)) return;
+                              if (locked || !allowLineImages) return;
                               const clip = e.clipboardData;
                               if (!clip) return;
                               const files = [];
@@ -2252,50 +2283,78 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
                               for (const f of fileList) {
                                 if (f?.type?.startsWith('image/')) files.push(f);
                               }
-                              const file = files[0];
-                              if (!file) return;
+                              if (!files.length) return;
                               e.preventDefault();
                               try {
-                                const url = await uploadQuoteLineReferenceImageViaApi(
-                                  currentQuoteId || 'draft',
-                                  it.id,
-                                  file,
-                                );
-                                updateItem(it.id, { line_image_url: url });
+                                const uploaded = [];
+                                for (const file of files) {
+                                  const url = await uploadQuoteLineReferenceImageViaApi(
+                                    currentQuoteId || 'draft',
+                                    it.id,
+                                    file,
+                                  );
+                                  if (url) uploaded.push(url);
+                                }
+                                const next = [...lineImages];
+                                uploaded.forEach((url) => { if (!next.includes(url)) next.push(url); });
+                                updateItem(it.id, {
+                                  line_image_urls: next,
+                                  line_image_url: next[0] || '',
+                                });
                               } catch (err) {
                                 alert(err?.message || 'Line image upload failed');
                               }
                             }}
                           />
-                          {(showCarpentryMeta || showUpholsteryMeta) ? (
+                          {allowLineImages ? (
                             <div className="quotes-line-image-row" style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                               <label className={`action-button ${ENT_BTN_SECONDARY}`} style={{ cursor: locked ? 'not-allowed' : 'pointer' }}>
-                                Line image
+                                Line images
                                 <input
                                   type="file"
                                   accept="image/*"
+                                  multiple
                                   disabled={locked}
                                   style={{ display: 'none' }}
                                   onChange={async (e) => {
-                                    const file = e.target.files?.[0];
+                                    const picked = Array.from(e.target.files || []);
                                     e.target.value = '';
-                                    if (!file || locked) return;
+                                    if (!picked.length || locked) return;
                                     try {
-                                      const url = await uploadQuoteLineReferenceImageViaApi(
-                                        currentQuoteId || 'draft',
-                                        it.id,
-                                        file,
-                                      );
-                                      updateItem(it.id, { line_image_url: url });
+                                      const uploaded = [];
+                                      for (const file of picked) {
+                                        const url = await uploadQuoteLineReferenceImageViaApi(
+                                          currentQuoteId || 'draft',
+                                          it.id,
+                                          file,
+                                        );
+                                        if (url) uploaded.push(url);
+                                      }
+                                      const next = [...lineImages];
+                                      uploaded.forEach((url) => { if (!next.includes(url)) next.push(url); });
+                                      updateItem(it.id, {
+                                        line_image_urls: next,
+                                        line_image_url: next[0] || '',
+                                      });
                                     } catch (err) {
                                       alert(err?.message || 'Line image upload failed');
                                     }
                                   }}
                                 />
                               </label>
-                              {it.line_image_url ? (
-                                <QuoteLineImageThumb url={it.line_image_url} />
-                              ) : null}
+                              {lineImages.map((url) => (
+                                <QuoteLineImageThumb
+                                  key={url}
+                                  url={url}
+                                  onRemove={locked ? undefined : (removeUrl) => {
+                                    const next = lineImages.filter((u) => u !== removeUrl);
+                                    updateItem(it.id, {
+                                      line_image_urls: next,
+                                      line_image_url: next[0] || '',
+                                    });
+                                  }}
+                                />
+                              ))}
                             </div>
                           ) : null}
                           {(showUpholsteryMeta || showCarpentryMeta || showAluminumMeta) ? (

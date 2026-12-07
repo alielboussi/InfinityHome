@@ -28,12 +28,27 @@ export default function HassanOrderCreatePage() {
       if (raw === 'customer') return 'customer';
       return null;
     })();
+  const showroomSource = (() => {
+    const raw = String(searchParams.get('showroomSource') || '').toLowerCase();
+    if (raw === 'floor2' || raw === 'new') return raw;
+    return null;
+  })();
 
   const setKind = (next) => {
     if (quoteId) return;
     const nextParams = new URLSearchParams(searchParams);
     if (next === 'showroom' || next === 'customer') nextParams.set('kind', next);
     else nextParams.delete('kind');
+    nextParams.delete('showroomSource');
+    setSearchParams(nextParams, { replace: true });
+  };
+
+  const setShowroomSource = (next) => {
+    if (quoteId) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('kind', 'showroom');
+    if (next === 'floor2' || next === 'new') nextParams.set('showroomSource', next);
+    else nextParams.delete('showroomSource');
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -68,8 +83,57 @@ export default function HassanOrderCreatePage() {
         </div>
       ) : null}
 
-      {kind === 'showroom' && !quoteId ? (
-        <HassanShowroomOrderForm onDonePath={HASSAN_WEB_ORDERS_PATH} />
+      {kind === 'showroom' && !quoteId && !showroomSource ? (
+        <div className="hassan-order-kind-prompt" role="status">
+          <p style={{ marginTop: 0 }}>Choose how this showroom order starts:</p>
+          <div className="hassan-order-kind-switch" role="tablist" aria-label="Showroom source">
+            <button
+              type="button"
+              role="tab"
+              className="hassan-order-kind-switch__btn"
+              onClick={() => setShowroomSource('floor2')}
+            >
+              Floor 2 WIP
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="hassan-order-kind-switch__btn"
+              onClick={() => setShowroomSource('new')}
+            >
+              New product
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {kind === 'showroom' && !quoteId && showroomSource ? (
+        <>
+          <div className="hassan-order-kind-switch" role="tablist" aria-label="Showroom source">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showroomSource === 'floor2'}
+              className={`hassan-order-kind-switch__btn${showroomSource === 'floor2' ? ' active' : ''}`}
+              onClick={() => setShowroomSource('floor2')}
+            >
+              Floor 2 WIP
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showroomSource === 'new'}
+              className={`hassan-order-kind-switch__btn${showroomSource === 'new' ? ' active' : ''}`}
+              onClick={() => setShowroomSource('new')}
+            >
+              New product
+            </button>
+          </div>
+          <HassanShowroomOrderForm
+            key={showroomSource}
+            sourceMode={showroomSource}
+            onDonePath={HASSAN_WEB_ORDERS_PATH}
+          />
+        </>
       ) : null}
       {kind === 'customer' ? (
         <QuotationCreateView

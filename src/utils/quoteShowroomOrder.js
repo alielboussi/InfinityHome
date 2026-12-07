@@ -70,10 +70,10 @@ export function buildHassanCustomerQuoteRoutingMetadata(quote, items = []) {
 export function assertSingleShowroomRoute(routes) {
   const set = new Set((routes || []).map((r) => String(r || '').toLowerCase()).filter(Boolean));
   if (set.size > 1) {
-    throw new Error('All lines in one showroom order must use the same workshop (Carpentry or Upholstery).');
+    throw new Error('All lines in one showroom order must use the same workshop (Carpentry, Upholstery, or Aluminum).');
   }
   const only = [...set][0];
-  if (only !== 'carpentry' && only !== 'upholstery') {
+  if (only !== 'carpentry' && only !== 'upholstery' && only !== 'aluminum') {
     throw new Error('Invalid workshop route.');
   }
   return only;
