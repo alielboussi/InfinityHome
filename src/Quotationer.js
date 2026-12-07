@@ -2643,7 +2643,7 @@ function QuoteDescriptionDialog({ open, value, onClose, onSave }) {
   React.useEffect(() => {
     if (!open) return;
     setDraft(htmlToEditableText(value));
-  }, [open]);
+  }, [open, value]);
 
   if (!open || typeof document === 'undefined') return null;
 
