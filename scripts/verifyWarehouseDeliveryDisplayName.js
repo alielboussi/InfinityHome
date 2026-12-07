@@ -29,7 +29,10 @@ const groups = buildDeliveryPrintGroupsFromEntries([{
 
 const {
   applyQuoteOrderDisplayNamesToDeliveryEntries,
+  getQuoteDisplayLines,
   pickQuoteOrderDisplayName,
+  putQuoteDisplayLookup,
+  quoteNumberLookupVariants,
 } = require('../src/utils/quoteOrderDisplayName.js');
 
 assert.strictEqual(
@@ -49,6 +52,24 @@ const overlaid = applyQuoteOrderDisplayNamesToDeliveryEntries([{
 }], [{ name: 'Shoe Rack', name_override: 'Shoe Rack' }]);
 assert.strictEqual(overlaid[0].name, 'Shoe Rack');
 assert.strictEqual(overlaid[0].metadata.assembly_name, 'Shoe Rack');
+
+const mixed = applyQuoteOrderDisplayNamesToDeliveryEntries([{
+  kind: 'assembly',
+  name: '4pcs Nesting Table',
+  metadata: { assembly_name: '4pcs Nesting Table', finished_unit: true },
+}], [
+  { name: '4pcs Nesting Table' },
+  { name: 'Shoe Rack', name_override: 'Shoe Rack' },
+]);
+assert.strictEqual(mixed[0].name, 'Shoe Rack', 'must drop catalog SKU when quote also has the order product name');
+
+assert(quoteNumberLookupVariants('QT#338').includes('338'), 'quote number variants must include the digits');
+const lookup = putQuoteDisplayLookup(new Map(), {
+  quoteId: 'qid-338',
+  quoteNumber: 'QT#338',
+  lines: [{ name: 'Shoe Rack' }],
+});
+assert.strictEqual(getQuoteDisplayLines(lookup, '', 'QT#338')[0].name, 'Shoe Rack');
 
 const quoteKept = formatter.displayName('wardrobe (bedroom)', 'set1');
 assert.strictEqual(

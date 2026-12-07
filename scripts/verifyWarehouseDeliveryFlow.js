@@ -81,6 +81,11 @@ assert(
   'Hassan deliveries must overlay quote product names onto catalog entry names',
 );
 assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseDeliveries.js'), 'utf8')
+    .includes('deliverySessionQuoteNumber'),
+  'Hassan deliveries must resolve quotes by QT number when quote_id is missing',
+);
+assert(
   mobile.includes('if (adminQueueKind) pdfBase64 = \'\''),
   'order/repair WhatsApp must rebuild PDF on the server from quote/repair lines',
 );

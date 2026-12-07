@@ -79,6 +79,7 @@ export function deliveryEntryReceived(entry) {
 export {
   deliveryEntrySkipKitweRetailCatalog,
   deliverySessionQuoteId,
+  deliverySessionQuoteNumber,
   isDeliveryCustomerOrderSession,
   isHassanOrderDeliverySession,
   isQuoteCustomerOrder,
@@ -140,7 +141,13 @@ export function deliverySessionNeedsTickRowFinalize(entries, sessionStatus) {
 
 /** Finished product name stored on packet lines at submit. */
 export function warehousePacketProductName(line) {
-  return String(line?.metadata?.assembly_name || '').trim();
+  const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+  return String(
+    meta.quote_order_name
+    || meta.quote_product_name
+    || meta.assembly_name
+    || '',
+  ).trim();
 }
 
 /** Hassan UI: always show product + packet name. */

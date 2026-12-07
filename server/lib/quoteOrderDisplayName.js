@@ -3,6 +3,7 @@ import {
   formatQuoteOrderLinesTitle,
   mapQuoteItemsToOrderDisplayLines,
   pickQuoteOrderDisplayName,
+  quoteNumberLookupVariants,
 } from '../../src/utils/quoteOrderDisplayName.js';
 
 export {
@@ -10,7 +11,20 @@ export {
   formatQuoteOrderLinesTitle,
   mapQuoteItemsToOrderDisplayLines,
   pickQuoteOrderDisplayName,
+  quoteNumberLookupVariants,
 };
+
+export async function resolveQuoteIdsForDeliveryDisplay(sb, quoteIds = [], quoteNumbers = []) {
+  const ids = new Set((quoteIds || []).map((id) => String(id || '').trim()).filter(Boolean));
+  const variants = [...new Set((quoteNumbers || []).flatMap((n) => quoteNumberLookupVariants(n)))];
+  if (variants.length) {
+    const { data } = await sb.from('quotations').select('id, quote_number').in('quote_number', variants);
+    (data || []).forEach((row) => {
+      if (row?.id) ids.add(String(row.id));
+    });
+  }
+  return [...ids];
+}
 
 async function attachQuoteProducts(sb, items) {
   const list = Array.isArray(items) ? items : [];

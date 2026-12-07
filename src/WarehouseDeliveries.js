@@ -26,6 +26,7 @@ import {
   warehousePacketDisplayLabel,
   warehouseDeliveryReceiverLineKind,
   deliverySessionQuoteId,
+  deliverySessionQuoteNumber,
   resolveDeliverySessionOrderBadges,
 } from './utils/warehouseDelivery';
 import { buildKitweDeliveryWhatsAppText } from './utils/kitweDeliveryWhatsAppAdmin';
@@ -45,7 +46,12 @@ import { applyPortalSnapshot, cacheSet, PORTAL_SWR_TTL_MS } from './utils/staleC
 import { getCurrentUser, canPerformWarehouseKitweReceiver, canManageCatalog } from './accessControl';
 import {
   applyQuoteOrderDisplayNamesToDeliveryEntries,
+  getQuoteDisplayLines,
   mapQuoteItemsToOrderDisplayLines,
+  preferQuoteOrderDisplayLines,
+  putQuoteDisplayLookup,
+  quoteDisplayLinesFromRoutingMeta,
+  quoteNumberLookupVariants,
 } from './utils/quoteOrderDisplayName';
 
 const formatDateTime = (value) => {
@@ -261,11 +267,25 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
       setEntriesBySession(grouped);
 
       const quoteIds = new Set();
+      const quoteNumbers = new Set();
       sessionsList.forEach((session) => {
         const sid = String(session.id || '');
-        const qid = deliverySessionQuoteId(session, grouped[sid] || []);
+        const entries = grouped[sid] || [];
+        const qid = deliverySessionQuoteId(session, entries);
+        const qn = deliverySessionQuoteNumber(session, entries);
         if (qid) quoteIds.add(qid);
+        if (qn) quoteNumbers.add(qn);
       });
+      const numberVariants = [...new Set([...quoteNumbers].flatMap((n) => quoteNumberLookupVariants(n)))];
+      if (numberVariants.length) {
+        const { data: quoteRows } = await db
+          .from('quotations')
+          .select('id, quote_number')
+          .in('quote_number', numberVariants);
+        (quoteRows || []).forEach((row) => {
+          if (row?.id) quoteIds.add(String(row.id));
+        });
+      }
       let routingMap = new Map();
       if (quoteIds.size) {
         const { data: routingRows, error: routingErr } = await db
@@ -282,10 +302,10 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
 
       let quoteLinesMap = new Map();
       if (quoteIds.size) {
-        const { data: quoteItems } = await db
-          .from('quotation_items')
-          .select('*')
-          .in('quotation_id', [...quoteIds]);
+        const [{ data: quoteItems }, { data: quoteHeads }] = await Promise.all([
+          db.from('quotation_items').select('*').in('quotation_id', [...quoteIds]),
+          db.from('quotations').select('id, quote_number').in('id', [...quoteIds]),
+        ]);
         const qpIds = [...new Set((quoteItems || []).map((it) => String(it.quote_product_id || it.product_id || '').trim()).filter(Boolean))];
         let productById = new Map();
         if (qpIds.length) {
@@ -299,8 +319,13 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
           if (!itemsByQuote.has(qid)) itemsByQuote.set(qid, []);
           itemsByQuote.get(qid).push(it);
         });
-        itemsByQuote.forEach((items, qid) => {
-          quoteLinesMap.set(qid, mapQuoteItemsToOrderDisplayLines(items, productById));
+        const numberById = new Map((quoteHeads || []).map((q) => [String(q.id), q.quote_number]));
+        [...quoteIds].forEach((qid) => {
+          const itemLines = mapQuoteItemsToOrderDisplayLines(itemsByQuote.get(qid) || [], productById);
+          const routingLines = quoteDisplayLinesFromRoutingMeta(routingMap.get(qid));
+          const lines = preferQuoteOrderDisplayLines(itemLines, routingLines);
+          const quoteNumber = numberById.get(qid) || '';
+          putQuoteDisplayLookup(quoteLinesMap, { quoteId: qid, quoteNumber, lines });
         });
       }
       setQuoteDisplayById(quoteLinesMap);
@@ -431,11 +456,11 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
 
   const namedDeliveryEntries = useCallback((session, entries) => {
     const qid = deliverySessionQuoteId(session, entries);
-    const fromQuote = qid ? (quoteDisplayById.get(qid) || []) : [];
+    const qn = deliverySessionQuoteNumber(session, entries);
+    const fromQuote = getQuoteDisplayLines(quoteDisplayById, qid, qn);
     const routing = qid ? routingsByQuoteId.get(qid) : null;
-    const lines = fromQuote.length
-      ? fromQuote
-      : (Array.isArray(routing?.lines) ? routing.lines : []);
+    const routingLines = quoteDisplayLinesFromRoutingMeta(routing);
+    const lines = preferQuoteOrderDisplayLines(fromQuote, routingLines);
     return applyQuoteOrderDisplayNamesToDeliveryEntries(entries, lines);
   }, [quoteDisplayById, routingsByQuoteId]);
 

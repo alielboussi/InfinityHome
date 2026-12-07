@@ -58,6 +58,18 @@ export function deliverySessionQuoteId(session, entries = []) {
   return '';
 }
 
+export function deliverySessionQuoteNumber(session, entries = []) {
+  const meta = session?.metadata || {};
+  const fromSession = String(meta.quote_number || '').trim();
+  if (fromSession) return fromSession;
+  const list = Array.isArray(entries) ? entries : [];
+  for (const entry of list) {
+    const n = String(entry?.metadata?.quote_number || '').trim();
+    if (n) return n;
+  }
+  return '';
+}
+
 /** Hassan quotation → production → driver (not Floor 1 catalog replenishment). */
 export function isHassanOrderDeliverySession(session, entries = []) {
   const meta = session?.metadata || {};

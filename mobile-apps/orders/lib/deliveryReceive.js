@@ -52,7 +52,12 @@ export function warehouseDeliverySessionRouteLabel(session) {
 }
 
 export function warehousePacketDisplayLabel(line) {
-  const product = String(line?.metadata?.assembly_name || '').trim();
+  const product = String(
+    line?.metadata?.quote_order_name
+    || line?.metadata?.quote_product_name
+    || line?.metadata?.assembly_name
+    || '',
+  ).trim();
   const packet = String(line?.name || 'Packet').trim();
   const qty = Number(line?.edited_quantity ?? line?.quantity ?? 0) || 0;
   if (deliveryEntryFinishedUnit(line)) {

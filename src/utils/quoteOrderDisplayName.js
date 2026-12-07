@@ -37,20 +37,81 @@ export function mapQuoteItemsToOrderDisplayLines(items, productById = new Map())
     .filter(Boolean);
 }
 
-function quoteLineAssemblyIds(line) {
-  const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
-  return [
-    line?.assembly_id,
-    line?.floor2_assembly_id,
-    line?.catalog_assembly_id,
-    meta.floor2_assembly_id,
-    meta.assembly_id,
-    meta.catalog_assembly_id,
-    meta.product_id,
-  ].map((id) => String(id || '').trim()).filter(Boolean);
+export function quoteDisplayLinesFromRoutingMeta(routingMeta) {
+  const lines = Array.isArray(routingMeta?.lines) ? routingMeta.lines : [];
+  return lines
+    .map((line) => {
+      const name = String(quoteLineOrderDisplayName(line) || line?.name || '').trim();
+      if (!name) return null;
+      return {
+        ...line,
+        name,
+        quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+      };
+    })
+    .filter(Boolean);
 }
 
-export function pickQuoteOrderDisplayName(quoteLines, assemblyId = '', fallback = '') {
+export function preferQuoteOrderDisplayLines(itemLines, routingLines) {
+  const items = (Array.isArray(itemLines) ? itemLines : []).filter((l) => String(l?.name || '').trim());
+  const routing = (Array.isArray(routingLines) ? routingLines : []).filter((l) => String(l?.name || '').trim());
+  if (!items.length) return routing;
+  if (!routing.length) return items;
+  const itemTitle = formatQuoteOrderLinesTitle(items);
+  const routingTitle = formatQuoteOrderLinesTitle(routing);
+  if (itemTitle && routingTitle && itemTitle !== routingTitle) {
+    return [...items, ...routing];
+  }
+  return items;
+}
+
+export function normalizeQuoteNumberKey(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^qt[#\s-]*/i, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function quoteNumberLookupVariants(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return [];
+  const key = normalizeQuoteNumberKey(raw);
+  const out = new Set([raw]);
+  if (key) {
+    out.add(key);
+    out.add(`QT#${key}`);
+    out.add(`QT ${key}`);
+    out.add(`QT${key}`);
+    out.add(`#${key}`);
+  }
+  return [...out];
+}
+
+export function putQuoteDisplayLookup(lookup, { quoteId, quoteNumber, lines } = {}) {
+  const map = lookup instanceof Map ? lookup : new Map();
+  const list = Array.isArray(lines) ? lines : [];
+  const id = String(quoteId || '').trim();
+  const num = String(quoteNumber || '').trim();
+  if (id) map.set(id, list);
+  if (num) map.set(num, list);
+  const key = normalizeQuoteNumberKey(num);
+  if (key) map.set(key, list);
+  return map;
+}
+
+export function getQuoteDisplayLines(lookup, quoteId, quoteNumber) {
+  if (!(lookup instanceof Map)) return [];
+  const id = String(quoteId || '').trim();
+  if (id && lookup.has(id)) return lookup.get(id) || [];
+  const num = String(quoteNumber || '').trim();
+  if (num && lookup.has(num)) return lookup.get(num) || [];
+  const key = normalizeQuoteNumberKey(num);
+  if (key && lookup.has(key)) return lookup.get(key) || [];
+  return [];
+}
+
+export function pickQuoteOrderDisplayName(quoteLines, _assemblyId = '', fallback = '') {
   const lines = (Array.isArray(quoteLines) ? quoteLines : [])
     .map((line) => ({
       ...line,
@@ -58,11 +119,6 @@ export function pickQuoteOrderDisplayName(quoteLines, assemblyId = '', fallback 
     }))
     .filter((line) => line.name);
   if (!lines.length) return String(fallback || '').trim();
-  const aid = String(assemblyId || '').trim();
-  if (aid) {
-    const hit = lines.find((line) => quoteLineAssemblyIds(line).includes(aid));
-    if (hit?.name) return hit.name;
-  }
   if (lines.length === 1) return lines[0].name;
   return formatQuoteOrderLinesTitle(lines) || String(fallback || '').trim();
 }
@@ -77,10 +133,18 @@ export function applyQuoteOrderDisplayNamesToDeliveryEntries(entries, quoteLines
     }))
     .filter((line) => line.name);
   if (!list.length || !named.length) return list;
-  const title = formatQuoteOrderLinesTitle(named);
+  const catalogKeys = new Set(
+    list
+      .flatMap((entry) => [entry?.name, entry?.metadata?.assembly_name])
+      .map((n) => String(n || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const orderNamed = named.filter((line) => !catalogKeys.has(String(line.name || '').trim().toLowerCase()));
+  const useLines = orderNamed.length ? orderNamed : named;
+  const title = formatQuoteOrderLinesTitle(useLines);
   return list.map((entry) => {
     const meta = entry?.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
-    const nextName = pickQuoteOrderDisplayName(named, meta.assembly_id, title);
+    const nextName = pickQuoteOrderDisplayName(useLines, meta.assembly_id, title);
     if (!nextName) return entry;
     const packetId = String(meta.packet_id || '').trim();
     const finishedUnit = meta.finished_unit === true && !packetId;
