@@ -16,6 +16,12 @@ const products = buildCarpentryFinishingCandidates(
       inventory_mode: 'finished',
       metadata: {},
     },
+    {
+      id: 'a4',
+      name: 'UphZero',
+      family_sku: 'SKU4',
+      metadata: { upholstery: { selected: true } },
+    },
   ],
   [
     { assembly_id: 'a1', location_id: floor2, quantity: 3 },
@@ -25,10 +31,11 @@ const products = buildCarpentryFinishingCandidates(
   floor2,
 );
 
-assert.equal(products.length, 2, 'Floor 2 shows carpentry/WIP, not Floor 1 packet catalog at qty 0');
+assert.equal(products.length, 3, 'Floor 2 shows carpentry/WIP/upholstery, not Floor 1 packet catalog at qty 0');
 const byId = Object.fromEntries(products.map((p) => [p.id, p]));
 assert.equal(byId.a1?.floor2_qty, 3);
 assert.equal(byId.a2, undefined, 'Floor 1 packet products stay off Floor 2 until they have Floor 2 WIP');
 assert.equal(byId.a3?.floor2_qty, 0);
+assert.equal(byId.a4?.floor2_qty, 0, 'Upholstery Floor 2 products stay searchable at stock 0');
 
 console.log('verifyCarpentryFinishing: ok');

@@ -129,6 +129,25 @@ const UI_STRINGS = {
     en: 'Search Floor 2 WIP; you can order at stock 0. Manufacture to Floor 2 before the workshop starts the job.',
     ar: 'ابحث عن منتجات الطابق 2؛ يمكن الطلب عند مخزون 0. صنّع إلى الطابق 2 قبل بدء الورشة.',
   },
+  showroomChooseSource: {
+    en: 'Choose Floor 2 WIP or New product.',
+    ar: 'اختر منتج الطابق 2 أو منتج جديد.',
+  },
+  showroomSourceFloor2: { en: 'Floor 2 WIP', ar: 'منتج الطابق 2' },
+  showroomSourceNew: { en: 'New product', ar: 'منتج جديد' },
+  showroomNewIntro: {
+    en: 'Select a workshop first, then add photos and description. The order is sent to that workshop.',
+    ar: 'اختر الورشة أولاً ثم أضف الصور والوصف. يُرسل الطلب لتلك الورشة.',
+  },
+  showroomSelectWorkshopTitle: { en: 'Select workshop', ar: 'اختر الورشة' },
+  showroomSelectWorkshopBody: {
+    en: 'Select Upholstery, Carpentry, or Aluminum before adding products.',
+    ar: 'اختر التنجيد أو النجارة أو الألومنيوم قبل إضافة المنتجات.',
+  },
+  showroomDescription: { en: 'Description details', ar: 'تفاصيل الوصف' },
+  showroomAddPhoto: { en: 'Add photo', ar: 'إضافة صورة' },
+  showroomAddLine: { en: 'Add product line', ar: 'إضافة بند' },
+  showroomWorkshop: { en: 'Workshop', ar: 'الورشة' },
   showroomFloor2Search: { en: 'Search Floor 2 product or SKU', ar: 'بحث منتج أو رمز الطابق 2' },
   showroomFloor2Empty: { en: 'No Floor 2 stock found.', ar: 'لا مخزون في الطابق 2.' },
   showroomFloor2SearchHint: {

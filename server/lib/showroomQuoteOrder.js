@@ -43,33 +43,78 @@ export async function loadFloor2QtyMap(sb, assemblyIds) {
 /**
  * Create a zero-price showroom quote from Floor 2 WIP lines and send to production immediately.
  */
+function collectLineImageUrls(line) {
+  const urls = [];
+  const push = (val) => {
+    const url = String(val || '').trim();
+    if (url && !urls.includes(url)) urls.push(url);
+  };
+  if (Array.isArray(line?.line_image_urls)) line.line_image_urls.forEach(push);
+  push(line?.line_image_url);
+  return urls;
+}
+
 export async function createShowroomQuoteAndSend(sb, body, user) {
   const linesIn = Array.isArray(body?.lines) ? body.lines : [];
-  if (!linesIn.length) throw new Error('Add at least one Floor 2 product.');
+  if (!linesIn.length) throw new Error('Add at least one showroom product.');
 
   const assemblyIds = linesIn.map((l) => String(l.assembly_id || '').trim()).filter(Boolean);
-  if (assemblyIds.length !== linesIn.length) throw new Error('Each line must include assembly_id.');
-
-  const { data: assemblies, error: asmErr } = await sb
-    .from('warehouse_assemblies')
-    .select('id, name, family_sku, metadata, category_id, image_url')
-    .in('id', assemblyIds);
-  if (asmErr) throw new Error(asmErr.message || 'Failed to load products');
-  const asmById = new Map((assemblies || []).map((a) => [String(a.id), a]));
+  let asmById = new Map();
+  if (assemblyIds.length) {
+    const { data: assemblies, error: asmErr } = await sb
+      .from('warehouse_assemblies')
+      .select('id, name, family_sku, metadata, category_id, image_url')
+      .in('id', assemblyIds);
+    if (asmErr) throw new Error(asmErr.message || 'Failed to load products');
+    asmById = new Map((assemblies || []).map((a) => [String(a.id), a]));
+  }
 
   const routes = [];
   const normalizedLines = [];
   for (const line of linesIn) {
     const aid = String(line.assembly_id || '').trim();
+    const qty = Math.max(1, Math.floor(Number(line.quantity) || 0));
+    const description = String(line.description || '').trim() || null;
+    const images = collectLineImageUrls(line);
+    if (!aid) {
+      if (!description && !images.length) {
+        throw new Error('New product lines need a description or at least one photo.');
+      }
+      const route = String(line.route || '').toLowerCase();
+      routes.push(route);
+      const name = String(line.name || '').trim() || 'Showroom product';
+      normalizedLines.push({
+        kind: 'custom',
+        assembly: null,
+        assembly_id: '',
+        quantity: qty,
+        route,
+        name,
+        description,
+        images,
+      });
+      continue;
+    }
     const asm = asmById.get(aid);
     if (!asm) throw new Error(`Unknown Floor 2 product: ${aid}`);
-    const qty = Math.max(1, Math.floor(Number(line.quantity) || 0));
     const route = String(line.route || inferShowroomWorkshopRoute(asm)).toLowerCase();
     routes.push(route);
-    normalizedLines.push({ assembly: asm, assembly_id: aid, quantity: qty, route });
+    const floor2Img = asm.metadata?.floor2_image_url || asm.image_url || null;
+    if (floor2Img) images.unshift(floor2Img);
+    normalizedLines.push({
+      kind: 'floor2',
+      assembly: asm,
+      assembly_id: aid,
+      quantity: qty,
+      route,
+      name: String(asm.name || '').trim(),
+      description,
+      images: [...new Set(images.filter(Boolean))],
+    });
   }
 
   const workshopRoute = assertSingleShowroomRoute(routes);
+  // Floor 2 on-hand may be 0 at create; workshop start still uses assertFloor2StockForQuoteItems.
   const qtyMap = await loadFloor2QtyMap(sb, assemblyIds);
 
   const nowIso = new Date().toISOString();
@@ -94,24 +139,29 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
   if (insErr) throw new Error(insErr.message || 'Failed to create showroom quote');
 
   const itemRows = normalizedLines.map((line, idx) => {
-    const name = String(line.assembly.name || '').trim();
+    const name = String(line.name || line.assembly?.name || '').trim();
+    const isCustom = line.kind === 'custom';
+    const images = line.images || [];
     return {
       id: newUuid(),
       quotation_id: quoteId,
       quote_product_id: null,
       product_id: null,
       name_override: name,
-      description: null,
+      description: line.description || null,
       unit_id: null,
       quantity: resolveQuoteLineQuantity(line.quantity, 0),
       unit_price: 0,
       sort_order: idx + 1,
       metadata: {
         showroom_order: true,
-        floor2_assembly_id: line.assembly_id,
-        floor2_image_url: line.assembly.metadata?.floor2_image_url || line.assembly.image_url || null,
+        showroom_new_product: isCustom,
+        floor2_assembly_id: isCustom ? null : line.assembly_id,
+        floor2_image_url: isCustom ? (images[0] || null) : (line.assembly?.metadata?.floor2_image_url || line.assembly?.image_url || images[0] || null),
+        line_image_url: images[0] || null,
+        line_image_urls: images.length ? images : undefined,
         production_route: line.route,
-        floor2_stock_at_order: qtyMap.get(line.assembly_id) ?? 0,
+        floor2_stock_at_order: isCustom ? null : (qtyMap.get(line.assembly_id) ?? 0),
       },
     };
   });
@@ -120,7 +170,8 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
   if (itemsErr) throw new Error(itemsErr.message || 'Failed to save quote lines');
 
   const lineSummary = itemRows.map((it) => buildProductionLineSummaryRow(it));
-  const primary_assembly_id = normalizedLines[0].assembly_id;
+  const primary_assembly_id = normalizedLines.find((l) => l.assembly_id)?.assembly_id || null;
+  const hasFloor2 = normalizedLines.some((l) => l.kind === 'floor2');
 
   const { data: existingRoute } = await sb.from(ROUTING).select('*').eq('quote_id', quoteId).maybeSingle();
   const routeRow = {
@@ -133,7 +184,8 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
       primary_assembly_id,
       quote_number,
       lines: lineSummary,
-      floor2_source: true,
+      floor2_source: hasFloor2,
+      showroom_new_product: !hasFloor2,
     },
     updated_at: nowIso,
   };

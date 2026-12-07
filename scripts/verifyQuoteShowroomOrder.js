@@ -27,8 +27,18 @@ const showroomCreateSrc = [
   read('src/ShowroomOrderCreate.js'),
 ].join('\n');
 assert(showroomCreateSrc.includes('createShowroomQuoteAndSend'), 'Showroom create must call API');
-assert(showroomCreateSrc.includes('if (!q) return []'), 'Showroom create must hide products until search');
+assert(showroomCreateSrc.includes('if (!q || !workshopRoute) return []'), 'Showroom create must hide products until search and workshop');
+assert(showroomCreateSrc.includes('sourceMode'), 'Showroom create must support Floor 2 vs new product source');
+assert(showroomCreateSrc.includes("useState('')"), 'Showroom workshop route must start unselected');
+assert(showroomCreateSrc.includes('Select Upholstery, Carpentry, or Aluminum before adding products.'), 'Showroom must require workshop before products');
+assert(read('mobile-apps/orders/screens/ShowroomOrderCreateScreen.js').includes('showroomSelectWorkshopBody'), 'Orders app must require workshop before products');
+assert(read('src/HassanOrderCreatePage.js').includes('showroomSource'), 'Hassan new order must force Floor 2 WIP vs New product');
+assert(read('src/Quotationer.js').includes('line_image_urls'), 'Hassan quote lines must support multiple pasted photos');
+assert(read('src/Quotationer.js').includes('quotes-line-image-thumb__remove'), 'Hassan quote line photos must have remove control');
+assert(read('server/lib/showroomQuoteOrder.js').includes('showroom_new_product'), 'Showroom API must accept photo+description new products');
 assert(!read('server/lib/showroomQuoteOrder.js').includes('Insufficient Floor 2 stock for'), 'Showroom create must allow Floor 2 qty 0 at order time');
+assert(read('src/components/HassanShowroomOrderForm.js').includes('carpentryProducts'), 'Showroom Floor 2 picker must include carpentry catalog at stock 0');
+assert(read('src/utils/carpentryFinishingView.js').includes('inUpholstery'), 'Floor 2 WIP list must include upholstery catalog at stock 0');
 assert(read('server/lib/showroomQuoteOrder.js').includes('assertFloor2StockForQuoteItems'), 'Floor 2 stock gate required before workshop start');
 assert(read('server/lib/showroomQuoteOrder.js').includes('computeFloor2ShortfallForQuoteLines'), 'quote list must compute Floor 2 shortfall');
 assert(read('server/lib/paintingProductionJobs.js').includes('Showroom order requires Floor 2 WIP before painting'), 'showroom painting must require Floor 2');

@@ -38,6 +38,8 @@ export default function ShowroomOrderCreateScreen({
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [sourceMode, setSourceMode] = useState(null);
+  const [workshopRoute, setWorkshopRoute] = useState('');
 
   const load = useCallback(async () => {
     if (!allowed) return;
@@ -58,22 +60,26 @@ export default function ShowroomOrderCreateScreen({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return [];
+    if (!q || !workshopRoute) return [];
     return products.filter((p) => {
       const name = String(p.name || '').toLowerCase();
       const sku = String(p.family_sku || '').toLowerCase();
+      const route = String(p.workshop_route || 'carpentry').toLowerCase();
+      if (route !== workshopRoute) return false;
       return name.includes(q) || sku.includes(q);
     });
-  }, [products, search]);
-
-  const cartRoute = cart.length ? String(cart[0].route || '').toLowerCase() : '';
+  }, [products, search, workshopRoute]);
 
   const addLine = (product) => {
+    if (!workshopRoute) {
+      Alert.alert(tUi('showroomSelectWorkshopTitle', locale), tUi('showroomSelectWorkshopBody', locale));
+      return;
+    }
     const aid = String(product.assembly_id || '').trim();
     if (!aid) return;
     const stockQty = Math.max(0, Number(product.quantity) || 0);
     const route = String(product.workshop_route || 'carpentry').toLowerCase();
-    if (cart.length && cartRoute && cartRoute !== route) {
+    if (route !== workshopRoute) {
       Alert.alert(
         tUi('showroomMixedWorkshopTitle', locale),
         tUi('showroomMixedWorkshopBody', locale),
@@ -84,9 +90,11 @@ export default function ShowroomOrderCreateScreen({
     setCart((prev) => [...prev, {
       assembly_id: aid,
       name: product.name,
-      route,
+      route: workshopRoute,
       stockQty,
       quantity: 1,
+      description: '',
+      image_urls: [productImage(product)].filter(Boolean),
       image_url: productImage(product),
     }]);
   };
@@ -94,21 +102,29 @@ export default function ShowroomOrderCreateScreen({
   const setLineQty = (aid, text) => {
     const n = Math.max(1, Math.floor(Number(text) || 1));
     setCart((prev) => prev.map((l) => (
-      l.assembly_id === aid ? { ...l, quantity: n } : l
+      (l.assembly_id || l.id) === aid ? { ...l, quantity: n } : l
     )));
   };
 
-  const removeLine = (aid) => setCart((prev) => prev.filter((l) => l.assembly_id !== aid));
+  const removeLine = (aid) => setCart((prev) => prev.filter((l) => (l.assembly_id || l.id) !== aid));
 
   const submit = async () => {
+    if (!workshopRoute) {
+      Alert.alert(tUi('showroomSelectWorkshopTitle', locale), tUi('showroomSelectWorkshopBody', locale));
+      return;
+    }
     if (!cart.length || busy) return;
     setBusy(true);
     try {
       const res = await createOrdersShowroomQuote(
         cart.map((l) => ({
-          assembly_id: l.assembly_id,
+          assembly_id: l.assembly_id || undefined,
+          name: l.name,
           quantity: l.quantity,
-          route: l.route,
+          route: workshopRoute,
+          description: l.description,
+          line_image_urls: l.image_urls || (l.image_url ? [l.image_url] : []),
+          line_image_url: l.image_url || (l.image_urls || [])[0] || '',
         })),
       );
       const dept = res.route === 'carpentry' ? tUi('routeCarpentry', locale) : tUi('routeUpholstery', locale);
@@ -138,6 +154,56 @@ export default function ShowroomOrderCreateScreen({
       accessHint={accessHint}
       onRefreshAccess={onRefreshAccess}
     >
+      {!sourceMode ? (
+        <View style={{ marginBottom: 16 }}>
+          <Text style={[kiosk.hint, { marginBottom: 10 }]}>{tUi('showroomChooseSource', locale)}</Text>
+          <Pressable style={[kiosk.btn, { marginBottom: 8 }]} onPress={() => { setSourceMode('floor2'); setCart([]); setWorkshopRoute(''); }}>
+            <Text style={kiosk.btnText}>{tUi('showroomSourceFloor2', locale)}</Text>
+          </Pressable>
+          <Pressable style={kiosk.btn} onPress={() => { setSourceMode('new'); setCart([]); setWorkshopRoute(''); }}>
+            <Text style={kiosk.btnText}>{tUi('showroomSourceNew', locale)}</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+          <Pressable onPress={() => { setSourceMode('floor2'); setCart([]); setWorkshopRoute(''); }}>
+            <Text style={{ fontWeight: sourceMode === 'floor2' ? '800' : '600', color: theme.primary }}>
+              {tUi('showroomSourceFloor2', locale)}
+            </Text>
+          </Pressable>
+          <Pressable onPress={() => { setSourceMode('new'); setCart([]); setWorkshopRoute(''); }}>
+            <Text style={{ fontWeight: sourceMode === 'new' ? '800' : '600', color: theme.primary }}>
+              {tUi('showroomSourceNew', locale)}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+      {sourceMode === 'new' ? (
+        <Text style={[kiosk.hint, { marginBottom: 8 }]}>{tUi('showroomNewIntro', locale)}</Text>
+      ) : null}
+      {sourceMode ? (
+        <View style={{ marginBottom: 12 }}>
+          <Text style={[kiosk.hint, { marginBottom: 8, fontWeight: '800' }]}>{tUi('workshopRoute', locale)}</Text>
+          {['upholstery', 'carpentry', 'aluminum'].map((id) => (
+            <Pressable
+              key={id}
+              style={[kiosk.btn, { marginBottom: 8 }, workshopRoute === id ? null : { opacity: 0.72 }]}
+              onPress={() => { setWorkshopRoute(id); setCart([]); }}
+            >
+              <Text style={kiosk.btnText}>
+                {id === 'upholstery' ? tUi('routeUpholstery', locale)
+                  : id === 'carpentry' ? tUi('routeCarpentry', locale)
+                    : tUi('routeAluminum', locale)}
+              </Text>
+            </Pressable>
+          ))}
+          {!workshopRoute ? (
+            <Text style={kiosk.hint}>{tUi('showroomSelectWorkshopBody', locale)}</Text>
+          ) : null}
+        </View>
+      ) : null}
+      {sourceMode === 'floor2' && workshopRoute ? (
+      <>
       <Text style={[kiosk.hint, { marginBottom: 8 }]}>{tUi('showroomCreateIntro', locale)}</Text>
       <TextInput
         value={search}
@@ -182,45 +248,81 @@ export default function ShowroomOrderCreateScreen({
           }}
         />
       )}
+      </> : null}
 
+      {sourceMode === 'new' && workshopRoute ? (
+        <Pressable
+          style={[kiosk.btn, { marginBottom: 10 }]}
+          onPress={() => setCart((prev) => [...prev, {
+            assembly_id: '',
+            id: `custom-${Date.now()}`,
+            name: 'Showroom product',
+            route: workshopRoute,
+            quantity: 1,
+            description: '',
+            image_urls: [],
+          }])}
+        >
+          <Text style={kiosk.btnText}>{tUi('showroomAddLine', locale)}</Text>
+        </Pressable>
+      ) : null}
+
+      {sourceMode ? (
+      <>
       <Text style={[styles.cartTitle, { color: theme.text }]}>{tUi('showroomCartTitle', locale)}</Text>
       {!cart.length ? (
         <Text style={kiosk.hint}>{tUi('showroomCartEmpty', locale)}</Text>
       ) : (
         cart.map((line) => (
-          <View key={line.assembly_id} style={[kiosk.card, styles.cartLine]}>
-            {line.image_url ? (
-              <Image source={{ uri: line.image_url }} style={styles.cartThumb} resizeMode="cover" />
+          <View key={line.assembly_id || line.id} style={[kiosk.card, styles.cartLine]}>
+            {(line.image_url || line.image_urls?.[0]) ? (
+              <Image source={{ uri: line.image_url || line.image_urls[0] }} style={styles.cartThumb} resizeMode="cover" />
             ) : null}
             <Text style={styles.pickName}>{line.name}</Text>
+            <TextInput
+              value={line.description || ''}
+              onChangeText={(t) => setCart((prev) => prev.map((l) => (
+                (l.assembly_id || l.id) === (line.assembly_id || line.id) ? { ...l, description: t } : l
+              )))}
+              placeholder={tUi('showroomDescription', locale)}
+              placeholderTextColor={theme.textDim}
+              style={[kiosk.input, { marginTop: 6, minHeight: 64 }]}
+              multiline
+            />
             <View style={styles.qtyRow}>
               <Text style={kiosk.hint}>{tUi('qty', locale)}</Text>
               <TextInput
                 keyboardType="number-pad"
                 value={String(line.quantity)}
-                onChangeText={(t) => setLineQty(line.assembly_id, t)}
+                onChangeText={(t) => setLineQty(line.assembly_id || line.id, t)}
                 style={[kiosk.input, styles.qtyInput]}
               />
-              <Text style={kiosk.hint}>
-                {tUi('showroomStockLabel', locale)}: {line.stockQty ?? 0}
-              </Text>
+              {line.assembly_id ? (
+                <Text style={kiosk.hint}>
+                  {tUi('showroomStockLabel', locale)}: {line.stockQty ?? 0}
+                </Text>
+              ) : null}
             </View>
-            <Pressable onPress={() => removeLine(line.assembly_id)}>
+            <Pressable onPress={() => removeLine(line.assembly_id || line.id)}>
               <Text style={{ color: theme.primary, fontWeight: '700' }}>{tUi('remove', locale)}</Text>
             </Pressable>
           </View>
         ))
       )}
+      </>
+      ) : null}
 
+      {sourceMode ? (
       <Pressable
-        style={[kiosk.btn, styles.submitBtn, (!cart.length || busy) && styles.submitDisabled]}
-        disabled={!cart.length || busy}
+        style={[kiosk.btn, styles.submitBtn, (!workshopRoute || !cart.length || busy) && styles.submitDisabled]}
+        disabled={!workshopRoute || !cart.length || busy}
         onPress={submit}
       >
         <Text style={kiosk.btnText}>
           {busy ? tUi('saving', locale) : tUi('showroomCreateSubmit', locale)}
         </Text>
       </Pressable>
+      ) : null}
     </OrdersScreenShell>
   );
 }

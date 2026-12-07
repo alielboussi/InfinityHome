@@ -645,7 +645,7 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
   if (isFloor2Card) {
     const { assertFloor2CardCanStartTimer } = await import('./quoteProductionFloor2LineDeduct.js');
     await assertFloor2CardCanStartTimer(sb, scopedLines);
-  } else if (!split) {
+  } else if (!split && meta.showroom_order !== true) {
     const { assertFloor2StockForQuoteItems } = await import('./showroomQuoteOrder.js');
     await assertFloor2StockForQuoteItems(sb, items);
   }

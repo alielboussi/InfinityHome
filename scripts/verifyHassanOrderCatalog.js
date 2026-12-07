@@ -73,6 +73,7 @@ try {
   const showroom = read('src/components/HassanShowroomOrderForm.js');
   assert(!showroom.includes('Showroom orders can only use products with Floor 2 stock.'), 'showroom must allow qty 0');
   assert(showroom.includes('Lines can be added at stock 0'), 'showroom helper must mention qty 0');
+  assert(showroom.includes('carpentryProducts'), 'showroom Floor 2 search must include 0-qty carpentry catalog');
 
   console.log('verifyHassanOrderCatalog: OK');
 } catch (e) {

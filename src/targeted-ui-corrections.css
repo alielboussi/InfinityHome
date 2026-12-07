@@ -1,0 +1,312 @@
+/* Targeted layout corrections for the eight audited portal routes. */
+
+/* —— Card-as-button: restore light surfaces and stacked content —— */
+body.enterprise-theme button.user-activity-summary-card,
+body.enterprise-theme button.warehouse-delivery-card {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  white-space: normal !important;
+  line-height: 1.35 !important;
+  text-align: left !important;
+  gap: 0 !important;
+  box-shadow: none !important;
+}
+
+body.enterprise-theme button.user-activity-summary-card {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border: 1px solid #dbe3ec !important;
+  padding: 14px 16px !important;
+}
+
+body.enterprise-theme button.user-activity-summary-card.is-active {
+  background: #eff6ff !important;
+  border-color: #93c5fd !important;
+}
+
+body.enterprise-theme .user-activity-summary-name,
+body.enterprise-theme .user-activity-summary-email,
+body.enterprise-theme .user-activity-summary-count {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+body.enterprise-theme .user-activity-summary-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+body.enterprise-theme .user-activity-header-actions button {
+  width: auto !important;
+  flex: 0 0 auto !important;
+}
+
+body.enterprise-theme .user-activity-filters {
+  align-items: center;
+}
+
+body.enterprise-theme .user-activity-page .user-activity-input,
+body.enterprise-theme .user-activity-page .user-activity-select {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+}
+
+/* Warehouse delivery cards — light surface, navy title, readable body */
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #e2e8f0 !important;
+  min-height: 0;
+}
+
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card *,
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__title,
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__line,
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__progress,
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__type-badge {
+  color: #0f172a !important;
+}
+
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__title {
+  color: #1e3a5f !important;
+  text-align: left;
+}
+
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__banner {
+  justify-content: flex-start;
+  text-align: left;
+  padding-left: 0;
+}
+
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__body,
+body.enterprise-theme .warehouse-deliveries-page .warehouse-delivery-card__progress {
+  text-align: left;
+}
+
+/* —— Customers: phone row + field heights —— */
+body.enterprise-theme .customers-page-container .phone-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+body.enterprise-theme .customers-page-container .phone-row select,
+body.enterprise-theme .customers-page-container .phone-row input,
+body.enterprise-theme .customers-page-container .customer-form input,
+body.enterprise-theme .customers-page-container .customer-form select {
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  margin: 0 !important;
+}
+
+body.enterprise-theme .customers-page-container .phone-row select {
+  width: 5.5rem !important;
+  min-width: 5.5rem !important;
+  max-width: 5.5rem !important;
+  flex: 0 0 5.5rem;
+}
+
+body.enterprise-theme .customers-page-container .phone-row input {
+  flex: 1 1 auto;
+  width: auto !important;
+  min-width: 0;
+}
+
+body.enterprise-theme .customers-page-container .form-actions button {
+  width: auto !important;
+  flex: 0 0 auto !important;
+}
+
+/* —— All Sales: date picker + payment row —— */
+body.enterprise-theme .pos-date-field {
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+body.enterprise-theme .pos-date-field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.enterprise-theme .pos-date-field input.pos-control:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+body.enterprise-theme .pos-date-field input.pos-control[type="text"],
+body.enterprise-theme .pos-date-field .pos-date,
+body.enterprise-theme .pos-date-field .pos-date.pos-compact,
+body.enterprise-theme .pos-date-field .pos-date-picker-btn,
+body.enterprise-theme .pos-date-field button {
+  border: 0 !important;
+  border-width: 0 !important;
+  border-radius: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+body.enterprise-theme .pos-date-field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):focus,
+body.enterprise-theme .pos-date-field input.pos-control:focus,
+body.enterprise-theme .pos-date-field .pos-control:focus,
+body.enterprise-theme .pos-date-field .pos-date-picker-btn:focus {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+}
+
+body.enterprise-theme .pos-date-picker-btn {
+  width: 36px !important;
+  min-width: 36px !important;
+  flex: 0 0 36px !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  border-left: 0 !important;
+}
+
+body.enterprise-theme .payment-row {
+  align-items: center;
+}
+
+body.enterprise-theme .payment-row > * {
+  margin: 0 !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  box-sizing: border-box;
+}
+
+body.enterprise-theme .payment-row .remove-btn {
+  width: auto !important;
+  max-width: none !important;
+  justify-self: start;
+  padding: 0 12px !important;
+}
+
+/* —— Layby actions —— */
+body.enterprise-theme .layby-actions-cell {
+  min-width: 300px;
+  max-width: none;
+}
+
+body.enterprise-theme .layby-actions-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+}
+
+body.enterprise-theme .layby-mgmt-container .layby-row-btn {
+  width: auto !important;
+  flex: 0 0 auto;
+  white-space: nowrap !important;
+  min-height: 32px !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+}
+
+body.enterprise-theme .layby-mgmt-container .layby-row-btn--wide {
+  grid-column: auto;
+}
+
+body.enterprise-theme .layby-mgmt-container .layby-row-btn--edit:not(:disabled) {
+  background: #fff !important;
+  color: #1e3a5f !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+body.enterprise-theme .layby-mgmt-container .layby-row-btn--delete {
+  background: #fee2e2 !important;
+  color: #b91c1c !important;
+  border: 1px solid #fecaca !important;
+}
+
+body.enterprise-theme .layby-export-btn {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  padding: 0 !important;
+}
+
+/* —— Ledger —— */
+body.enterprise-theme .ledger-page-btn,
+body.enterprise-theme .ledger-page-btn.stock-periods-btn {
+  width: auto !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+  height: 36px !important;
+  padding: 0 14px !important;
+}
+
+/* —— Sent deliveries toolbar —— */
+body.enterprise-theme .sent-deliveries-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+body.enterprise-theme .sent-deliveries-toolbar input[type="search"] {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 36px;
+}
+
+body.enterprise-theme .sent-deliveries-toolbar button {
+  width: auto !important;
+  height: 36px !important;
+  flex: 0 0 auto !important;
+}
+
+body.enterprise-theme .sent-deliveries-page h1 {
+  text-align: left;
+}
+
+/* —— Production intake —— */
+body.enterprise-theme .production-admin-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+}
+
+body.enterprise-theme .production-admin-head h2 {
+  text-align: left;
+  width: auto;
+}
+
+body.enterprise-theme .production-admin-head__actions {
+  justify-content: flex-end;
+}
+
+body.enterprise-theme .production-admin-head__actions .report-link,
+body.enterprise-theme .production-admin-head__actions button {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 14px !important;
+  width: auto !important;
+  box-sizing: border-box;
+  border-radius: 8px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+body.enterprise-theme .production-admin-report-link {
+  background: #fff !important;
+  color: #1e3a5f !important;
+  border: 1px solid #cbd5e1 !important;
+}
+
+body.enterprise-theme .production-admin-head__actions button.report-link {
+  background: var(--navy-primary, #1e3a5f) !important;
+  color: #fff !important;
+  border: 1px solid #152c49 !important;
+}
