@@ -59,8 +59,8 @@ for (const rel of i18nPaths) {
 
 const showroomForm = ['src/components/HassanShowroomOrderForm.js', 'src/ShowroomOrderCreate.js']
   .map((rel) => ({ rel, body: read(rel) }))
-  .find((f) => f.body.includes("if (!q) return []"));
-assert(showroomForm, 'showroom create must stay search-only (HassanShowroomOrderForm or ShowroomOrderCreate)');
+  .find((f) => f.body.includes('if (!q || !workshopRoute) return []'));
+assert(showroomForm, 'showroom create must stay search-only until workshop and search (HassanShowroomOrderForm or ShowroomOrderCreate)');
 assert(read('src/Quotationer.js').includes('addItemFromFloor2'), 'web quotationer Floor 2 picker');
 assert(read('server/lib/quoteProductionRouting.js').includes('floor2_shortfalls'), 'API must expose Floor 2 shortfalls on quote list');
 assert(read('server/lib/showroomQuoteOrder.js').includes('computeFloor2ShortfallForQuoteLines'), 'showroomQuoteOrder shortfall helper');
