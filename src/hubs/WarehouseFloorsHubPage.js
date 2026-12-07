@@ -51,11 +51,13 @@ export default function WarehouseFloorsHubPage() {
 
   if (section === 'warehouses') {
     const isAll = floor === 'all';
+    const farmDef = FARM_GROUP_WAREHOUSE_DEFS.find((d) => d.key === String(floor || '').toLowerCase());
+    const warehouseTitle = isAll ? 'Warehouses' : (farmDef?.label || farmDef?.name || 'Warehouses');
     return (
       <div className="portal-hub-page warehouse-floors-hub">
         <div className="portal-hub-page__chrome page-header-row">
           <PortalHubBar
-            title="Warehouses"
+            title={warehouseTitle}
             viewLabel="View"
             viewValue="warehouses"
             viewOptions={SECTION_OPTIONS}
@@ -86,7 +88,11 @@ export default function WarehouseFloorsHubPage() {
     <div className="portal-hub-page warehouse-floors-hub">
       <div className="portal-hub-page__chrome page-header-row">
         <PortalHubBar
-          title="Floors"
+          title={
+            String(floor) === '2'
+              ? 'Floor 2'
+              : (String(floor).toLowerCase() === 'floors' ? 'Floors' : 'Floor 1')
+          }
           viewLabel="View"
           viewValue="floors"
           viewOptions={SECTION_OPTIONS}
