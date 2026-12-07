@@ -98,7 +98,7 @@ export default function SoldDeliverSignatureScreen({ route, navigation }) {
         print_groups: out.print_groups || printGroups,
       }).catch(() => {});
 
-      goDashboardThenOpenNote(navigation, {
+      await goDashboardThenOpenNote(navigation, {
         deliveryNumber: out.delivery_number || deliveryNumber,
         driverName: resolvedDriver,
         driverPhone: resolvedDriverPhone,
@@ -110,7 +110,7 @@ export default function SoldDeliverSignatureScreen({ route, navigation }) {
         documentKind: 'sold_delivery',
         customerName: out.customer_name || customerName,
         customerPhone: out.customer_phone || customerPhone,
-      });
+      }, { locale });
     } catch (err) {
       setError(err?.message || tUi('soldDeliverFailed', locale));
     } finally {

@@ -61,10 +61,11 @@ export async function sendDeliveryNotePdfToCloudPrinter({
   const filename = String(pdfFilename || `Delivery_${num}.pdf`).replace(/[^\w.-]+/g, '_') || `Delivery_${num}.pdf`;
   const mailSubject = String(subject || '').trim() || `Delivery ${num}`;
 
+  // No email body: Epson Email Print otherwise prints a cover sheet
+  // (sender / subject / "Attached files") before the PDF.
   await sendEmail({
     to,
     subject: mailSubject,
-    text: '.',
     pdfBuffer: buffer,
     pdfFilename: filename.endsWith('.pdf') ? filename : `${filename}.pdf`,
   });

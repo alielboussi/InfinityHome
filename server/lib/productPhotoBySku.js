@@ -64,16 +64,34 @@ async function loadProductImageBySku(db, sku) {
   return pickImageUrl(product, images);
 }
 
-function assemblyImageUrl(assembly) {
+function isFarmCatalogAssemblyRow(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return meta.farm_catalog === true || meta.farm_warehouse_product === true;
+}
+
+function assemblyCatalogImageUrl(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
   const candidates = [
     assembly?.image_url,
     assembly?.cover_image_url,
     assembly?.thumbnail_url,
     assembly?.photo_url,
+    meta.image_url,
+    meta.photo_url,
+    meta.thumbnail_url,
   ];
   const raw = candidates.map((v) => String(v || '').trim()).find(Boolean) || '';
   if (!raw) return '';
   return rewriteLegacyProductImageUrl(raw) || raw;
+}
+
+function assemblyImageUrl(assembly, { allowWip = false } = {}) {
+  const catalog = assemblyCatalogImageUrl(assembly);
+  if (catalog) return catalog;
+  if (!allowWip) return '';
+  const wip = readWarehouseFloor2WipImageUrl(assembly);
+  if (!wip) return '';
+  return rewriteLegacyProductImageUrl(wip) || wip;
 }
 
 function skuLookupCandidates(sku) {
@@ -93,39 +111,80 @@ function skuLookupCandidates(sku) {
   return out;
 }
 
-async function findWarehouseAssemblyByFamilySku(db, sku) {
+const ASSEMBLY_PHOTO_SELECT = 'id, family_sku, image_url, cover_image_url, thumbnail_url, metadata';
+
+function skuKeysMatch(rowSku, targetKey, candidateKeys) {
+  const raw = String(rowSku || '').trim();
+  if (candidateKeys.has(raw) || candidateKeys.has(raw.toUpperCase()) || candidateKeys.has(raw.toLowerCase())) {
+    return true;
+  }
+  return normalizeWarehouseSkuKey(raw) === targetKey;
+}
+
+async function findWarehouseAssembliesByFamilySku(db, sku) {
   const candidates = skuLookupCandidates(sku);
-  if (!candidates.size) return null;
+  if (!candidates.size) return [];
+  const found = [];
+  const seen = new Set();
 
   for (const candidate of candidates) {
     const { data: rows, error } = await db
       .from('warehouse_assemblies')
-      .select('id, family_sku, image_url, cover_image_url, metadata')
-      .eq('family_sku', candidate)
-      .limit(1);
-    if (!error && Array.isArray(rows) && rows[0]) {
-      return rows[0];
-    }
+      .select(ASSEMBLY_PHOTO_SELECT)
+      .eq('family_sku', candidate);
+    if (error || !Array.isArray(rows)) continue;
+    rows.forEach((row) => {
+      const id = String(row?.id || '');
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      found.push(row);
+    });
   }
+
+  if (found.length) return found;
 
   const targetKey = normalizeWarehouseSkuKey(
     normalizeWarehouseProductSku(sku) || String(sku || '').trim(),
   );
-  if (!targetKey) return null;
+  if (!targetKey) return [];
 
   const { data: assemblies, error: listErr } = await db
     .from('warehouse_assemblies')
-    .select('id, family_sku, image_url, cover_image_url, metadata');
-  if (listErr || !Array.isArray(assemblies)) return null;
+    .select(ASSEMBLY_PHOTO_SELECT);
+  if (listErr || !Array.isArray(assemblies)) return [];
 
-  return assemblies.find(
-    (row) => normalizeWarehouseSkuKey(row?.family_sku) === targetKey,
-  ) || null;
+  return assemblies.filter((row) => {
+    const id = String(row?.id || '');
+    if (!id || seen.has(id)) return false;
+    if (!skuKeysMatch(row?.family_sku, targetKey, candidates)) return false;
+    seen.add(id);
+    return true;
+  });
 }
 
-async function loadWarehouseAssemblyImageByFamilySku(db, sku) {
-  const assembly = await findWarehouseAssemblyByFamilySku(db, sku);
-  return assemblyImageUrl(assembly);
+function pickPhotoFromAssemblies(assemblies, { allowWip = false } = {}) {
+  const rows = Array.isArray(assemblies) ? assemblies : [];
+  const catalogHits = rows
+    .map((row) => ({
+      row,
+      url: assemblyCatalogImageUrl(row),
+      farm: isFarmCatalogAssemblyRow(row),
+    }))
+    .filter((hit) => hit.url);
+  const farmHit = catalogHits.find((hit) => hit.farm);
+  if (farmHit) return farmHit.url;
+  if (catalogHits[0]) return catalogHits[0].url;
+  if (!allowWip) return '';
+  for (const row of rows) {
+    const wip = assemblyImageUrl(row, { allowWip: true });
+    if (wip) return wip;
+  }
+  return '';
+}
+
+async function loadWarehouseAssemblyImageByFamilySku(db, sku, { allowWip = true } = {}) {
+  const assemblies = await findWarehouseAssembliesByFamilySku(db, sku);
+  return pickPhotoFromAssemblies(assemblies, { allowWip });
 }
 
 async function loadAssemblyImageForPacket(db, packet) {
@@ -142,7 +201,7 @@ async function loadAssemblyImageForPacket(db, packet) {
   if (!assemblyId) return '';
   const { data: assembly, error: aErr } = await db
     .from('warehouse_assemblies')
-    .select('image_url, cover_image_url')
+    .select('image_url, cover_image_url, thumbnail_url, metadata')
     .eq('id', assemblyId)
     .maybeSingle();
   if (aErr || !assembly) return '';
@@ -171,11 +230,13 @@ async function loadWarehousePacketImageBySku(db, sku) {
 }
 
 async function loadWarehouseFloor2WipImageByFamilySku(db, sku) {
-  const assembly = await findWarehouseAssemblyByFamilySku(db, sku);
-  if (!assembly) return '';
-  const wip = readWarehouseFloor2WipImageUrl(assembly);
-  if (!wip) return '';
-  return rewriteLegacyProductImageUrl(wip) || wip;
+  const assemblies = await findWarehouseAssembliesByFamilySku(db, sku);
+  for (const row of assemblies) {
+    const wip = readWarehouseFloor2WipImageUrl(row);
+    if (!wip) continue;
+    return rewriteLegacyProductImageUrl(wip) || wip;
+  }
+  return pickPhotoFromAssemblies(assemblies, { allowWip: false });
 }
 
 export async function resolveProductImageUrlForSku(db, sku, { photoFloor } = {}) {
@@ -187,7 +248,7 @@ export async function resolveProductImageUrlForSku(db, sku, { photoFloor } = {})
   }
   const fromProduct = await loadProductImageBySku(db, sku);
   if (fromProduct) return fromProduct;
-  const fromAssembly = await loadWarehouseAssemblyImageByFamilySku(db, sku);
+  const fromAssembly = await loadWarehouseAssemblyImageByFamilySku(db, sku, { allowWip: true });
   if (fromAssembly) return fromAssembly;
   return loadWarehousePacketImageBySku(db, sku);
 }

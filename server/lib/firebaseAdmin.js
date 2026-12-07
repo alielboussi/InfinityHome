@@ -45,6 +45,11 @@ export function getFirebaseAdminApp() {
     admin.initializeApp({
       credential: admin.credential.cert(serviceAccount),
     });
+    try {
+      admin.firestore().settings({ ignoreUndefinedProperties: true });
+    } catch {
+      /* settings already applied */
+    }
   }
   initialized = true;
   return admin.apps[0];

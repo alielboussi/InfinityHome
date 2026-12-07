@@ -78,10 +78,8 @@ export default function DashboardScreen({
     }
     const payload = { ...pending };
     navigation.setParams({ pendingDeliveryNote: undefined });
-    const timer = setTimeout(() => {
-      void outputDeliveryNote({ copies: 1, ...payload }).catch(() => {});
-    }, 300);
-    return () => clearTimeout(timer);
+    void outputDeliveryNote({ copies: 1, ...payload }).catch(() => {});
+    return undefined;
   }, [navigation, route?.params?.pendingDeliveryNote]));
 
   const allTiles = [

@@ -1084,6 +1084,8 @@ const UI_STRINGS = {
   pushPrefRepairsHint: { en: 'Repair jobs assigned to this workshop.', ar: 'إصلاحات مخصصة لهذه الورشة.' },
   pushPrefPainting: { en: 'Painting', ar: 'الدهان' },
   pushPrefPaintingHint: { en: 'Jobs sent to painting.', ar: 'مهام أُرسلت إلى الدهان.' },
+  dashFloor2ToFarm: { en: 'Factory to Farm', ar: 'من المصنع إلى المزرعة' },
+  deliveryFloor2ToFarmSignatureTitle: { en: 'Factory to Farm — signature', ar: 'من المصنع إلى المزرعة — التوقيع' },
   deliveryFarmContinue: { en: 'Continue', ar: 'متابعة' },
   deliveryFarmSend: { en: 'Send', ar: 'إرسال' },
   deliveryFarmDestFloor1: { en: 'Floor 1', ar: 'الطابق 1' },
@@ -1091,6 +1093,10 @@ const UI_STRINGS = {
   deliveryFarmDestWarehouse: { en: 'Factory', ar: 'المصنع' },
   deliveryFarmDestKitwe: { en: 'Kitwe', ar: 'كيتوي' },
   deliveryFarmTitle: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
+  deliveryFarmSaveFailed: {
+    en: 'Could not save the delivery note. Stock was restored. Try Send again.',
+    ar: 'تعذر حفظ إذن التسليم. تمت إعادة الكميات. حاول الإرسال مرة أخرى.',
+  },
   deliveryFarmFromFixed: { en: 'From {name}', ar: 'من {name}' },
   deliveryFarmSourceTitle: { en: 'Farm', ar: 'المزرعة' },
   deliveryFarmDestTitle: { en: 'Deliver to', ar: 'التسليم إلى' },
@@ -1115,6 +1121,8 @@ const UI_STRINGS = {
   deliveryFarmAlertEmptyCartBody: { en: 'Add products before continuing.', ar: 'أضف منتجات قبل المتابعة.' },
   deliveryFarmOnHand: { en: 'On hand: {n}', ar: 'المتوفر: {n}' },
   deliveryFarmQtyLabel: { en: 'Quantity', ar: 'الكمية' },
+  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
+  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
   deliveryFarmQtyMax: { en: 'Max {n}', ar: 'الحد {n}' },
   deliveryFarmAddToCart: { en: 'Add to cart', ar: 'إضافة إلى السلة' },
   deliveryFarmScanTitle: { en: 'Quantity', ar: 'الكمية' },
@@ -1171,10 +1179,6 @@ const UI_STRINGS = {
   deliveryFarmSetupFarmMissing: { en: 'Farm Warehouse is not configured.', ar: 'مستودع المزرعة غير مُعدّ.' },
   deliveryPrintEpsonSend: { en: 'Print on Epson L3250', ar: 'طباعة على Epson L3250' },
 
-  dashFloor2ToFarm: { en: 'Factory to Farm', ar: 'من المصنع إلى المزرعة' },
-  deliveryFloor2ToFarmSignatureTitle: { en: 'Factory to Farm — signature', ar: 'من المصنع إلى المزرعة — التوقيع' },
-  deliveryFarmQtyLabelBoxes: { en: 'Boxes', ar: 'صناديق' },
-  deliveryFarmBoxHint: { en: '1 box = {n} pieces', ar: 'صندوق واحد = {n} قطعة' },
 };
 
 const PRESET_I18N = {

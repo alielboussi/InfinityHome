@@ -22,9 +22,12 @@ function mapSubmitError(err, locale) {
   if (code === 'capture_failed') {
     return tUi('deliverySignatureCaptureFailed', locale);
   }
-  const msg = formatWarehouseMobileApiError(err?.message, '');
+  const msg = formatWarehouseMobileApiError(err?.message || err, '');
   if (/unknown op/i.test(msg)) {
     return tUi('deliverySubmitApiNotDeployed', locale);
+  }
+  if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value|delivery note/i.test(String(err?.message || msg))) {
+    return tUi('deliveryFarmSaveFailed', locale);
   }
   return msg || tUi('deliverySubmitFailed', locale);
 }
@@ -126,7 +129,7 @@ export default function FarmSendSignatureScreen({ route, navigation }) {
         print_groups: printGroupsResolved,
       }).catch(() => {});
 
-      goDashboardThenOpenNote(navigation, {
+      await goDashboardThenOpenNote(navigation, {
         deliveryNumber: dn,
         driverName,
         dispatchedBy: dispatchedByName,
@@ -135,7 +138,7 @@ export default function FarmSendSignatureScreen({ route, navigation }) {
         printGroups: printGroupsResolved,
         submittedAt,
         documentKind,
-      });
+      }, { locale });
     } catch (err) {
       const msg = mapSubmitError(err, locale);
       Alert.alert(tUi('dashFloor2ToFarm', locale), msg);

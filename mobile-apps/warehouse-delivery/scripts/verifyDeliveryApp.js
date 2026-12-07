@@ -42,6 +42,10 @@ try {
     metro.includes('shouldResolvePeerFromApp') || metro.includes('deliveryKitPeerSet'),
     'metro must pin deliveryKit peer deps to this app node_modules (duplicate RNCSafeAreaProvider)',
   );
+  assert(
+    metro.includes('resolveDeliveryKitRelative'),
+    'metro must resolve deliveryKit relative imports from disk after materialize',
+  );
   const kitDir = path.join(appRoot, 'deliveryKit');
   const kitMaterialized = fs.existsSync(path.join(kitDir, '.standalone-materialized'));
   const kitHasScreens = fs.existsSync(path.join(kitDir, 'screens', 'KitweSendHomeScreen.js'));
@@ -135,6 +139,14 @@ try {
     kitMobileApi.includes('export function mapFarmWarehouseSetupError'),
     'warehouseMobileApi must map farm setup errors (otherwise Floor 1/farm session errors crash)',
   );
+  assert(
+    fs.readFileSync(path.join(appRoot, 'shared', 'warehouseMobileApi.js'), 'utf8').includes('Cannot use "undefined" as a Firestore value'),
+    'warehouseMobileApi must map Firestore undefined errors to a friendly message',
+  );
+  assert(
+    fs.readFileSync(path.join(appRoot, 'deliveryKit', 'lib', 'productionKioskI18n.js'), 'utf8').includes('deliveryFarmSaveFailed'),
+    'deliveryFarmSaveFailed i18n required for farm send errors',
+  );
 
   const kitweHome = fs.readFileSync(
     path.join(appRoot, 'deliveryKit', 'screens', 'KitweSendHomeScreen.js'),
@@ -154,6 +166,18 @@ try {
   assert(
     kitweHome.includes('filterAssembliesForDeliveryFloor2Farm'),
     'Farm send (same screen as Floor 1) must filter Floor 2 catalog',
+  );
+  assert(
+    kitweHome.includes('pickManufactureFloor2ImageUrl'),
+    'Factory to Farm cards must use Floor 2 images only',
+  );
+  assert(
+    kitweHome.includes('farmGridQtyLabel') && kitweHome.includes('farmSendFloor2Qty'),
+    'Factory to Farm cards must show Floor 2 product qty',
+  );
+  assert(
+    kitweHome.includes('farmSendFloor2DebitDisabled'),
+    'Factory to Farm must disable Floor 2 debit when qty is negative',
   );
   assert(kitweHome.includes("'delivery-session-open'"), 'Kitwe send must open delivery session');
   assert(
@@ -338,11 +362,34 @@ try {
   assert(unified.includes('cardCustomer'), 'Orders queue cards must show customer');
   assert(unified.includes('cardDepartment'), 'Orders queue cards must show department');
   assert(unified.includes('cardQuoteNo'), 'Orders queue cards must show quote #');
+  assert(unified.includes('cardSentBy'), 'Orders queue cards must show who sent the job to delivery');
+  assert(unified.includes('JobHandoffTrailInlay'), 'Orders queue cards must include handoff trail inlay');
+  assert(
+    fs.existsSync(path.join(appRoot, 'shared', 'jobHandoffTrail.js')),
+    'warehouse-delivery/shared/jobHandoffTrail.js must exist (Metro remaps deliveryKit/shared here)',
+  );
+  assert(
+    fs.existsSync(path.join(appRoot, 'shared', 'components', 'JobHandoffTrailInlay.js')),
+    'warehouse-delivery/shared/components/JobHandoffTrailInlay.js must exist for Metro watchFolders',
+  );
+  assert(orderQueue.includes('cardSentBy'), 'Delivery Orders cards must show who queued the delivery');
   assert(unified.includes('KitweSendSignature'), 'Deliver order must open driver + signature screen');
   assert(!unified.includes('DeliveryDestinationBadges'), 'Orders badges must be department name only');
   assert(
     fs.existsSync(path.join(appRoot, 'deliveryKit', 'lib', 'goDashboardThenOpenNote.js')),
     'goDashboardThenOpenNote.js required so submit opens the delivery note from Dashboard',
+  );
+  const goDashNote = fs.readFileSync(
+    path.join(appRoot, 'deliveryKit', 'lib', 'goDashboardThenOpenNote.js'),
+    'utf8',
+  );
+  assert(
+    goDashNote.includes('outputDeliveryNote') && goDashNote.includes('await outputDeliveryNote'),
+    'submit must print the note immediately (not defer to a Dashboard timer that gets cancelled)',
+  );
+  assert(
+    fs.existsSync(path.join(appRoot, 'delivery-overlays', 'lib', 'goDashboardThenOpenNote.js')),
+    'delivery-overlays must keep immediate Epson print after submit across materialize',
   );
   const overlayPrint = path.join(appRoot, 'delivery-overlays', 'lib', 'printDeliveryNoteHtml.js');
   assert(
@@ -453,6 +500,9 @@ try {
     'filterPainting',
     'cardSource',
     'cardQuoteNo',
+    'cardSentBy',
+    'handoffTrailBtn',
+    'handoff_sent_to_delivery',
     'dashDeliveryRepairs',
     'dashDeliveryOrders',
     'deliveryRepairQueueEmpty',

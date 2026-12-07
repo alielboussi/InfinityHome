@@ -104,7 +104,10 @@ export default function WarehouseFromFarmSignatureScreen({ route, navigation }) 
         creditDestination: submitResult?.credit_destination || creditDestination,
       });
     } catch (err) {
-      const msg = formatWarehouseMobileApiError(err?.message, tUi('deliverySubmitFailed', locale));
+      const raw = formatWarehouseMobileApiError(err?.message || err, '');
+      const msg = /not a valid Firestore document|Cannot use "undefined" as a Firestore value|delivery note/i.test(String(err?.message || raw))
+        ? tUi('deliveryFarmSaveFailed', locale)
+        : (raw || tUi('deliverySubmitFailed', locale));
       Alert.alert(tUi('deliveryFarmToWarehouseTitle', locale), msg);
     } finally {
       setBusy(false);

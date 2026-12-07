@@ -37,6 +37,10 @@ export const DELIVERY_HUB_I18N = {
   deliveryFarmDestWarehouse: { en: 'Factory', ar: 'المصنع' },
   deliveryFarmDestKitwe: { en: 'Kitwe', ar: 'كيتوي' },
   deliveryFarmTitle: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },
+  deliveryFarmSaveFailed: {
+    en: 'Could not save the delivery note. Stock was restored. Try Send again.',
+    ar: 'تعذر حفظ إذن التسليم. تمت إعادة الكميات. حاول الإرسال مرة أخرى.',
+  },
   deliveryFarmFromFixed: { en: 'From {name}', ar: 'من {name}' },
   deliveryFarmDestTitle: { en: 'Deliver to', ar: 'التسليم إلى' },
   deliveryFarmDestPlaceholder: { en: 'Choose destination', ar: 'اختر الوجهة' },
@@ -56,6 +60,7 @@ export const DELIVERY_HUB_I18N = {
   cardQuoteNo: { en: 'Quote #', ar: 'رقم العرض' },
   cardSentBy: { en: 'Sent by', ar: 'أرسله' },
   handoffTrailBtn: { en: 'Handoff trail', ar: 'مسار التسليم' },
+  handoffTrailEmpty: { en: 'No handoff history yet', ar: 'لا يوجد مسار تسليم بعد' },
   handoffTrailTitle: { en: 'Order handoff', ar: 'تسليم الطلب' },
   handoff_received_accepted: { en: '{alias} received & accepted the order', ar: '{alias} استلم الطلب وقبله' },
   handoff_sent_to_painting: { en: '{alias} sent the order for painting', ar: '{alias} أرسل الطلب للدهانات' },

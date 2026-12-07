@@ -230,11 +230,8 @@ export function filterAssembliesForDeliveryFloor2Farm(catalog) {
     const farmMeta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
     if (farmMeta.farm_catalog === true || farmMeta.farm_warehouse_product === true) return false;
     const id = String(assembly.id);
-    const qty = Math.max(
-      0,
-      Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0) || 0,
-    );
-    return qty > 0;
+    const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+    return Number.isFinite(qty) && Math.trunc(qty) !== 0;
   });
 }
 `;
@@ -341,6 +338,34 @@ export function isLikelyNetworkError(err) {`,
   writePatchFile(filePath, s);
 }
 
+function patchWarehouseMobileApiFirestoreUndefined(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  let s = fs.readFileSync(filePath, 'utf8');
+  if (s.includes('Cannot use "undefined" as a Firestore value')) return;
+  const needle = "if (trimmed === '[object Object]') return fallback;";
+  if (!s.includes(needle)) return;
+  s = s.replace(
+    needle,
+    `${needle}
+    if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value/i.test(trimmed)) {
+      return 'Could not save the delivery note. Farm and destination qty were restored. Try Send again.';
+    }`,
+  );
+  const objNeedle = "if (typeof msg === 'string' && msg.trim() && msg !== '[object Object]') return msg.trim();";
+  if (s.includes(objNeedle)) {
+    s = s.replace(
+      objNeedle,
+      `if (typeof msg === 'string' && msg.trim() && msg !== '[object Object]') {
+      if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value/i.test(msg)) {
+        return 'Could not save the delivery note. Farm and destination qty were restored. Try Send again.';
+      }
+      return msg.trim();
+    }`,
+    );
+  }
+  writePatchFile(filePath, s);
+}
+
 function patchWarehouseMobileApiErrorCode(filePath) {
   if (!fs.existsSync(filePath)) return;
   let s = fs.readFileSync(filePath, 'utf8');
@@ -382,6 +407,7 @@ function patchDeliveryHubI18n(filePath) {
     ["deliveryFarmDestWarehouse", "  deliveryFarmDestWarehouse: { en: 'Factory', ar: 'المصنع' },"],
     ["deliveryFarmDestKitwe", "  deliveryFarmDestKitwe: { en: 'Kitwe', ar: 'كيتوي' },"],
     ["deliveryFarmTitle", "  deliveryFarmTitle: { en: 'Farm Deliveries', ar: 'تسليمات المزرعة' },"],
+    ["deliveryFarmSaveFailed", "  deliveryFarmSaveFailed: { en: 'Could not save the delivery note. Stock was restored. Try Send again.', ar: 'تعذر حفظ إذن التسليم. تمت إعادة الكميات. حاول الإرسال مرة أخرى.' },"],
     ["deliveryFarmFromFixed", "  deliveryFarmFromFixed: { en: 'From {name}', ar: 'من {name}' },"],
     ["deliveryFarmSourceTitle", "  deliveryFarmSourceTitle: { en: 'Farm', ar: 'المزرعة' },"],
     ["deliveryFarmDestTitle", "  deliveryFarmDestTitle: { en: 'Deliver to', ar: 'التسليم إلى' },"],
@@ -461,6 +487,15 @@ function patchDeliveryHubI18n(filePath) {
     ["cardCustomer", "  cardCustomer: { en: 'Customer', ar: 'الزبون' },"],
     ["cardDepartment", "  cardDepartment: { en: 'Department', ar: 'القسم' },"],
     ["cardQuoteNo", "  cardQuoteNo: { en: 'Quote #', ar: 'رقم العرض' },"],
+    ["cardSentBy", "  cardSentBy: { en: 'Sent by', ar: 'أرسله' },"],
+    ["handoffTrailBtn", "  handoffTrailBtn: { en: 'Handoff trail', ar: 'مسار التسليم' },"],
+    ["handoffTrailTitle", "  handoffTrailTitle: { en: 'Order handoff', ar: 'تسليم الطلب' },"],
+    ["handoff_received_accepted", "  handoff_received_accepted: { en: '{alias} received & accepted the order', ar: '{alias} استلم الطلب وقبله' },"],
+    ["handoff_sent_to_painting", "  handoff_sent_to_painting: { en: '{alias} sent the order for painting', ar: '{alias} أرسل الطلب للدهانات' },"],
+    ["handoff_painting_accepted", "  handoff_painting_accepted: { en: '{alias} accepted the order for painting', ar: '{alias} قبل الطلب في الدهانات' },"],
+    ["handoff_sent_to_delivery", "  handoff_sent_to_delivery: { en: '{alias} sent the order to the delivery queue', ar: '{alias} أرسل الطلب إلى طابور التوصيل' },"],
+    ["handoff_collected_by_driver", "  handoff_collected_by_driver: { en: '{alias} collected the order', ar: '{alias} استلم الطلب للتوصيل' },"],
+    ["handoff_delivered", "  handoff_delivered: { en: '{alias} delivered the order', ar: '{alias} سلّم الطلب' },"],
     ["deliveryFarmSetupFloor2Missing", "  deliveryFarmSetupFloor2Missing: { en: 'Warehouse Floor 2 is not configured.', ar: 'مستودع الطابق 2 غير مُعدّ.' },"],
     ["deliveryFarmSetupFarmMissing", "  deliveryFarmSetupFarmMissing: { en: 'Farm Warehouse is not configured.', ar: 'مستودع المزرعة غير مُعدّ.' },"],
   ];
@@ -581,6 +616,17 @@ function patchDeliveryHubI18n(filePath) {
 function patchDeliveryOrderQueue(filePath) {
   if (!fs.existsSync(filePath)) return;
   let s = fs.readFileSync(filePath, 'utf8');
+  if (!s.includes("tUi('cardSentBy'")) {
+    s = s.replace(
+      /\{item\.quote_number \? \(\r?\n\s+<Text style=\{\[kiosk\.hint, \{ textAlign \}\]\}>\{textForDisplay\(item\.quote_number, ''\)\}<\/Text>\r?\n\s+\) : null\}/,
+      `{item.quote_number ? (
+                <Text style={[kiosk.hint, { textAlign }]}>{textForDisplay(item.quote_number, '')}</Text>
+              ) : null}
+              <Text style={[kiosk.hint, { textAlign }]}>
+                {tUi('cardSentBy', locale)}: {textForDisplay(item.queued_by_alias, '—')}
+              </Text>`,
+    );
+  }
   s = s.replace(
     /import \{ printGroupsFromQuoteLines \} from '\.\.\/\.\.\/\.\.\/\.\.\/src\/utils\/warehouseDeliveryPrintGroups\.js';/,
     "import { printGroupsFromQuoteLines } from '../lib/warehouseOrderPrintGroups.js';",
@@ -662,12 +708,29 @@ export function kioskModalBottomPad(insets) {
   writePatchFile(filePath, s);
 }
 
+function copyHandoffTrailIntoAppShared() {
+  const files = [
+    ['shared', 'jobHandoffTrail.js'],
+    ['shared', 'components', 'JobHandoffTrailInlay.js'],
+  ];
+  for (const parts of files) {
+    const rel = path.join(...parts);
+    const src = path.join(kitRoot, rel);
+    const dest = path.join(appRoot, rel);
+    if (!fs.existsSync(src)) continue;
+    copyFileRobust(src, dest);
+  }
+}
+
 function main() {
   require('./ensureDeliveryQuotePrintUtils').main?.();
   copyDirMerge(overlaysRoot, kitRoot);
+  copyHandoffTrailIntoAppShared();
   require('./vendorDeliverySrcUtils').main();
   patchWarehouseMobileApiErrorCode(path.join(kitRoot, 'shared', 'warehouseMobileApi.js'));
   patchWarehouseMobileApiErrorCode(path.join(appRoot, 'shared', 'warehouseMobileApi.js'));
+  patchWarehouseMobileApiFirestoreUndefined(path.join(kitRoot, 'shared', 'warehouseMobileApi.js'));
+  patchWarehouseMobileApiFirestoreUndefined(path.join(appRoot, 'shared', 'warehouseMobileApi.js'));
   patchWarehouseMobileApiFarmSetupError(path.join(kitRoot, 'shared', 'warehouseMobileApi.js'));
   patchWarehouseMobileApiFarmSetupError(path.join(appRoot, 'shared', 'warehouseMobileApi.js'));
   patchKioskNavLayout(path.join(kitRoot, 'lib', 'kioskLayout.js'));

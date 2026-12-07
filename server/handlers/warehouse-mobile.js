@@ -1517,19 +1517,24 @@ async function opFarmDeliveryCatalog(user) {
 
 async function opFarmDeliverySubmit(body, user) {
   await assertFarmDeliveryAccess(user);
-  const groups = Array.isArray(body.groups) ? body.groups : [];
-  if (groups.length) {
-    return opDeliverySubmit(
-      {
-        ...body,
-        document_kind: 'farm_delivery',
-      },
-      user,
-      { skipAccessCheck: true },
-    );
+  try {
+    const groups = Array.isArray(body.groups) ? body.groups : [];
+    if (groups.length) {
+      return await opDeliverySubmit(
+        {
+          ...body,
+          document_kind: 'farm_delivery',
+        },
+        user,
+        { skipAccessCheck: true },
+      );
+    }
+    const { submitFarmDeliverySimple } = await import('../lib/farmWarehouseDelivery.js');
+    return await submitFarmDeliverySimple(getService(), body, user);
+  } catch (err) {
+    const { farmReturnSubmitUserMessage } = await import('../lib/farmWarehouseDelivery.js');
+    throw new Error(farmReturnSubmitUserMessage(err));
   }
-  const { submitFarmDeliverySimple } = await import('../lib/farmWarehouseDelivery.js');
-  return submitFarmDeliverySimple(getService(), body, user);
 }
 
 async function opFarmReturnCatalog(user, body) {
@@ -4123,11 +4128,19 @@ function deliveryEntryBoxMetadata(shipment) {
 }
 
 function stripUndefinedMetadata(metadata) {
-  const out = {};
-  Object.entries(metadata || {}).forEach(([key, val]) => {
-    if (val !== undefined) out[key] = val;
-  });
-  return out;
+  if (Array.isArray(metadata)) {
+    return metadata.map(stripUndefinedMetadata).filter((item) => item !== undefined);
+  }
+  if (metadata && typeof metadata === 'object' && Object.getPrototypeOf(metadata) === Object.prototype) {
+    const out = {};
+    Object.entries(metadata).forEach(([key, val]) => {
+      if (val === undefined) return;
+      const next = stripUndefinedMetadata(val);
+      if (next !== undefined) out[key] = next;
+    });
+    return out;
+  }
+  return metadata;
 }
 
 async function discardFailedDeliverySubmitDraft(sb, sessionId) {
@@ -4776,7 +4789,7 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
     submitted_at: now,
     total_qty: totalCartons,
     created_by_name: session.created_by_name || userAlias || null,
-    metadata: {
+    metadata: stripUndefinedMetadata({
       ...(session.metadata || {}),
       ...(isFarmDelivery ? {} : repairSessionMeta),
       ...(isFarmDelivery ? {} : orderSessionMeta),
@@ -4803,7 +4816,7 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
         customer_driver_phone: customerDriverPhone,
         customer_driver_signed: true,
       } : {}),
-    },
+    }),
   }).eq('id', sessionId);
   if (updErr) throw new Error(updErr.message || 'Failed to submit delivery');
 

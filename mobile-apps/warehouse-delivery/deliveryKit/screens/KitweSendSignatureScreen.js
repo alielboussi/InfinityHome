@@ -188,7 +188,7 @@ export default function KitweSendSignatureScreen({ route, navigation }) {
         partial_delivery: partialDelivery,
       }).catch(() => {});
 
-      goDashboardThenOpenNote(navigation, {
+      await goDashboardThenOpenNote(navigation, {
         deliveryNumber: printNoteNumber || deliveryNumber,
         driverName: resolvedDriverName,
         driverPhone: resolvedDriverPhone,
@@ -201,7 +201,7 @@ export default function KitweSendSignatureScreen({ route, navigation }) {
         customerName: noteCustomerName,
         customerPhone: noteCustomerPhone,
         partialDelivery,
-      });
+      }, { locale });
     } catch (err) {
       try {
         await warehouseMobileRequest('delivery-draft-discard', { session_id: sessionId });

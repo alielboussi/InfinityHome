@@ -602,10 +602,22 @@ export async function createFarmCatalogProduct(sb, {
   };
 }
 
+const farmDuplicateServerInFlight = new Map();
+
 /** Copy a farm catalog product (photo, dims, category, Cat. #, routes) onto a new random SKU. Stock starts at 0. */
 export async function duplicateFarmCatalogProduct(sb, { assemblyId }) {
   const aid = String(assemblyId || '').trim();
   if (!aid) throw new Error('assembly_id is required.');
+  const pending = farmDuplicateServerInFlight.get(aid);
+  if (pending) return pending;
+  const run = duplicateFarmCatalogProductOnce(sb, aid).finally(() => {
+    farmDuplicateServerInFlight.delete(aid);
+  });
+  farmDuplicateServerInFlight.set(aid, run);
+  return run;
+}
+
+async function duplicateFarmCatalogProductOnce(sb, aid) {
   const { data: source, error } = await sb
     .from('warehouse_assemblies')
     .select('*')
@@ -885,7 +897,7 @@ export async function submitFarmDeliverySimple(sb, body, user) {
       name: line.name || farmAsm.name || line.assembly_id,
       sku: line.sku || farmAsm.family_sku || '',
       quantity: line.quantity,
-      metadata: {
+      metadata: farmFirestoreMetadata({
         assembly_id: farmAsm.id,
         source_assembly_id: line.assembly_id,
         finished_unit: true,
@@ -895,7 +907,7 @@ export async function submitFarmDeliverySimple(sb, body, user) {
         received_at: now,
         stock_deduct_location_id: floor2Id,
         stock_credit_location_id: farmId,
-      },
+      }),
     });
     printGroups.push({
       assembly_name: line.name || line.assembly_id,
@@ -927,7 +939,7 @@ export async function submitFarmDeliverySimple(sb, body, user) {
   }
 
   const dispatchedBy = String(body.dispatched_by_name || body.dispatchedByName || user?.user_metadata?.full_name || user?.full_name || '').trim();
-  const metadata = {
+  const metadata = farmFirestoreMetadata({
     ...(session.metadata || {}),
     document_kind: 'farm_delivery',
     driver_name: driverName,
@@ -936,19 +948,23 @@ export async function submitFarmDeliverySimple(sb, body, user) {
     print_groups: printGroups,
     submitted_at: now,
     skip_print: false,
-  };
+  });
 
-  const { error: updErr } = await sb
-    .from('warehouse_delivery_sessions')
-    .update({
-      status: 'submitted',
-      submitted_at: now,
-      transfer_datetime: now,
-      total_qty: totalQty,
-      metadata,
-    })
-    .eq('id', sessionId);
-  if (updErr) throw new Error(updErr.message || 'Failed to submit farm delivery');
+  try {
+    const { error: updErr } = await sb
+      .from('warehouse_delivery_sessions')
+      .update({
+        status: 'submitted',
+        submitted_at: now,
+        transfer_datetime: now,
+        total_qty: totalQty,
+        metadata,
+      })
+      .eq('id', sessionId);
+    if (updErr) throw new Error(updErr.message || 'Failed to submit farm delivery');
+  } catch (err) {
+    throw new Error(farmReturnSubmitUserMessage(err));
+  }
 
   return {
     session_id: sessionId,
@@ -1208,6 +1224,30 @@ export function farmReturnSubmitUserMessage(err) {
   return msg || 'Failed to submit farm return';
 }
 
+function stripUndefinedDeep(value) {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    return value.map(stripUndefinedDeep).filter((item) => item !== undefined);
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out = {};
+    Object.entries(value).forEach(([key, nested]) => {
+      if (nested === undefined) return;
+      const next = stripUndefinedDeep(nested);
+      if (next !== undefined) out[key] = next;
+    });
+    return out;
+  }
+  return value;
+}
+
+function farmFirestoreMetadata(meta, { kitweCredit = false } = {}) {
+  const next = stripUndefinedDeep(meta && typeof meta === 'object' ? { ...meta } : {}) || {};
+  delete next.kitwe_products_credit;
+  if (kitweCredit === true) next.kitwe_products_credit = true;
+  return next;
+}
+
 /**
  * Farm → Factory warehouse (same SKU, debit Farm / credit Factory) or Farm → Kitwe (credit on Hassan accept).
  * Driver + signature required. A4 PDF + WhatsApp share from the app.
@@ -1428,7 +1468,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
       name: line.name || farmAsm?.name || line.assembly_id,
       sku: line.sku || farmAsm?.family_sku || '',
       quantity: moveQty,
-      metadata: {
+      metadata: farmFirestoreMetadata({
         assembly_id: creditAssemblyId,
         farm_assembly_id: line.assembly_id,
         finished_unit: true,
@@ -1443,9 +1483,8 @@ export async function submitFarmReturnDelivery(sb, body, user) {
         stock_credit_location_id: creditLocationId,
         credit_destination: destKey,
         ...(farmDeliveryCreditPortal(destKey) ? { credit_portal: farmDeliveryCreditPortal(destKey) } : {}),
-        ...(toKitwe ? { kitwe_products_credit: true } : {}),
         ...kitweBoxMeta,
-      },
+      }, { kitweCredit: toKitwe }),
     });
     shareGroups.push({
       assembly_name: line.name || line.assembly_id,
@@ -1472,7 +1511,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     resolvedSignatureUrl = firebaseStoragePublicUrl('warehouse-delivery-signatures', objectPath) || '';
   }
 
-  const metadata = {
+  const metadata = farmFirestoreMetadata({
     ...(session.metadata || {}),
     document_kind: 'farm_return',
     delivery_flow: 'farm_return',
@@ -1491,7 +1530,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     skip_print: false,
     hassan_alert_pending: toKitwe,
     ...(toKitwe ? { hassan_alert_at: now } : {}),
-  };
+  }, { kitweCredit: toKitwe });
 
   const { error: updErr } = await sb
     .from('warehouse_delivery_sessions')

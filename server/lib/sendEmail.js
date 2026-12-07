@@ -75,14 +75,18 @@ export async function sendEmail({
     attachments.push(await attachmentFromUrl(pdfUrl, pdfFilename || 'receipt.pdf'));
   }
 
-  await transporter.sendMail({
+  const mail = {
     from: cfg.from,
     to: recipient,
     subject: String(subject || 'Infinity Home receipt'),
-    text: text || undefined,
-    html: html || undefined,
     attachments,
-  });
+  };
+  const textBody = String(text || '').trim();
+  const htmlBody = String(html || '').trim();
+  if (textBody) mail.text = textBody;
+  if (htmlBody) mail.html = htmlBody;
+
+  await transporter.sendMail(mail);
 
   return { ok: true };
 }

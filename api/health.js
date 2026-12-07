@@ -105,8 +105,8 @@ async function handleProductPhoto(req, res) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     const where = photoFloor === 'floor2'
-      ? 'Floor 2 WIP photo'
-      : 'Floor 1 catalog photo';
+      ? 'Floor 2 / farm catalog photo'
+      : 'warehouse catalog photo';
     res.end(
       `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Photo not ready</title></head>`
       + `<body style="font-family:sans-serif;padding:1.5rem">`

@@ -11,12 +11,20 @@ export function formatWarehouseMobileApiError(value, fallback = 'Request failed'
   if (typeof value === 'string') {
     const trimmed = value.trim();
     if (trimmed === '[object Object]') return fallback;
+    if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value/i.test(trimmed)) {
+      return 'Could not save the delivery note. Farm and destination qty were restored. Try Send again.';
+    }
     return trimmed || fallback;
   }
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   if (typeof value === 'object') {
     const msg = value.message;
-    if (typeof msg === 'string' && msg.trim() && msg !== '[object Object]') return msg.trim();
+    if (typeof msg === 'string' && msg.trim() && msg !== '[object Object]') {
+      if (/not a valid Firestore document|Cannot use "undefined" as a Firestore value/i.test(msg)) {
+        return 'Could not save the delivery note. Farm and destination qty were restored. Try Send again.';
+      }
+      return msg.trim();
+    }
     if (typeof msg === 'number' || typeof msg === 'boolean') return String(msg);
     if (msg && typeof msg === 'object' && typeof msg.message === 'string' && msg.message.trim()) {
       return msg.message.trim();

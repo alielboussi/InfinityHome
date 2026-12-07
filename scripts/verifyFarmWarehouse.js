@@ -95,6 +95,15 @@ assert(farmDel.includes('insertWarehouseCloneFromFarm'), 'farm→Floor 1 clone c
 assert(farmDel.includes('floor1Catalog: true'), 'farm→Floor 1 credit uses Floor 1 catalog clone');
 assert(farmDel.includes('stockReversals'), 'farm send must restore qty if the delivery note fails to save');
 assert(farmDel.includes('farmReturnSubmitUserMessage'), 'farm send must hide Firestore undefined errors');
+assert(farmDel.includes('farmFirestoreMetadata'), 'farm send must strip undefined Firestore metadata');
+assert(
+  fs.readFileSync(path.join(root, 'server/handlers/warehouse-mobile.js'), 'utf8').includes('stripUndefinedMetadata({'),
+  'Floor 2→Farm submit must strip undefined session metadata',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/firebaseAdmin.js'), 'utf8').includes('ignoreUndefinedProperties'),
+  'Firestore admin must ignore undefined properties',
+);
 assert(farmDel.includes('debitMatchingSkuAtLocation'), 'farm send must debit all warehouses sharing the SKU');
 assert(farmDel.includes('creditMatchingSkuAtLocation'), 'farm send must credit the matching SKU at the destination warehouse');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
