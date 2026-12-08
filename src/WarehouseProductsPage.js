@@ -558,7 +558,6 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     packets,
     warehouseCatalogProducts,
     warehouseSetStockContext.qtyById,
-    assemblies,
   ]);
 
   const filteredAssemblies = useMemo(() => {
