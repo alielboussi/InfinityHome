@@ -284,23 +284,40 @@ export {
   safeWriteFileSync(dest, body);
 }
 
-function main() {
-  if (!fs.existsSync(upholsteryRoot)) {
-    console.error('[materializeCarpentryStandalone] missing warehouse-upholstery at', upholsteryRoot);
+function upholsteryAuthGatePath() {
+  return path.join(upholsteryRoot, 'components', 'ProductionAppAuthGate.js');
+}
+
+function kioskAuthGatePath() {
+  return path.join(kioskPath, 'components', 'ProductionAppAuthGate.js');
+}
+
+function canCopyKioskFromUpholstery() {
+  return fs.existsSync(upholsteryAuthGatePath());
+}
+
+function finishMaterialize() {
+  if (!fs.existsSync(kioskAuthGatePath())) {
+    console.error(
+      '[materializeCarpentryStandalone] failed — missing',
+      kioskAuthGatePath(),
+      '(EAS archives omit warehouse-upholstery; keep a committed productionKiosk)',
+    );
     process.exit(1);
   }
 
-  if (isPathLink(kioskPath)) {
-    console.log('[materializeCarpentryStandalone] removing productionKiosk junction');
-    rmDeep(kioskPath);
-  }
+  materializeAppRootKioskUi();
+  applyCarpentryLocaleRuntime();
 
-  rmDeep(kioskPath);
-  fs.mkdirSync(kioskPath, { recursive: true });
+  safeWriteFileSync(
+    path.join(kioskPath, '.standalone-materialized'),
+    `Materialized from warehouse-upholstery at ${new Date().toISOString()}\n`,
+  );
 
-  for (const dir of COPY_DIRS) {
-    copyDir(path.join(upholsteryRoot, dir), path.join(kioskPath, dir));
-  }
+  console.log('[materializeCarpentryStandalone] ok');
+}
+
+function patchCopiedKioskSources() {
 
   const pushNotifPath = path.join(kioskPath, 'lib', 'productionPushNotifications.js');
   if (fs.existsSync(pushNotifPath)) {
@@ -448,6 +465,9 @@ function main() {
     copyFile(carpentryApiSrc, carpentryApiDest);
   }
 
+}
+
+function materializeSharedAndVendor() {
   materializeSharedKioskHelpers();
   materializeShared();
   patchAppSharedNoRepoSrcImports();
@@ -471,21 +491,40 @@ function main() {
   }
   patchRepoImports(kioskPath);
   vendorRepoUtils(kioskPath);
+}
 
-  if (!fs.existsSync(path.join(kioskPath, 'components', 'ProductionAppAuthGate.js'))) {
-    console.error('[materializeCarpentryStandalone] failed');
-    process.exit(1);
+function main() {
+  if (!canCopyKioskFromUpholstery()) {
+    if (!fs.existsSync(kioskAuthGatePath())) {
+      console.error(
+        '[materializeCarpentryStandalone] missing warehouse-upholstery AuthGate and no committed kiosk at',
+        kioskAuthGatePath(),
+      );
+      process.exit(1);
+    }
+    console.log(
+      '[materializeCarpentryStandalone] warehouse-upholstery not in archive — using committed productionKiosk',
+    );
+    materializeSharedAndVendor();
+    finishMaterialize();
+    return;
   }
 
-  materializeAppRootKioskUi();
-  applyCarpentryLocaleRuntime();
+  if (isPathLink(kioskPath)) {
+    console.log('[materializeCarpentryStandalone] removing productionKiosk junction');
+    rmDeep(kioskPath);
+  }
 
-  safeWriteFileSync(
-    path.join(kioskPath, '.standalone-materialized'),
-    `Materialized from warehouse-upholstery at ${new Date().toISOString()}\n`,
-  );
+  rmDeep(kioskPath);
+  fs.mkdirSync(kioskPath, { recursive: true });
 
-  console.log('[materializeCarpentryStandalone] ok');
+  for (const dir of COPY_DIRS) {
+    copyDir(path.join(upholsteryRoot, dir), path.join(kioskPath, dir));
+  }
+
+  patchCopiedKioskSources();
+  materializeSharedAndVendor();
+  finishMaterialize();
 }
 
 /** Upholstery copy has no locale broadcast; AuthGate crashed on undefined subscribe/useCallback. */
