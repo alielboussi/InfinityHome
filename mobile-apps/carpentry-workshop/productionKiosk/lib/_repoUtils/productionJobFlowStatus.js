@@ -70,6 +70,7 @@ export function isActiveProductionJobStatus(status) {
   return ACTIVE_STATUSES.has(String(status || '').trim().toLowerCase());
 }
 
+/** Status text colors (Hassan tracking + Orders cards). */
 export const PRODUCTION_FLOW_STATUS_COLORS = Object.freeze({
   painting: '#7c3aed',
   carpentry: '#ea580c',

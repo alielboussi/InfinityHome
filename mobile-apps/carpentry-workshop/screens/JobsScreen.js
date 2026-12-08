@@ -146,6 +146,8 @@ function QuoteOrderJobCard({
           allowPaintingHandoff
           allowFloor1Handoff={false}
           allowDeliveryHandoff
+          requireHandoffChoice
+          singleUnitPlusComplete
           useCompletedQtyStepper
           onSetCompleted={async (line, count) => {
             const completed = Math.max(0, Number(line.production_completed_qty) || 0);
@@ -228,15 +230,17 @@ function QuoteOrderJobCard({
             <Text style={styles.iconCaption}>{tUi('quoteOrderMaterials', locale)}</Text>
           </Pressable>
         ) : null}
+        {accepted ? (
         <Pressable
           style={styles.iconBtn}
-          disabled={busy || !accepted}
+          disabled={busy}
           onPress={() => onStop?.(quote)}
           accessibilityLabel={tUi('quoteOrderEnd', locale)}
         >
           <MaterialCommunityIcons name="stop-circle" size={52} color={theme.danger} />
           <Text style={styles.iconCaption}>{tUi('quoteOrderEnd', locale)}</Text>
         </Pressable>
+        ) : null}
       </View>
       )}
     </View>

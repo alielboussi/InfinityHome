@@ -12,9 +12,8 @@ function materialLinesFromMeta(meta = {}) {
   return { manual, usage };
 }
 
-/** Hassan showroom orders: at least one accepted material line before Start Order. */
+/** Showroom / new-product orders: Floor 2 materials must be scanned before Start Order. */
 export async function assertHassanShowroomMaterialsBeforeStart(sb, routing = {}) {
-  if (!isHassanOriginatedProductionOrder(routing)) return;
   const meta = routing.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
   if (meta.showroom_order !== true) return;
   if (meta.customer_order === true) return;

@@ -80,6 +80,34 @@ try {
     'carpentry manufacture finish must print Floor 2 Zebra labels',
   );
 
+  const createScreen = read('mobile-apps/carpentry-workshop/productionKiosk/screens/CreateScreen.js');
+  assert(
+    createScreen.includes('subtitleCarpentry') && createScreen.includes('productNameHintCarpentry'),
+    'carpentry create must use combined product name + preset below (no separate base name UI)',
+  );
+  assert(
+    createScreen.includes('qtyNum = 0') && createScreen.includes('carpentryOnly'),
+    'carpentry create must save with qty 0 (manufacture adds stock)',
+  );
+  assert(
+    createScreen.includes('{carpentryOnly ? (') && createScreen.includes('ProductionDimensionsInput'),
+    'carpentry create UI must hide dimensions (upholstery branch only)',
+  );
+  const prodApiShim = read('mobile-apps/carpentry-workshop/services/productionApi.js');
+  assert(
+    prodApiShim.includes('fetchProductionStoreroomMaterials')
+      && prodApiShim.includes('productionKiosk/services/productionApi'),
+    'carpentry app needs services/productionApi.js shim for kiosk modals',
+  );
+  assert(
+    !read('mobile-apps/carpentry-workshop/shared/warehouseCatalogStockMaps.js').includes('../../../src/'),
+    'carpentry shared must not import repo src (run materialize)',
+  );
+  assert(
+    createScreen.includes("from '../../components/KioskStickyFooter'"),
+    'CreateScreen must import KioskStickyFooter from app-root components',
+  );
+
   const manufactureScreen = read('mobile-apps/carpentry-workshop/screens/ManufactureScreen.js');
   assert(
     manufactureScreen.includes('onLongPress') && manufactureScreen.includes('sendCarpentryProductToPainting'),
@@ -100,11 +128,6 @@ try {
   assert(
     (jobsScreen.match(/import \{ QuoteProductionOrderBadges \}/g) || []).length === 1,
     'JobsScreen must import QuoteProductionOrderBadges once',
-  );
-  const createScreen = read('mobile-apps/carpentry-workshop/productionKiosk/screens/CreateScreen.js');
-  assert(
-    createScreen.includes("from '../../components/KioskStickyFooter'"),
-    'CreateScreen must import KioskStickyFooter from app-root components',
   );
   assert(
     !jobsScreen.includes("tUi('upholsteryJobIntro'"),

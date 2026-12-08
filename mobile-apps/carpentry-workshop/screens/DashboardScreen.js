@@ -124,22 +124,24 @@ export default function DashboardScreen({
       ]}
       >
         <ProductionKioskTopBar
-          title={tUi('dashCarpentryTitle', ready ? locale : 'en')}
-          locale={ready ? locale : 'en'}
+          title={tUi('dashCarpentryTitle', locale)}
+          locale={locale}
           onToggleLocale={toggleLocale}
         />
-        <Text style={[kiosk.noticeErr, { textAlign: 'center' }]}>{tUi('accessDenied', ready ? locale : 'ar')}</Text>
+        <Text style={[kiosk.noticeErr, { textAlign: 'center' }]}>{tUi('accessDenied', locale)}</Text>
         {userEmail ? (
-          <Text style={[styles.user, { textAlign: 'center', marginTop: 12 }]}>Signed in as {userEmail}</Text>
+          <Text style={[styles.user, { textAlign: 'center', marginTop: 12 }]}>
+            {tUi('signedInAs', locale).replace('{email}', userEmail)}
+          </Text>
         ) : (
-          <Text style={[styles.user, { textAlign: 'center', marginTop: 12 }]}>Not signed in</Text>
+          <Text style={[styles.user, { textAlign: 'center', marginTop: 12 }]}>{tUi('notSignedIn', locale)}</Text>
         )}
         {accessHint ? (
           <Text style={[styles.hint, { textAlign: 'center' }]}>{accessHint}</Text>
         ) : null}
         {typeof onRefreshAccess === 'function' ? (
           <Pressable style={[kiosk.btn, { marginTop: 16 }]} onPress={() => onRefreshAccess()}>
-            <Text style={kiosk.btnText}>{tUi('retryAccess', ready ? locale : 'en')}</Text>
+            <Text style={kiosk.btnText}>{tUi('retryAccess', locale)}</Text>
           </Pressable>
         ) : null}
       </View>

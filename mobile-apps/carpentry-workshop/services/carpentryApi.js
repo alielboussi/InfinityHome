@@ -113,6 +113,15 @@ function quoteCardPayload(productionLineSet) {
   return set ? { production_line_set: set } : {};
 }
 
+export async function bindCarpentryQuoteLineFloor2(quoteId, itemId, assemblyId) {
+  return warehouseMobileRequest('production-quote-bind-floor2', {
+    route: CARPENTRY_ROUTE,
+    quote_id: quoteId,
+    item_id: itemId,
+    assembly_id: assemblyId,
+  });
+}
+
 export async function acceptCarpentryQuote(quoteId, { productionLineSet = null } = {}) {
   return warehouseMobileRequest('production-quote-accept', {
     route: CARPENTRY_ROUTE,

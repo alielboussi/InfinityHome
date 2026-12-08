@@ -2307,6 +2307,18 @@ async function opProductionQuotesList(body, user) {
   return listProductionQuotesForRoute(sb, route, { limit: body.limit });
 }
 
+async function opProductionQuoteBindFloor2(body, user) {
+  const route = await assertQuoteRouteUser(user, body.route);
+  if (route !== 'carpentry') throw new Error('Floor 2 WIP pick is for carpentry showroom orders');
+  const quoteId = String(body.quote_id || body.quoteId || '').trim();
+  const itemId = String(body.item_id || body.itemId || '').trim();
+  const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
+  if (!quoteId || !itemId || !assemblyId) throw new Error('quote_id, item_id, and assembly_id required');
+  const sb = getService();
+  const { bindQuoteLineFloor2Assembly } = await import('../lib/showroomQuoteOrder.js');
+  return bindQuoteLineFloor2Assembly(sb, { quoteId, itemId, assemblyId });
+}
+
 async function opProductionQuoteAccept(body, user) {
   const route = await assertQuoteRouteUser(user, body.route);
   const quoteId = String(body.quote_id || body.quoteId || '').trim();
@@ -6291,6 +6303,9 @@ export default async function handler(req, res) {
         break;
       case 'production-quote-accept':
         result = await opProductionQuoteAccept(body, user);
+        break;
+      case 'production-quote-bind-floor2':
+        result = await opProductionQuoteBindFloor2(body, user);
         break;
       case 'production-quote-reopen':
         result = await opProductionQuoteReopen(body, user);

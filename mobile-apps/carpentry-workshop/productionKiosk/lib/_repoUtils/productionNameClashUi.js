@@ -27,5 +27,12 @@ export function formatProductionNameClashMessage(check, duplicateLabel = 'This p
     return `${duplicateLabel} Warehouse product "${existing}" uses the same name line — search Warehouse → Products for "${existing}".`;
   }
 
+  if (kind === 'farm_assembly') {
+    if (reason === 'exact_name') {
+      return `${duplicateLabel} Warehouses (Farm) already has "${existing}". Edit that farm product — do not create it again.`;
+    }
+    return `${duplicateLabel} A farm warehouse product already uses the name line "${existing}".`;
+  }
+
   return `${duplicateLabel} (${existing})`;
 }

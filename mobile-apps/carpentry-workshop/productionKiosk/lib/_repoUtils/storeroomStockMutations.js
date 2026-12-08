@@ -7,6 +7,8 @@ import {
 } from './warehouseScanResolver.js';
 import { generateRandomWarehouseSku16 } from './warehouseRandomSku.js';
 import { parseStoreroomMaterialMeta } from './productionPortalCatalog.js';
+import { parseStoreroomMinQty } from './storeroomMinQty.js';
+import { maybeNotifyStoreroomLowStock } from './storeroomLowStockAlert.js';
 import { CARPENTRY_WAREHOUSE_NAMES } from '../_repoConstants/carpentryWarehouses.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
@@ -249,9 +251,13 @@ export async function createStoreroomMaterial(sb, {
   quantity,
   default_uom: defaultUom,
   generate_sku: generateSku,
+  min_qty: minQtyInput,
 }) {
   const locId = String(locationId || '').trim();
   const qty = Math.max(0, Number(quantity) || 0);
+  const minQty = minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
+    ? parseStoreroomMinQty(minQtyInput)
+    : null;
   if (!locId) throw new Error('location_id is required');
   if (qty <= 0) throw new Error('quantity must be greater than zero');
 
@@ -274,6 +280,23 @@ export async function createStoreroomMaterial(sb, {
         || normalizeCarpentryUom(meta.default_uom, uomAllowed.size ? uomAllowed : undefined);
       if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
       await ensureStoreroomMaterialFlags(sb, existing.id, uom);
+      if (minQty != null) {
+        const { data: live } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', existing.id).maybeSingle();
+        if (live?.id) {
+          const metadata = {
+            ...(live.metadata || {}),
+            storeroom: {
+              ...(live.metadata?.storeroom && typeof live.metadata.storeroom === 'object'
+                ? live.metadata.storeroom
+                : {}),
+              default_uom: uom,
+              is_storeroom_material: true,
+              min_qty: minQty,
+            },
+          };
+          await sb.from(ASSEMBLIES).update({ metadata, updated_at: now }).eq('id', String(live.id));
+        }
+      }
       const assemblyId = String(existing.id);
       const { error: upsertErr } = await sb.from(INVENTORY).upsert({
         assembly_id: assemblyId,
@@ -282,6 +305,7 @@ export async function createStoreroomMaterial(sb, {
         updated_at: now,
       }, { onConflict: 'assembly_id,location_id' });
       if (upsertErr) throw new Error(upsertErr.message || 'Failed to set storeroom stock');
+      await maybeNotifyStoreroomLowStock(sb, assemblyId);
       return {
         assembly_id: assemblyId,
         name: existing.name,
@@ -289,6 +313,7 @@ export async function createStoreroomMaterial(sb, {
         location_id: locId,
         quantity: qty,
         default_uom: uom,
+        min_qty: minQty != null ? minQty : parseStoreroomMinQty(meta.min_qty),
         linked_existing_storeroom_material: true,
       };
     }
@@ -311,6 +336,7 @@ export async function createStoreroomMaterial(sb, {
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
+      ...(minQty != null ? { min_qty: minQty } : {}),
     },
   };
 
@@ -334,6 +360,7 @@ export async function createStoreroomMaterial(sb, {
     updated_at: now,
   }, { onConflict: 'assembly_id,location_id' });
   if (upsertErr) throw new Error(upsertErr.message || 'Failed to set storeroom stock');
+  await maybeNotifyStoreroomLowStock(sb, assemblyId);
 
   return {
     assembly_id: assemblyId,
@@ -342,6 +369,7 @@ export async function createStoreroomMaterial(sb, {
     location_id: locId,
     quantity: qty,
     default_uom: uom,
+    min_qty: minQty || 0,
   };
 }
 
@@ -378,6 +406,7 @@ export async function updateStoreroomMaterial(sb, {
   family_sku: familySkuInput,
   default_uom: defaultUom,
   quantity,
+  min_qty: minQtyInput,
   apply_to_same_sku: applyToSameSku = true,
 }) {
   const aid = String(assemblyId || '').trim();
@@ -412,6 +441,9 @@ export async function updateStoreroomMaterial(sb, {
     uomAllowed.size ? uomAllowed : undefined,
   );
   if (!uom) throw new Error('Choose a unit of measure');
+  const minQty = minQtyInput !== undefined && minQtyInput !== null
+    ? parseStoreroomMinQty(minQtyInput)
+    : prevMeta.min_qty;
 
   const targets = applyToSameSku
     ? await listStoreroomMaterialsWithSameSku(sb, row)
@@ -434,6 +466,7 @@ export async function updateStoreroomMaterial(sb, {
           : {}),
         default_uom: uom,
         is_storeroom_material: true,
+        min_qty: minQty,
       },
     };
     const { error: updErr } = await sb.from(ASSEMBLIES).update({
@@ -458,6 +491,7 @@ export async function updateStoreroomMaterial(sb, {
     family_sku: newSku,
     name: materialName,
     default_uom: uom,
+    min_qty: minQty,
     ...stockResult,
   };
 }
@@ -490,6 +524,7 @@ export async function setStoreroomMaterialStockQty(sb, {
     updated_at: now,
   }, { onConflict: 'assembly_id,location_id' });
   if (upsertErr) throw new Error(upsertErr.message || 'Failed to update storeroom stock');
+  await maybeNotifyStoreroomLowStock(sb, aid);
   return { assembly_id: aid, location_id: locId, quantity: qty };
 }
 
@@ -520,6 +555,7 @@ export async function removeStoreroomMaterialStockAtLocation(sb, {
     .eq('assembly_id', aid)
     .eq('location_id', locId);
   if (delErr) throw new Error(delErr.message || 'Failed to remove storeroom stock');
+  await maybeNotifyStoreroomLowStock(sb, aid);
   return { assembly_id: aid, location_id: locId, removed: true };
 }
 
@@ -560,5 +596,6 @@ export async function receiveStoreroomMaterial(sb, body) {
     updated_at: new Date().toISOString(),
   }, { onConflict: 'assembly_id,location_id' });
   if (upsertErr) throw new Error(upsertErr.message || 'Failed to update storeroom stock');
+  await maybeNotifyStoreroomLowStock(sb, aid);
   return { assembly_id: aid, location_id: locId, quantity: next, received: delta };
 }

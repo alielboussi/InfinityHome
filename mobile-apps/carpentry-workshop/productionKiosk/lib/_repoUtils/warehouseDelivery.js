@@ -79,6 +79,7 @@ export function deliveryEntryReceived(entry) {
 export {
   deliveryEntrySkipKitweRetailCatalog,
   deliverySessionQuoteId,
+  deliverySessionQuoteNumber,
   isDeliveryCustomerOrderSession,
   isHassanOrderDeliverySession,
   isQuoteCustomerOrder,
@@ -140,7 +141,13 @@ export function deliverySessionNeedsTickRowFinalize(entries, sessionStatus) {
 
 /** Finished product name stored on packet lines at submit. */
 export function warehousePacketProductName(line) {
-  return String(line?.metadata?.assembly_name || '').trim();
+  const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+  return String(
+    meta.quote_order_name
+    || meta.quote_product_name
+    || meta.assembly_name
+    || '',
+  ).trim();
 }
 
 /** Hassan UI: always show product + packet name. */
@@ -272,7 +279,10 @@ export function warehouseDeliverySessionRouteLabel(session, { fromName = 'Factor
   const flow = String(session?.metadata?.delivery_flow || '').trim();
   if (flow === 'farm_return' || String(session?.metadata?.document_kind || '') === 'farm_return') {
     const destRaw = String(session?.metadata?.credit_destination || '').toLowerCase();
-    const dest = destRaw === 'kitwe' ? 'Kitwe' : destRaw === 'floor2' ? 'Floor 2' : 'Factory';
+    const dest = destRaw === 'kitwe' ? 'Kitwe'
+      : destRaw === 'floor1' ? 'Floor 1'
+        : destRaw === 'floor2' ? 'Floor 2'
+          : 'Factory';
     return `Farm → ${dest}${note ? ` · ${note}` : ''}`;
   }
   if (kind === 'return_shipment') {

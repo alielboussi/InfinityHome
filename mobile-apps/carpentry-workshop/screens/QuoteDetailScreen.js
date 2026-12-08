@@ -255,6 +255,7 @@ export default function QuoteDetailScreen({ route, navigation }) {
           allowPaintingHandoff
           allowFloor1Handoff={false}
           allowDeliveryHandoff
+          requireHandoffChoice
           singleUnitPlusComplete
           onMarkReady={async (line, qty) => {
             const markResult = await markCarpentryQuoteLineReady(quoteId, line.id, qty, { productionLineSet });

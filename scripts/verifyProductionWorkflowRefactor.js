@@ -32,6 +32,9 @@ assert(read('mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js').inclu
 assert(!read('mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js').includes("tUi('quoteOrderTimer'"), 'carpentry quote detail hides production timer');
 const carpentryJobs = read('mobile-apps/carpentry-workshop/screens/JobsScreen.js');
 assert(!carpentryJobs.includes("tUi('quoteOrderTimer'"), 'carpentry jobs hide production timer');
+assert(!carpentryJobs.includes('ShowroomFloor2PickModal'), 'carpentry jobs must not open Floor 2 product picker on accept');
+assert(!read('mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js').includes('ShowroomFloor2PickModal'), 'quote detail must not open Floor 2 product picker on accept');
+assert(read('mobile-apps/carpentry-workshop/productionKiosk/shared/components/JobCompletedUnitsRow.js').includes('name="minus"'), 'orders qty stepper includes minus');
 
 const upholsteryDetail = read('mobile-apps/warehouse-upholstery/screens/UpholsteryQuoteDetailScreen.js');
 assert(!upholsteryDetail.includes("tUi('quoteOrderTimer'"), 'upholstery quote detail hides production timer');

@@ -1,8 +1,9 @@
 import { isFahme } from '../laybyRules';
 import { laybyCustomerRowHasLusakaSale } from '../services/whatsappNotify';
 import { isExcludedFromMonthlyBalanceDue } from './whatsappCustomerRules';
+import { getDisplayTotalsByCurrency } from './laybyRollup';
+import { BALANCE_THRESHOLD } from './openLaybyOutstanding';
 
-const BALANCE_THRESHOLD = 1;
 const WHATSAPP_TEXT_LIMIT = 4096;
 const LUSAKA_TZ = 'Africa/Lusaka';
 
@@ -37,16 +38,7 @@ function formatReportDate(date = new Date()) {
 }
 
 function displayTotalsByCurrency(row) {
-  const raw = row?.totalsByCurrency || {};
-  if (!isFahme(row?.customerId)) return raw;
-  const folded = { total: 0, paid: 0, discount: 0, due: 0 };
-  Object.values(raw).forEach((vals) => {
-    folded.total += Number(vals?.total || 0);
-    folded.paid += Number(vals?.paid || 0);
-    folded.discount += Number(vals?.discount || 0);
-  });
-  folded.due = Math.max(0, folded.total - folded.paid - folded.discount);
-  return { USD: folded };
+  return getDisplayTotalsByCurrency(row, { isFahmeCustomer: isFahme(row?.customerId) });
 }
 
 function formatCustomerPhone(phone) {
@@ -78,7 +70,7 @@ export function laybyRowsToBalanceDueRows(laybyRows = []) {
         currency,
         outstanding: Math.max(0, Number(vals?.due || 0)),
       }))
-      .filter((entry) => entry.outstanding > 0.009);
+      .filter((entry) => entry.outstanding >= BALANCE_THRESHOLD);
     if (!balances.length) return;
     const laybyId = row.primaryLayby?.id || row.laybys?.[0]?.id || null;
     rows.push({

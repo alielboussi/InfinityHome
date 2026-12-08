@@ -32,5 +32,12 @@ assert(read('server/lib/quoteProductionPartialComplete.js').includes("destinatio
 assert(read('server/lib/quoteProductionRouting.js').includes('idempotencyKeyPrefix'), 'quote complete labels idempotent');
 assert(read('server/lib/zebraProductionLabelZpl.js').includes('destinationBanner'), 'warehouse ZPL destination banner');
 assert(read('server/lib/zebraReturnCustomerLabelZpl.js').includes('destinationBanner'), 'customer route ZPL destination banner');
+assert(read('server/lib/zebraReturnCustomerLabelZpl.js').includes('barcodeX'), 'customer Code 128 is centred');
+assert(read('server/lib/zebraReturnCustomerLabelZpl.js').includes('imageQrLeftMm'), 'QR sits right of customer name');
+assert(read('server/lib/productionLabelPrint.js').includes('const labelSku = String(sku || \'\').trim() || quoteNumber'), 'Code 128 uses temp/product SKU not QT#');
+assert(read('server/lib/productionCompletionLabelPrint.js').includes('line?.family_sku'), 'quote line labels encode family_sku');
+assert(read('server/lib/customerOrderFloor1Temp.js').includes('printLabels'), 'delivery can credit temp SKU without a second warehouse label');
+assert(read('server/lib/customerOrderFloor1Temp.js').includes('ASSEMBLIES).delete'), 'empty temp Floor 1 product is deleted after delivery');
+assert(read('server/lib/quoteProductionRouting.js').includes("dest === 'delivery' && isCustomerOrder"), 'delivery queue credits temp Floor 1 SKU');
 
 console.log('[verifyZebraProductionLabelIntegration] ok');

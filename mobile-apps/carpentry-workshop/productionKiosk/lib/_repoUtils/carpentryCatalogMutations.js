@@ -1,16 +1,25 @@
 import { normalizeCarpentryUom } from '../_repoConstants/carpentryUom.js';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../_repoConstants/warehouseShowroomLocations.js';
 import { resolveWarehouseFloor2Location } from '../_repoConstants/warehouseFloorLocations.js';
-import { resolveFarmWarehouse1Location } from '../_repoConstants/farmWarehouseLocations.js';
+import { resolveFarmGroupStockLocation } from '../_repoConstants/farmWarehouseLocations.js';
 import { loadMaterialUomAllowedSet } from './materialUomMutations.js';
 import { isWarehouseSetAssembly } from './warehouseSetMath.js';
 import { isStoreroomMaterialAssembly } from './warehouseCatalogProductCompleteness.js';
 import { parseCarpentryMeta } from './carpentryCatalogView.js';
 import { buildFloor2StockRows } from './carpentryFinishingView.js';
 import { newUuid } from './uuid.js';
+import { normalizeWarehouseProductSku } from './warehouseScanResolver.js';
+import {
+  WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY,
+  findAssemblyBySkuInScope,
+  readWarehouseFloor2FarmMirror,
+} from './farmWarehouseCatalogView.js';
+import { collectFactorySetComponentAssemblyIds } from './warehouseSetItems.js';
+import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
+const SET_ITEMS = 'warehouse_set_items';
 const LOCATIONS = 'locations';
 const RUNS = 'carpentry_production_runs';
 
@@ -304,9 +313,138 @@ export async function setFloor2ProductStockQtyLocal(sb, {
   };
 }
 
+/**
+ * After a farm-group warehouse create: ensure a warehouse (Floor 2) assembly exists for the SKU
+ * and has a Floor 2 inventory row at qty 0 when none exists yet (does not reduce existing stock).
+ */
+async function loadFactorySetComponentIds(sb) {
+  const { data: setRows, error } = await sb.from(SET_ITEMS).select('component_assembly_id, location_id');
+  if (error) throw new Error(error.message || 'Failed to load set recipes');
+  return collectFactorySetComponentAssemblyIds(setRows || []);
+}
+
+function stripFarmFloor2MirrorMeta(metadata) {
+  const base = metadata && typeof metadata === 'object' ? { ...metadata } : {};
+  delete base[WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY];
+  return base;
+}
+
+export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssemblyId, familySku } = {}) {
+  const sku = normalizeWarehouseProductSku(familySku);
+  const farmId = String(farmAssemblyId || '').trim();
+  if (!sku || !farmId) return null;
+
+  const [peerRes, setComponentIds] = await Promise.all([
+    sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, item_kind, category_id, dim_length, dim_width, dim_height, units_per_carton'),
+    loadFactorySetComponentIds(sb),
+  ]);
+  const { data: peerRows, error: peerErr } = peerRes;
+  if (peerErr) throw new Error(peerErr.message || 'Failed to load catalog products');
+
+  let warehouseAsm = findAssemblyBySkuInScope(peerRows || [], sku, { farmCatalog: false });
+  if (!warehouseAsm?.id) {
+    const { data: farmAsm, error: farmErr } = await sb.from(ASSEMBLIES).select('*').eq('id', farmId).maybeSingle();
+    if (farmErr) throw new Error(farmErr.message || 'Failed to load farm product');
+    if (!farmAsm?.id) throw new Error('Farm product not found');
+    const now = new Date().toISOString();
+    const newWarehouseId = newUuid();
+    const { error: insErr } = await sb.from(ASSEMBLIES).insert({
+      id: newWarehouseId,
+      name: farmAsm.name,
+      family_sku: sku,
+      category_id: farmAsm.category_id || null,
+      item_kind: 'product',
+      inventory_mode: 'finished',
+      packet_count: null,
+      image_url: null,
+      dim_length: farmAsm.dim_length ?? null,
+      dim_width: farmAsm.dim_width ?? null,
+      dim_height: farmAsm.dim_height ?? null,
+      units_per_carton: Math.max(1, Math.floor(Number(farmAsm.units_per_carton) || 1)),
+      metadata: {
+        carpentry: { ...parseCarpentryMeta(farmAsm), selected: true },
+      },
+      created_at: now,
+      updated_at: now,
+    });
+    if (insErr) {
+      const { data: retryPeers } = await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata');
+      warehouseAsm = findAssemblyBySkuInScope(retryPeers || [], sku, { farmCatalog: false });
+      if (!warehouseAsm?.id) {
+        throw new Error(insErr.message || 'Failed to create warehouse product for Floor 2');
+      }
+    } else {
+      warehouseAsm = { id: newWarehouseId };
+    }
+  }
+
+  const warehouseId = String(warehouseAsm.id);
+  const hasFarmCatalogPeer = Boolean(
+    findAssemblyBySkuInScope(peerRows || [], sku, { farmCatalog: true })?.id,
+  );
+  if (setComponentIds.has(warehouseId) && !hasFarmCatalogPeer) {
+    const { data: whRow } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle();
+    if (whRow?.id && readWarehouseFloor2FarmMirror(whRow)) {
+      await sb.from(ASSEMBLIES).update({
+        metadata: stripFarmFloor2MirrorMeta(whRow.metadata),
+        updated_at: new Date().toISOString(),
+      }).eq('id', warehouseId);
+    }
+    return {
+      skipped: 'factory_set_component',
+      warehouse_assembly_id: warehouseId,
+    };
+  }
+
+  const { data: locRows, error: locErr } = await sb.from(LOCATIONS).select('id, name');
+  if (locErr) throw new Error(locErr.message || 'Failed to load locations');
+  const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
+  const floor2Id = floor2Loc?.id ? String(floor2Loc.id) : WAREHOUSE_FACTORY_LOCATION_ID;
+
+  const { data: invRow } = await sb
+    .from(ASSEMBLY_INVENTORY)
+    .select('quantity')
+    .eq('assembly_id', warehouseId)
+    .eq('location_id', floor2Id)
+    .maybeSingle();
+  if (!invRow) {
+    const now = new Date().toISOString();
+    await sb.from(ASSEMBLY_INVENTORY).upsert({
+      assembly_id: warehouseId,
+      location_id: floor2Id,
+      quantity: 0,
+      updated_at: now,
+    }, { onConflict: 'assembly_id,location_id' });
+  }
+
+  const [{ data: whRow }, { data: farmAsmFull }] = await Promise.all([
+    sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle(),
+    sb.from(ASSEMBLIES).select('id, metadata').eq('id', farmId).maybeSingle(),
+  ]);
+  const prev = parseCarpentryMeta(whRow);
+  const baseMeta = whRow?.metadata && typeof whRow.metadata === 'object' ? { ...whRow.metadata } : {};
+  const farmMeta = farmAsmFull?.metadata && typeof farmAsmFull.metadata === 'object' ? farmAsmFull.metadata : {};
+  let nextMeta = {
+    ...baseMeta,
+    [WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY]: true,
+    carpentry: { ...prev, selected: true },
+  };
+  const farmWip = String(farmMeta.floor2_wip_image_url || '').trim();
+  if (farmWip && !readWarehouseFloor2WipImageUrl({ metadata: nextMeta })) {
+    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmWip);
+  }
+  await sb.from(ASSEMBLIES).update({
+    metadata: nextMeta,
+    updated_at: new Date().toISOString(),
+  }).eq('id', warehouseId);
+
+  return { warehouse_assembly_id: warehouseId, floor2_location_id: floor2Id };
+}
+
 export async function setFarmProductStockQtyLocal(sb, {
   assemblyId,
   quantity,
+  locationId,
 }) {
   const productId = String(assemblyId || '').trim();
   const nextQty = Math.max(0, Math.floor(Number(quantity) || 0));
@@ -314,13 +452,13 @@ export async function setFarmProductStockQtyLocal(sb, {
 
   const [{ data: row, error: readErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, item_kind').eq('id', productId).maybeSingle(),
-    sb.from(LOCATIONS).select('id, name'),
+    sb.from(LOCATIONS).select('id, name, metadata'),
   ]);
   if (readErr) throw new Error(readErr.message || 'Failed to read product');
   if (!row?.id) throw new Error('Product not found');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
 
-  const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+  const farmLoc = resolveFarmGroupStockLocation(locRows || [], locationId);
   if (!farmLoc?.id) {
     throw new Error('Farm Warehouse 1 location is not configured. Run node scripts/ensureFarmWarehouseLocation.js');
   }

@@ -21,6 +21,16 @@ export function firstProductionQuoteLineImageUrl(quote) {
   return '';
 }
 
+export function quoteShowroomLinesNeedingFloor2Pick(quote) {
+  if (!isProductionQuoteShowroomOrder(quote)) return [];
+  const lines = Array.isArray(quote?.lines) ? quote.lines : [];
+  return lines.filter((line) => {
+    const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+    const aid = String(meta.floor2_assembly_id || line?.floor2_assembly_id || '').trim();
+    return !aid;
+  });
+}
+
 export function productionQuoteListTitle(quote, tUi, locale) {
   if (isProductionQuoteShowroomOrder(quote)) {
     const lines = Array.isArray(quote?.lines) ? quote.lines : [];

@@ -21,8 +21,15 @@ export function formatAssemblyDimensions(assembly) {
   return `${fmt(l)} × ${fmt(w)} × ${fmt(h)} cm`;
 }
 
-/** Volume in cm³ from length × width × height (all in cm). */
-export function assemblyVolumeCm3(assembly) {
+/** On-hand qty used for total volume. Missing/invalid → 0 (no silent unit volume). */
+export function assemblyStockQty(stockQty) {
+  const n = Number(stockQty);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n;
+}
+
+/** Volume in cm³ from length × width × height (all in cm) for one unit. */
+export function assemblyUnitVolumeCm3(assembly) {
   const l = Number(assembly?.dim_length);
   const w = Number(assembly?.dim_width);
   const h = Number(assembly?.dim_height);
@@ -32,21 +39,27 @@ export function assemblyVolumeCm3(assembly) {
   return Number.isFinite(vol) ? vol : null;
 }
 
-export function assemblyVolumeM3(assembly) {
-  const cm3 = assemblyVolumeCm3(assembly);
-  if (cm3 == null) return null;
-  return cm3 / 1_000_000;
+/** @deprecated unit volume; prefer assemblyUnitVolumeCm3 */
+export function assemblyVolumeCm3(assembly) {
+  return assemblyUnitVolumeCm3(assembly);
 }
 
-/** Formatted numeric amount in cubic metres (no unit suffix). */
-export function formatAssemblyVolumeAmount(assembly) {
-  const m3 = assemblyVolumeM3(assembly);
+/** Total volume in m³: L×W×H (cm) × qty in stock ÷ 1,000,000. */
+export function assemblyVolumeM3(assembly, stockQty) {
+  const cm3 = assemblyUnitVolumeCm3(assembly);
+  if (cm3 == null) return null;
+  return (cm3 * assemblyStockQty(stockQty)) / 1_000_000;
+}
+
+/** Formatted numeric amount in cubic metres (no unit suffix). Total = unit × stock qty. */
+export function formatAssemblyVolumeAmount(assembly, stockQty) {
+  const m3 = assemblyVolumeM3(assembly, stockQty);
   if (m3 == null) return null;
   return m3.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-export function formatAssemblyVolume(assembly) {
-  const display = formatAssemblyVolumeAmount(assembly);
+export function formatAssemblyVolume(assembly, stockQty) {
+  const display = formatAssemblyVolumeAmount(assembly, stockQty);
   if (display == null) return '';
   return `${display} m³`;
 }

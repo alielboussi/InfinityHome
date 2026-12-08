@@ -1,5 +1,5 @@
 // @refresh reset — catalog BOM from storerooms → credit Warehouse Floor 2 WIP.
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -126,7 +126,8 @@ export default function ManufactureScreen({
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
       setProducts(sorted);
     } catch (e) {
-      setError(e?.message || tUi('manufactureLoadFailed', locale));
+      const msg = e?.message || tUi('manufactureLoadFailed', locale);
+      setError(msg);
       if (!hasCached) setProducts([]);
     } finally {
       setLoading(false);

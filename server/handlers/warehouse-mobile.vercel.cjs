@@ -14155,37 +14155,49 @@ function quoteItemLineImageUrls(it) {
     const url = trimOrNull(val);
     if (url && !collected.includes(url)) collected.push(url);
   };
-  const arr = it?.line_image_urls ?? it?.lineImageUrls ?? meta.line_image_urls;
+  const arr = it?.line_image_urls ?? it?.lineImageUrls ?? meta.line_image_urls ?? meta.lineImageUrls;
   if (Array.isArray(arr)) arr.forEach(push);
-  push(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url);
+  push(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url ?? meta.lineImageUrl);
   push(meta.floor2_image_url ?? it?.floor2_image_url);
+  push(it?.image_url ?? meta.image_url ?? meta.photo_url);
   return collected;
 }
 function quoteItemLineImageUrl(it) {
   return quoteItemLineImageUrls(it)[0] || null;
 }
 function buildProductionLineSummaryRow(it, routingMeta = null) {
+  const snapshotLines = Array.isArray(routingMeta?.lines) ? routingMeta.lines : [];
+  const snap = snapshotLines.find((row) => String(row?.id || "") === String(it?.id || "")) || {};
+  const merged = {
+    ...snap,
+    ...it,
+    metadata: {
+      ...snap.metadata && typeof snap.metadata === "object" ? snap.metadata : {},
+      ...it?.metadata && typeof it.metadata === "object" ? it.metadata : {}
+    }
+  };
+  const lineImages = quoteItemLineImageUrls(merged);
   const base = {
     id: it.id,
-    name: quoteLineOrderDisplayName(it),
-    description: trimOrNull(it.description),
+    name: quoteLineOrderDisplayName(merged),
+    description: trimOrNull(merged.description || it.description),
     quantity: Number(it.quantity) || 0,
-    unit_price: Number(it.unit_price) || 0
+    unit_price: Number(it.unit_price) || 0,
+    line_image_url: lineImages[0] || null,
+    line_image_urls: lineImages
   };
   if (routingMeta?.line_progress && it?.id) {
     return enrichProductionLineWithProgress(
       {
         ...base,
-        ...pickQuoteItemProductionFields(it),
-        line_image_url: quoteItemLineImageUrl(it)
+        ...pickQuoteItemProductionFields(merged)
       },
       routingMeta
     );
   }
   return {
     ...base,
-    ...pickQuoteItemProductionFields(it),
-    line_image_url: quoteItemLineImageUrl(it)
+    ...pickQuoteItemProductionFields(merged)
   };
 }
 function summarizeProductionQuoteCardExtras(lines, route) {
@@ -21360,42 +21372,51 @@ function computeReturnCustomerLabelDots({ dpi = 203, qrDataLength = 110 } = {}) 
   const skuRowMm = y;
   y += ROW_TEXT_MM + rowGap;
   const nameBlockTopMm = y;
-  const nameBlockHeightMm = NAME_LINE_HEIGHT_MM;
-  y = nameBlockTopMm + nameBlockHeightMm + rowGap;
-  const qrPrintedMm = zebraQrPrintedMm(QR_SIZE_MM, qrDataLength, dpi);
-  const qrBlockYMm = y;
-  const imageQrLeftMm = LABEL_WIDTH_MM / 2 - qrPrintedMm / 2;
-  y += qrPrintedMm + rowGap;
+  y = nameBlockTopMm + NAME_LINE_HEIGHT_MM + rowGap;
+  const quoteRowMm = y;
+  y += ROW_TEXT_MM + rowGap;
+  const qrTargetMm = Math.min(QR_SIZE_MM, 16);
+  const qrPrintedMm = Math.min(zebraQrPrintedMm(qrTargetMm, qrDataLength, dpi), 18);
+  const imageQrLeftMm = LABEL_WIDTH_MM - marginMm - 1.2 - qrPrintedMm;
+  const textRightMm = imageQrLeftMm - 2.4;
   const customerNameRowMm = y;
+  const qrBlockYMm = y;
   y += ROW_TEXT_MM + rowGap;
   const customerPhoneRowMm = y;
   y += ROW_TEXT_MM + rowGap;
   const dateRowMm = y;
   y += ROW_TEXT_MM + rowGap;
   const timeRowMm = y;
+  const qrBottomMm = qrBlockYMm + qrPrintedMm;
+  const textBottomMm = timeRowMm + ROW_TEXT_MM;
+  if (qrBottomMm > LABEL_HEIGHT_MM - marginMm || textBottomMm > LABEL_HEIGHT_MM - marginMm) {
+  }
   const d = base.dots;
-  const valueX = toDots(29);
-  const valueBoxW = toDots(LABEL_WIDTH_MM - 29 - LABEL_MARGIN_MM - 1);
+  const valueX = toDots(26);
+  const valueBoxW = Math.max(40, toDots(textRightMm) - valueX);
   return {
     ...d,
     valueX,
     valueBoxW,
     skuRowY: textTopDots(skuRowMm),
     nameBlockTop: textTopDots(nameBlockTopMm),
+    quoteRowY: textTopDots(quoteRowMm),
     qrBlockY: toDots(qrBlockYMm),
     imageQrX: toDots(imageQrLeftMm),
-    qrSize: toDots(QR_SIZE_MM),
+    qrSize: toDots(qrTargetMm),
     customerNameRowY: textTopDots(customerNameRowMm),
     customerPhoneRowY: textTopDots(customerPhoneRowMm),
     dateRowY: textTopDots(dateRowMm),
-    timeRowY: textTopDots(timeRowMm)
+    timeRowY: textTopDots(timeRowMm),
+    barcodeTop: toDots(barcodeTopMm),
+    barcodeHeight: toDots(BARCODE_HEIGHT_MM),
+    barcodeWidth: toDots(BARCODE_WIDTH_MM)
   };
 }
 function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
   const widthMm = Number(process.env.ZEBRA_LABEL_WIDTH_MM || LABEL_WIDTH_MM);
   const heightMm = Number(process.env.ZEBRA_LABEL_HEIGHT_MM || LABEL_HEIGHT_MM);
   const gapMm = Number(process.env.ZEBRA_LABEL_GAP_MM || LABEL_GAP_MM);
-  const marginMm = Number(process.env.ZEBRA_LABEL_SIDE_MARGIN_MM || LABEL_MARGIN_MM);
   const dpi = Number(process.env.ZEBRA_PRINTER_DPI || 203);
   const pitchMm = labelPitchMm(heightMm, gapMm);
   const copies = Math.max(1, Math.floor(Number(opts.copies) || 1));
@@ -21414,6 +21435,7 @@ function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
   const cf = d.companyFont;
   const skuText = zplEscape2(opts.sku).toUpperCase();
   const nameText = zplEscape2(opts.name);
+  const quoteText = zplEscape2(opts.quoteNumber || opts.quote_number);
   const customerName = zplEscape2(opts.customerName);
   const customerPhone = zplEscape2(opts.customerPhone);
   const dateText = zplEscape2(formatProductionLabelBlockDate(printedAt));
@@ -21421,9 +21443,12 @@ function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
   const bannerRaw = String(opts.destinationBanner || opts.destination_banner || "").trim();
   const companyLine = bannerRaw ? zplEscape2(`${COMPANY_NAME} \u2014 ${bannerRaw}`) : zplEscape2(COMPANY_NAME);
   const labelField = (y, text) => `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`;
-  const valueField = (y, text, maxLines = 1) => `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,C,0^FD${text}^FS`;
+  const valueField = (y, text, maxLines = 1) => `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,L,0^FD${text}^FS`;
   const barcodeH = d.barcodeHeight;
   const barcodeModule = zebraCode128ModuleDots(skuText, d.barcodeWidth);
+  const code128Units = Math.max(4, skuText.length) * 11 + 35;
+  const barcodePrinted = barcodeModule * code128Units;
+  const barcodeX = Math.max(d.margin, Math.round((widthDots - barcodePrinted) / 2));
   const imageMag = zebraQrMagnification(d.qrSize, imageQr.length);
   const lines = [
     "^XA",
@@ -21433,11 +21458,12 @@ function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
     "^LH0,0",
     `^FO${mainX},${d.margin}^GB${d.boxW},${d.boxH},2^FS`,
     `^FO${mainX},${d.companyTextTop}^A0N,${cf},${cf}^FB${mainW},1,0,C,0^FD${companyLine}^FS`,
-    `^FO${d.barcodeLeft},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
+    `^FO${barcodeX},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
     labelField(d.skuRowY, FIELD_LABELS2.sku),
     valueField(d.skuRowY, skuText),
     labelField(d.nameBlockTop, FIELD_LABELS2.name),
-    `^FO${d.valueX},${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.valueBoxW},1,${Math.max(1, Math.floor(d.valueFont * 0.9))},C,0^FD${nameText}^FS`,
+    valueField(d.nameBlockTop, nameText),
+    ...quoteText ? [labelField(d.quoteRowY, FIELD_LABELS2.quote), valueField(d.quoteRowY, quoteText)] : [],
     `^FO${d.imageQrX},${d.qrBlockY}^BQN,2,${imageMag}^FDMA,${imageQr}^FS`,
     labelField(d.customerNameRowY, FIELD_LABELS2.customerName),
     valueField(d.customerNameRowY, customerName),
@@ -21462,6 +21488,7 @@ var init_zebraReturnCustomerLabelZpl = __esm({
     FIELD_LABELS2 = {
       sku: "SKU:",
       name: "Product Name:",
+      quote: "QT#:",
       customerName: "Customer Name:",
       customerPhone: "Customer #:",
       date: "Date:",
@@ -21511,7 +21538,7 @@ async function enqueueWarehouseProductionLabelJob(db, {
   const kind = String(labelKind || "").trim().toLowerCase();
   const useCustomerTemplate = kind === PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_DELIVERY || kind === PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_PAINTING || Boolean(customerName) && !kind;
   const useTempWarehouseTemplate = kind === PRODUCTION_COMPLETION_LABEL_KIND.TEMP_CUSTOMER_FLOOR1;
-  const labelSku = useCustomerTemplate ? quoteNumber || String(sku || "").trim() : String(sku || "").trim();
+  const labelSku = String(sku || "").trim() || quoteNumber;
   if (!labelName || !labelSku) return null;
   const printedAtEarly = printedAtInput ? new Date(printedAtInput) : /* @__PURE__ */ new Date();
   const bannerLine = String(destinationBanner || "").trim();
@@ -21521,6 +21548,7 @@ async function enqueueWarehouseProductionLabelJob(db, {
     const zpl2 = buildWarehouseReturnCustomerLabelZpl({
       name: labelName,
       sku: labelSku,
+      quoteNumber,
       customerName,
       customerPhone,
       printedAt: printedAtEarly,
@@ -21798,7 +21826,7 @@ async function printQuoteLineCompletionLabels(sb, {
       showroomOrder,
       tempFloor1,
       name,
-      sku: quoteNumber || name,
+      sku: String(line?.family_sku || line?.sku || "").trim() || quoteNumber || name,
       qty,
       printedBy,
       source: "quote_production_complete",
@@ -21924,7 +21952,8 @@ async function creditCustomerOrderTempFloor1(sb, {
   printedBy = "Floor 1 stock",
   originDepartment = "",
   idempotencyKey = "",
-  routingMetadata = null
+  routingMetadata = null,
+  printLabels = true
 } = {}) {
   const qid = String(quoteId || "").trim();
   const displayName = String(name || "").trim() || String(quoteNumber || "").trim() || "Customer order";
@@ -21939,20 +21968,23 @@ async function creditCustomerOrderTempFloor1(sb, {
     await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
     const { data: invRow } = await sb.from(INVENTORY7).select("quantity").eq("assembly_id", existing.id).eq("location_id", WAREHOUSE_FACTORY_LOCATION_ID).maybeSingle();
     const totalQty = Math.max(0, Number(invRow?.quantity) || 0);
-    const printMeta = await printTempFloor1Labels(sb, {
-      displayName: String(existing.name || displayName).trim(),
-      sku,
-      n,
-      printedBy,
-      customerName,
-      customerPhone,
-      quoteNumber,
-      quoteId: qid,
-      quotationItemId,
-      originDepartment,
-      idempotencyKey: idempotencyKey || `temp_floor1:${qid}:${quotationItemId || "line"}:${n}:${now2}`,
-      routingMetadata
-    });
+    let printMeta = { label_job_id: null, ledger_meta: routingMetadata };
+    if (printLabels) {
+      printMeta = await printTempFloor1Labels(sb, {
+        displayName: String(existing.name || displayName).trim(),
+        sku,
+        n,
+        printedBy,
+        customerName,
+        customerPhone,
+        quoteNumber,
+        quoteId: qid,
+        quotationItemId,
+        originDepartment,
+        idempotencyKey: idempotencyKey || `temp_floor1:${qid}:${quotationItemId || "line"}:${n}:${now2}`,
+        routingMetadata
+      });
+    }
     return {
       assembly_id: existing.id,
       family_sku: sku,
@@ -21976,7 +22008,8 @@ async function creditCustomerOrderTempFloor1(sb, {
     printedBy,
     originDepartment,
     idempotencyKey,
-    routingMetadata
+    routingMetadata,
+    printLabels
   });
 }
 async function createAndCreditCustomerOrderTempFloor1(sb, {
@@ -21991,7 +22024,8 @@ async function createAndCreditCustomerOrderTempFloor1(sb, {
   printedBy = "Floor 1 stock",
   originDepartment = "",
   idempotencyKey = "",
-  routingMetadata = null
+  routingMetadata = null,
+  printLabels = true
 } = {}) {
   const qid = String(quoteId || "").trim();
   const displayName = String(name || "").trim() || String(quoteNumber || "").trim() || "Customer order";
@@ -22046,26 +22080,28 @@ async function createAndCreditCustomerOrderTempFloor1(sb, {
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
   let labelJobId = null;
   let ledgerMeta = routingMetadata;
-  try {
-    const key = idempotencyKey || `temp_floor1:create:${qid}:${quotationItemId || "line"}:${assemblyId}:${n}`;
-    const printMeta = await printTempFloor1Labels(sb, {
-      displayName,
-      sku,
-      n,
-      printedBy,
-      customerName,
-      customerPhone,
-      quoteNumber,
-      quoteId: qid,
-      quotationItemId,
-      originDepartment,
-      idempotencyKey: key,
-      routingMetadata: ledgerMeta
-    });
-    labelJobId = printMeta.label_job_id;
-    ledgerMeta = printMeta.ledger_meta;
-  } catch (labelErr) {
-    console.warn("[createAndCreditCustomerOrderTempFloor1] label print failed:", labelErr?.message || labelErr);
+  if (printLabels) {
+    try {
+      const key = idempotencyKey || `temp_floor1:create:${qid}:${quotationItemId || "line"}:${assemblyId}:${n}`;
+      const printMeta = await printTempFloor1Labels(sb, {
+        displayName,
+        sku,
+        n,
+        printedBy,
+        customerName,
+        customerPhone,
+        quoteNumber,
+        quoteId: qid,
+        quotationItemId,
+        originDepartment,
+        idempotencyKey: key,
+        routingMetadata: ledgerMeta
+      });
+      labelJobId = printMeta.label_job_id;
+      ledgerMeta = printMeta.ledger_meta;
+    } catch (labelErr) {
+      console.warn("[createAndCreditCustomerOrderTempFloor1] label print failed:", labelErr?.message || labelErr);
+    }
   }
   return {
     assembly_id: assemblyId,
@@ -22090,18 +22126,29 @@ async function retireCustomerOrderTempFloor1IfEmpty(sb, assemblyId) {
   if (qty > 0) return { retired: false, remaining: qty };
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const prev = asm.metadata && typeof asm.metadata === "object" ? asm.metadata : {};
-  await sb.from(ASSEMBLIES9).update({
-    metadata: {
-      ...prev,
-      retired_at: now2,
-      delete_after_floor1_delivery: true,
-      customer_order_temp_floor1: true
-    },
-    updated_at: now2,
-    name: String(asm.name || "").startsWith("[sent]") ? asm.name : `[sent] ${String(asm.name || "order").trim()}`
-  }).eq("id", aid);
+  await sb.from(INVENTORY7).delete().eq("assembly_id", aid);
+  const { data: pkts } = await sb.from(PACKETS6).select("id").eq("assembly_id", aid);
+  for (const pkt of pkts || []) {
+    await sb.from(PACKET_INVENTORY2).delete().eq("packet_id", pkt.id);
+  }
+  await sb.from(LINKS).delete().eq("assembly_id", aid);
+  await sb.from(PACKETS6).delete().eq("assembly_id", aid);
+  const { error: delErr } = await sb.from(ASSEMBLIES9).delete().eq("id", aid);
+  if (delErr) {
+    await sb.from(ASSEMBLIES9).update({
+      metadata: {
+        ...prev,
+        retired_at: now2,
+        deleted_from_floor1: true,
+        delete_after_floor1_delivery: true,
+        customer_order_temp_floor1: true
+      },
+      updated_at: now2,
+      name: String(asm.name || "").startsWith("[sent]") ? asm.name : `[sent] ${String(asm.name || "order").trim()}`
+    }).eq("id", aid);
+  }
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
-  return { retired: true, assembly_id: aid };
+  return { retired: true, deleted: !delErr, assembly_id: aid };
 }
 var ASSEMBLIES9, PACKETS6, LINKS, INVENTORY7, PACKET_INVENTORY2;
 var init_customerOrderFloor1Temp = __esm({
@@ -28235,6 +28282,7 @@ var init_warehouseProductionDeliveryStaging2 = __esm({
 var showroomQuoteOrder_exports = {};
 __export(showroomQuoteOrder_exports, {
   assertFloor2StockForQuoteItems: () => assertFloor2StockForQuoteItems,
+  bindQuoteLineFloor2Assembly: () => bindQuoteLineFloor2Assembly,
   computeFloor2ShortfallForQuoteLines: () => computeFloor2ShortfallForQuoteLines,
   createShowroomQuoteAndSend: () => createShowroomQuoteAndSend,
   loadFloor2QtyMap: () => loadFloor2QtyMap
@@ -28449,6 +28497,43 @@ async function computeFloor2ShortfallForQuoteLines(sb, lines = []) {
     floor2_shortfalls: shortfalls
   };
 }
+async function bindQuoteLineFloor2Assembly(sb, { quoteId, itemId, assemblyId }) {
+  const qid = String(quoteId || "").trim();
+  const iid = String(itemId || "").trim();
+  const aid = String(assemblyId || "").trim();
+  if (!qid || !iid || !aid) throw new Error("quote_id, item_id, and assembly_id are required");
+  const { data: assembly, error: aErr } = await sb.from("warehouse_assemblies").select("id, name").eq("id", aid).maybeSingle();
+  if (aErr) throw new Error(aErr.message || "Failed to load Floor 2 product");
+  if (!assembly?.id) throw new Error("Floor 2 WIP product not found");
+  const { data: item, error: iErr } = await sb.from("quotation_items").select("*").eq("id", iid).maybeSingle();
+  if (iErr) throw new Error(iErr.message || "Failed to load quote line");
+  if (!item || String(item.quotation_id) !== qid) throw new Error("Quote line not found");
+  const itemMeta = item.metadata && typeof item.metadata === "object" ? item.metadata : {};
+  const { error: uErr } = await sb.from("quotation_items").update({
+    metadata: { ...itemMeta, floor2_assembly_id: aid }
+  }).eq("id", iid);
+  if (uErr) throw new Error(uErr.message || "Failed to save Floor 2 product on line");
+  const { data: routing } = await sb.from(ROUTING).select("metadata").eq("quote_id", qid).maybeSingle();
+  const rmeta = routing?.metadata && typeof routing.metadata === "object" ? routing.metadata : {};
+  const nextLines = Array.isArray(rmeta.lines) ? rmeta.lines.map((line) => {
+    if (String(line?.id || "") !== iid) return line;
+    const lineMeta = line.metadata && typeof line.metadata === "object" ? line.metadata : {};
+    return {
+      ...line,
+      floor2_assembly_id: aid,
+      metadata: { ...lineMeta, floor2_assembly_id: aid }
+    };
+  }) : rmeta.lines;
+  await sb.from(ROUTING).update({
+    metadata: { ...rmeta, lines: nextLines }
+  }).eq("quote_id", qid);
+  return {
+    quote_id: qid,
+    item_id: iid,
+    floor2_assembly_id: aid,
+    assembly_name: assembly.name || ""
+  };
+}
 async function assertFloor2StockForQuoteItems(sb, items = []) {
   const { floor2_wip_required, floor2_shortfalls } = await computeFloor2ShortfallForQuoteLines(sb, items);
   if (!floor2_wip_required || !floor2_shortfalls.length) return;
@@ -28489,7 +28574,6 @@ function materialLinesFromMeta(meta = {}) {
   return { manual, usage };
 }
 async function assertHassanShowroomMaterialsBeforeStart(sb, routing = {}) {
-  if (!isHassanOriginatedProductionOrder(routing)) return;
   const meta = routing.metadata && typeof routing.metadata === "object" ? routing.metadata : {};
   if (meta.showroom_order !== true) return;
   if (meta.customer_order === true) return;
@@ -30484,7 +30568,42 @@ async function handoffQuoteLinePartialToDelivery(sb, {
     };
   }
   const run = await findActiveQuoteRun(sb, qid);
-  const assemblyId = run?.assembly_id || meta.primary_assembly_id || null;
+  let assemblyId = run?.assembly_id || meta.primary_assembly_id || meta.floor1_temp_assembly_id || null;
+  let tempSku = String(meta.floor1_temp_family_sku || "").trim();
+  if (meta.customer_order === true) {
+    const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+    const temp = await creditCustomerOrderTempFloor12(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: name || meta.quote_number || "Customer order",
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: "Delivery queue",
+      originDepartment: String(route || routing.route || "upholstery").toLowerCase(),
+      idempotencyKey: `temp_floor1:partial_delivery:${qid}:${itemId}:${sliceQty}`,
+      routingMetadata: nextMetaTagged,
+      printLabels: false
+    });
+    assemblyId = temp.assembly_id;
+    tempSku = String(temp.family_sku || "").trim();
+    if (run?.id) {
+      await sb.from("carpentry_production_runs").update({
+        assembly_id: assemblyId,
+        updated_at: now2
+      }).eq("id", run.id);
+    }
+    nextMetaTagged.floor1_temp_assembly_id = assemblyId;
+    nextMetaTagged.floor1_temp_family_sku = tempSku;
+    nextMetaTagged.customer_order_temp_floor1 = true;
+    if (temp.ledger_metadata && typeof temp.ledger_metadata === "object") {
+      Object.assign(nextMetaTagged, {
+        label_print_ledger: temp.ledger_metadata.label_print_ledger || nextMetaTagged.label_print_ledger
+      });
+    }
+  }
   if (!assemblyId) throw new Error("No assembly linked for delivery handoff");
   const holdId = newUuid();
   const orderedQty = quoteLineOrderedQty(summary);
@@ -30516,7 +30635,9 @@ async function handoffQuoteLinePartialToDelivery(sb, {
       lines: [{
         ...raw,
         name,
-        quantity: sliceQty
+        quantity: sliceQty,
+        sku: tempSku,
+        family_sku: tempSku
       }],
       quoteNumber: quoteRow?.quote_number || meta.quote_number,
       customerName: meta.customer_name,
@@ -30737,12 +30858,21 @@ async function printQuoteOrderLabelsForQuote(sb, {
   const meta = routing?.metadata && typeof routing.metadata === "object" ? routing.metadata : {};
   const lines = (items || []).map((it) => buildProductionLineSummaryRow(it, meta));
   const printed = await printQuoteOrderLineLabels(sb, {
-    lines,
+    lines: lines.map((line) => ({
+      ...line,
+      sku: line.family_sku || line.sku || meta.floor1_temp_family_sku,
+      family_sku: line.family_sku || meta.floor1_temp_family_sku
+    })),
     quoteNumber: quote?.quote_number || meta.quote_number,
     customerName: meta.customer_name,
     customerPhone: meta.customer_phone,
     qtyFallback,
-    printedBy
+    printedBy,
+    destination: meta.finish_destination || "delivery",
+    customerOrder: meta.customer_order === true,
+    showroomOrder: meta.showroom_order === true,
+    quoteId: qid,
+    routingMetadata: meta
   });
   return printed?.label_job_id ?? printed;
 }
@@ -31448,6 +31578,40 @@ async function completeQuoteProductionOrder(sb, {
     throw new Error(
       "This order has no warehouse product to credit on Floor 1. Send it to Delivery or Painting instead."
     );
+  } else if (dest === "delivery" && isCustomerOrder) {
+    const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+    const lineName = String(
+      summaryLines.find((l) => String(l?.name || "").trim())?.name || routeMeta.lines?.[0]?.name || quoteRow?.quote_number || "Customer order"
+    ).trim();
+    const routeNameDelivery = String(routingRow?.route || run.metadata?.route || "").toLowerCase();
+    const temp = await creditCustomerOrderTempFloor12(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
+      name: lineName,
+      qty: finishQty,
+      customerName: routeMeta.customer_name,
+      customerPhone: routeMeta.customer_phone,
+      quotationItemId: summaryLines[0]?.id || routeMeta.lines?.[0]?.id,
+      quoteProductId: summaryLines[0]?.quote_product_id || routeMeta.lines?.[0]?.quote_product_id,
+      printedBy: producedBy || "Delivery queue",
+      originDepartment: routeNameDelivery,
+      idempotencyKey: `temp_floor1:delivery:${qid}:${summaryLines[0]?.id || "line"}:${finishQty}`,
+      routingMetadata: routeMeta,
+      printLabels: false
+    });
+    await sb.from(RUNS4).update({ assembly_id: temp.assembly_id, updated_at: now2 }).eq("id", run.id);
+    run.assembly_id = temp.assembly_id;
+    Object.assign(routeMeta, temp.ledger_metadata && typeof temp.ledger_metadata === "object" ? temp.ledger_metadata : {}, {
+      finish_destination: "delivery",
+      floor1_temp_assembly_id: temp.assembly_id,
+      floor1_temp_family_sku: temp.family_sku,
+      customer_order_temp_floor1: true,
+      floor1_credited: true
+    });
+    await sb.from(ROUTING3).update({
+      metadata: routeMeta,
+      updated_at: now2
+    }).eq("quote_id", qid);
   }
   if (!skipDeliveryQueue) {
     const { registerQuoteOrderAwaitingDriver: registerQuoteOrderAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
@@ -31478,7 +31642,11 @@ async function completeQuoteProductionOrder(sb, {
       }).filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);
       if (labelLines.length) {
         const printed = await printQuoteOrderLineLabels(sb, {
-          lines: labelLines,
+          lines: labelLines.map((line) => ({
+            ...line,
+            sku: line.family_sku || line.sku || routeMeta.floor1_temp_family_sku,
+            family_sku: line.family_sku || routeMeta.floor1_temp_family_sku
+          })),
           quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
           customerName: routeMeta.customer_name,
           customerPhone: routeMeta.customer_phone,
@@ -43166,6 +43334,17 @@ async function opProductionQuotesList(body, user) {
   const { listProductionQuotesForRoute: listProductionQuotesForRoute2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
   return listProductionQuotesForRoute2(sb, route, { limit: body.limit });
 }
+async function opProductionQuoteBindFloor2(body, user) {
+  const route = await assertQuoteRouteUser(user, body.route);
+  if (route !== "carpentry") throw new Error("Floor 2 WIP pick is for carpentry showroom orders");
+  const quoteId = String(body.quote_id || body.quoteId || "").trim();
+  const itemId = String(body.item_id || body.itemId || "").trim();
+  const assemblyId = String(body.assembly_id || body.assemblyId || "").trim();
+  if (!quoteId || !itemId || !assemblyId) throw new Error("quote_id, item_id, and assembly_id required");
+  const sb = getService2();
+  const { bindQuoteLineFloor2Assembly: bindQuoteLineFloor2Assembly2 } = await Promise.resolve().then(() => (init_showroomQuoteOrder(), showroomQuoteOrder_exports));
+  return bindQuoteLineFloor2Assembly2(sb, { quoteId, itemId, assemblyId });
+}
 async function opProductionQuoteAccept(body, user) {
   const route = await assertQuoteRouteUser(user, body.route);
   const quoteId = String(body.quote_id || body.quoteId || "").trim();
@@ -46674,6 +46853,9 @@ async function handler2(req, res) {
         break;
       case "production-quote-accept":
         result = await opProductionQuoteAccept(body, user);
+        break;
+      case "production-quote-bind-floor2":
+        result = await opProductionQuoteBindFloor2(body, user);
         break;
       case "production-quote-reopen":
         result = await opProductionQuoteReopen(body, user);

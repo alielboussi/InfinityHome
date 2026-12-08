@@ -3,6 +3,7 @@ import { isWarehouseSetAssembly } from './warehouseSetMath.js';
 import { parseCarpentryMeta } from './carpentryCatalogView.js';
 import { findUpholsteryFinishedForRawAssembly, parseUpholsteryMeta } from './upholsteryCatalogView.js';
 import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
+import { readWarehouseFloor2FarmMirror, warehouseSkuHasFarmCatalogPeer } from './farmWarehouseCatalogView.js';
 import { assemblyUsesPacketBom } from './warehouseCatalogProductCompleteness.js';
 
 /** Unfinished WIP on Floor 2 for carpentry / Floor 2 products. */
@@ -30,9 +31,15 @@ export function buildCarpentryFinishingCandidates(assemblies, inventoryRows, flo
     const inUpholstery = parseUpholsteryMeta(row).selected === true;
     const linkedUpholstery = Boolean(findUpholsteryFinishedForRawAssembly(allRows, aid));
     const hasFloor2WipPhoto = Boolean(readWarehouseFloor2WipImageUrl(row));
-    const floor2Wip = qty > 0 || inCarpentry || inUpholstery || linkedUpholstery || hasFloor2WipPhoto;
+    const farmMirror = readWarehouseFloor2FarmMirror(row)
+      || warehouseSkuHasFarmCatalogPeer(row, allRows);
+    const floor2Wip = qty > 0 || inCarpentry || inUpholstery || linkedUpholstery || hasFloor2WipPhoto
+      || farmMirror || hasFloor2InventoryRow;
+    // Floor 1 packet-BOM catalog products are searchable on Floor 1; do not list them on Floor 2
+    // just because they were seeded with a 0-qty Floor 2 inventory row.
     if (assemblyUsesPacketBom(row) && !floor2Wip) continue;
-    if (qty <= 0 && !inCarpentry && !inUpholstery && !linkedUpholstery && !hasFloor2WipPhoto && !hasFloor2InventoryRow) continue;
+    if (qty <= 0 && !inCarpentry && !inUpholstery && !linkedUpholstery && !hasFloor2WipPhoto
+      && !hasFloor2InventoryRow && !farmMirror) continue;
     const wipImage = readWarehouseFloor2WipImageUrl(row);
     results.push({
       id: aid,

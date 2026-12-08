@@ -54,9 +54,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     || (Boolean(customerName) && !kind);
   const useTempWarehouseTemplate =
     kind === PRODUCTION_COMPLETION_LABEL_KIND.TEMP_CUSTOMER_FLOOR1;
-  const labelSku = useCustomerTemplate
-    ? (quoteNumber || String(sku || '').trim())
-    : String(sku || '').trim();
+  const labelSku = String(sku || '').trim() || quoteNumber;
   if (!labelName || !labelSku) return null;
 
   const printedAtEarly = printedAtInput ? new Date(printedAtInput) : new Date();
@@ -72,6 +70,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     const zpl = buildWarehouseReturnCustomerLabelZpl({
       name: labelName,
       sku: labelSku,
+      quoteNumber,
       customerName,
       customerPhone,
       printedAt: printedAtEarly,

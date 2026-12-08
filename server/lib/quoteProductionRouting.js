@@ -143,12 +143,21 @@ export async function printQuoteOrderLabelsForQuote(sb, {
   const meta = routing?.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
   const lines = (items || []).map((it) => buildProductionLineSummaryRow(it, meta));
   const printed = await printQuoteOrderLineLabels(sb, {
-    lines,
+    lines: lines.map((line) => ({
+      ...line,
+      sku: line.family_sku || line.sku || meta.floor1_temp_family_sku,
+      family_sku: line.family_sku || meta.floor1_temp_family_sku,
+    })),
     quoteNumber: quote?.quote_number || meta.quote_number,
     customerName: meta.customer_name,
     customerPhone: meta.customer_phone,
     qtyFallback,
     printedBy,
+    destination: meta.finish_destination || 'delivery',
+    customerOrder: meta.customer_order === true,
+    showroomOrder: meta.showroom_order === true,
+    quoteId: qid,
+    routingMetadata: meta,
   });
   return printed?.label_job_id ?? printed;
 }
@@ -685,7 +694,6 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
   const split = meta.customer_order === true && customerQuoteNeedsSplitCards(summaryLines);
   const scopedLines = lineSet ? filterLinesForProductionLineSet(summaryLines, lineSet) : summaryLines;
   if (lineSet && !scopedLines.length) throw new Error('This production card has no lines.');
-
   if (split && lineSet) {
     const done = meta.segment_cards?.[lineSet]?.completed_at;
     if (done) throw new Error('This production card is already completed.');
@@ -968,6 +976,45 @@ export async function completeQuoteProductionOrder(sb, {
     throw new Error(
       'This order has no warehouse product to credit on Floor 1. Send it to Delivery or Painting instead.',
     );
+  } else if (dest === 'delivery' && isCustomerOrder) {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const lineName = String(
+      summaryLines.find((l) => String(l?.name || '').trim())?.name
+      || routeMeta.lines?.[0]?.name
+      || quoteRow?.quote_number
+      || 'Customer order',
+    ).trim();
+    const routeNameDelivery = String(routingRow?.route || run.metadata?.route || '').toLowerCase();
+    const temp = await creditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
+      name: lineName,
+      qty: finishQty,
+      customerName: routeMeta.customer_name,
+      customerPhone: routeMeta.customer_phone,
+      quotationItemId: summaryLines[0]?.id || routeMeta.lines?.[0]?.id,
+      quoteProductId: summaryLines[0]?.quote_product_id || routeMeta.lines?.[0]?.quote_product_id,
+      printedBy: producedBy || 'Delivery queue',
+      originDepartment: routeNameDelivery,
+      idempotencyKey: `temp_floor1:delivery:${qid}:${summaryLines[0]?.id || 'line'}:${finishQty}`,
+      routingMetadata: routeMeta,
+      printLabels: false,
+    });
+    await sb.from(RUNS).update({ assembly_id: temp.assembly_id, updated_at: now }).eq('id', run.id);
+    run.assembly_id = temp.assembly_id;
+    Object.assign(routeMeta, temp.ledger_metadata && typeof temp.ledger_metadata === 'object'
+      ? temp.ledger_metadata
+      : {}, {
+      finish_destination: 'delivery',
+      floor1_temp_assembly_id: temp.assembly_id,
+      floor1_temp_family_sku: temp.family_sku,
+      customer_order_temp_floor1: true,
+      floor1_credited: true,
+    });
+    await sb.from(ROUTING).update({
+      metadata: routeMeta,
+      updated_at: now,
+    }).eq('quote_id', qid);
   }
   if (!skipDeliveryQueue) {
     const { registerQuoteOrderAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
@@ -1011,7 +1058,11 @@ export async function completeQuoteProductionOrder(sb, {
         .filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);
       if (labelLines.length) {
         const printed = await printQuoteOrderLineLabels(sb, {
-          lines: labelLines,
+          lines: labelLines.map((line) => ({
+            ...line,
+            sku: line.family_sku || line.sku || routeMeta.floor1_temp_family_sku,
+            family_sku: line.family_sku || routeMeta.floor1_temp_family_sku,
+          })),
           quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
           customerName: routeMeta.customer_name,
           customerPhone: routeMeta.customer_phone,

@@ -43,7 +43,7 @@ function scanForForbiddenRepoImports(dir) {
       if (hit) return hit;
     } else if (name.endsWith('.js')) {
       const body = fs.readFileSync(p, 'utf8');
-      if (/\.\.\/\.\.\/\.\.\/\.\.\/src\//.test(body)) {
+      if (/\.\.\/\.\.\/\.\.\/\.\.\/src\//.test(body) || /\.\.\/\.\.\/\.\.\/src\//.test(body)) {
         return p;
       }
     }
@@ -55,6 +55,22 @@ const badImport = scanForForbiddenRepoImports(kiosk);
 if (badImport) {
   console.error('FAIL: forbidden ../../../../src import in', badImport);
   console.error('Run: npm run materialize');
+  process.exit(1);
+}
+
+const appSharedDir = path.join(__dirname, '..', 'shared');
+const kioskSharedDir = path.join(kiosk, 'shared');
+for (const label of [['app', appSharedDir], ['kiosk', kioskSharedDir]]) {
+  const badAppShared = scanForForbiddenRepoImports(label[1]);
+  if (badAppShared) {
+    console.error(`FAIL: ${label[0]} shared must not import repo src:`, badAppShared);
+    console.error('Run: npm run materialize');
+    process.exit(1);
+  }
+}
+const servicesProductionApi = path.join(__dirname, '..', 'services', 'productionApi.js');
+if (!fs.existsSync(servicesProductionApi)) {
+  console.error('FAIL: services/productionApi.js shim missing');
   process.exit(1);
 }
 

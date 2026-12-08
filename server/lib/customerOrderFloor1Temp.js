@@ -130,6 +130,7 @@ export async function creditCustomerOrderTempFloor1(sb, {
   originDepartment = '',
   idempotencyKey = '',
   routingMetadata = null,
+  printLabels = true,
 } = {}) {
   const qid = String(quoteId || '').trim();
   const displayName = String(name || '').trim() || String(quoteNumber || '').trim() || 'Customer order';
@@ -157,20 +158,23 @@ export async function creditCustomerOrderTempFloor1(sb, {
       .maybeSingle();
     const totalQty = Math.max(0, Number(invRow?.quantity) || 0);
 
-    const printMeta = await printTempFloor1Labels(sb, {
-      displayName: String(existing.name || displayName).trim(),
-      sku,
-      n,
-      printedBy,
-      customerName,
-      customerPhone,
-      quoteNumber,
-      quoteId: qid,
-      quotationItemId,
-      originDepartment,
-      idempotencyKey: idempotencyKey || `temp_floor1:${qid}:${quotationItemId || 'line'}:${n}:${now}`,
-      routingMetadata,
-    });
+    let printMeta = { label_job_id: null, ledger_meta: routingMetadata };
+    if (printLabels) {
+      printMeta = await printTempFloor1Labels(sb, {
+        displayName: String(existing.name || displayName).trim(),
+        sku,
+        n,
+        printedBy,
+        customerName,
+        customerPhone,
+        quoteNumber,
+        quoteId: qid,
+        quotationItemId,
+        originDepartment,
+        idempotencyKey: idempotencyKey || `temp_floor1:${qid}:${quotationItemId || 'line'}:${n}:${now}`,
+        routingMetadata,
+      });
+    }
 
     return {
       assembly_id: existing.id,
@@ -197,6 +201,7 @@ export async function creditCustomerOrderTempFloor1(sb, {
     originDepartment,
     idempotencyKey,
     routingMetadata,
+    printLabels,
   });
 }
 
@@ -213,6 +218,7 @@ export async function createAndCreditCustomerOrderTempFloor1(sb, {
   originDepartment = '',
   idempotencyKey = '',
   routingMetadata = null,
+  printLabels = true,
 } = {}) {
   const qid = String(quoteId || '').trim();
   const displayName = String(name || '').trim() || String(quoteNumber || '').trim() || 'Customer order';
@@ -273,26 +279,28 @@ export async function createAndCreditCustomerOrderTempFloor1(sb, {
 
   let labelJobId = null;
   let ledgerMeta = routingMetadata;
-  try {
-    const key = idempotencyKey || `temp_floor1:create:${qid}:${quotationItemId || 'line'}:${assemblyId}:${n}`;
-    const printMeta = await printTempFloor1Labels(sb, {
-      displayName,
-      sku,
-      n,
-      printedBy,
-      customerName,
-      customerPhone,
-      quoteNumber,
-      quoteId: qid,
-      quotationItemId,
-      originDepartment,
-      idempotencyKey: key,
-      routingMetadata: ledgerMeta,
-    });
-    labelJobId = printMeta.label_job_id;
-    ledgerMeta = printMeta.ledger_meta;
-  } catch (labelErr) {
-    console.warn('[createAndCreditCustomerOrderTempFloor1] label print failed:', labelErr?.message || labelErr);
+  if (printLabels) {
+    try {
+      const key = idempotencyKey || `temp_floor1:create:${qid}:${quotationItemId || 'line'}:${assemblyId}:${n}`;
+      const printMeta = await printTempFloor1Labels(sb, {
+        displayName,
+        sku,
+        n,
+        printedBy,
+        customerName,
+        customerPhone,
+        quoteNumber,
+        quoteId: qid,
+        quotationItemId,
+        originDepartment,
+        idempotencyKey: key,
+        routingMetadata: ledgerMeta,
+      });
+      labelJobId = printMeta.label_job_id;
+      ledgerMeta = printMeta.ledger_meta;
+    } catch (labelErr) {
+      console.warn('[createAndCreditCustomerOrderTempFloor1] label print failed:', labelErr?.message || labelErr);
+    }
   }
 
   return {
@@ -329,18 +337,29 @@ export async function retireCustomerOrderTempFloor1IfEmpty(sb, assemblyId) {
 
   const now = new Date().toISOString();
   const prev = asm.metadata && typeof asm.metadata === 'object' ? asm.metadata : {};
-  await sb.from(ASSEMBLIES).update({
-    metadata: {
-      ...prev,
-      retired_at: now,
-      delete_after_floor1_delivery: true,
-      customer_order_temp_floor1: true,
-    },
-    updated_at: now,
-    name: String(asm.name || '').startsWith('[sent]')
-      ? asm.name
-      : `[sent] ${String(asm.name || 'order').trim()}`,
-  }).eq('id', aid);
+  await sb.from(INVENTORY).delete().eq('assembly_id', aid);
+  const { data: pkts } = await sb.from(PACKETS).select('id').eq('assembly_id', aid);
+  for (const pkt of pkts || []) {
+    await sb.from(PACKET_INVENTORY).delete().eq('packet_id', pkt.id);
+  }
+  await sb.from(LINKS).delete().eq('assembly_id', aid);
+  await sb.from(PACKETS).delete().eq('assembly_id', aid);
+  const { error: delErr } = await sb.from(ASSEMBLIES).delete().eq('id', aid);
+  if (delErr) {
+    await sb.from(ASSEMBLIES).update({
+      metadata: {
+        ...prev,
+        retired_at: now,
+        deleted_from_floor1: true,
+        delete_after_floor1_delivery: true,
+        customer_order_temp_floor1: true,
+      },
+      updated_at: now,
+      name: String(asm.name || '').startsWith('[sent]')
+        ? asm.name
+        : `[sent] ${String(asm.name || 'order').trim()}`,
+    }).eq('id', aid);
+  }
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
-  return { retired: true, assembly_id: aid };
+  return { retired: true, deleted: !delErr, assembly_id: aid };
 }

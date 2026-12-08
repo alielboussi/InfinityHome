@@ -604,10 +604,11 @@ export function quoteItemLineImageUrls(it) {
     const url = trimOrNull(val);
     if (url && !collected.includes(url)) collected.push(url);
   };
-  const arr = it?.line_image_urls ?? it?.lineImageUrls ?? meta.line_image_urls;
+  const arr = it?.line_image_urls ?? it?.lineImageUrls ?? meta.line_image_urls ?? meta.lineImageUrls;
   if (Array.isArray(arr)) arr.forEach(push);
-  push(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url);
+  push(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url ?? meta.lineImageUrl);
   push(meta.floor2_image_url ?? it?.floor2_image_url);
+  push(it?.image_url ?? meta.image_url ?? meta.photo_url);
   return collected;
 }
 
@@ -617,27 +618,38 @@ export function quoteItemLineImageUrl(it) {
 }
 
 export function buildProductionLineSummaryRow(it, routingMeta = null) {
+  const snapshotLines = Array.isArray(routingMeta?.lines) ? routingMeta.lines : [];
+  const snap = snapshotLines.find((row) => String(row?.id || '') === String(it?.id || '')) || {};
+  const merged = {
+    ...snap,
+    ...it,
+    metadata: {
+      ...(snap.metadata && typeof snap.metadata === 'object' ? snap.metadata : {}),
+      ...(it?.metadata && typeof it.metadata === 'object' ? it.metadata : {}),
+    },
+  };
+  const lineImages = quoteItemLineImageUrls(merged);
   const base = {
     id: it.id,
-    name: quoteLineOrderDisplayName(it),
-    description: trimOrNull(it.description),
+    name: quoteLineOrderDisplayName(merged),
+    description: trimOrNull(merged.description || it.description),
     quantity: Number(it.quantity) || 0,
     unit_price: Number(it.unit_price) || 0,
+    line_image_url: lineImages[0] || null,
+    line_image_urls: lineImages,
   };
   if (routingMeta?.line_progress && it?.id) {
     return enrichProductionLineWithProgress(
       {
         ...base,
-        ...pickQuoteItemProductionFields(it),
-        line_image_url: quoteItemLineImageUrl(it),
+        ...pickQuoteItemProductionFields(merged),
       },
       routingMeta,
     );
   }
   return {
     ...base,
-    ...pickQuoteItemProductionFields(it),
-    line_image_url: quoteItemLineImageUrl(it),
+    ...pickQuoteItemProductionFields(merged),
   };
 }
 

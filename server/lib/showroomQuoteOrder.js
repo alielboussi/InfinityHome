@@ -256,6 +256,59 @@ export async function computeFloor2ShortfallForQuoteLines(sb, lines = []) {
   };
 }
 
+export async function bindQuoteLineFloor2Assembly(sb, { quoteId, itemId, assemblyId }) {
+  const qid = String(quoteId || '').trim();
+  const iid = String(itemId || '').trim();
+  const aid = String(assemblyId || '').trim();
+  if (!qid || !iid || !aid) throw new Error('quote_id, item_id, and assembly_id are required');
+
+  const { data: assembly, error: aErr } = await sb
+    .from('warehouse_assemblies')
+    .select('id, name')
+    .eq('id', aid)
+    .maybeSingle();
+  if (aErr) throw new Error(aErr.message || 'Failed to load Floor 2 product');
+  if (!assembly?.id) throw new Error('Floor 2 WIP product not found');
+
+  const { data: item, error: iErr } = await sb
+    .from('quotation_items')
+    .select('*')
+    .eq('id', iid)
+    .maybeSingle();
+  if (iErr) throw new Error(iErr.message || 'Failed to load quote line');
+  if (!item || String(item.quotation_id) !== qid) throw new Error('Quote line not found');
+
+  const itemMeta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+  const { error: uErr } = await sb.from('quotation_items').update({
+    metadata: { ...itemMeta, floor2_assembly_id: aid },
+  }).eq('id', iid);
+  if (uErr) throw new Error(uErr.message || 'Failed to save Floor 2 product on line');
+
+  const { data: routing } = await sb.from(ROUTING).select('metadata').eq('quote_id', qid).maybeSingle();
+  const rmeta = routing?.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
+  const nextLines = Array.isArray(rmeta.lines)
+    ? rmeta.lines.map((line) => {
+      if (String(line?.id || '') !== iid) return line;
+      const lineMeta = line.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+      return {
+        ...line,
+        floor2_assembly_id: aid,
+        metadata: { ...lineMeta, floor2_assembly_id: aid },
+      };
+    })
+    : rmeta.lines;
+  await sb.from(ROUTING).update({
+    metadata: { ...rmeta, lines: nextLines },
+  }).eq('quote_id', qid);
+
+  return {
+    quote_id: qid,
+    item_id: iid,
+    floor2_assembly_id: aid,
+    assembly_name: assembly.name || '',
+  };
+}
+
 /**
  * Block starting workshop production until Floor 2 WIP covers Floor 2-linked quote lines.
  */

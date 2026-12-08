@@ -1,4 +1,4 @@
-/** Zebra ZPL — return customer pickup label (80×68 mm). Code 128 + product-image QR. */
+/** Zebra ZPL — return customer pickup label (80×68 mm). Centered Code 128 + QR clear of customer name. */
 
 import { buildProductPhotoQrUrl } from './productPhotoBySku.js';
 import {
@@ -33,6 +33,7 @@ import {
 const FIELD_LABELS = {
   sku: 'SKU:',
   name: 'Product Name:',
+  quote: 'QT#:',
   customerName: 'Customer Name:',
   customerPhone: 'Customer #:',
   date: 'Date:',
@@ -69,15 +70,18 @@ function computeReturnCustomerLabelDots({ dpi = 203, qrDataLength = 110 } = {}) 
   y += ROW_TEXT_MM + rowGap;
 
   const nameBlockTopMm = y;
-  const nameBlockHeightMm = NAME_LINE_HEIGHT_MM;
-  y = nameBlockTopMm + nameBlockHeightMm + rowGap;
+  y = nameBlockTopMm + NAME_LINE_HEIGHT_MM + rowGap;
 
-  const qrPrintedMm = zebraQrPrintedMm(QR_SIZE_MM, qrDataLength, dpi);
-  const qrBlockYMm = y;
-  const imageQrLeftMm = LABEL_WIDTH_MM / 2 - qrPrintedMm / 2;
-  y += qrPrintedMm + rowGap;
+  const quoteRowMm = y;
+  y += ROW_TEXT_MM + rowGap;
+
+  const qrTargetMm = Math.min(QR_SIZE_MM, 16);
+  const qrPrintedMm = Math.min(zebraQrPrintedMm(qrTargetMm, qrDataLength, dpi), 18);
+  const imageQrLeftMm = LABEL_WIDTH_MM - marginMm - 1.2 - qrPrintedMm;
+  const textRightMm = imageQrLeftMm - 2.4;
 
   const customerNameRowMm = y;
+  const qrBlockYMm = y;
   y += ROW_TEXT_MM + rowGap;
 
   const customerPhoneRowMm = y;
@@ -87,23 +91,32 @@ function computeReturnCustomerLabelDots({ dpi = 203, qrDataLength = 110 } = {}) 
   y += ROW_TEXT_MM + rowGap;
 
   const timeRowMm = y;
+  const qrBottomMm = qrBlockYMm + qrPrintedMm;
+  const textBottomMm = timeRowMm + ROW_TEXT_MM;
+  if (qrBottomMm > LABEL_HEIGHT_MM - marginMm || textBottomMm > LABEL_HEIGHT_MM - marginMm) {
+    // keep fields; QR is capped so customer rows stay on the left
+  }
 
   const d = base.dots;
-  const valueX = toDots(29);
-  const valueBoxW = toDots(LABEL_WIDTH_MM - 29 - LABEL_MARGIN_MM - 1);
+  const valueX = toDots(26);
+  const valueBoxW = Math.max(40, toDots(textRightMm) - valueX);
   return {
     ...d,
     valueX,
     valueBoxW,
     skuRowY: textTopDots(skuRowMm),
     nameBlockTop: textTopDots(nameBlockTopMm),
+    quoteRowY: textTopDots(quoteRowMm),
     qrBlockY: toDots(qrBlockYMm),
     imageQrX: toDots(imageQrLeftMm),
-    qrSize: toDots(QR_SIZE_MM),
+    qrSize: toDots(qrTargetMm),
     customerNameRowY: textTopDots(customerNameRowMm),
     customerPhoneRowY: textTopDots(customerPhoneRowMm),
     dateRowY: textTopDots(dateRowMm),
     timeRowY: textTopDots(timeRowMm),
+    barcodeTop: toDots(barcodeTopMm),
+    barcodeHeight: toDots(BARCODE_HEIGHT_MM),
+    barcodeWidth: toDots(BARCODE_WIDTH_MM),
   };
 }
 
@@ -111,7 +124,6 @@ export function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
   const widthMm = Number(process.env.ZEBRA_LABEL_WIDTH_MM || LABEL_WIDTH_MM);
   const heightMm = Number(process.env.ZEBRA_LABEL_HEIGHT_MM || LABEL_HEIGHT_MM);
   const gapMm = Number(process.env.ZEBRA_LABEL_GAP_MM || LABEL_GAP_MM);
-  const marginMm = Number(process.env.ZEBRA_LABEL_SIDE_MARGIN_MM || LABEL_MARGIN_MM);
   const dpi = Number(process.env.ZEBRA_PRINTER_DPI || 203);
   const pitchMm = labelPitchMm(heightMm, gapMm);
   const copies = Math.max(1, Math.floor(Number(opts.copies) || 1));
@@ -134,6 +146,7 @@ export function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
 
   const skuText = zplEscape(opts.sku).toUpperCase();
   const nameText = zplEscape(opts.name);
+  const quoteText = zplEscape(opts.quoteNumber || opts.quote_number);
   const customerName = zplEscape(opts.customerName);
   const customerPhone = zplEscape(opts.customerPhone);
   const dateText = zplEscape(formatProductionLabelBlockDate(printedAt));
@@ -147,11 +160,14 @@ export function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
     `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`
   );
   const valueField = (y, text, maxLines = 1) => (
-    `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,C,0^FD${text}^FS`
+    `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,L,0^FD${text}^FS`
   );
 
   const barcodeH = d.barcodeHeight;
   const barcodeModule = zebraCode128ModuleDots(skuText, d.barcodeWidth);
+  const code128Units = Math.max(4, skuText.length) * 11 + 35;
+  const barcodePrinted = barcodeModule * code128Units;
+  const barcodeX = Math.max(d.margin, Math.round((widthDots - barcodePrinted) / 2));
   const imageMag = zebraQrMagnification(d.qrSize, imageQr.length);
 
   const lines = [
@@ -162,11 +178,14 @@ export function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
     '^LH0,0',
     `^FO${mainX},${d.margin}^GB${d.boxW},${d.boxH},2^FS`,
     `^FO${mainX},${d.companyTextTop}^A0N,${cf},${cf}^FB${mainW},1,0,C,0^FD${companyLine}^FS`,
-    `^FO${d.barcodeLeft},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
+    `^FO${barcodeX},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
     labelField(d.skuRowY, FIELD_LABELS.sku),
     valueField(d.skuRowY, skuText),
     labelField(d.nameBlockTop, FIELD_LABELS.name),
-    `^FO${d.valueX},${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.valueBoxW},1,${Math.max(1, Math.floor(d.valueFont * 0.9))},C,0^FD${nameText}^FS`,
+    valueField(d.nameBlockTop, nameText),
+    ...(quoteText
+      ? [labelField(d.quoteRowY, FIELD_LABELS.quote), valueField(d.quoteRowY, quoteText)]
+      : []),
     `^FO${d.imageQrX},${d.qrBlockY}^BQN,2,${imageMag}^FDMA,${imageQr}^FS`,
     labelField(d.customerNameRowY, FIELD_LABELS.customerName),
     valueField(d.customerNameRowY, customerName),

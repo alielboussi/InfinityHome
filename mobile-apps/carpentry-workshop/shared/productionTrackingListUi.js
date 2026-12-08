@@ -37,11 +37,13 @@ export function isProductionTrackingJobCompleted(row) {
   if (!row) return false;
   if (row.pending_floor1_credit || row.floor1_awaiting_hassan) return false;
   if (isProductionTrackingRowHidden(row)) return true;
+  const flow = String(row.flow_status || '').trim().toLowerCase();
+  if (flow.includes('ready for delivery') || flow.includes('with driver')) return false;
+  if (flow === 'delivered' || flow.startsWith('delivered')) return true;
+  if (flow === 'production complete') return true;
   if (row.completed_at) return true;
   const timer = String(row.timer_status || '').trim().toLowerCase();
   if (timer === 'completed') return true;
-  const flow = String(row.flow_status || '').trim().toLowerCase();
-  if (flow === 'delivered' || flow === 'production complete') return true;
   return false;
 }
 

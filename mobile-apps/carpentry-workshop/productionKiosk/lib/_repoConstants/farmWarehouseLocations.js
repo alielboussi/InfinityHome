@@ -125,6 +125,17 @@ export function resolveFarmWarehouse1Location(allLocations) {
   return exact || list[0] || null;
 }
 
+/** Farm-group warehouse by chip key (`farm`, `pep`, `lubambe`, …). Defaults to Farm Warehouse 1. */
+export function resolveFarmGroupWarehouseByKey(allLocations, key) {
+  const k = String(key || '').trim().toLowerCase();
+  const group = listFarmGroupWarehouseLocations(allLocations);
+  if (k && k !== 'all') {
+    const hit = group.find((w) => String(w.key || '').toLowerCase() === k);
+    if (hit) return hit;
+  }
+  return resolveFarmGroupStockLocation(allLocations, '');
+}
+
 /** Stock location among Farm / PEP / Lubambe / Factory / Exterior Room. Defaults to Farm Warehouse 1. */
 export function resolveFarmGroupStockLocation(allLocations, requestedId) {
   const group = listFarmGroupWarehouseLocations(allLocations);

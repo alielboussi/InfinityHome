@@ -15,15 +15,15 @@ import {
 import JobHandoffTrailInlay from '../shared/components/JobHandoffTrailInlay';
 
 const STATUS_TONE_COLOR = {
-  painting: '#c4b5fd',
-  carpentry: '#fdba74',
-  upholstery: '#5eead4',
-  ready: '#34d399',
+  painting: '#c084fc',
+  carpentry: '#fb923c',
+  upholstery: '#2dd4bf',
+  ready: '#4ade80',
   driver: '#fbbf24',
   delivered: '#4ade80',
-  completed: '#86efac',
-  floor1: '#93c5fd',
-  cancelled: '#fca5a5',
+  completed: '#4ade80',
+  floor1: '#60a5fa',
+  cancelled: '#f87171',
   active: '#38bdf8',
 };
 
@@ -135,7 +135,7 @@ export default function TrackingJobCard({
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(flash, {
-          toValue: 0.2,
+          toValue: 0,
           duration: 575,
           easing: Easing.inOut(Easing.quad),
           useNativeDriver: true,
@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
     color: '#0369a1',
   },
   jobTitle: { fontSize: 17, fontWeight: '800', color: '#f8fafc', marginBottom: 4 },
-  statusLine: { fontSize: 22, fontWeight: '900', color: '#38bdf8', marginBottom: 10, lineHeight: 26 },
+  statusLine: { fontSize: 26, fontWeight: '900', color: '#38bdf8', marginBottom: 10, lineHeight: 30 },
   detailRow: { marginBottom: 6 },
   detailLabel: { fontSize: 12, color: '#94a3b8', fontWeight: '600' },
   detailValue: { fontSize: 14, color: '#e2e8f0' },

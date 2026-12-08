@@ -491,8 +491,11 @@ export function buildQuoteItemMetadataFromPayload(it) {
   if (fields.accessory_subcategory_fields?.length) {
     out.accessory_subcategory_fields = fields.accessory_subcategory_fields;
   }
-  const lineImage = trimOrNull(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url);
-  if (lineImage) out.line_image_url = lineImage;
+  const lineImages = quoteItemLineImageUrls(it);
+  if (lineImages.length) {
+    out.line_image_url = lineImages[0];
+    out.line_image_urls = lineImages;
+  }
   const floor2Aid = trimOrNull(meta.floor2_assembly_id ?? it?.floor2_assembly_id);
   if (floor2Aid) out.floor2_assembly_id = floor2Aid;
   const floor2Img = trimOrNull(meta.floor2_image_url ?? it?.floor2_image_url);
@@ -567,55 +570,86 @@ export function formatQuoteItemAccessoriesPdfLine(it) {
   return `Included Accessories : ${fields.accessories.join(', ')}`;
 }
 
-/** Line row stored on quote_production_routing.metadata.lines and returned to workshop apps. */
-/** Order-facing product name: Hassan/quote text first, catalog `name` last. */
+function namesMatch(a, b) {
+  const left = String(a || '').trim().toLowerCase();
+  const right = String(b || '').trim().toLowerCase();
+  return Boolean(left && right && left === right);
+}
+
+/** Order-facing product name: Hassan/quote product first; warehouse catalog `name` last. */
 export function quoteLineOrderDisplayName(line, quoteProduct = null) {
-  const override = String(line?.name_override || '').trim();
-  if (override) return override;
+  const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+  const catalog = String(line?.name || '').trim();
+  const override = String(
+    line?.name_override || line?.display_name || meta.name_override || meta.quote_order_name || '',
+  ).trim();
   const fromQuoteProduct = String(
     quoteProduct?.name
     || line?.quote_product_name
-    || line?.product_name
+    || meta.quote_product_name
+    || meta.quote_order_name
     || '',
   ).trim();
+  if (override && !namesMatch(override, catalog)) return override;
   if (fromQuoteProduct) return fromQuoteProduct;
-  const display = String(line?.display_name || '').trim();
-  if (display) return display;
-  return String(line?.name || '').trim();
+  if (override) return override;
+  return catalog;
 }
 
-export function quoteItemLineImageUrl(it) {
+/** All pasted/uploaded line reference photos (first url kept as line_image_url). */
+export function quoteItemLineImageUrls(it) {
   const meta = it?.metadata && typeof it.metadata === 'object' ? it.metadata : {};
-  return trimOrNull(
-    it?.line_image_url
-    ?? it?.lineImageUrl
-    ?? meta.line_image_url
-    ?? meta.floor2_image_url,
-  );
+  const collected = [];
+  const push = (val) => {
+    const url = trimOrNull(val);
+    if (url && !collected.includes(url)) collected.push(url);
+  };
+  const arr = it?.line_image_urls ?? it?.lineImageUrls ?? meta.line_image_urls ?? meta.lineImageUrls;
+  if (Array.isArray(arr)) arr.forEach(push);
+  push(it?.line_image_url ?? it?.lineImageUrl ?? meta.line_image_url ?? meta.lineImageUrl);
+  push(meta.floor2_image_url ?? it?.floor2_image_url);
+  push(it?.image_url ?? meta.image_url ?? meta.photo_url);
+  return collected;
+}
+
+/** Line row stored on quote_production_routing.metadata.lines and returned to workshop apps. */
+export function quoteItemLineImageUrl(it) {
+  return quoteItemLineImageUrls(it)[0] || null;
 }
 
 export function buildProductionLineSummaryRow(it, routingMeta = null) {
+  const snapshotLines = Array.isArray(routingMeta?.lines) ? routingMeta.lines : [];
+  const snap = snapshotLines.find((row) => String(row?.id || '') === String(it?.id || '')) || {};
+  const merged = {
+    ...snap,
+    ...it,
+    metadata: {
+      ...(snap.metadata && typeof snap.metadata === 'object' ? snap.metadata : {}),
+      ...(it?.metadata && typeof it.metadata === 'object' ? it.metadata : {}),
+    },
+  };
+  const lineImages = quoteItemLineImageUrls(merged);
   const base = {
     id: it.id,
-    name: quoteLineOrderDisplayName(it),
-    description: trimOrNull(it.description),
+    name: quoteLineOrderDisplayName(merged),
+    description: trimOrNull(merged.description || it.description),
     quantity: Number(it.quantity) || 0,
     unit_price: Number(it.unit_price) || 0,
+    line_image_url: lineImages[0] || null,
+    line_image_urls: lineImages,
   };
   if (routingMeta?.line_progress && it?.id) {
     return enrichProductionLineWithProgress(
       {
         ...base,
-        ...pickQuoteItemProductionFields(it),
-        line_image_url: quoteItemLineImageUrl(it),
+        ...pickQuoteItemProductionFields(merged),
       },
       routingMeta,
     );
   }
   return {
     ...base,
-    ...pickQuoteItemProductionFields(it),
-    line_image_url: quoteItemLineImageUrl(it),
+    ...pickQuoteItemProductionFields(merged),
   };
 }
 

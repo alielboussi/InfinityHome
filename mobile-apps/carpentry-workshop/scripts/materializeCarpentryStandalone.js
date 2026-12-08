@@ -226,6 +226,64 @@ function materializeShared() {
   );
 }
 
+/** Metro must never bundle ../../../src — vendored _repoUtils only. */
+function patchWarehouseStockSharedDir(sharedDir, setMathImport) {
+  if (!fs.existsSync(sharedDir)) return;
+  for (const name of ['warehouseCatalogStockMaps.js', 'warehouseCatalogStock.js']) {
+    const filePath = path.join(sharedDir, name);
+    if (!fs.existsSync(filePath)) continue;
+    let text = fs.readFileSync(filePath, 'utf8');
+  const next = text
+      .replace(
+        /from\s+['"]\.\.\/\.\.\/\.\.\/src\/utils\/warehouseSetMath\.js['"]/g,
+        `from '${setMathImport}'`,
+      )
+      .replace(
+        /}\s+from\s+['"]\.\.\/\.\.\/\.\.\/src\/utils\/warehouseSetMath\.js['"]/g,
+        `} from '${setMathImport}'`,
+      );
+    if (next !== text) safeWriteFileSync(filePath, next);
+  }
+}
+
+function patchAppSharedNoRepoSrcImports() {
+  patchWarehouseStockSharedDir(
+    path.join(appRoot, 'shared'),
+    '../productionKiosk/lib/_repoUtils/warehouseSetMath.js',
+  );
+}
+
+function patchKioskSharedNoRepoSrcImports() {
+  patchWarehouseStockSharedDir(
+    path.join(kioskPath, 'shared'),
+    '../lib/_repoUtils/warehouseSetMath.js',
+  );
+}
+
+function ensureAppProductionApiShim() {
+  const dest = path.join(appRoot, 'services', 'productionApi.js');
+  const body = `/** App-root shim — kiosk components import ../services/productionApi. */
+export {
+  fetchProductionStoreroomMaterials,
+  saveProductionJobMaterials,
+  fetchProductionRecentBaseNames,
+  fetchProductionLabelPreview,
+  printProductionLabel,
+  createCarpentryFloor2Product,
+  uploadCarpentryFloor2ProductPhoto,
+  createProductionPacket,
+  createProductionProductOnly,
+  attachProductionProductPhoto,
+  cancelProductionPacketDraft,
+  fetchProductionCatalog,
+  fetchProductionPresets,
+  fetchProductionSuggestedBaseName,
+  checkProductionProductName,
+} from '../productionKiosk/services/productionApi.js';
+`;
+  safeWriteFileSync(dest, body);
+}
+
 function main() {
   if (!fs.existsSync(upholsteryRoot)) {
     console.error('[materializeCarpentryStandalone] missing warehouse-upholstery at', upholsteryRoot);
@@ -261,6 +319,27 @@ function main() {
   const i18nPath = path.join(kioskPath, 'lib', 'productionKioskI18n.js');
   if (fs.existsSync(i18nPath)) {
     let i18n = fs.readFileSync(i18nPath, 'utf8');
+    if (!i18n.includes('subtitleCarpentry:')) {
+      i18n = i18n.replace(
+        `  subtitle: {
+    en: 'Create in-house seating items (saved as warehouse packets).',
+    ar: 'إنشاء قطع جلوس داخلية (تُحفظ كحزم في المستودع).',
+  },`,
+        `  subtitle: {
+    en: 'Create in-house seating items (saved as warehouse packets).',
+    ar: 'إنشاء قطع جلوس داخلية (تُحفظ كحزم في المستودع).',
+  },
+  subtitleCarpentry: {
+    en: 'Add a Floor 2 catalog item with a photo. Stock starts at 0 — use Manufacture to add qty.',
+    ar: 'أضف منتجًا في كتالوج الطابق 2 مع صورة. المخزون يبدأ من 0 — زِد الكمية من التصنيع.',
+  },
+  productNameHintCarpentry: {
+    en: 'Type a name or tap Suggest, then choose carpentry type below. Photo required on save.',
+    ar: 'اكتب اسمًا أو اقترح اسمًا، ثم اختر نوع الخشب أدناه. الصورة مطلوبة عند الحفظ.',
+  },
+  needProductName: { en: 'Enter or suggest a product name first.', ar: 'أدخل اسم المنتج أو اقترح اسمًا أولاً.' },`,
+      );
+    }
     if (!i18n.includes('quoteOrderEndSendPainting:')) {
       i18n = i18n.replace(
         "quoteOrderEndConfirmBody: { en: 'Complete this order?', ar: 'إكمال هذا الطلب؟' },",
@@ -359,6 +438,10 @@ function main() {
     );
     safeWriteFileSync(createScreenDest, createSrc);
   }
+  const carpentryCreatePreserve = path.join(appRoot, 'kioskSources', 'CreateScreen.js');
+  if (fs.existsSync(carpentryCreatePreserve)) {
+    safeWriteFileSync(createScreenDest, fs.readFileSync(carpentryCreatePreserve, 'utf8'));
+  }
   const carpentryApiSrc = path.join(appRoot, 'services', 'carpentryApi.js');
   const carpentryApiDest = path.join(kioskPath, 'services', 'carpentryApi.js');
   if (fs.existsSync(carpentryApiSrc)) {
@@ -367,7 +450,16 @@ function main() {
 
   materializeSharedKioskHelpers();
   materializeShared();
+  patchAppSharedNoRepoSrcImports();
+  ensureAppProductionApiShim();
+  const debugSrc = path.join(appRoot, 'kioskSources', 'carpentryScreenDebug.js');
+  const debugDest = path.join(appRoot, 'shared', 'lib', 'carpentryScreenDebug.js');
+  if (fs.existsSync(debugSrc)) {
+    fs.mkdirSync(path.dirname(debugDest), { recursive: true });
+    safeWriteFileSync(debugDest, fs.readFileSync(debugSrc, 'utf8'));
+  }
   copyDir(path.join(appRoot, 'shared'), path.join(kioskPath, 'shared'));
+  patchKioskSharedNoRepoSrcImports();
   const confirmModalKiosk = path.join(kioskPath, 'shared', 'components', 'ConfirmTypeOkModal.js');
   if (fs.existsSync(confirmModalKiosk)) {
     let confirmBody = fs.readFileSync(confirmModalKiosk, 'utf8');

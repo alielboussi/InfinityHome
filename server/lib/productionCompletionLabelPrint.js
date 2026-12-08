@@ -171,7 +171,7 @@ export async function printQuoteLineCompletionLabels(sb, {
       showroomOrder,
       tempFloor1,
       name,
-      sku: quoteNumber || name,
+      sku: String(line?.family_sku || line?.sku || '').trim() || quoteNumber || name,
       qty,
       printedBy,
       source: 'quote_production_complete',

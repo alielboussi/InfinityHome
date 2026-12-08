@@ -16,10 +16,11 @@ async function fetchSalesBundle(db, saleIds) {
     return { sales: [], items: [], payments: [] };
   }
 
+  const from = (table) => (db && typeof db.from === 'function' ? db.from(table) : fromPublic(table));
   const [salesRes, itemsRes, paymentsRes] = await Promise.all([
-    db.schema('public').from('sales').select('id, customer_id, sale_date, created_at, currency, total_amount, discount, layby_id, status').in('id', ids),
-    fromPublic('sales_items').select('sale_id, product_id, display_name, quantity, unit_price, currency, color').in('sale_id', ids),
-    fromPublic('sales_payments').select('sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency').in('sale_id', ids),
+    from('sales').select('id, customer_id, sale_date, created_at, currency, total_amount, discount, layby_id, status').in('id', ids),
+    from('sales_items').select('sale_id, product_id, display_name, quantity, unit_price, currency, color').in('sale_id', ids),
+    from('sales_payments').select('sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency').in('sale_id', ids),
   ]);
 
   if (salesRes.error) throw salesRes.error;

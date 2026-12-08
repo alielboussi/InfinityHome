@@ -1,5 +1,5 @@
 // @refresh reset — catalog BOM from storerooms → credit Warehouse Floor 2 WIP.
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -14,18 +14,18 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import ProductionKioskTopBar from '../components/ProductionKioskTopBar';
-import ProductionQrScanModal from '../components/ProductionQrScanModal';
-import { kiosk } from '../components/kioskStyles';
-import { kioskScreenEdgesSafe } from '../lib/kioskLayout';
-import { useProductionKioskLocale } from '../hooks/useProductionKioskLocale';
-import { tUi } from '../lib/productionKioskI18n';
+import ProductionKioskTopBar from '../productionKiosk/components/ProductionKioskTopBar';
+import ProductionQrScanModal from '../productionKiosk/components/ProductionQrScanModal';
+import { kiosk } from '../productionKiosk/components/kioskStyles';
+import { kioskScreenEdgesSafe } from '../productionKiosk/lib/kioskLayout';
+import { useProductionKioskLocale } from '../productionKiosk/hooks/useProductionKioskLocale';
+import { tUi } from '../productionKiosk/lib/productionKioskI18n';
 import {
   fetchCarpentryManufactureProducts,
   runCarpentryManufacture,
   sendCarpentryProductToPainting,
 } from '../services/carpentryApi';
-import { emitProductionRefresh } from '../lib/productionRefreshBus';
+import { emitProductionRefresh } from '../productionKiosk/lib/productionRefreshBus';
 import ManufactureProductGridCard from '../shared/components/ManufactureProductGridCard';
 import { theme } from '../shared/theme';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
@@ -126,7 +126,8 @@ export default function ManufactureScreen({
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
       setProducts(sorted);
     } catch (e) {
-      setError(e?.message || tUi('manufactureLoadFailed', locale));
+      const msg = e?.message || tUi('manufactureLoadFailed', locale);
+      setError(msg);
       if (!hasCached) setProducts([]);
     } finally {
       setLoading(false);

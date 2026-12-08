@@ -542,7 +542,42 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
   }
 
   const run = await findActiveQuoteRun(sb, qid);
-  const assemblyId = run?.assembly_id || meta.primary_assembly_id || null;
+  let assemblyId = run?.assembly_id || meta.primary_assembly_id || meta.floor1_temp_assembly_id || null;
+  let tempSku = String(meta.floor1_temp_family_sku || '').trim();
+  if (meta.customer_order === true) {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const temp = await creditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: name || meta.quote_number || 'Customer order',
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: 'Delivery queue',
+      originDepartment: String(route || routing.route || 'upholstery').toLowerCase(),
+      idempotencyKey: `temp_floor1:partial_delivery:${qid}:${itemId}:${sliceQty}`,
+      routingMetadata: nextMetaTagged,
+      printLabels: false,
+    });
+    assemblyId = temp.assembly_id;
+    tempSku = String(temp.family_sku || '').trim();
+    if (run?.id) {
+      await sb.from('carpentry_production_runs').update({
+        assembly_id: assemblyId,
+        updated_at: now,
+      }).eq('id', run.id);
+    }
+    nextMetaTagged.floor1_temp_assembly_id = assemblyId;
+    nextMetaTagged.floor1_temp_family_sku = tempSku;
+    nextMetaTagged.customer_order_temp_floor1 = true;
+    if (temp.ledger_metadata && typeof temp.ledger_metadata === 'object') {
+      Object.assign(nextMetaTagged, {
+        label_print_ledger: temp.ledger_metadata.label_print_ledger || nextMetaTagged.label_print_ledger,
+      });
+    }
+  }
   if (!assemblyId) throw new Error('No assembly linked for delivery handoff');
 
   const holdId = newUuid();
@@ -578,6 +613,8 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
         ...raw,
         name,
         quantity: sliceQty,
+        sku: tempSku,
+        family_sku: tempSku,
       }],
       quoteNumber: quoteRow?.quote_number || meta.quote_number,
       customerName: meta.customer_name,

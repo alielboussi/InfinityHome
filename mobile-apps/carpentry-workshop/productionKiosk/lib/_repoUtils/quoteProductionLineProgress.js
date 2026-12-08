@@ -48,10 +48,58 @@ export function enrichProductionLineWithProgress(line, routingMeta = null) {
   };
 }
 
+function sliceHandoffDispositionQty(slice) {
+  const d = String(slice?.disposition || '').trim().toLowerCase();
+  if (d !== 'delivery' && d !== 'floor1' && d !== 'floor2' && d !== 'labels' && d !== 'painting') {
+    return 0;
+  }
+  return Math.max(0, Math.floor(Number(slice?.qty) || 0));
+}
+
+/** Units already handed off (painting / delivery / Floor 1 / Floor 2 / labels). */
+export function quoteLineHandedOffQty(line, routingMeta = null) {
+  const id = trimId(line?.id);
+  const entry = id ? lineProgressEntry(routingMeta, id) : null;
+  const slices = Array.isArray(entry?.slices) ? entry.slices : [];
+  return slices.reduce((n, slice) => n + sliceHandoffDispositionQty(slice), 0);
+}
+
+/** Qty already sent to a Zebra print (partial delivery / Floor 1 / painting). Ready-only slices are unlabeled. */
+export function quoteLineAlreadyLabeledQty(line, routingMeta = null) {
+  const id = trimId(line?.id);
+  const entry = id ? lineProgressEntry(routingMeta, id) : null;
+  const slices = Array.isArray(entry?.slices) ? entry.slices : [];
+  return slices.reduce((n, slice) => n + sliceHandoffDispositionQty(slice), 0);
+}
+
+/** Remaining copies to print when the order is finished to delivery / Floor 1 / labels. */
+export function quoteLineUnlabeledQty(line, routingMeta = null) {
+  const ordered = quoteLineOrderedQty(line);
+  return Math.max(0, ordered - quoteLineAlreadyLabeledQty(line, routingMeta));
+}
+
 export function allQuoteLinesFullyCompleted(lines, routingMeta = null) {
   const list = Array.isArray(lines) ? lines : [];
   if (!list.length) return false;
   return list.every((line) => lineRemainingQty(line, routingMeta) <= 0);
+}
+
+/** Every unit marked ready has a handoff disposition (painting / delivery / Floor 2 / Floor 1 / labels). */
+export function allQuoteLineSlicesDispositioned(lines, routingMeta = null) {
+  const list = Array.isArray(lines) ? lines : [];
+  if (!list.length) return false;
+  return list.every((line) => {
+    const ordered = quoteLineOrderedQty(line);
+    const id = trimId(line?.id);
+    const entry = id ? lineProgressEntry(routingMeta, id) : null;
+    const slices = Array.isArray(entry?.slices) ? entry.slices : [];
+    const handed = slices.reduce((n, slice) => {
+      const d = String(slice?.disposition || '').trim().toLowerCase();
+      if (!d) return n;
+      return n + Math.max(0, Math.floor(Number(slice?.qty) || 0));
+    }, 0);
+    return handed >= ordered;
+  });
 }
 
 export function applyPartialLineProgressPatch(meta, itemId, readyQty, { userId = null, at = null } = {}) {

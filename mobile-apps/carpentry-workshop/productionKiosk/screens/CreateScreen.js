@@ -232,14 +232,35 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     return false;
   };
 
+  const assemblyIdFromNameCheck = (check) => {
+    if (!check?.taken || String(check.reason || '') !== 'exact_name') return '';
+    if (String(check.existing_kind || '') === 'assembly') {
+      return String(check.existing_assembly_id || check.existing_id || '').trim();
+    }
+    return String(check.existing_assembly_id || '').trim();
+  };
+
+  const openPhotoRetry = (message) => {
+    setPhotoRetryMessage(String(message || '').trim() || tUi('createAiPhotoFailedHint', locale));
+    setPhotoRetryOpen(true);
+    setError('');
+    setSuccess('');
+  };
+
+  const carpentryNameSeed = () => String(productNameEn || baseNameEn || '').trim();
+
   const onSelectPreset = (value) => {
-    if (!baseNameEn.trim()) {
-      setError(tUi('needBaseName', locale));
+    const seed = carpentryOnly ? carpentryNameSeed() : baseNameEn.trim();
+    if (!seed) {
+      setError(carpentryOnly ? tUi('needProductName', locale) : tUi('needBaseName', locale));
       return;
     }
     setError('');
     setPreset(value);
-    setProductNameEn(buildProductionItemName(baseNameEn, value));
+    if (carpentryOnly && !baseNameEn.trim()) {
+      setBaseNameEn(seed);
+    }
+    setProductNameEn(buildProductionItemName(carpentryOnly ? seed : baseNameEn, value));
   };
 
   const onGenerateName = async () => {
@@ -261,6 +282,8 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
           return;
         }
         setProductNameEn(productName);
+      } else if (carpentryOnly && baseName) {
+        setProductNameEn(preset ? buildProductionItemName(baseName, preset) : baseName);
       } else {
         setProductNameEn('');
       }
@@ -275,7 +298,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     setBaseNameEn('');
     setPreset('');
     setProductNameEn('');
-    setQty('1');
+    setQty(carpentryOnly ? '0' : '1');
     setDimL('');
     setDimW('');
     setDimH('');
@@ -490,26 +513,40 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
           labelCopies: pending.qtyNum,
           packet: { id: pending.resumeAssemblyId, assembly_id: pending.resumeAssemblyId },
         };
-      } else {
-        const available = await ensureProductNameAvailable(pending.name);
-        if (!available) return;
-        setAiPhotoStatus(tUi('savePhaseCreatingProduct', locale));
-        parsed = await createProductionProductOnly({
-          name: pending.name,
-          warehouseLocationId: pending.warehouseLocationId,
-          initialQuantity: pending.qtyNum,
-          dimLength: pending.dimLength,
-          dimWidth: pending.dimWidth,
-          dimHeight: pending.dimHeight,
-          preset: pending.preset,
-        });
-        pendingSaveRef.current = {
-          ...pending,
-          resumeAssemblyId: parsed.assemblyId,
-          pendingLabelPrint: parsed.pendingLabelPrint || null,
-          pendingPortalSetup: portalSetupWithQty(pending, parsed.pendingPortalSetup || { portal_catalog: 'upholstery' }),
-        };
-      }
+        } else {
+          const { checkProductionProductName } = await import('../services/productionApi');
+          const check = await checkProductionProductName(pending.name);
+          const existingId = assemblyIdFromNameCheck(check);
+          if (existingId) {
+            parsed = {
+              assemblyId: existingId,
+              pendingLabelPrint: pending.pendingLabelPrint || null,
+              labelCopies: pending.qtyNum,
+              packet: { id: existingId, assembly_id: existingId },
+            };
+            pendingSaveRef.current = { ...pending, resumeAssemblyId: existingId };
+          } else if (check?.taken) {
+            showSaveFailure(formatProductionNameClashMessage(check, tUi('duplicateName', locale)));
+            return;
+          } else {
+            setAiPhotoStatus(tUi('savePhaseCreatingProduct', locale));
+            parsed = await createProductionProductOnly({
+              name: pending.name,
+              warehouseLocationId: pending.warehouseLocationId,
+              initialQuantity: pending.qtyNum,
+              dimLength: pending.dimLength,
+              dimWidth: pending.dimWidth,
+              dimHeight: pending.dimHeight,
+              preset: pending.preset,
+            });
+            pendingSaveRef.current = {
+              ...pending,
+              resumeAssemblyId: parsed.assemblyId,
+              pendingLabelPrint: parsed.pendingLabelPrint || null,
+              pendingPortalSetup: portalSetupWithQty(pending, parsed.pendingPortalSetup || { portal_catalog: 'upholstery' }),
+            };
+          }
+        }
 
       setAiPhotoStatus(tUi('photoProcessing', locale));
       const photoPayload = await attachProductionProductPhoto({
@@ -543,12 +580,24 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     } catch (err) {
       const msg = String(err?.message || '').trim()
         || tUi('createAiPhotoFailedHint', locale);
-      const resumeId = String(pendingSaveRef.current?.resumeAssemblyId || '').trim();
+      let resumeId = String(pendingSaveRef.current?.resumeAssemblyId || '').trim();
+      if (!resumeId && pendingSaveRef.current?.name) {
+        try {
+          const { checkProductionProductName } = await import('../services/productionApi');
+          const check = await checkProductionProductName(pendingSaveRef.current.name);
+          resumeId = assemblyIdFromNameCheck(check);
+          if (resumeId) {
+            pendingSaveRef.current = {
+              ...pendingSaveRef.current,
+              resumeAssemblyId: resumeId,
+            };
+          }
+        } catch {
+          /* lookup failed — still show retry if we already have an id */
+        }
+      }
       if (resumeId) {
-        setPhotoRetryMessage(msg);
-        setPhotoRetryOpen(true);
-        setError('');
-        setSuccess('');
+        openPhotoRetry(tUi('createAiPhotoFailedHint', locale));
         return;
       }
       if (msg.toLowerCase().includes('already exists')) {
@@ -580,7 +629,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       setError(tUi('noWarehouse', locale));
       return;
     }
-    if (!baseNameEn.trim()) {
+    if (!carpentryOnly && !baseNameEn.trim()) {
       setError(tUi('needBaseName', locale));
       return;
     }
@@ -589,10 +638,19 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       return;
     }
     const name = englishProductName;
-    const qtyNum = Number(String(qty).trim());
-    if (!Number.isFinite(qtyNum) || qtyNum < 1 || !/^\d+$/.test(String(qty).trim())) {
-      setError(tUi('needQty', locale));
+    if (carpentryOnly && !String(name || '').trim()) {
+      setError(tUi('needProductName', locale));
       return;
+    }
+    let qtyNum;
+    if (carpentryOnly) {
+      qtyNum = 0;
+    } else {
+      qtyNum = Number(String(qty).trim());
+      if (!Number.isFinite(qtyNum) || qtyNum < 1 || !/^\d+$/.test(String(qty).trim())) {
+        setError(tUi('needQty', locale));
+        return;
+      }
     }
 
     Keyboard.dismiss();
@@ -601,9 +659,9 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       qtyNum,
       warehouseLocationId,
       preset: String(preset || '').trim(),
-      dimLength: dimL.trim() || undefined,
-      dimWidth: dimW.trim() || undefined,
-      dimHeight: dimH.trim() || undefined,
+      dimLength: carpentryOnly ? undefined : (dimL.trim() || undefined),
+      dimWidth: carpentryOnly ? undefined : (dimW.trim() || undefined),
+      dimHeight: carpentryOnly ? undefined : (dimH.trim() || undefined),
       resumeAssemblyId: pendingSaveRef.current?.resumeAssemblyId,
       pendingLabelPrint: pendingSaveRef.current?.pendingLabelPrint,
       pendingPortalSetup: pendingSaveRef.current?.pendingPortalSetup,
@@ -662,7 +720,9 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       <Pressable style={kiosk.backBtn} onPress={() => navigation.goBack()}>
         <Text style={kiosk.backText}>{tUi('back', locale)}</Text>
       </Pressable>
-      <Text style={[kiosk.subtitle, { textAlign }]}>{tUi('subtitle', locale)}</Text>
+      <Text style={[kiosk.subtitle, { textAlign }]}>
+        {tUi(carpentryOnly ? 'subtitleCarpentry' : 'subtitle', locale)}
+      </Text>
 
       {loading ? <Text>{tUi('loading', locale)}</Text> : null}
       {error ? <Text style={kiosk.noticeErr}>{textForDisplay(error, '')}</Text> : null}
@@ -682,93 +742,165 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
           </Text>
         </View>
 
-        <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('baseNameLabel', locale)}</Text>
-          <Text style={[kiosk.hint, { textAlign }]}>{tUi('baseNameHint', locale)}</Text>
-          <Pressable
-            style={[kiosk.btn, styles.suggestFullWidth, nameGenBusy && { opacity: 0.6 }]}
-            onPress={onGenerateName}
-            disabled={nameGenBusy || saving}
-          >
-            <Text style={kiosk.btnText}>
-              {nameGenBusy ? '…' : tUi('generateName', locale)}
-            </Text>
-          </Pressable>
-          <TextInput
-            style={[kiosk.input, styles.nameInput, { textAlign: 'left' }]}
-            value={baseNameEn}
-            onChangeText={(v) => applyBaseName(v)}
-            onBlur={() => applyBaseName(baseNameEn, { normalize: true })}
-            editable={!saving}
-            placeholderTextColor="#94a3b8"
-            autoCorrect={false}
-            autoCapitalize="words"
-          />
-          <View style={styles.dropdownColumn}>
-            <Text style={[kiosk.label, styles.groupLabel, { textAlign }]}>
-              {tUi(carpentryOnly ? 'carpentryGroupLabel' : 'seaterGroupLabel', locale)}
-            </Text>
-            <Pressable
-              style={[
-                kiosk.btn,
-                styles.presetDropdownBtn,
-                selectedPresetValue && kiosk.btnActive,
-                (!baseNameEn.trim() || saving) && { opacity: 0.45 },
-              ]}
-              onPress={() => {
-                if (!baseNameEn.trim()) {
-                  setError(tUi('needBaseName', locale));
-                  return;
-                }
-                setPresetPickerOpen(true);
-              }}
-              disabled={!baseNameEn.trim() || saving}
-            >
-              <Text
-                style={[kiosk.btnText, selectedPresetValue && kiosk.btnActiveText, styles.presetDropdownText]}
-                numberOfLines={2}
-              >
-                {selectedPresetValue
-                  ? presetLabel(selectedPresetValue, locale, presetArLabels)
-                  : tUi(carpentryOnly ? 'carpentryPickerPlaceholder' : 'seaterPickerPlaceholder', locale)}
+        {carpentryOnly ? (
+          <>
+            <View style={kiosk.field}>
+              <Text style={[kiosk.label, { textAlign }]}>{tUi('productNameLabel', locale)}</Text>
+              <Text style={[kiosk.hint, { textAlign }]}>{tUi('productNameHintCarpentry', locale)}</Text>
+              <View style={styles.productNameRow}>
+                <TextInput
+                  style={[kiosk.input, styles.productNameInput, { textAlign: 'left' }]}
+                  value={productNameEn}
+                  onChangeText={(v) => {
+                    setSuccess('');
+                    setError('');
+                    const next = String(v || '');
+                    setProductNameEn(next);
+                    setBaseNameEn(next);
+                  }}
+                  onBlur={() => {
+                    const normalized = normalizeProductionNameInput(productNameEn);
+                    setProductNameEn(normalized);
+                    setBaseNameEn(normalized);
+                    if (preset && normalized) {
+                      setProductNameEn(buildProductionItemName(normalized, preset));
+                    }
+                  }}
+                  editable={!saving}
+                  placeholderTextColor="#94a3b8"
+                  autoCorrect={false}
+                  autoCapitalize="words"
+                />
+                <Pressable
+                  style={[kiosk.btn, styles.suggestInlineBtn, nameGenBusy && { opacity: 0.6 }]}
+                  onPress={onGenerateName}
+                  disabled={nameGenBusy || saving}
+                >
+                  <Text style={[kiosk.btnText, styles.suggestInlineText]}>
+                    {nameGenBusy ? '…' : tUi('generateName', locale)}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+            <View style={[kiosk.field, styles.dropdownColumn]}>
+              <Text style={[kiosk.label, styles.groupLabel, { textAlign }]}>
+                {tUi('carpentryGroupLabel', locale)}
               </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('productNameLabel', locale)}</Text>
-          <TextInput
-            style={[kiosk.input, kiosk.inputReadOnly, { textAlign: 'left' }]}
-            value={englishProductName}
-            editable={false}
-          />
-        </View>
-
-        <ProductionDimensionsInput
-          locale={locale}
-          textAlign={textAlign}
-          dimL={dimL}
-          dimW={dimW}
-          dimH={dimH}
-          onChangeL={setDimL}
-          onChangeW={setDimW}
-          onChangeH={setDimH}
-          disabled={saving}
-        />
-
-        <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('qtyLabel', locale)}</Text>
-          <TextInput
-            style={[kiosk.input, { textAlign: 'left' }]}
-            keyboardType="number-pad"
-            value={qty}
-            onChangeText={setQty}
-            onFocus={scrollQtyIntoView}
-            editable={!saving}
-            placeholderTextColor="#94a3b8"
-          />
-        </View>
+              <Pressable
+                style={[
+                  kiosk.btn,
+                  styles.presetDropdownBtn,
+                  selectedPresetValue && kiosk.btnActive,
+                  (!carpentryNameSeed() || saving) && { opacity: 0.45 },
+                ]}
+                onPress={() => {
+                  if (!carpentryNameSeed()) {
+                    setError(tUi('needProductName', locale));
+                    return;
+                  }
+                  setPresetPickerOpen(true);
+                }}
+                disabled={!carpentryNameSeed() || saving}
+              >
+                <Text
+                  style={[kiosk.btnText, selectedPresetValue && kiosk.btnActiveText, styles.presetDropdownText]}
+                  numberOfLines={2}
+                >
+                  {selectedPresetValue
+                    ? presetLabel(selectedPresetValue, locale, presetArLabels)
+                    : tUi('carpentryPickerPlaceholder', locale)}
+                </Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <View style={kiosk.field}>
+              <Text style={[kiosk.label, { textAlign }]}>{tUi('baseNameLabel', locale)}</Text>
+              <Text style={[kiosk.hint, { textAlign }]}>{tUi('baseNameHint', locale)}</Text>
+              <Pressable
+                style={[kiosk.btn, styles.suggestFullWidth, nameGenBusy && { opacity: 0.6 }]}
+                onPress={onGenerateName}
+                disabled={nameGenBusy || saving}
+              >
+                <Text style={kiosk.btnText}>
+                  {nameGenBusy ? '…' : tUi('generateName', locale)}
+                </Text>
+              </Pressable>
+              <TextInput
+                style={[kiosk.input, styles.nameInput, { textAlign: 'left' }]}
+                value={baseNameEn}
+                onChangeText={(v) => applyBaseName(v)}
+                onBlur={() => applyBaseName(baseNameEn, { normalize: true })}
+                editable={!saving}
+                placeholderTextColor="#94a3b8"
+                autoCorrect={false}
+                autoCapitalize="words"
+              />
+              <View style={styles.dropdownColumn}>
+                <Text style={[kiosk.label, styles.groupLabel, { textAlign }]}>
+                  {tUi('seaterGroupLabel', locale)}
+                </Text>
+                <Pressable
+                  style={[
+                    kiosk.btn,
+                    styles.presetDropdownBtn,
+                    selectedPresetValue && kiosk.btnActive,
+                    (!baseNameEn.trim() || saving) && { opacity: 0.45 },
+                  ]}
+                  onPress={() => {
+                    if (!baseNameEn.trim()) {
+                      setError(tUi('needBaseName', locale));
+                      return;
+                    }
+                    setPresetPickerOpen(true);
+                  }}
+                  disabled={!baseNameEn.trim() || saving}
+                >
+                  <Text
+                    style={[kiosk.btnText, selectedPresetValue && kiosk.btnActiveText, styles.presetDropdownText]}
+                    numberOfLines={2}
+                  >
+                    {selectedPresetValue
+                      ? presetLabel(selectedPresetValue, locale, presetArLabels)
+                      : tUi('seaterPickerPlaceholder', locale)}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+            <View style={kiosk.field}>
+              <Text style={[kiosk.label, { textAlign }]}>{tUi('productNameLabel', locale)}</Text>
+              <TextInput
+                style={[kiosk.input, kiosk.inputReadOnly, { textAlign: 'left' }]}
+                value={englishProductName}
+                editable={false}
+              />
+            </View>
+            <ProductionDimensionsInput
+              locale={locale}
+              textAlign={textAlign}
+              dimL={dimL}
+              dimW={dimW}
+              dimH={dimH}
+              onChangeL={setDimL}
+              onChangeW={setDimW}
+              onChangeH={setDimH}
+              disabled={saving}
+            />
+            <View style={kiosk.field}>
+              <Text style={[kiosk.label, { textAlign }]}>{tUi('qtyLabel', locale)}</Text>
+              <TextInput
+                style={[kiosk.input, { textAlign: 'left' }]}
+                keyboardType="number-pad"
+                value={qty}
+                onChangeText={setQty}
+                onFocus={scrollQtyIntoView}
+                editable={!saving}
+                placeholderTextColor="#94a3b8"
+              />
+            </View>
+          </>
+        )}
       </View>
     </ScrollView>
     {!keyboardOpen ? (
@@ -800,7 +932,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     <Modal visible={photoRetryOpen} transparent animationType="fade" onRequestClose={() => {}}>
       <View style={styles.busyBackdrop}>
         <View style={styles.busyCard}>
-          <Text style={styles.busyTitle}>{tUi('saveFailedTitle', locale)}</Text>
+          <Text style={styles.busyTitle}>{tUi('savePhotoFailedTitle', locale)}</Text>
           <Text style={styles.busyText}>
             {textForDisplay(photoRetryMessage || tUi('createAiPhotoFailedHint', locale), tUi('createAiPhotoFailedHint', locale))}
           </Text>
@@ -814,6 +946,18 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
             ) : (
               <Text style={[kiosk.btnText, kiosk.btnPrimaryText]}>{tUi('createAiPhotoRetry', locale)}</Text>
             )}
+          </Pressable>
+          <Pressable
+            style={[kiosk.btn, styles.retryBtn]}
+            onPress={() => {
+              pendingPhotoRef.current = null;
+              setPhotoRetryOpen(false);
+              setPhotoRetryMessage('');
+              setSuccess(tUi('createKeepWithoutPhoto', locale));
+            }}
+            disabled={saving}
+          >
+            <Text style={kiosk.btnText}>{tUi('createKeepWithoutPhoto', locale)}</Text>
           </Pressable>
           <Pressable
             style={[kiosk.btn, styles.retryBtn]}
@@ -853,7 +997,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       presetArLabels={presetArLabels}
       textAlign={textAlign}
       selectedPreset={selectedPresetValue}
-      disabled={!baseNameEn.trim() || saving}
+      disabled={(carpentryOnly ? !carpentryNameSeed() : !baseNameEn.trim()) || saving}
       onClose={() => setPresetPickerOpen(false)}
       onSelect={(value) => onSelectPreset(value)}
     />
@@ -929,6 +1073,26 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     marginTop: 0,
+  },
+  productNameRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  productNameInput: {
+    flex: 1,
+    marginBottom: 0,
+    minHeight: 50,
+  },
+  suggestInlineBtn: {
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    maxWidth: 128,
+  },
+  suggestInlineText: {
+    fontSize: 13,
+    textAlign: 'center',
   },
   dropdownColumn: {
     marginTop: 12,

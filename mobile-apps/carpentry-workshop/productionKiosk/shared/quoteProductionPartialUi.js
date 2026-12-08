@@ -11,20 +11,25 @@ import {
   View,
 } from 'react-native';
 import { theme } from './theme';
+import { resolveProductImageUrl } from './lusakaStock/formatPrice';
 import {
   QuoteProductionLineExtras,
   normalizeProductionQuoteLine,
 } from './quoteProductionOrderUi';
 import { displayQuoteFieldValue, formatQuoteLineQtyLabel } from './quoteArabicTranslate';
 import JobCompletedUnitsRow from './components/JobCompletedUnitsRow';
-import ConfirmTypeOkModal from './components/ConfirmTypeOkModal';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-function lineImageUrl(row) {
+function lineImageUrls(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
-  return String(
-    row?.line_image_url || meta.line_image_url || meta.floor2_image_url || '',
-  ).trim();
+  const collected = [];
+  const push = (val) => {
+    const url = resolveProductImageUrl(String(val || '').trim());
+    if (url && !collected.includes(url)) collected.push(url);
+  };
+  const arr = row?.line_image_urls || meta.line_image_urls;
+  if (Array.isArray(arr)) arr.forEach(push);
+  push(row?.line_image_url || meta.line_image_url || meta.floor2_image_url);
+  return collected;
 }
 
 /** RN 0.88+ — InteractionManager removed; defer second Alert after qty modal / animations. */
@@ -52,22 +57,23 @@ function lineTextIndentStyle(textAlign) {
 }
 
 export function QuoteLineReferenceImage({ line, textAlign, tUi, locale, compactRight = false }) {
-  const [open, setOpen] = useState(false);
-  const url = lineImageUrl(normalizeProductionQuoteLine(line));
-  if (!url) return null;
+  const [openUrl, setOpenUrl] = useState('');
+  const urls = lineImageUrls(normalizeProductionQuoteLine(line));
+  if (!urls.length) return null;
   return (
     <>
-      <Pressable
-        onPress={() => setOpen(true)}
-        style={compactRight ? styles.thumbWrapInline : [styles.thumbWrap, lineBodyAlignStyle(textAlign)]}
-      >
-        <Image source={{ uri: url }} style={compactRight ? styles.thumbInline : styles.thumb} resizeMode="cover" />
+      <View style={compactRight ? styles.thumbRowInline : [styles.thumbWrap, lineBodyAlignStyle(textAlign)]}>
+        {urls.slice(0, 4).map((url) => (
+          <Pressable key={url} onPress={() => setOpenUrl(url)} style={compactRight ? styles.thumbWrapInline : null}>
+            <Image source={{ uri: url }} style={compactRight ? styles.thumbInline : styles.thumb} resizeMode="cover" />
+          </Pressable>
+        ))}
         {compactRight ? null : (
           <Text style={[styles.thumbHint, { textAlign }]}>{tUi('quoteLineImageEnlarge', locale)}</Text>
         )}
-      </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setOpen(false)}>
+      </View>
+      <Modal visible={Boolean(openUrl)} transparent animationType="fade" onRequestClose={() => setOpenUrl('')}>
+        <Pressable style={styles.modalBackdrop} onPress={() => setOpenUrl('')}>
           <ScrollView
             style={styles.zoomScroll}
             contentContainerStyle={styles.zoomContent}
@@ -75,9 +81,9 @@ export function QuoteLineReferenceImage({ line, textAlign, tUi, locale, compactR
             minimumZoomScale={1}
             centerContent
           >
-            <Image source={{ uri: url }} style={styles.zoomImage} resizeMode="contain" />
+            {openUrl ? <Image source={{ uri: openUrl }} style={styles.zoomImage} resizeMode="contain" /> : null}
           </ScrollView>
-          <Pressable style={styles.closeZoom} onPress={() => setOpen(false)}>
+          <Pressable style={styles.closeZoom} onPress={() => setOpenUrl('')}>
             <Text style={styles.closeZoomText}>{tUi('cancel', locale)}</Text>
           </Pressable>
         </Pressable>
@@ -97,11 +103,12 @@ export function QuoteProductionDispositionModal({
   choices = [],
   onPick,
   onCancel,
+  requireChoice = false,
 }) {
   if (!visible) return null;
   const list = Array.isArray(choices) ? choices.filter((c) => c?.key && c?.label) : [];
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal visible transparent animationType="fade" onRequestClose={requireChoice ? undefined : onCancel}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalCard}>
           <Text style={[styles.modalTitle, { textAlign }]}>{title}</Text>
@@ -117,9 +124,11 @@ export function QuoteProductionDispositionModal({
               <Text style={styles.dispositionChoiceText}>{choice.label}</Text>
             </Pressable>
           ))}
+          {requireChoice ? null : (
           <Pressable style={[styles.modalBtnSecondary, styles.dispositionCancelBtn]} onPress={onCancel}>
             <Text style={styles.modalBtnText}>{tUi('cancel', locale)}</Text>
           </Pressable>
+          )}
         </View>
       </View>
     </Modal>
@@ -143,9 +152,9 @@ export function QuoteProductionWorkshopLineRows({
   onHandoff,
   /** Same completed-qty stepper as manufacture jobs (Upholstery). */
   useCompletedQtyStepper = false,
-  /** Carpentry: + completes exactly one unit (destination + type OK). */
-  singleUnitPlusComplete = false,
   onSetCompleted,
+  requireHandoffChoice = false,
+  singleUnitPlusComplete: _singleUnitPlusComplete = false,
 }) {
   const list = Array.isArray(lines) ? lines : [];
 
@@ -153,43 +162,24 @@ export function QuoteProductionWorkshopLineRows({
   const [qtyDraft, setQtyDraft] = useState('');
   const [confirmQty, setConfirmQty] = useState(null);
   const [handoffPick, setHandoffPick] = useState(null);
-  const [okHandoff, setOkHandoff] = useState(null);
-  const [busyLineKey, setBusyLineKey] = useState('');
 
   if (!list.length) return null;
 
-  const isCarpentryRoute = String(route || '').toLowerCase() === 'carpentry';
   const resolvedDispositionMessage =
     dispositionMessage
-    ?? (allowPaintingHandoff || (isCarpentryRoute && allowDeliveryHandoff)
+    ?? (allowPaintingHandoff
       ? tUi('quoteOrderCarpentryDispositionPrompt', locale)
       : (allowFloor1Handoff ? tUi('quoteOrderDispositionPrompt', locale) : ''));
 
-  const invokeHandoff = (line, target, qty, extra = {}) => {
+  const invokeHandoff = (line, target, qty) => {
     onHandoffWillStart?.(line, target, qty);
-    Promise.resolve(onHandoff?.(line, target, qty, extra)).catch((err) => {
+    Promise.resolve(onHandoff?.(line, target, qty)).catch((err) => {
       Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
     });
   };
 
-  const completeSingleUnit = async (line, target) => {
-    const key = String(line?.id || '');
-    if (!key || busyLineKey) return;
-    setBusyLineKey(key);
-    try {
-      const markResult = await onMarkReady?.(line, 1);
-      const readyQty = Math.max(1, Math.floor(Number(markResult?.ready_qty ?? 1) || 0));
-      await Promise.resolve(onHandoff?.(line, target, readyQty, { confirm_text: 'OK' }));
-    } catch (err) {
-      Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
-    } finally {
-      setBusyLineKey('');
-      setOkHandoff(null);
-    }
-  };
-
   const runHandoffPrompt = (line, qty) => {
-    const useModal = Boolean(allowPaintingHandoff || (isCarpentryRoute && allowDeliveryHandoff));
+    const useModal = Boolean(allowPaintingHandoff);
     if (useModal) {
       setHandoffPick({ line, qty });
       return;
@@ -273,21 +263,11 @@ export function QuoteProductionWorkshopLineRows({
             : String(displayQty);
         const title = `${qtyLead} × ${nameShown}`;
         const canMark = orderOpen && remaining > 0 && row.id;
-        const plusBusy = busyLineKey === key;
 
         return (
           <View key={key} style={styles.lineBlock}>
             <View style={styles.lineTitleRow}>
-              {useCompletedQtyStepper ? null : singleUnitPlusComplete && canMark ? (
-                <Pressable
-                  style={[styles.plusBtn, plusBusy && styles.plusBtnDisabled]}
-                  disabled={plusBusy || Boolean(busyLineKey)}
-                  onPress={() => setHandoffPick({ line: row, qty: 1 })}
-                  accessibilityLabel={tUi('quoteLinePlusOneUnit', locale)}
-                >
-                  <MaterialCommunityIcons name="plus" size={26} color="#22c55e" />
-                </Pressable>
-              ) : !useCompletedQtyStepper && canMark ? (
+              {useCompletedQtyStepper ? null : canMark ? (
                 <Pressable
                   style={styles.checkBox}
                   onPress={() => {
@@ -315,6 +295,7 @@ export function QuoteProductionWorkshopLineRows({
                 locale={locale}
                 textAlign={textAlign}
                 disabled={!orderOpen || !row.id}
+                compact
                 tUi={tUi}
                 onApply={async (_id, count) => {
                   const added = await onSetCompleted?.(row, count);
@@ -414,49 +395,14 @@ export function QuoteProductionWorkshopLineRows({
         textAlign={textAlign}
         tUi={tUi}
         locale={locale}
+        requireChoice={requireHandoffChoice}
         choices={handoffChoices}
         onPick={(target) => {
           const payload = handoffPick;
           setHandoffPick(null);
-          if (!payload?.line) return;
-          const qtyHandoff = Math.max(1, Math.floor(Number(payload.qty) || 1));
-          if (singleUnitPlusComplete || isCarpentryRoute) {
-            setOkHandoff({ line: payload.line, target, qty: qtyHandoff });
-            return;
-          }
-          invokeHandoff(payload.line, target, qtyHandoff);
+          if (payload?.line) invokeHandoff(payload.line, target, payload.qty);
         }}
         onCancel={() => setHandoffPick(null)}
-      />
-      <ConfirmTypeOkModal
-        visible={Boolean(okHandoff)}
-        title={tUi('quoteLineHandoffTitle', locale)}
-        message={tUi('quoteLineCompleteOneUnitConfirm', locale)}
-        typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
-        confirmLabel={tUi('confirmCompletion', locale)}
-        cancelLabel={tUi('cancel', locale)}
-        textAlign={textAlign}
-        onCancel={() => setOkHandoff(null)}
-        onConfirm={() => {
-          if (!okHandoff?.line || !okHandoff?.target) return;
-          if (singleUnitPlusComplete) {
-            void completeSingleUnit(okHandoff.line, okHandoff.target);
-            return;
-          }
-          const key = String(okHandoff.line?.id || '');
-          const qty = Math.max(1, Math.floor(Number(okHandoff.qty) || 1));
-          if (key) setBusyLineKey(key);
-          Promise.resolve(
-            onHandoff?.(okHandoff.line, okHandoff.target, qty, { confirm_text: 'OK' }),
-          )
-            .catch((err) => {
-              Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
-            })
-            .finally(() => {
-              setBusyLineKey('');
-              setOkHandoff(null);
-            });
-        }}
       />
     </>
   );
@@ -477,18 +423,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   checkBoxSpacer: { width: 22 },
-  plusBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    borderWidth: 2,
-    borderColor: '#22c55e',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  plusBtnDisabled: { opacity: 0.45 },
   thumbWrap: { marginTop: 8 },
+  thumbRowInline: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
   thumbWrapInline: { marginTop: 0 },
   thumb: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#1e293b' },
   thumbInline: { width: 56, height: 56, borderRadius: 8, backgroundColor: '#1e293b' },

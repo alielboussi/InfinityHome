@@ -14,6 +14,8 @@ export default function JobCompletedUnitsRow({
   textAlign,
   disabled,
   tUi,
+  compact = true,
+  hideMinus = false,
   onApply,
 }) {
   const [draft, setDraft] = useState(String(savedCount));
@@ -36,16 +38,18 @@ export default function JobCompletedUnitsRow({
         {tUi('upholsteryCompletedItemsHint', locale)}
       </Text>
       <View style={styles.unitEntryRow}>
-        <Pressable
-          style={styles.unitStepBtn}
-          disabled={disabled}
-          onPress={() => setDraft(String(clamp(parsed() - 1)))}
-          accessibilityLabel="-"
-        >
-          <MaterialCommunityIcons name="minus" size={28} color={ICON} />
-        </Pressable>
+        {hideMinus ? null : (
+          <Pressable
+            style={styles.unitStepBtn}
+            disabled={disabled}
+            onPress={() => setDraft(String(clamp(parsed() - 1)))}
+            accessibilityLabel="-"
+          >
+            <MaterialCommunityIcons name="minus" size={28} color={ICON} />
+          </Pressable>
+        )}
         <TextInput
-          style={styles.unitCountInput}
+          style={[styles.unitCountInput, compact && styles.unitCountInputCompact]}
           value={draft}
           onChangeText={setDraft}
           keyboardType="number-pad"
@@ -107,6 +111,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     textAlign: 'center',
     paddingHorizontal: 8,
+  },
+  unitCountInputCompact: {
+    flex: 0,
+    width: 52,
+    minWidth: 52,
+    maxWidth: 52,
+    height: 40,
+    fontSize: 18,
+    paddingHorizontal: 4,
   },
   unitConfirmBtn: { padding: 2 },
   unitConfirmBtnDisabled: { opacity: 0.45 },
