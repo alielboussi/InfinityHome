@@ -2687,7 +2687,7 @@ async function removeProductionAssemblyDraft(sb, assemblyId) {
   if (!id) return;
   try {
     const { purgeWarehouseAssemblyInventoryAndFloorRuns } = await import('../../src/utils/warehouseAssemblyDelete.js');
-    await purgeWarehouseAssemblyInventoryAndFloorRuns(sb, id);
+    await purgeWarehouseAssemblyInventoryAndFloorRuns(sb, id, { skipRecompute: true });
     await sb.from('warehouse_assembly_locations').delete().eq('assembly_id', id);
     await sb.from('warehouse_assembly_packets').delete().eq('assembly_id', id);
     await sb.from('warehouse_assembly_colors').delete().eq('assembly_id', id);
