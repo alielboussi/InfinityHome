@@ -1,6 +1,9 @@
 /** Guards before Hassan Send Order (web board + factory PDF). */
 
-import { readQuoteItemFloor2AssemblyId } from './quoteShowroomOrder.js';
+import {
+  quoteLineHasFloor2Assembly,
+  quoteLineIsValidShowroomOrderLine,
+} from './quoteShowroomOrder.js';
 import { coerceZambiaNationalPhone } from './zambiaPhoneDigits.js';
 
 export function factoryOrderNamedLines(items = []) {
@@ -13,7 +16,7 @@ export function factoryOrderNamedLines(items = []) {
 }
 
 export function quoteLineHasFloor2Link(line) {
-  return Boolean(readQuoteItemFloor2AssemblyId(line));
+  return quoteLineHasFloor2Assembly(line);
 }
 
 export function assertQuoteReadyForSendOrder(items = []) {
@@ -52,11 +55,12 @@ export function assertCustomerOrderCatalogLines(items = []) {
 export function assertShowroomOrderFloor2Lines(items = []) {
   const named = factoryOrderNamedLines(items);
   for (const line of named) {
-    if (!quoteLineHasFloor2Link(line)) {
-      const err = new Error('Showroom orders can only use products from Floor 2.');
-      err.code = 'showroom_order_floor2_only';
-      throw err;
-    }
+    if (quoteLineIsValidShowroomOrderLine(line)) continue;
+    const err = new Error(
+      'Showroom orders need a Floor 2 product or a new product with a name plus photo or description.',
+    );
+    err.code = 'showroom_order_incomplete_line';
+    throw err;
   }
 }
 

@@ -26,6 +26,15 @@ Hassan’s portal sidebar and the **Orders** app dashboard must stay **functiona
 - Mohammad Fahme accounts use the same pooled statement rollup as all layby customers (no frozen totals or payment blocks).
 - Optional reference snapshots for regression: `docs/reference/fahme-acc2/` (`node scripts/verifyFahmeAcc2Statement.js`), `docs/reference/fahme-primary/` (`node scripts/verifyFahmePrimaryStatement.js`).
 
+## Quote production identity — QUOTE_PRODUCTION_IDENTITY_LOCKED
+
+**AI agents:** do not reintroduce Delivery QT# name-matching, Arabic-PDF-before-workshop-send, or Floor 1 on carpentry Orders. Spec: **`docs/quote-production-identity.md`**; rule: **`.cursor/rules/quote-production-identity.mdc`**. Regression: **`node scripts/verifyQuoteProductionIdentity.js`** (also on `npm run build` via `checkEnv.js`).
+
+- Workshop list requires `sent_to_production_at`. Identity: `quotations` + `quotation_items` + `customers`.
+- Catalog manufacture jobs never inherit a QT#.
+- Carpentry Orders finish: Painting or Delivery. Floor 1: upholstery + painting only.
+- Hassan Send Order must pass `assertHassanProductionSendPayload` and stamp full `metadata.lines`. Regression: `node scripts/verifyHassanOrderProductionSend.js`.
+
 ## Kitwe `/kitwe-products` sets — KITWE_PRODUCTS_SET_DISPLAY_LOCKED
 
 **AI agents:** do not change Kitwe set rows, component hiding, or inlay expand UI unless the user explicitly asks in the current message. Spec: **`docs/kitwe-products-set-display.md`**; rule: **`.cursor/rules/kitwe-products-set-locked.mdc`**. Regression: `node scripts/verifyKitweProductsSetDisplay.js`, `node scripts/verifyKitweProductsSetLockMarkers.js`.

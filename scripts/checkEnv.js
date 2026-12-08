@@ -163,6 +163,26 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/verifyQuoteProductionIdentity.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[quote-production-identity:fail] verifyQuoteProductionIdentity.js failed.');
+  process.exit(1);
+}
+
+try {
+  require('child_process').execSync('node scripts/verifyHassanOrderProductionSend.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[hassan-order-send:fail] verifyHassanOrderProductionSend.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyWarehouseDeliverySetPrint.js', {
     cwd: process.cwd(),
     stdio: 'inherit',

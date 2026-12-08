@@ -39,8 +39,8 @@ assert(
   'Hassan customer create must add Floor 2 lines from unified search',
 );
 assert(
-  read('src/services/sendQuoteOrderFlow.js').includes('assertQuoteReadyForSendOrder'),
-  'Send Order must block quotes with no product lines',
+  read('src/services/sendQuoteOrderFlow.js').includes('assertHassanProductionSendPayload'),
+  'Send Order must validate full Hassan production payload',
 );
 assert(
   !read('src/utils/quoteSendOrderValidate.js').includes('send_order_no_warehouse_link'),
@@ -48,8 +48,9 @@ assert(
 );
 const quoteProdRouting = read('server/lib/quoteProductionRouting.js');
 assert(
-  quoteProdRouting.includes('catalog_only_quote_lines') && quoteProdRouting.includes('anyFloor2Link'),
-  'quote send must support catalog-only customer orders without warehouse primary assembly',
+  quoteProdRouting.includes('enrichQuotationItemsForProductionSend')
+  && quoteProdRouting.includes('assertHassanProductionSendPayload'),
+  'quote send must enrich lines and validate Hassan payload',
 );
 assert(
   read('src/utils/quoteShowroomOrder.js').includes('readQuoteItemFloor2AssemblyId'),

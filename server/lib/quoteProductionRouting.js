@@ -1,8 +1,6 @@
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
 import { CARPENTRY_WAREHOUSE_NAMES } from '../../src/constants/carpentryWarehouses.js';
 import { normalizeCarpentryUom } from '../../src/constants/carpentryUom.js';
-import { listCarpentryCatalogProducts } from './carpentryCatalog.js';
-import { listUpholsteryCatalogProducts } from './upholsteryCatalog.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
 import { newUuid } from './uuid.js';
 import { HANDOFF_EVENT, stampHandoffForUser } from './jobHandoffTrailWrite.js';
@@ -26,11 +24,15 @@ import {
 } from '../../src/utils/quoteProductionLineSet.js';
 import { readQuoteItemFloor2AssemblyId } from '../../src/utils/quoteShowroomOrder.js';
 import { quoteLineOrderedQty, quoteLineUnlabeledQty } from '../../src/utils/quoteProductionLineProgress.js';
+import { assertCustomerOrderZambiaPhone } from '../../src/utils/quoteSendOrderValidate.js';
+import {
+  assertHassanProductionSendPayload,
+  hassanProductionListRowComplete,
+} from '../../src/utils/hassanOrderProductionSend.js';
 
 const ROUTING = 'quote_production_routing';
 const RUNS = 'carpentry_production_runs';
 const USAGE = 'carpentry_production_material_usage';
-const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
 const LOCATIONS = 'locations';
 
@@ -45,6 +47,15 @@ export function normalizeQuoteFinishDestination(raw) {
   if (v === 'floor1') return 'floor1';
   if (v === 'labels' || v === 'label' || v === 'print_labels' || v === 'print-label') return 'labels';
   return 'delivery';
+}
+
+/** Carpentry Orders: Delivery or Painting only. Floor 1 is upholstery + painting. QUOTE_PRODUCTION_IDENTITY_LOCKED */
+export function assertCarpentryQuoteFinishDestination(route, dest) {
+  if (normalizeProductionRoute(route) !== 'carpentry') return dest;
+  if (dest === 'floor1') {
+    throw new Error('Carpentry orders cannot credit Floor 1. Send to Delivery or Painting.');
+  }
+  return dest;
 }
 
 async function attachQuoteProductNames(sb, lines = []) {
@@ -234,91 +245,87 @@ async function resolveCustomerContact(sb, customerId) {
 }
 
 async function resolvePrimaryAssemblyId(sb, items, routingMeta = null) {
+  void sb;
   const fromRouting = String(routingMeta?.primary_assembly_id || '').trim();
   if (fromRouting) return fromRouting;
   for (const line of items || []) {
     const floor2Id = readQuoteItemFloor2AssemblyId(line);
     if (floor2Id) return floor2Id;
+    const explicit = String(
+      line?.assembly_id
+      || line?.metadata?.assembly_id
+      || line?.metadata?.floor2_assembly_id
+      || '',
+    ).trim();
+    if (explicit) return explicit;
   }
-  const { data: assemblies, error } = await sb
-    .from(ASSEMBLIES)
-    .select('id, name, family_sku, metadata, item_kind');
-  if (error) throw new Error(error.message || 'Failed to load assemblies');
-  const route = normalizeProductionRoute(routingMeta?.route);
-  const carpentry = listCarpentryCatalogProducts(assemblies || []);
-  const upholstery = listUpholsteryCatalogProducts(assemblies || []);
-  const seenIds = new Set();
-  const catalog = [];
-  const addProduct = (p) => {
-    const id = String(p?.id || '').trim();
-    if (!id || seenIds.has(id)) return;
-    seenIds.add(id);
-    catalog.push(p);
-  };
-  if (route === 'upholstery') {
-    upholstery.forEach(addProduct);
-    carpentry.forEach(addProduct);
-  } else {
-    carpentry.forEach(addProduct);
-    upholstery.forEach(addProduct);
-  }
-  const catalogByName = new Map(catalog.map((p) => [String(p.name || '').trim().toLowerCase(), p.id]));
-  for (const line of items || []) {
-    const name = String(line.name_override || line.name || '').trim().toLowerCase();
-    if (name && catalogByName.has(name)) return catalogByName.get(name);
-  }
-  for (const line of items || []) {
-    const lineName = String(line.name_override || line.name || '').trim().toLowerCase();
-    if (lineName.length < 4) continue;
-    for (const product of catalog) {
-      const pn = String(product.name || '').trim().toLowerCase();
-      if (pn.length < 4) continue;
-      if (lineName.includes(pn) || pn.includes(lineName)) return product.id;
-    }
-  }
-  const anyFloor2Link = (items || []).some((line) => readQuoteItemFloor2AssemblyId(line));
-  if (!anyFloor2Link) {
-    return null;
-  }
-  throw new Error(
-    'Could not resolve a warehouse product for Floor 2 lines on this quote. Re-save after adding Floor 2 WIP from search, or fix the line link.',
-  );
+  return null;
 }
 
-function assertQuoteItemsForProductionSend(items = []) {
-  const named = (items || []).filter((line) => {
-    const name = String(line?.name_override || line?.name || line?.product_name || '').trim();
-    return name.length > 0;
-  });
-  if (!named.length) {
-    throw new Error('Add at least one product line before sending to production.');
+/** HASSAN_ORDER_SEND_PAYLOAD_LOCKED — names from quotation_products + line rows. */
+export async function enrichQuotationItemsForProductionSend(sb, items = []) {
+  const qpIds = [...new Set((items || []).map((i) => i.quote_product_id).filter(Boolean))];
+  const productMap = new Map();
+  if (qpIds.length) {
+    const { data: qps } = await sb
+      .from('quotation_products')
+      .select('id, name, description, unit_id')
+      .in('id', qpIds);
+    (qps || []).forEach((p) => productMap.set(String(p.id), p));
   }
+  return (items || []).map((raw) => {
+    const qp = productMap.get(String(raw.quote_product_id || ''));
+    return {
+      ...raw,
+      name: String(raw.name_override || raw.name || qp?.name || '').trim() || raw.name,
+      quote_product_name: qp?.name || raw.quote_product_name || '',
+      description: raw.description || qp?.description || '',
+    };
+  });
 }
 
 export async function sendQuoteToProduction(sb, quoteId, userId) {
   const { quote, items, routing } = await loadQuoteBundle(sb, quoteId);
   if (!routing?.route) throw new Error('Choose Carpentry, Upholstery, or Aluminum before sending to production');
   if (routing.sent_to_production_at) throw new Error('Already sent to production');
-  assertQuoteItemsForProductionSend(items);
 
-  const primary_assembly_id = await resolvePrimaryAssemblyId(sb, items, {
+  const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
+  const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
+  const isShowroom = routing.metadata?.showroom_order === true;
+  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customerName = isShowroom ? '' : String(customer.name || '').trim();
+  const customerPhone = isShowroom ? '' : assertCustomerOrderZambiaPhone(customer.phone);
+
+  assertHassanProductionSendPayload({
+    quote,
+    items: enrichedItems,
+    routingMeta: routing.metadata,
+    customerName,
+    customerPhone,
+    lineSummary,
+  });
+
+  const primary_assembly_id = await resolvePrimaryAssemblyId(sb, enrichedItems, {
     ...(routing.metadata || {}),
     route: routing.route,
   }) || null;
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
   const now = new Date().toISOString();
-  const lineSummary = (items || []).map((it) => buildProductionLineSummaryRow(it));
-  const isShowroom = routing.metadata?.showroom_order === true;
 
   const sendMeta = await stampHandoffForUser({
     ...(routing.metadata || {}),
+    quote_id: String(quoteId),
     primary_assembly_id,
-    customer_name: isShowroom ? '' : customer.name,
-    customer_phone: isShowroom ? '' : customer.phone,
-    customer_order: Boolean(String(customer.name || '').trim()) && !isShowroom,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    customer_order: Boolean(customerName) && !isShowroom,
     showroom_order: isShowroom,
+    showroom_new_product: isShowroom && enrichedItems.some((line) => {
+      const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+      return meta.showroom_new_product === true;
+    }),
     quote_number: quote.quote_number || null,
     lines: lineSummary,
+    send_payload_version: 1,
     last_workshop_notify_at: now,
   }, HANDOFF_EVENT.RECEIVED_ACCEPTED, userId, now);
   const { error } = await sb.from(ROUTING).update({
@@ -356,15 +363,34 @@ async function pushProductionQuoteNotification(sb, quoteId, quote, routing) {
 
 export async function resendQuoteToProduction(sb, quoteId, userId) {
   void userId;
-  const { quote, routing } = await loadQuoteBundle(sb, quoteId);
+  const { quote, items, routing } = await loadQuoteBundle(sb, quoteId);
   if (!routing?.route) throw new Error('Choose Carpentry, Upholstery, or Aluminum before sending to production');
   if (!routing.sent_to_production_at) {
     return sendQuoteToProduction(sb, quoteId, userId);
   }
   const now = new Date().toISOString();
   const wasCompleted = Boolean(routing.completed_at);
+  const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
+  const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
+  const isShowroom = routing.metadata?.showroom_order === true;
+  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customerName = isShowroom ? '' : String(customer.name || '').trim();
+  const customerPhone = isShowroom ? '' : assertCustomerOrderZambiaPhone(customer.phone);
+  assertHassanProductionSendPayload({
+    quote,
+    items: enrichedItems,
+    routingMeta: routing.metadata,
+    customerName,
+    customerPhone,
+    lineSummary,
+  });
   const meta = {
     ...(routing.metadata || {}),
+    quote_number: quote.quote_number || routing.metadata?.quote_number || null,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    lines: lineSummary,
+    send_payload_version: 1,
     last_workshop_notify_at: now,
   };
   const patch = { metadata: meta };
@@ -428,6 +454,19 @@ export async function listProductionQuotesForRoute(sb, route, { limit = 100 } = 
     quotes = data || [];
   }
   const quoteById = new Map(quotes.map((q) => [String(q.id), q]));
+  const contactByCustomerId = new Map();
+  const customerIds = [...new Set(quotes.map((q) => String(q.customer_id || '').trim()).filter(Boolean))];
+  if (customerIds.length) {
+    const { data: customers } = await sb.from('customers').select('id, name, phone').in('id', customerIds);
+    (customers || []).forEach((c) => contactByCustomerId.set(String(c.id), c));
+    const missing = customerIds.filter((id) => !contactByCustomerId.get(id)?.name);
+    if (missing.length) {
+      const { data: qc } = await sb.from('quote_customers').select('id, name, phone').in('id', missing);
+      (qc || []).forEach((c) => {
+        if (!contactByCustomerId.get(String(c.id))?.name) contactByCustomerId.set(String(c.id), c);
+      });
+    }
+  }
   const routingMetaByQuoteId = new Map(
     sent.map((r) => [
       String(r.quote_id),
@@ -502,16 +541,18 @@ export async function listProductionQuotesForRoute(sb, route, { limit = 100 } = 
       const segmentDone = lineSet ? segmentCompletedAt(meta, lineSet) : null;
       const completedAt = segmentDone || (!split && r.completed_at) || null;
       const acceptedAt = run?.started_at || (!split ? r.accepted_at : null) || null;
+      const isShowroom = meta.showroom_order === true;
+      const contact = q?.customer_id ? contactByCustomerId.get(String(q.customer_id)) : null;
       pushListRow({
         quote_id: r.quote_id,
         production_line_set: lineSet || null,
         production_card_id: productionCardListKey(qid, lineSet || ''),
         route: r.route,
         quote_number: q?.quote_number || meta.quote_number || qid,
-        customer_name: meta.customer_name || '',
-        customer_phone: meta.customer_phone || '',
-        customer_order: meta.customer_order === true,
-        showroom_order: meta.showroom_order === true,
+        customer_name: isShowroom ? '' : (String(meta.customer_name || contact?.name || '').trim()),
+        customer_phone: isShowroom ? '' : (String(meta.customer_phone || contact?.phone || '').trim()),
+        customer_order: isShowroom ? false : (meta.customer_order === true || Boolean(String(meta.customer_name || contact?.name || '').trim())),
+        showroom_order: isShowroom,
         split_production_card: Boolean(lineSet),
         total: q?.total ?? null,
         currency: q?.currency ?? null,
@@ -537,7 +578,8 @@ export async function listProductionQuotesForRoute(sb, route, { limit = 100 } = 
       });
     }
   }
-  return { rows };
+  const complete = rows.filter((row) => hassanProductionListRowComplete(row));
+  return { rows: complete };
 }
 
 function runMatchesProductionLineSet(run, lineSet) {
@@ -775,6 +817,8 @@ export async function completeQuoteProductionOrder(sb, {
   const lineSet = normalizeProductionLineSet(productionLineSet);
   if (!qid) throw new Error('quote_id required');
   const dest = normalizeQuoteFinishDestination(destination);
+  const { data: routingForDest } = await sb.from(ROUTING).select('route').eq('quote_id', qid).maybeSingle();
+  assertCarpentryQuoteFinishDestination(routingForDest?.route, dest);
   const skipDeliveryQueue = Boolean(deferDeliveryQueue) || dest === 'floor1' || dest === 'labels';
   const { assertQuoteReadyForFullComplete } = await import('./quoteProductionPartialComplete.js');
   await assertQuoteReadyForFullComplete(sb, qid, { productionLineSet: lineSet });
@@ -807,6 +851,7 @@ export async function completeQuoteProductionOrder(sb, {
 
   const { data: quoteRow } = await sb.from('quotations').select('id, quote_number').eq('id', qid).maybeSingle();
   const { data: routingRow } = await sb.from(ROUTING).select('route, metadata, quote_id').eq('quote_id', qid).maybeSingle();
+  assertCarpentryQuoteFinishDestination(routingRow?.route || run.metadata?.route, dest);
   const routeMeta = routingRow?.metadata && typeof routingRow.metadata === 'object'
     ? { ...routingRow.metadata }
     : {};
@@ -833,7 +878,47 @@ export async function completeQuoteProductionOrder(sb, {
   let floor1Credited = false;
   let floor1PendingApproval = false;
   const finishQty = Math.max(1, Number(run.product_qty) || 1);
-  if (dest === 'floor1' && run.assembly_id) {
+  const isCustomerOrder = routeMeta.customer_order === true;
+  let floor1TempPrinted = false;
+  if (dest === 'floor1' && isCustomerOrder) {
+    const { createAndCreditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const lineName = String(
+      summaryLines.find((l) => String(l?.name || '').trim())?.name
+      || routeMeta.lines?.[0]?.name
+      || quoteRow?.quote_number
+      || 'Customer order',
+    ).trim();
+    const temp = await createAndCreditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
+      name: lineName,
+      qty: finishQty,
+      customerName: routeMeta.customer_name,
+      customerPhone: routeMeta.customer_phone,
+      quotationItemId: summaryLines[0]?.id || routeMeta.lines?.[0]?.id,
+      quoteProductId: summaryLines[0]?.quote_product_id || routeMeta.lines?.[0]?.quote_product_id,
+      printedBy: producedBy || 'Floor 1 stock',
+    });
+    floor1TempPrinted = true;
+    floor1Credited = true;
+    await sb.from(RUNS).update({ assembly_id: temp.assembly_id, updated_at: now }).eq('id', run.id);
+    run.assembly_id = temp.assembly_id;
+    const prevMeta = routingRow?.metadata && typeof routingRow.metadata === 'object' ? routingRow.metadata : {};
+    await sb.from(ROUTING).update({
+      metadata: {
+        ...prevMeta,
+        finish_destination: 'floor1',
+        factory_stock_added_at: now,
+        floor1_awaiting_hassan: false,
+        floor1_credited: true,
+        production_locked: true,
+        pending_floor1_credit: null,
+        floor1_temp_assembly_id: temp.assembly_id,
+        customer_order_temp_floor1: true,
+      },
+      updated_at: now,
+    }).eq('quote_id', qid);
+  } else if (dest === 'floor1' && run.assembly_id) {
     const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
     const prevMeta = routingRow?.metadata && typeof routingRow.metadata === 'object' ? routingRow.metadata : {};
     await sb.from(ROUTING).update({
@@ -853,6 +938,10 @@ export async function completeQuoteProductionOrder(sb, {
       updated_at: now,
     }).eq('quote_id', qid);
     floor1PendingApproval = true;
+  } else if (dest === 'floor1') {
+    throw new Error(
+      'This order has no warehouse product to credit on Floor 1. Send it to Delivery or Painting instead.',
+    );
   }
   if (!skipDeliveryQueue) {
     const { registerQuoteOrderAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
@@ -874,7 +963,11 @@ export async function completeQuoteProductionOrder(sb, {
     : {};
   const hadLineSlices = Object.values(progressMap).some((entry) => Array.isArray(entry?.slices) && entry.slices.length);
   const skipLabelsForPaintingHandoff = skipDeliveryQueue && dest === 'delivery';
-  if (!skipLabelsForPaintingHandoff && (dest === 'floor1' || dest === 'labels' || dest === 'delivery')) {
+  if (
+    !floor1TempPrinted
+    && !skipLabelsForPaintingHandoff
+    && (dest === 'floor1' || dest === 'labels' || dest === 'delivery')
+  ) {
     try {
       const metaLines = Array.isArray(routeMeta.lines) ? routeMeta.lines : [];
       const sourceLines = (summaryLines || []).length ? summaryLines : metaLines;

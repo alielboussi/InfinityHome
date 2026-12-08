@@ -483,6 +483,44 @@ assert(
 
 const deliveryQueue = fs.readFileSync(path.join(root, 'server/lib/warehouseDeliveryAdminQueue.js'), 'utf8');
 assert(
+  fs.readFileSync(path.join(root, 'server/lib/customerOrderFloor1Temp.js'), 'utf8')
+    .includes('customer_order_temp_floor1'),
+  'customer-order Floor 1 temp products must be tagged for later retire',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/quoteProductionRouting.js'), 'utf8')
+    .includes('createAndCreditCustomerOrderTempFloor1'),
+  'quote Floor 1 complete must create a customer temp product when the order has no catalog assembly',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/paintingProductionJobs.js'), 'utf8')
+    .includes('createAndCreditCustomerOrderTempFloor1'),
+  'painting Floor 1 complete must create a customer temp product',
+);
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/carpentry-workshop/screens/JobsScreen.js'), 'utf8')
+    .includes("key: 'painting'")
+    && fs.readFileSync(path.join(root, 'mobile-apps/carpentry-workshop/screens/JobsScreen.js'), 'utf8')
+      .includes("key: 'delivery'")
+    && !fs.readFileSync(path.join(root, 'mobile-apps/carpentry-workshop/screens/JobsScreen.js'), 'utf8')
+      .includes("key: 'floor1'"),
+  'carpentry order finish must offer painting and delivery only',
+);
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js'), 'utf8')
+    .includes("key: 'painting'")
+    && !fs.readFileSync(path.join(root, 'mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js'), 'utf8')
+      .includes("key: 'floor1'"),
+  'carpentry quote finish must not offer Floor 1',
+);
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
+    .includes("key: 'floor1'")
+    && !fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
+      .includes("key: 'painting'"),
+  'upholstery order finish must offer Floor 1 and delivery only',
+);
+assert(
   /listOrderDeliveriesForMobile[\s\S]*listQuoteOrdersAwaitingDriver/.test(deliveryQueue),
   'Delivery Orders must include Hassan quote completions from carpentry/upholstery',
 );
@@ -497,6 +535,16 @@ assert(
 assert(
   deliveryQueue.includes('hydrateQuoteCustomerAndNumber'),
   'Delivery Orders must hydrate quote number and customer name',
+);
+assert(
+  !deliveryQueue.includes('function scoreQuoteCandidate')
+  && !deliveryQueue.includes('attachMissingQuoteIds')
+  && !deliveryQueue.includes('lookupQuoteIdForAssembly'),
+  'delivery queue must not guess quote_id from product name or assembly',
+);
+assert(
+  deliveryQueue.includes('catalog_manufacture === true'),
+  'catalog manufacture jobs must never inherit a QT#',
 );
 assert(
   deliveryQueue.includes("status === 'cancelled'")

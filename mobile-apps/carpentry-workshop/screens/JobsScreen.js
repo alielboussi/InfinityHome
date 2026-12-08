@@ -156,8 +156,8 @@ function QuoteOrderJobCard({
           locale={locale}
           orderOpen={orderOpen}
           allowPaintingHandoff
-          allowFloor1Handoff
-          allowDeliveryHandoff={false}
+          allowFloor1Handoff={false}
+          allowDeliveryHandoff
           useCompletedQtyStepper
           onSetCompleted={async (line, count) => {
             const completed = Math.max(0, Number(line.production_completed_qty) || 0);
@@ -545,7 +545,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     }
   };
 
-  const finishQuoteFromCard = async (quote, { sendToPainting = false, destination = 'floor1' } = {}) => {
+  const finishQuoteFromCard = async (quote, { sendToPainting = false, destination = 'delivery' } = {}) => {
     const id = String(quote?.quote_id || '').trim();
     if (!id) return;
     setQuoteTimerBusyId(id);
@@ -870,18 +870,19 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
         tUi={tUi}
         locale={locale}
         choices={[
-          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
           { key: 'painting', label: tUi('quoteLineHandoffPainting', locale) },
+          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
         ]}
         onPick={(key) => {
           const q = quoteStopTarget;
           setQuoteStopTarget(null);
           if (!q) return;
+          const confirmBody = key === 'painting'
+            ? tUi('quoteFinishConfirmPainting', locale)
+            : tUi('quoteFinishConfirmDelivery', locale);
           Alert.alert(
             tUi('quoteOrderDispositionTitle', locale),
-            key === 'painting'
-              ? tUi('quoteFinishConfirmPainting', locale)
-              : tUi('quoteFinishConfirmDelivery', locale),
+            confirmBody,
             [
               { text: tUi('cancel', locale), style: 'cancel' },
               {

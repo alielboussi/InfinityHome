@@ -2343,6 +2343,9 @@ async function opProductionQuoteComplete(body, user) {
       ? 'labels'
       : 'delivery');
   const sendToPainting = body.send_to_painting === true || body.sendToPainting === true;
+  if (String(route || '').toLowerCase() === 'carpentry' && destination === 'floor1' && !sendToPainting) {
+    throw new Error('Carpentry orders cannot credit Floor 1. Send to Delivery or Painting.');
+  }
   const deferDeliveryQueue = destination === 'floor1'
     || destination === 'labels'
     || body.defer_delivery_queue === true

@@ -368,8 +368,7 @@ export async function finishUpholsteryProductionJob(sb, {
   const job = await loadJob(sb, jobId);
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
-  const { lookupQuoteIdForAssembly } = await import('./warehouseDeliveryAdminQueue.js');
-  let linkedQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || job.quote_id || '').trim();
+  const linkedQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || job.quote_id || '').trim();
 
   const ctx = await loadUpholsteryManufactureContext(sb, job.raw_assembly_id);
   const meta = job.metadata || {};
@@ -402,13 +401,6 @@ export async function finishUpholsteryProductionJob(sb, {
 
   const output = await resolveFinishedOutputAssemblyOnly(sb, ctx);
   output.qty_after = qty;
-  if (!linkedQuoteId) {
-    linkedQuoteId = await lookupQuoteIdForAssembly(sb, output.output_assembly_id || job.raw_assembly_id || job.assembly_id, {
-      department: 'upholstery',
-      assemblyName: output.name || job.product_name,
-      quantity: qty,
-    }) || '';
-  }
   const materialUsageRows = Array.isArray(meta.material_usage_rows) ? meta.material_usage_rows : [];
   const storeroomIds = Array.isArray(meta.storeroom_location_ids) ? meta.storeroom_location_ids : [];
 

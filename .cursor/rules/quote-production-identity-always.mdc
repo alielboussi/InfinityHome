@@ -1,0 +1,12 @@
+---
+description: Always-on reminder — quote send/receive identity (QT#282 / QT#307)
+alwaysApply: true
+---
+
+# Quote production identity (always)
+
+- Never guess `quote_id`. Catalog manufacture jobs never inherit a quote number. Only stored send identity.
+- Incomplete Hassan orders must not be sent (`assertHassanProductionSendPayload` on portal + server).
+- `/orders` Send Order stamps the workshop (`sent_to_production_at`) **before** bilingual PDF.
+- Carpentry Orders finish: Painting or Delivery only — not Floor 1.
+- Spec: `docs/quote-production-identity.md`. Verify: `node scripts/verifyQuoteProductionIdentity.js`.

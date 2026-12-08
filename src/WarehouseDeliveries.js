@@ -50,7 +50,6 @@ import {
   getQuoteDisplayLines,
   preferQuoteOrderDisplayLines,
   quoteDisplayLinesFromRoutingMeta,
-  quoteNumberLookupVariants,
 } from './utils/quoteOrderDisplayName';
 
 const formatDateTime = (value) => {
@@ -275,16 +274,6 @@ export default function WarehouseDeliveries({ adminMode = false } = {}) {
         if (qid) quoteIds.add(qid);
         if (qn) quoteNumbers.add(qn);
       });
-      const numberVariants = [...new Set([...quoteNumbers].flatMap((n) => quoteNumberLookupVariants(n)))];
-      if (numberVariants.length) {
-        const { data: quoteRows } = await db
-          .from('quotations')
-          .select('id, quote_number')
-          .in('quote_number', numberVariants);
-        (quoteRows || []).forEach((row) => {
-          if (row?.id) quoteIds.add(String(row.id));
-        });
-      }
       let routingMap = new Map();
       if (quoteIds.size) {
         const { data: routingRows, error: routingErr } = await db

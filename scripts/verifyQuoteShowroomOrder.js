@@ -36,6 +36,11 @@ assert(read('src/HassanOrderCreatePage.js').includes('showroomSource'), 'Hassan 
 assert(read('src/Quotationer.js').includes('line_image_urls'), 'Hassan quote lines must support multiple pasted photos');
 assert(read('src/Quotationer.js').includes('quotes-line-image-thumb__remove'), 'Hassan quote line photos must have remove control');
 assert(read('server/lib/showroomQuoteOrder.js').includes('showroom_new_product'), 'Showroom API must accept photo+description new products');
+assert(
+  read('src/utils/quoteShowroomOrder.js').includes('quoteLineIsValidShowroomNewProduct')
+  && read('src/utils/quoteSendOrderValidate.js').includes('quoteLineIsValidShowroomOrderLine'),
+  'showroom send must allow new product lines without Floor 2 id',
+);
 assert(!read('server/lib/showroomQuoteOrder.js').includes('Insufficient Floor 2 stock for'), 'Showroom create must allow Floor 2 qty 0 at order time');
 assert(read('src/components/HassanShowroomOrderForm.js').includes('carpentryProducts'), 'Showroom Floor 2 picker must include carpentry catalog at stock 0');
 assert(read('src/utils/carpentryFinishingView.js').includes('inUpholstery'), 'Floor 2 WIP list must include upholstery catalog at stock 0');

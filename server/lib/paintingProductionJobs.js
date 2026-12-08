@@ -60,7 +60,7 @@ async function loadCarpentryQuoteDisplayBundle(sb, quoteId) {
   const qid = String(quoteId || '').trim();
   if (!qid) return null;
   const [{ data: quote }, { data: items }] = await Promise.all([
-    sb.from('quotations').select('id, quote_number').eq('id', qid).maybeSingle(),
+    sb.from('quotations').select('id, quote_number, customer_id').eq('id', qid).maybeSingle(),
     sb.from('quotation_items').select('*').eq('quotation_id', qid).order('sort_order'),
   ]);
   if (!quote?.id) return null;
@@ -92,8 +92,18 @@ async function loadCarpentryQuoteDisplayBundle(sb, quoteId) {
     routingMeta = {};
   }
   const showroom = routingMeta.showroom_order === true;
-  const customer_name = showroom ? '' : String(routingMeta.customer_name || '').trim();
-  const customer_phone = showroom ? '' : String(routingMeta.customer_phone || '').trim();
+  let customer_name = showroom ? '' : String(routingMeta.customer_name || '').trim();
+  let customer_phone = showroom ? '' : String(routingMeta.customer_phone || '').trim();
+  if (!showroom && (!customer_name || !customer_phone) && quote.customer_id) {
+    const { data: cust } = await sb.from('customers').select('name, phone').eq('id', quote.customer_id).maybeSingle();
+    customer_name = customer_name || String(cust?.name || '').trim();
+    customer_phone = customer_phone || String(cust?.phone || '').trim();
+    if (!customer_name) {
+      const { data: qc } = await sb.from('quote_customers').select('name, phone').eq('id', quote.customer_id).maybeSingle();
+      customer_name = customer_name || String(qc?.name || '').trim();
+      customer_phone = customer_phone || String(qc?.phone || '').trim();
+    }
+  }
   return {
     quote_number: quote.quote_number || null,
     product_title: formatCarpentryQuoteProductTitle(list, { quoteNumber: quote.quote_number }),
@@ -542,41 +552,44 @@ export async function sendCarpentryQuoteToPaintingDepartment(sb, {
     .limit(1);
   if (runErr) throw new Error(runErr.message || 'Failed to load production run');
   const run = (runs || [])[0];
-  if (!run?.assembly_id) throw new Error('No completed carpentry run for this quote');
+  if (!run) throw new Error('No completed carpentry run for this quote');
 
-  const assemblyId = String(run.assembly_id);
+  const assemblyId = String(run.assembly_id || '').trim();
   const qty = Math.max(1, Math.floor(Number(productQty) || Number(run.product_qty) || 1));
   const { floor2LocationId, floor1LocationId } = await resolveFloor2AndFactoryIds(sb);
 
   const isShowroom = routing.metadata?.showroom_order === true;
-  let inventory_source = 'floor2';
-  const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
-  if (floor2Have >= qty) {
-    await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
-    await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
-  } else if (isShowroom) {
-    throw new Error(
-      `Showroom order requires Floor 2 WIP before painting (need ${qty}, have ${floor2Have}). Manufacture to Floor 2 first.`,
-    );
-  } else {
-    const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
-    if (floor1Have >= qty) {
-      inventory_source = 'floor1';
-      await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
-      await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+  let inventory_source = 'virtual_hold';
+  let ctx = { productId: assemblyId, assembly: { family_sku: '', name: '' } };
+  if (assemblyId) {
+    const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
+    if (floor2Have >= qty) {
+      inventory_source = 'floor2';
+      await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
+      await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
+    } else if (isShowroom) {
+      throw new Error(
+        `Showroom order requires Floor 2 WIP before painting (need ${qty}, have ${floor2Have}). Manufacture to Floor 2 first.`,
+      );
     } else {
-      inventory_source = 'virtual_hold';
+      const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
+      if (floor1Have >= qty) {
+        inventory_source = 'floor1';
+        await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
+        await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+      } else {
+        inventory_source = 'virtual_hold';
+      }
     }
+    ctx = await loadPaintingProductContext(sb, assemblyId);
   }
-
-  const ctx = await loadPaintingProductContext(sb, assemblyId);
   const quoteDisplay = await loadCarpentryQuoteDisplayBundle(sb, qid);
   const now = new Date().toISOString();
   const sentByName = await paintingSenderNameForUserId(userId);
   const jobId = newUuid();
   const row = stripUndefinedDeep({
     id: jobId,
-    assembly_id: ctx.productId,
+    assembly_id: ctx.productId || null,
     product_name: quoteDisplay?.product_title || '',
     product_sku: String(ctx.assembly.family_sku || '').trim(),
     product_qty: qty,
@@ -909,7 +922,7 @@ export async function finishPaintingProductionJob(sb, {
   const job = await loadJob(sb, jobId);
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
 
-  const productId = String(job.assembly_id || '').trim();
+  let productId = String(job.assembly_id || '').trim();
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
   const { floor2LocationId } = await resolveFloor2AndFactoryIds(sb);
 
@@ -953,7 +966,27 @@ export async function finishPaintingProductionJob(sb, {
 
   let floor1Credited = false;
   let pendingFloor1 = null;
-  if (dest === 'floor1' && productId) {
+  const quoteIdForJob = String(job.metadata?.carpentry_quote_id || job.metadata?.quote_id || '').trim();
+  const paintingCustomerOrder = job.metadata?.customer_order === true || Boolean(quoteIdForJob);
+  if (dest === 'floor1' && paintingCustomerOrder) {
+    const { createAndCreditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const temp = await createAndCreditCustomerOrderTempFloor1(sb, {
+      quoteId: quoteIdForJob || job.id,
+      quoteNumber: job.metadata?.quote_number,
+      name: String(job.product_name || '').trim() || 'Customer order',
+      qty,
+      customerName: job.metadata?.customer_name,
+      customerPhone: job.metadata?.customer_phone,
+      printedBy: printedBy || 'Painting workshop',
+    });
+    floor1Credited = true;
+    productId = temp.assembly_id;
+    job.metadata = {
+      ...(job.metadata || {}),
+      floor1_temp_assembly_id: temp.assembly_id,
+      customer_order_temp_floor1: true,
+    };
+  } else if (dest === 'floor1' && productId) {
     const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
     pendingFloor1 = buildPendingFloor1Credit({
       assemblyId: productId,
@@ -968,32 +1001,47 @@ export async function finishPaintingProductionJob(sb, {
     completed_at: now,
     accumulated_ms: finalElapsed,
     timer_started_at: null,
+    ...(productId ? { assembly_id: productId } : {}),
     metadata: {
       ...(job.metadata || {}),
       production_run_id: runErr ? null : runId,
       finish_destination: dest,
       floor1_credited: floor1Credited,
       production_locked: true,
-      floor1_awaiting_hassan: dest === 'floor1',
+      floor1_awaiting_hassan: dest === 'floor1' && Boolean(pendingFloor1),
       pending_floor1_credit: pendingFloor1,
     },
   });
 
   let deliveryAdminAwaiting = false;
   if (dest === 'delivery') {
-    const { registerProductionJobAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
-    await registerProductionJobAwaitingDriver(sb, {
-      jobsTable: JOBS,
-      jobRow: updated,
-      assemblyId: productId,
-      assemblyName: String(job.product_name || '').trim(),
-      qty,
-      department: 'painting',
-      quoteId: job.metadata?.quote_id || job.metadata?.carpentry_quote_id || null,
-      quoteNumber: job.metadata?.quote_number || null,
-      userId,
-      queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || '',
-    });
+    const paintQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || '').trim();
+    if (paintQuoteId) {
+      const { registerQuoteOrderAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
+      await registerQuoteOrderAwaitingDriver(sb, {
+        quoteId: paintQuoteId,
+        assemblyId: productId,
+        qty,
+        route: 'painting',
+        quoteNumber: job.metadata?.quote_number || null,
+        userId,
+        queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || '',
+      });
+    } else {
+      const { registerProductionJobAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
+      await registerProductionJobAwaitingDriver(sb, {
+        jobsTable: JOBS,
+        jobRow: updated,
+        assemblyId: productId,
+        assemblyName: String(job.product_name || '').trim(),
+        qty,
+        department: 'painting',
+        quoteId: null,
+        quoteNumber: job.metadata?.quote_number || null,
+        userId,
+        queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || '',
+      });
+    }
     deliveryAdminAwaiting = true;
   }
 
@@ -1004,7 +1052,7 @@ export async function finishPaintingProductionJob(sb, {
   const labelName = String(job.product_name || assemblyRow?.name || productId).trim();
   const rawSku = String(assemblyRow?.family_sku || job.product_sku || '').trim();
   const operator = String(printedBy || '').trim() || 'Painting workshop';
-  if (quoteId && !catalogManufacture) {
+  if (quoteId && !catalogManufacture && !(dest === 'floor1' && floor1Credited)) {
     try {
       const { printQuoteOrderLabelsForQuote } = await import('./quoteProductionRouting.js');
       labelJobId = await printQuoteOrderLabelsForQuote(sb, {

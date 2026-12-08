@@ -8,12 +8,9 @@ import {
   sendFactoryOrderWhatsApp,
   sendQuoteToWarehouseProduction,
 } from './quoteProductionApi';
-import {
-  assertQuoteReadyForSendOrder,
-  assertCustomerOrderCatalogLines,
-  assertShowroomOrderFloor2Lines,
-  assertCustomerOrderZambiaPhone,
-} from '../utils/quoteSendOrderValidate';
+import { assertCustomerOrderZambiaPhone } from '../utils/quoteSendOrderValidate';
+import { assertHassanProductionSendPayload } from '../utils/hassanOrderProductionSend';
+import { buildProductionLineSummaryRow } from '../utils/quoteProductionItemFields';
 import { isQuoteShowroomOrderFromRouting } from '../utils/quoteShowroomOrder';
 import { resolveQuoteOrderCustomerContact } from '../utils/quoteOrderCustomerContact';
 
@@ -44,9 +41,9 @@ function titleCaseWords(text) {
 /**
  * Full "Send Order" action from `/quotes-board` (and Quotationer list view):
  * 1. Loads quote, items, units, customer contact, and routing (`upholstery` | `carpentry`).
- * 2. Completes English/Arabic factory PDF (blocks until every line is Arabic).
- * 3. Then sends to the workshop app, Factory New WhatsApp (no-price PDF), and
- *    Carpentry Production (priced PDF only).
+ * 2. Sends to the workshop app first (so Arabic PDF cannot block carpentry/upholstery Orders).
+ *    QUOTE_PRODUCTION_IDENTITY_LOCKED — do not send PDF before sendQuoteToWarehouseProduction.
+ * 3. Then Factory New WhatsApp (no-price PDF) and Carpentry Production (priced PDF).
  */
 export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', route: presetRoute = '' } = {}) {
   const quoteId = typeof quoteRowOrId === 'object' ? quoteRowOrId?.id : quoteRowOrId;
@@ -88,15 +85,7 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     (qps || []).forEach((p) => productMap.set(p.id, p));
   }
 
-  assertQuoteReadyForSendOrder(rawItems || []);
   const isShowroom = isQuoteShowroomOrderFromRouting(routing);
-  if (isShowroom) {
-    assertShowroomOrderFloor2Lines(rawItems || []);
-  } else {
-    assertCustomerOrderCatalogLines(rawItems || []);
-    assertCustomerOrderZambiaPhone(customerPhone);
-  }
-
   const enrichedItems = (rawItems || []).map((raw) => {
     const norm = normalizeQuotationItemRow(raw);
     const qp = productMap.get(raw.quote_product_id || '');
@@ -111,10 +100,21 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     };
   });
 
+  const coercedPhone = isShowroom ? '' : assertCustomerOrderZambiaPhone(customerPhone);
+  const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
+  assertHassanProductionSendPayload({
+    quote: quoteRow,
+    items: enrichedItems,
+    routingMeta: routing?.metadata,
+    customerName,
+    customerPhone: coercedPhone,
+    lineSummary,
+  });
+
   const message = buildFactoryOrderWhatsAppMessage({
     route,
     customerName,
-    customerPhone,
+    customerPhone: coercedPhone,
     createdAt: quoteRow.created_at || new Date().toISOString(),
     sentAt: new Date().toISOString(),
     quoteNumber: quoteRow.quote_number,
@@ -124,13 +124,22 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
   const safeQuoteNum = String(quoteRow.quote_number || qid).replace(/[^a-zA-Z0-9#_-]/g, '_');
   const pdfFilename = `Factory_Order_${safeQuoteNum}.pdf`;
 
+  try {
+    await sendQuoteToWarehouseProduction(qid);
+  } catch (prodErr) {
+    const msg = String(prodErr?.message || prodErr);
+    if (!/already sent to production/i.test(msg)) {
+      throw new Error(`Production app: ${msg}`);
+    }
+  }
+
   let pdfBase64 = '';
   try {
     const pdf = await generateFactoryOrderBilingualPdf(
       {
         ...quoteRow,
         customer_name: customerName,
-        customer_phone: customerPhone,
+        customer_phone: coercedPhone,
       },
       enrichedItems,
       { route },
@@ -143,12 +152,6 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
     throw new Error(`Factory order PDF: ${pdfErr?.message || pdfErr}`);
   }
   if (!pdfBase64) throw new Error('Factory order PDF: empty document');
-
-  try {
-    await sendQuoteToWarehouseProduction(qid);
-  } catch (prodErr) {
-    throw new Error(`Production app: ${prodErr?.message || prodErr}`);
-  }
 
   try {
     await sendFactoryOrderWhatsApp({
@@ -169,7 +172,7 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
         {
           ...quoteRow,
           customer_name: customerName,
-          customer_phone: customerPhone,
+          customer_phone: coercedPhone,
         },
         enrichedItems,
         { mode: 'blob' },

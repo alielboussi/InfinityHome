@@ -43,6 +43,9 @@ export function normalizeQuotationItemRow(row) {
     accessory_picks: fields.accessory_picks ?? [],
     accessory_subcategory_fields: fields.accessory_subcategory_fields ?? [],
     line_image_url: row.line_image_url ?? meta.line_image_url ?? meta.floor2_image_url ?? '',
+    line_image_urls: Array.isArray(row.line_image_urls)
+      ? row.line_image_urls
+      : (Array.isArray(meta.line_image_urls) ? meta.line_image_urls : []),
     floor2_assembly_id: row.floor2_assembly_id ?? meta.floor2_assembly_id ?? fields.floor2_assembly_id ?? '',
     floor2_image_url: row.floor2_image_url ?? meta.floor2_image_url ?? '',
     floor2_wip_line: fields.floor2_wip_line === true || row.floor2_wip_line === true || meta.floor2_wip_line === true,

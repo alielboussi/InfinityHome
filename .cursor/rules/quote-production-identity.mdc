@@ -1,0 +1,30 @@
+---
+description: Quote production identity — no QT# name overlay, send-to-workshop before PDF, carpentry no Floor 1
+globs:
+  - src/services/sendQuoteOrderFlow.js
+  - src/utils/quoteProductionItemFields.js
+  - server/lib/quoteProductionRouting.js
+  - server/lib/warehouseDeliveryAdminQueue.js
+  - server/lib/paintingProductionJobs.js
+  - server/handlers/warehouse-mobile.js
+  - mobile-apps/carpentry-workshop/screens/JobsScreen.js
+  - mobile-apps/carpentry-workshop/screens/QuoteDetailScreen.js
+  - mobile-apps/painting-workshop/screens/JobsScreen.js
+  - mobile-apps/warehouse-upholstery/screens/JobsScreen.js
+  - scripts/verifyQuoteProductionIdentity.js
+  - scripts/verifyHassanOrderCatalog.js
+alwaysApply: false
+---
+
+# Quote production identity — QUOTE_PRODUCTION_IDENTITY_LOCKED
+
+Read **`docs/quote-production-identity.md`**. Regression: **`node scripts/verifyQuoteProductionIdentity.js`**.
+
+Do not:
+
+- Guess `quote_id` / QT# from product names, SKU, or assembly. Only stored `quote_id` from send.
+- Generate factory Arabic PDF before `sendQuoteToWarehouseProduction` (QT#307).
+- Offer Floor 1 on **carpentry Orders** (Painting + Delivery only). Floor 1 stays on upholstery and painting.
+- Duplicate send when `sent_to_production_at` is set.
+
+Line names and customer fields must come from `quotations` / `quotation_items` / `customers`, not warehouse catalog overlays.

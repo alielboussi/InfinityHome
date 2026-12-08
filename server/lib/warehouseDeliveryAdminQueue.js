@@ -8,6 +8,10 @@ import { WAREHOUSE_RETURN_STATUSES } from '../../src/utils/warehouseReturnOrder.
 import { loadQuoteOrderDisplayLines, loadQuoteOrderDisplayLinesByIds } from './quoteOrderDisplayName.js';
 import { quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
 import {
+  assertHassanQuoteDeliveryQueueReady,
+  hassanDeliveryQuoteOrderRowComplete,
+} from '../../src/utils/hassanOrderProductionSend.js';
+import {
   WAREHOUSE_FROM_LOCATION_ID,
   WAREHOUSE_TO_LOCATION_ID,
   deliveryEntrySentToCustomer,
@@ -102,17 +106,6 @@ function emptyQuoteCustomer() {
   };
 }
 
-function normalizeMatchName(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/night\s*stands?/g, 'nightstand')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/\b(the|and|with|pcs?|pieces?)\b/g, ' ')
-    .replace(/s\b/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 function quoteIdFromJobFields(job, meta = null) {
   const parsed = meta || parseRowMetadata(job?.metadata);
   const admin = parsed.delivery_admin || {};
@@ -124,24 +117,6 @@ function quoteIdFromJobFields(job, meta = null) {
     || parsed.carpentry_quote_id
     || '',
   ).trim();
-}
-
-function assemblyIdsFromRoutingMeta(meta, admin = {}) {
-  const ids = new Set();
-  const add = (value) => {
-    const id = String(value || '').trim();
-    if (id) ids.add(id);
-  };
-  add(admin.assembly_id);
-  add(meta?.primary_assembly_id);
-  add(meta?.assembly_id);
-  for (const line of quoteRoutingLineItems(meta)) {
-    add(line.assembly_id);
-    add(line.floor2_assembly_id);
-    add(line.catalog_assembly_id);
-    add(line.product_id);
-  }
-  return ids;
 }
 
 async function loadCustomerContactById(sb, customerId) {
@@ -190,206 +165,6 @@ function routingAlreadyLeftDriverQueue(meta) {
     || stage === DELIVERY_ADMIN_STAGE.DELIVERY_COMPLETED;
 }
 
-async function loadQuoteRoutingCandidates(sb) {
-  let { data, error } = await sb
-    .from(QUOTE_ROUTING)
-    .select('quote_id, route, completed_at, sent_to_production_at, metadata')
-    .limit(800);
-  if (error || !data?.length) return [];
-  const mapped = data.map((row) => {
-    const meta = parseRowMetadata(row.metadata);
-    if (routingAlreadyLeftDriverQueue(meta)) return null;
-    if (!row.sent_to_production_at && !meta.quote_number && !row.completed_at) return null;
-    const admin = meta.delivery_admin || {};
-    const lines = quoteRoutingLineItems(meta);
-    const assembly_ids = assemblyIdsFromRoutingMeta(meta, admin);
-    const names = new Set(lines.map((line) => normalizeMatchName(line.name)).filter(Boolean));
-    return {
-      quote_id: String(row.quote_id || '').trim(),
-      route: String(row.route || admin.department || '').toLowerCase(),
-      awaiting: rowAwaitingDriver(admin),
-      assembly_ids,
-      names,
-      quantity: quoteLinesTotalQty(lines, admin.quantity),
-      quote_number: admin.quote_number || meta.quote_number || null,
-      customer_name: String(meta.customer_name || '').trim() || null,
-      customer_phone: String(meta.customer_phone || '').trim() || null,
-      showroom_order: meta.showroom_order === true,
-    };
-  }).filter((row) => row?.quote_id);
-
-  const quoteIds = mapped.map((row) => row.quote_id);
-  if (quoteIds.length) {
-    const itemsRes = await sb
-      .from('quotation_items')
-      .select('quotation_id, name, name_override, quantity, metadata')
-      .in('quotation_id', quoteIds.slice(0, 400));
-    const items = itemsRes.error ? [] : (itemsRes.data || []);
-    const byQuote = new Map();
-    (items || []).forEach((item) => {
-      const qid = String(item.quotation_id || '').trim();
-      if (!qid) return;
-      if (!byQuote.has(qid)) byQuote.set(qid, []);
-      byQuote.get(qid).push(item);
-    });
-    for (const row of mapped) {
-      const extra = byQuote.get(row.quote_id) || [];
-      let qty = 0;
-      extra.forEach((item) => {
-        const name = normalizeMatchName(item.name_override || item.name);
-        if (name) row.names.add(name);
-        const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
-        ['floor2_assembly_id', 'assembly_id', 'catalog_assembly_id', 'product_id'].forEach((key) => {
-          const id = String(meta[key] || '').trim();
-          if (id) row.assembly_ids.add(id);
-        });
-        qty += Math.max(1, Math.floor(Number(item.quantity) || 1));
-      });
-      if (!row.quantity && qty) row.quantity = qty;
-    }
-  }
-  return mapped;
-}
-
-function quoteNamesFit(jobName, quoteName) {
-  const a = normalizeMatchName(jobName);
-  const b = normalizeMatchName(quoteName);
-  if (!a || !b) return false;
-  return a === b || a.includes(b) || b.includes(a);
-}
-
-function scoreQuoteCandidate(candidate, { assemblyId, assemblyName, department, quantity }) {
-  let score = 0;
-  const aid = String(assemblyId || '').trim();
-  if (aid && candidate.assembly_ids.has(aid)) score += 12;
-  const name = normalizeMatchName(assemblyName);
-  const nameHit = Boolean(
-    name
-    && candidate.names.size
-    && (candidate.names.has(name) || [...candidate.names].some((n) => n.includes(name) || name.includes(n))),
-  );
-  if (nameHit) score += 8;
-  if (name && candidate.names.size && !nameHit) {
-    return 0;
-  }
-  if (department && candidate.route && candidate.route === String(department).toLowerCase()) score += 3;
-  if (candidate.awaiting) score += 4;
-  if (quantity && candidate.quantity === quantity) score += 2;
-  if (aid && candidate.assembly_ids.has(aid)) return score;
-  if (nameHit) return score;
-  if (score < 6) return 0;
-  return score;
-}
-
-export async function lookupQuoteIdForAssembly(sb, assemblyId, {
-  department = '',
-  assemblyName = '',
-  quantity = 0,
-} = {}) {
-  const aid = String(assemblyId || '').trim();
-  if (!aid) return null;
-  const candidates = await loadQuoteRoutingCandidates(sb);
-  let best = null;
-  let bestScore = 0;
-  for (const candidate of candidates) {
-    const score = scoreQuoteCandidate(candidate, {
-      assemblyId: aid,
-      assemblyName,
-      department,
-      quantity: Math.max(0, Math.floor(Number(quantity) || 0)),
-    });
-    if (score > bestScore) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-  return best?.quote_id || null;
-}
-
-function applyQuoteCandidate(row, best) {
-  if (!best) return row;
-  return {
-    ...row,
-    quote_id: row.quote_id || best.quote_id,
-    quote_number: row.quote_number || best.quote_number || null,
-    customer_name: row.customer_name || best.customer_name || null,
-    customer_phone: row.customer_phone || best.customer_phone || null,
-    showroom_order: row.showroom_order === true || best.showroom_order === true,
-    customer_order: !(row.showroom_order === true || best.showroom_order === true)
-      && (row.customer_order === true || Boolean(best.customer_name || row.customer_name)),
-  };
-}
-
-async function loadQuotationItemNameIndex(sb) {
-  const { data, error } = await sb
-    .from('quotation_items')
-    .select('quotation_id, name, name_override, quantity, metadata')
-    .limit(2000);
-  if (error || !data?.length) return [];
-  return data.map((item) => ({
-    quote_id: String(item.quotation_id || '').trim(),
-    name: normalizeMatchName(item.name_override || item.name),
-    quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
-    assembly_ids: ['floor2_assembly_id', 'assembly_id', 'catalog_assembly_id', 'product_id']
-      .map((key) => String(item.metadata?.[key] || '').trim())
-      .filter(Boolean),
-  })).filter((row) => row.quote_id);
-}
-
-async function attachMissingQuoteIds(sb, rows) {
-  const list = Array.isArray(rows) ? rows : [];
-  const missing = list.filter((row) => !String(row.quote_id || '').trim());
-  if (!missing.length) return list;
-  const candidates = await loadQuoteRoutingCandidates(sb);
-  let withRouting = list.map((row) => {
-    if (String(row.quote_id || '').trim()) return row;
-    const aid = String(row.assembly_id || '').trim();
-    let best = null;
-    let bestScore = 0;
-    for (const candidate of candidates) {
-      const score = scoreQuoteCandidate(candidate, {
-        assemblyId: aid,
-        assemblyName: row.assembly_name,
-        department: row.department,
-        quantity: Math.max(0, Math.floor(Number(row.quantity) || 0)),
-      });
-      if (score > bestScore) {
-        best = candidate;
-        bestScore = score;
-      }
-    }
-    return applyQuoteCandidate(row, best);
-  });
-
-  const stillMissing = withRouting.filter((row) => !String(row.quote_id || '').trim());
-  if (!stillMissing.length) return withRouting;
-  const itemIndex = await loadQuotationItemNameIndex(sb);
-  if (!itemIndex.length) return withRouting;
-  const quoteMeta = new Map((candidates || []).map((c) => [c.quote_id, c]));
-  return withRouting.map((row) => {
-    if (String(row.quote_id || '').trim()) return row;
-    const aid = String(row.assembly_id || '').trim();
-    const name = normalizeMatchName(row.assembly_name);
-    const qty = Math.max(0, Math.floor(Number(row.quantity) || 0));
-    let best = null;
-    let bestScore = 0;
-    for (const item of itemIndex) {
-      let score = 0;
-      if (aid && item.assembly_ids.includes(aid)) score += 12;
-      if (name && item.name === name) score += 8;
-      else if (name && item.name && (item.name.includes(name) || name.includes(item.name))) score += 4;
-      if (qty && item.quantity === qty) score += 2;
-      if (score < 8) continue;
-      if (score > bestScore) {
-        bestScore = score;
-        const known = quoteMeta.get(item.quote_id);
-        best = known || { quote_id: item.quote_id };
-      }
-    }
-    return applyQuoteCandidate(row, best);
-  });
-}
-
 export async function registerProductionJobAwaitingDriver(sb, {
   jobsTable,
   jobRow,
@@ -404,16 +179,9 @@ export async function registerProductionJobAwaitingDriver(sb, {
   now = new Date().toISOString(),
 }) {
   const meta = jobRow?.metadata || {};
-  let resolvedQuoteId = String(
+  const resolvedQuoteId = String(
     quoteId || quoteIdFromJobFields(jobRow, meta) || '',
   ).trim() || null;
-  if (!resolvedQuoteId) {
-    resolvedQuoteId = await lookupQuoteIdForAssembly(sb, assemblyId, {
-      department,
-      assemblyName,
-      quantity: qty,
-    }) || null;
-  }
   const customerFields = resolvedQuoteId
     ? await resolveQuoteOrderCustomer(sb, resolvedQuoteId)
     : {
@@ -559,6 +327,17 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
   const customerName = String(prev.customer_name || customerFields.customer_name || '').trim() || null;
   const customerPhone = String(prev.customer_phone || customerFields.customer_phone || '').trim() || null;
   const showroomOrder = prev.showroom_order === true || customerFields.showroom_order === true;
+  const customerOrder = !showroomOrder && (
+    prev.customer_order === true || customerFields.customer_order === true || Boolean(customerName)
+  );
+  assertHassanQuoteDeliveryQueueReady({
+    showroom_order: showroomOrder,
+    customer_order: customerOrder,
+    quote_number: resolvedQuoteNumber || prev.quote_number,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    lines,
+  });
   const floor1Fulfill = prev.floor1_order_fulfillment === true
     || (prev.manual_material_lines || []).some(
       (row) => String(row?.warehouse_location_id || '') === String(WAREHOUSE_FROM_LOCATION_ID),
@@ -732,18 +511,6 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     return { job, meta, admin, asmId };
   }).filter(Boolean);
 
-  const runIds = [...new Set(awaiting
-    .map((row) => String(row.meta.production_run_id || '').trim())
-    .filter(Boolean))];
-  const runQuoteById = new Map();
-  if (runIds.length) {
-    const { data: runs } = await sb.from('carpentry_production_runs').select('id, quote_id').in('id', runIds);
-    (runs || []).forEach((run) => {
-      const qid = String(run.quote_id || '').trim();
-      if (qid) runQuoteById.set(String(run.id), qid);
-    });
-  }
-
   const asmIds = [...new Set(awaiting.map((row) => row.asmId))];
   const asmById = new Map();
   if (asmIds.length) {
@@ -753,8 +520,6 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
 
   const quoteIds = [...new Set(awaiting.map(({ job, meta }) => (
     quoteIdFromJobFields(job, meta)
-    || String(runQuoteById.get(String(meta.production_run_id || '')) || '').trim()
-    || ''
   )).filter(Boolean))];
   const quoteDisplayById = await loadQuoteOrderDisplayLinesByIds(sb, quoteIds);
 
@@ -771,6 +536,7 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
   }));
 
   return awaiting.map(({ job, meta, admin, asmId }) => {
+    const catalog_manufacture = meta.catalog_manufacture === true;
     const asm = asmById.get(asmId);
     const showroom_order = admin.showroom_order === true || meta.showroom_order === true;
     const customer_name = String(admin.customer_name || meta.customer_name || job.customer_name || '').trim() || null;
@@ -779,19 +545,16 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       || meta.customer_order === true
       || Boolean(customer_name)
     );
-    const quote_id = quoteIdFromJobFields(job, meta)
-      || String(runQuoteById.get(String(meta.production_run_id || '')) || '').trim()
-      || null;
+    const quote_id = catalog_manufacture
+      ? null
+      : (quoteIdFromJobFields(job, meta) || null);
     const quoteDisplay = quote_id ? quoteDisplayById.get(quote_id) : null;
     const namedLines = (quoteDisplay?.lines || []).filter((line) => String(line?.name || '').trim());
     const quoteTitle = String(quoteDisplay?.title || '').trim();
-    const catalogName = String(asm?.name || '').trim();
-    const jobProductName = String(job.product_name || '').trim();
-    const storedName = String(jobProductName || admin.assembly_name || '').trim();
-    const assembly_name = quoteTitle
-      || namedLines.map((line) => line.name).join(' · ')
-      || storedName
-      || catalogName;
+    const jobProductName = String(job.product_name || admin.assembly_name || '').trim();
+    const assembly_name = quote_id
+      ? (quoteTitle || namedLines.map((line) => line.name).join(' · ') || jobProductName)
+      : jobProductName;
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,
@@ -802,6 +565,7 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       quote_number: quote_id
         ? (quoteDisplay?.quote_number || admin.quote_number || meta.quote_number || job.quote_number || null)
         : null,
+      catalog_manufacture,
       customer_name,
       customer_phone: String(admin.customer_phone || meta.customer_phone || job.customer_phone || '').trim() || null,
       showroom_order,
@@ -940,7 +704,7 @@ async function listQuoteOrdersAwaitingDriver(sb) {
       }),
     });
   }
-  return out;
+  return out.filter((row) => hassanDeliveryQuoteOrderRowComplete(row));
 }
 
 /** Repairs / production orders in Delivery app queue — held on delivery_admin, not warehouse floors. */
@@ -1057,8 +821,7 @@ export async function listOrderDeliveriesForMobile(sb) {
     seen.add(key);
     return true;
   });
-  const withQuotes = await attachMissingQuoteIds(sb, unique);
-  const hydrated = await hydrateQuoteCustomerAndNumber(sb, withQuotes);
+  const hydrated = await hydrateQuoteCustomerAndNumber(sb, unique);
   return hydrated.filter((row) => {
     if (row.showroom_order === true) return true;
     if (row.production_job_id) return true;
@@ -1069,64 +832,30 @@ export async function listOrderDeliveriesForMobile(sb) {
   });
 }
 
-function quoteNumberKey(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  const digits = raw.replace(/^qt#?/i, '').replace(/^#/, '').trim();
-  return /^\d+$/.test(digits) ? digits : raw.toLowerCase();
-}
-
 async function hydrateQuoteCustomerAndNumber(sb, rows) {
   const list = Array.isArray(rows) ? rows : [];
   const ids = [...new Set(list.map((r) => String(r.quote_id || '').trim()).filter(Boolean))];
-  const numberKeys = [...new Set(list.map((r) => quoteNumberKey(r.quote_number)).filter(Boolean))];
-  if (!ids.length && !numberKeys.length) return list;
+  if (!ids.length) return list.map((row) => (
+    row.catalog_manufacture === true
+      ? { ...row, quote_id: null, quote_number: null }
+      : row
+  ));
 
   const quoteById = new Map();
-  const quoteByNumber = new Map();
-  if (ids.length) {
-    const { data: quotes } = await sb
-      .from('quotations')
-      .select('id, quote_number, customer_id')
-      .in('id', ids);
-    (quotes || []).forEach((q) => {
-      quoteById.set(String(q.id), q);
-      const key = quoteNumberKey(q.quote_number);
-      if (key) quoteByNumber.set(key, q);
-    });
-  }
-  const unresolvedNumbers = numberKeys.filter((key) => !quoteByNumber.has(key));
-  await Promise.all(unresolvedNumbers.map(async (key) => {
-    const variants = [key, `QT#${key}`, `QT${key}`, `#${key}`];
-    for (const variant of variants) {
-      const { data: quote } = await sb
-        .from('quotations')
-        .select('id, quote_number, customer_id')
-        .eq('quote_number', variant)
-        .maybeSingle();
-      if (quote?.id) {
-        quoteById.set(String(quote.id), quote);
-        quoteByNumber.set(key, quote);
-        return;
-      }
-    }
-  }));
+  const { data: quotes } = await sb
+    .from('quotations')
+    .select('id, quote_number, customer_id')
+    .in('id', ids);
+  (quotes || []).forEach((q) => quoteById.set(String(q.id), q));
 
-  const routingIds = [...new Set([
-    ...ids,
-    ...[...quoteById.keys()],
-  ])];
   const routingByQuoteId = new Map();
-  if (routingIds.length) {
-    const { data: routingRows } = await sb
-      .from(QUOTE_ROUTING)
-      .select('quote_id, metadata')
-      .in('quote_id', routingIds.slice(0, 400));
-    (routingRows || []).forEach((row) => {
-      const meta = parseRowMetadata(row.metadata);
-      routingByQuoteId.set(String(row.quote_id), meta);
-    });
-  }
+  const { data: routingRows } = await sb
+    .from(QUOTE_ROUTING)
+    .select('quote_id, metadata')
+    .in('quote_id', ids.slice(0, 400));
+  (routingRows || []).forEach((row) => {
+    routingByQuoteId.set(String(row.quote_id), parseRowMetadata(row.metadata));
+  });
 
   const customerIds = [...new Set([...quoteById.values()].map((q) => String(q.customer_id || '').trim()).filter(Boolean))];
   const contactById = new Map();
@@ -1143,8 +872,14 @@ async function hydrateQuoteCustomerAndNumber(sb, rows) {
   }
 
   return list.map((row) => {
-    const q = quoteById.get(String(row.quote_id || '').trim())
-      || quoteByNumber.get(quoteNumberKey(row.quote_number));
+    if (row.catalog_manufacture === true && !String(row.quote_id || '').trim()) {
+      return {
+        ...row,
+        quote_id: null,
+        quote_number: null,
+      };
+    }
+    const q = quoteById.get(String(row.quote_id || '').trim());
     const routingMeta = routingByQuoteId.get(String((q?.id || row.quote_id || '')).trim()) || {};
     const contact = q ? contactById.get(String(q.customer_id || '').trim()) : null;
     const quoteNumber = String(
@@ -1168,7 +903,7 @@ async function hydrateQuoteCustomerAndNumber(sb, rows) {
     ).trim() || null;
     return {
       ...row,
-      quote_id: row.quote_id || (q?.id ? String(q.id) : null),
+      quote_id: String(row.quote_id || '').trim() || null,
       quote_number: quoteNumber,
       customer_name: customerName,
       customer_phone: customerPhone,

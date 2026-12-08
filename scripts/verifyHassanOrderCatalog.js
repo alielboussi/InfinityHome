@@ -57,10 +57,13 @@ try {
 
   const send = read('src/services/sendQuoteOrderFlow.js');
   assert(send.includes('generateFactoryOrderBilingualPdf'), 'Send Order WhatsApp must attach the English/Arabic factory PDF');
-  assert(
-    send.indexOf('generateFactoryOrderBilingualPdf') < send.indexOf('sendQuoteToWarehouseProduction('),
-    'Send Order must finish Arabic factory PDF before sending to production',
-  );
+  {
+    const body = send.split('export async function executeSendQuoteOrder')[1] || '';
+    assert(
+      body.indexOf('sendQuoteToWarehouseProduction(') < body.indexOf('generateFactoryOrderBilingualPdf('),
+      'Send Order must stamp workshop production before Arabic factory PDF',
+    );
+  }
   assert(send.includes('generateQuotePdf'), 'carpentry Send Order must attach the priced quotation PDF');
   assert(send.includes("targetKinds: ['productionCarpentry']"), 'priced PDF must go only to Carpentry Production');
   assert(send.includes('assertCustomerOrderCatalogLines'), 'send order must enforce catalog-only customer lines');

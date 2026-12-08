@@ -331,15 +331,9 @@ export async function finishCarpentryProductionJob(sb, {
   const productId = String(job.assembly_id || '').trim();
   const meta = job.metadata || {};
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
-  const { lookupQuoteIdForAssembly } = await import('./warehouseDeliveryAdminQueue.js');
   const linkedQuoteId = dest === 'floor2'
     ? ''
-    : (String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || '').trim()
-      || await lookupQuoteIdForAssembly(sb, productId, {
-        department: 'carpentry',
-        assemblyName: job.product_name,
-        quantity: qty,
-      }));
+    : String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || '').trim();
   let materialUsageRows = Array.isArray(meta.material_usage_rows) ? meta.material_usage_rows : [];
   const storeroomIds = Array.isArray(meta.storeroom_location_ids) ? meta.storeroom_location_ids : [];
 

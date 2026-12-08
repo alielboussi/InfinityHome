@@ -214,8 +214,8 @@ const UI_STRINGS = {
     ar: 'تخزين في الطابق 1، أم إرسال إلى قائمة التسليم في تطبيق التوصيل؟',
   },
   quoteOrderCarpentryDispositionPrompt: {
-    en: 'Credit Floor 1 stock, or send WIP from Floor 2 to the Painting department?',
-    ar: 'إضافة مخزون الطابق 1، أم إرسال WIP من الطابق الثاني إلى قسم الدهانات؟',
+    en: 'Send to Painting, or send to the Delivery queue?',
+    ar: 'إرسال إلى الدهان، أم الإرسال إلى قائمة التسليم؟',
   },
   quoteOrderDispositionTitle: { en: 'Finished order', ar: 'الطلب المكتمل' },
   quoteLineProgress: { en: 'Completed', ar: 'مكتمل' },
@@ -1032,6 +1032,7 @@ const UI_STRINGS = {
   deliveryPrintLanListOptional: { en: 'Or pick from this Wi‑Fi list (optional)', ar: 'أو اختر من قائمة الواي فاي (اختياري)' },
   manufactureJobOpened: { en: 'Job opened. Start it from Orders when ready.', ar: 'فُتحت المهمة. ابدأها من الطلبات عندما تكون جاهزاً.' },
   quoteFinishConfirmDelivery: { en: 'Send this completed order to the Delivery queue?', ar: 'إرسال هذا الطلب المكتمل إلى قائمة التسليم؟' },
+  quoteFinishConfirmFloor1: { en: 'Credit this completed order to Floor 1 stock?', ar: 'إضافة هذا الطلب المكتمل إلى مخزون الطابق 1؟' },
   quoteFinishConfirmPainting: { en: 'Send this completed order to Painting?', ar: 'إرسال هذا الطلب المكتمل إلى الدهان؟' },
   quoteLineCompletedQty: { en: 'Completed', ar: 'مكتمل' },
   quoteLineRemainingQty: { en: 'Remaining', ar: 'المتبقي' },

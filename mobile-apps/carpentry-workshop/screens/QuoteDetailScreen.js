@@ -367,8 +367,8 @@ export default function QuoteDetailScreen({ route, navigation }) {
           arabicMap={arabicMap}
           orderOpen={accepted && !completed}
           allowPaintingHandoff
-          allowFloor1Handoff
-          allowDeliveryHandoff={false}
+          allowFloor1Handoff={false}
+          allowDeliveryHandoff
           useCompletedQtyStepper
           onSetCompleted={async (line, count) => {
             const completed = Math.max(0, Number(line.production_completed_qty) || 0);
@@ -486,16 +486,17 @@ export default function QuoteDetailScreen({ route, navigation }) {
         tUi={tUi}
         locale={locale}
         choices={[
-          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
           { key: 'painting', label: tUi('quoteLineHandoffPainting', locale) },
+          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
         ]}
         onPick={(key) => {
           setEndDestVisible(false);
+          const confirmBody = key === 'painting'
+            ? tUi('quoteFinishConfirmPainting', locale)
+            : tUi('quoteFinishConfirmDelivery', locale);
           Alert.alert(
             tUi('quoteOrderDispositionTitle', locale),
-            key === 'painting'
-              ? tUi('quoteFinishConfirmPainting', locale)
-              : tUi('quoteFinishConfirmDelivery', locale),
+            confirmBody,
             [
               { text: tUi('cancel', locale), style: 'cancel' },
               {
