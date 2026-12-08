@@ -1878,10 +1878,11 @@ export default async function handler(req, res) {
       case 'period-detail': return handlePeriodDetail(req, res);
       case 'period-variance': return handlePeriodVariance(req, res);
       case 'period-count-sheet': return handlePeriodCountSheet(req, res);
-      case 'warehouse-mobile': {
-        const { default: handleWarehouseMobile } = await import('../server/handlers/warehouse-mobile.js');
-        return handleWarehouseMobile(req, res);
-      }
+      case 'warehouse-mobile':
+        return res.status(410).json({
+          ok: false,
+          error: 'POST /api/warehouse-mobile (dedicated endpoint). Update rewrite or client URL.',
+        });
       default: return res.status(400).json({ ok: false, error: 'Unknown action' });
     }
   } catch (e) {

@@ -33,6 +33,21 @@ export function formatWarehouseMobileApiError(value, fallback = 'Request failed'
   return fallback;
 }
 
+function warehouseMobileUserMessage(op, rawError, { tooLarge, timedOut }) {
+  if (tooLarge) {
+    return 'Photo upload is too large. Retake the photo (move closer) or reload the app after updating.';
+  }
+  if (timedOut) {
+    return 'Server timed out. Your change may have saved — refresh and check qty before trying again.';
+  }
+  const base = String(rawError || 'Request failed').trim();
+  const opLabel = String(op || '').trim();
+  if (/import statement outside a module/i.test(base) || /cannot use import/i.test(base)) {
+    return `${opLabel ? `[${opLabel}] ` : ''}Server API module load failed (${base}). Deploy the latest backend — not a phone app import bug.`;
+  }
+  return opLabel ? `[${opLabel}] ${base}` : base;
+}
+
 const OFFLINE_RETRY_OPS = new Set([
   'production-job-materials-save',
   'production-floor2-manufacture-push',
@@ -60,13 +75,18 @@ async function dispatchWarehouseMobile(op, body, token) {
       payload = JSON.parse(rawBody);
     } catch {
       const gateway = /deployment|function_invocation_timeout|DOCTYPE|<html/i.test(rawBody);
+      const moduleLoad = /import statement outside a module|cannot use import/i.test(rawBody);
       const err = new Error(
-        gateway
-          ? 'Server timed out. Your change may have saved — refresh and check qty before trying again.'
-          : `Request failed (${response.status})`,
+        moduleLoad
+          ? warehouseMobileUserMessage(op, rawBody.slice(0, 280), { tooLarge: false, timedOut: false })
+          : gateway
+            ? 'Server timed out. Your change may have saved — refresh and check qty before trying again.'
+            : `Request failed (${response.status})`,
       );
       err.gateway = gateway;
       err.status = response.status;
+      err.op = op;
+      err.bodyPreview = String(rawBody || '').slice(0, 400);
       throw err;
     }
   }
@@ -78,15 +98,12 @@ async function dispatchWarehouseMobile(op, body, token) {
     const timedOut = response.status === 504
       || /deployment|function_invocation_timeout/i.test(rawError)
       || /deployment|function_invocation_timeout/i.test(rawBody);
-    const err = new Error(
-      tooLarge
-        ? 'Photo upload is too large. Retake the photo (move closer) or reload the app after updating.'
-        : timedOut
-          ? 'Server timed out. Your change may have saved — refresh and check qty before trying again.'
-          : rawError,
-    );
+    const err = new Error(warehouseMobileUserMessage(op, rawError, { tooLarge, timedOut }));
     err.details = payload?.details || null;
     err.status = response.status;
+    err.op = op;
+    err.serverMessage = rawError;
+    err.bodyPreview = String(rawBody || '').slice(0, 400);
     if (response.status >= 500 || !response.ok) err.network = response.status === 0;
     throw err;
   }
@@ -132,6 +149,30 @@ export async function flushWarehouseMobileOfflineQueue() {
       return !isLikelyNetworkError(e);
     }
   });
+}
+
+export function mapFarmWarehouseSetupError(raw, locale, tUi) {
+  const msg = String(raw || '').trim();
+  const translate = (key, fallback) => {
+    if (typeof tUi === 'function') {
+      const text = String(tUi(key, locale) || '').trim();
+      if (text && text !== key) return text;
+    }
+    return fallback || msg;
+  };
+  if (/floor 2 location is not configured/i.test(msg)) {
+    return translate(
+      'deliveryFarmSetupFloor2Missing',
+      'Warehouse Floor 2 is not configured.',
+    );
+  }
+  if (/farm warehouse/i.test(msg) && /not configured/i.test(msg)) {
+    return translate(
+      'deliveryFarmSetupFarmMissing',
+      'Farm Warehouse is not configured.',
+    );
+  }
+  return msg;
 }
 
 export function isLikelyNetworkError(err) {

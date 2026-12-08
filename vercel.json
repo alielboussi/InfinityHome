@@ -11,6 +11,9 @@
     "api/stocktake.js": {
       "maxDuration": 60
     },
+    "api/warehouse-mobile.js": {
+      "maxDuration": 60
+    },
     "api/notify.js": {
       "maxDuration": 300
     },
@@ -72,7 +75,6 @@
     { "source": "/api/stocktake-period-detail", "destination": "/api/stocktake?action=period-detail" },
     { "source": "/api/stocktake-period-variance", "destination": "/api/stocktake?action=period-variance" },
     { "source": "/api/stocktake-period-count-sheet", "destination": "/api/stocktake?action=period-count-sheet" },
-    { "source": "/api/warehouse-mobile", "destination": "/api/stocktake?action=warehouse-mobile" },
     { "source": "/api/warehouse-production-photo", "destination": "/api/admin?adminAction=warehouse-production-photo" },
     { "source": "/api/warehouse-catalog-photo", "destination": "/api/admin?adminAction=warehouse-catalog-photo" },
 

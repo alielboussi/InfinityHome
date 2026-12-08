@@ -6,7 +6,7 @@
  * Mobile apps (all use the same production host):
  * - Warehouse Catalog, Delivery, Upholstery, Carpentry, Painting, Orders
  *   → sign-in: GET /api/auth-profile  → api/health.js (action auth-profile)
- *   → data ops: POST /api/warehouse-mobile → api/stocktake.js
+ *   → data ops: POST /api/warehouse-mobile → api/warehouse-mobile.js
  * - Photos: /api/warehouse-catalog-photo, /api/warehouse-production-photo → api/admin.js
  * - Orders Hassan: /api/quote-production → api/admin.js
  * - Lusaka stock overlays: /api/inventory-bulk → api/admin.js
@@ -55,8 +55,15 @@ if (!authDest.includes('/api/health')) {
   console.error('[fail] vercel.json must route /api/auth-profile to api/health (lightweight handler)');
   process.exit(1);
 }
-if (!whDest.includes('/api/stocktake')) {
-  console.error('[fail] vercel.json must route /api/warehouse-mobile to api/stocktake');
+if (whDest && !whDest.includes('/api/warehouse-mobile')) {
+  console.error(
+    '[fail] vercel.json must not rewrite /api/warehouse-mobile away from api/warehouse-mobile.js',
+  );
+  process.exit(1);
+}
+const whApi = path.join(apiDir, 'warehouse-mobile.js');
+if (!fs.existsSync(whApi)) {
+  console.error('[fail] missing api/warehouse-mobile.js');
   process.exit(1);
 }
 
@@ -70,6 +77,24 @@ for (const name of files) {
   } catch (err) {
     failed = true;
     console.error(`[fail] api/${name} — ${err?.message || err}`);
+  }
+}
+
+const manufactureOps = [
+  'server/handlers/warehouse-mobile.js',
+  'server/lib/carpentryProductionJobs.js',
+  'server/lib/carpentryManufacture.js',
+  'src/utils/warehouseAssemblyDelete.js',
+];
+for (const rel of manufactureOps) {
+  const filePath = path.join(root, rel);
+  const url = pathToFileURL(filePath).href;
+  try {
+    await import(url);
+    console.log(`[ok] ${rel}`);
+  } catch (err) {
+    failed = true;
+    console.error(`[fail] ${rel} — ${err?.message || err}`);
   }
 }
 
