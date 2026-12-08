@@ -8,6 +8,7 @@ import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
 import { buildCarpentryFinishingCandidates } from './carpentryFinishingView.js';
 import { normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 import { warehouseSkuFamilyFloor2ImageUrl } from './warehouseSkuFamilyIdentity.js';
+import { resolveFloor1CatalogImageUrlForAssembly } from './warehouseFloor1CatalogImage.js';
 
 /** On-hand at one farm-group warehouse (Farm / PEP / Lubambe / Factory / Exterior Room). */
 export function farmGroupQtyAtLocation(row, locationId, farmLocationId = '') {
@@ -73,10 +74,17 @@ export function warehouseProductListedOnFloor2AtZero(assembly, allAssemblies, { 
   const skipIds = skipSetComponentIds instanceof Set ? skipSetComponentIds : null;
   if (skipIds?.has(String(assembly.id))) return false;
   if (readWarehouseFloor2FarmMirror(assembly)) return true;
+  if (warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies)) {
+    const key = normalizeWarehouseSkuKey(assembly.family_sku);
+    const farmPeer = (allAssemblies || []).find((row) => (
+      isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key
+    ));
+    if (farmPeer && readFarmDeliveryRoutes(farmPeer).includes('floor2')) return true;
+  }
   if (isFarmCatalogAssembly(assembly)) {
     return readFarmDeliveryRoutes(assembly).includes('floor2');
   }
-  return warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies);
+  return false;
 }
 
 export const FARM_HOME_WAREHOUSE_ID_META_KEY = 'farm_home_warehouse_id';
@@ -107,6 +115,11 @@ export function farmImageUrl(assembly, allAssemblies = null) {
   const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
   if (wip) return wip;
   return '';
+}
+
+/** Floor 1 / catalog thumbnails — SKU-family lookup (never Floor 2 WIP metadata on Floor 2 tab). */
+export function resolveWarehouseFloor1PortalImageUrl(assembly, allAssemblies = null) {
+  return resolveFloor1CatalogImageUrlForAssembly(assembly, allAssemblies || []);
 }
 
 /**

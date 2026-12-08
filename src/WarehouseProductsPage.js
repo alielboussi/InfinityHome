@@ -56,8 +56,9 @@ import {
   isUncategorizedWarehouseProduct,
 } from './utils/warehouseCatalogProductCompleteness';
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
-import { farmProductHasFloor1Route, farmProductHasFloor2Route } from './utils/farmDeliveryRoutes';
+import { farmProductHasFloor1Route } from './utils/farmDeliveryRoutes';
 import {
+  readWarehouseFloor2FarmMirror,
   resolveWarehouseFloor2PortalImageUrl,
   warehouseProductListedOnFloor2AtZero,
 } from './utils/farmWarehouseCatalogView';
@@ -123,6 +124,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     'warehouse_assembly_colors',
     'warehouse_assembly_inventory',
     'warehouse_assembly_packets',
+    'warehouse_set_items',
     'warehouse_colors',
     'categories',
   ]);
@@ -262,16 +264,35 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
 
   const factorySetLinesBySetId = useMemo(() => {
     const locId = String(warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID);
+    const factoryId = String(WAREHOUSE_FACTORY_LOCATION_ID);
     const byLoc = buildSetItemsByAssemblyAndLocation(setItems, assemblies);
     const out = new Map();
     (assemblies || []).forEach((a) => {
       if (!isWarehouseSetAssembly(a)) return;
-      const key = setItemsAssemblyLocationKey(a.id, locId);
-      const lines = byLoc.get(key) || [];
-      if (lines.length) out.set(String(a.id), lines);
+      const setId = String(a.id);
+      let lines = byLoc.get(setItemsAssemblyLocationKey(setId, locId)) || [];
+      if (!lines.length && locId !== factoryId) {
+        lines = byLoc.get(setItemsAssemblyLocationKey(setId, factoryId)) || [];
+      }
+      if (!lines.length) {
+        lines = (setItems || [])
+          .filter(
+            (row) => String(row.set_assembly_id) === setId
+              && String(row.location_id || factoryId) === factoryId,
+          )
+          .map((row) => ({
+            ...row,
+            component: assemblyById.get(String(row.component_assembly_id)),
+          }))
+          .filter((row) => row.component);
+        lines.sort(
+          (x, y) => String(x.component?.name || '').localeCompare(String(y.component?.name || '')),
+        );
+      }
+      if (lines.length) out.set(setId, lines);
     });
     return out;
-  }, [assemblies, setItems, warehouseLocationId]);
+  }, [assemblies, assemblyById, setItems, warehouseLocationId]);
 
   const resolveCatalogAssembly = useCallback(
     (assemblyId) => assemblyById.get(String(assemblyId || '')) || null,
@@ -362,7 +383,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       const id = String(assembly.id);
       let qty;
       if (isWarehouseSetAssembly(assembly)) {
-        qty = computeWarehouseFactorySetBuildableQty(
+        const buildable = computeWarehouseFactorySetBuildableQty(
           assembly.id,
           setItems,
           (componentId) => {
@@ -370,6 +391,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
             return comp ? qtyForAssembly(comp) : 0;
           },
         );
+        const onHand = stockForAssemblyAtLocation(assembly, warehouseLocationId);
+        qty = Math.max(buildable, onHand);
       } else {
         qty = qtyForAssembly(assembly);
       }
@@ -426,7 +449,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const includeSets = !isIncompleteView && !isUncategorizedView;
     const base = (assemblies || []).filter((a) => {
       if (isWarehouseAccessorySubcategory(a)) return false;
-      if (isFarmCatalogAssembly(a)) return farmProductHasFloor1Route(a) || farmProductHasFloor2Route(a);
+      // Floors hub lists warehouse mirror rows only; farm-catalog rows live under Warehouses (farm) tab.
+      if (isFarmCatalogAssembly(a)) return false;
       if (isWarehouseSetAssembly(a)) return includeSets;
       return true;
     });
@@ -565,11 +589,26 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const passesCategory = (a) => (
       !categoryFilter || String(a.category_id || '') === String(categoryFilter)
     );
+    const allFloorsListing = !floorFilter || floorFilter === 'all';
     const applyFloor = (a) => {
       if (isIncompleteView || isUncategorizedView || isSalesStorageView) return true;
+      if (floorFilter === 'floor2' && isWarehouseSetAssembly(a)) return false;
       const id = String(a.id);
+      if (
+        floorFilter === 'floor2'
+        && (readWarehouseFloor2FarmMirror(a) || warehouseProductListedOnFloor2AtZero(a, assemblies))
+      ) {
+        return isWarehouseFloorProductListed(
+          warehouseSetStockContext.qtyById.get(id) ?? 0,
+          floor2QtyById.get(id) ?? 0,
+          floorFilter,
+          { qtyZero: qtyZeroActive, listOnFloor2WhenZero: true },
+        );
+      }
       const isComp = warehouseSetStockContext.setComponentIds.has(id);
-      if (isComp) {
+      if (isComp && floorFilter !== 'floor2') {
+        if (floorFilter === 'floor1') return false;
+        if (floorFilter === 'all' || !floorFilter) return false;
         const extra1 = Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
         const extra2 = Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
         if (extra1 <= 0 && extra2 <= 0 && !qtyZeroActive) return false;
@@ -581,7 +620,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         floorFilter,
         {
           qtyZero: qtyZeroActive,
-          listOnFloor1WhenZero: farmProductHasFloor1Route(a),
+          listOnFloor1WhenZero: farmProductHasFloor1Route(a)
+            || (isWarehouseSetAssembly(a) && floorFilter === 'floor1'),
           listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies),
         },
       );
@@ -589,7 +629,19 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const base = warehouseCatalogProducts.filter((a) => passesCategory(a) && applyFloor(a));
 
     if (!raw) return base;
-    return base.filter((a) => assemblyMatchesCatalogSearch(a, raw));
+    const matched = base.filter((a) => assemblyMatchesCatalogSearch(a, raw));
+    if (!allFloorsListing) return matched;
+    const seen = new Set(matched.map((a) => String(a.id)));
+    const componentSearchHits = warehouseCatalogProducts.filter((a) => {
+      if (!passesCategory(a)) return false;
+      if (isWarehouseSetAssembly(a)) return false;
+      const id = String(a.id);
+      if (!warehouseSetStockContext.setComponentIds.has(id)) return false;
+      if (seen.has(id)) return false;
+      return assemblyMatchesCatalogSearch(a, raw);
+    });
+    if (!componentSearchHits.length) return matched;
+    return [...matched, ...componentSearchHits];
   }, [
     assemblyMatchesCatalogSearch,
     categoryFilter,
@@ -1286,19 +1338,22 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       ) : null}
                     </div>
                     <div className="warehouse-assembly-card__stock">
-                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id)) ? (
+                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
+                        && floorFilter !== 'floor2' ? (
                       <div className="warehouse-assembly-card__stock-label">
                         Extra after sets
                       </div>
                       ) : null}
-                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id)) ? (
+                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
+                        && floorFilter !== 'floor2' ? (
                         <strong className={`warehouse-assembly-card__stock-qty${leftoverQtyForList(assembly.id) > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''}`}>
                           Extra {leftoverQtyForList(assembly.id)}
                         </strong>
-                      ) : !isIncompleteView && !isUncategorizedView && !isSetsView ? (
+                      ) : !isIncompleteView && !isUncategorizedView && !isSetsView && !isSetRow ? (
                         <div className="farm-warehouse-qty-lines">
-                          {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
-                            || farmProductHasFloor1Route(assembly) ? (
+                          {floorFilter !== 'floor2'
+                            && ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
+                              || farmProductHasFloor1Route(assembly)) ? (
                             <div className={`farm-warehouse-qty-line${
                               (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
                                 ? ' is-positive'
@@ -1308,8 +1363,13 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
                             </div>
                           ) : null}
-                          {(floor2QtyById.get(String(assembly.id)) ?? 0) > 0 ? (
-                            <div className="farm-warehouse-qty-line is-positive">
+                          {(floor2QtyById.get(String(assembly.id)) ?? 0) > 0
+                            || (floorFilter === 'floor2'
+                              && warehouseProductListedOnFloor2AtZero(assembly, assemblies)) ? (
+                            <div className={`farm-warehouse-qty-line${
+                              (floor2QtyById.get(String(assembly.id)) ?? 0) > 0 ? ' is-positive' : ' is-zero'
+                            }`}
+                            >
                               Floor 2 Qty {floor2QtyById.get(String(assembly.id)) ?? 0}
                             </div>
                           ) : null}
@@ -1329,7 +1389,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       ) : (
                       <strong
                         className={`warehouse-assembly-card__stock-qty${
-                          complete > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''
+                          (isSetRow ? (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) : complete) > 0
+                            ? ' warehouse-assembly-card__stock-qty--positive'
+                            : (isSetRow && floorFilter === 'floor1' ? '' : '')
                         }`}
                       >
                         {stockDisplay}
@@ -1390,8 +1452,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                         ) : (
                           <button
                             type="button"
-                            className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-                            style={{ marginTop: 10 }}
+                            className="kitwe-btn kitwe-btn-primary kitwe-btn-compact warehouse-assembly-card__stock-change-btn"
                             onClick={() => openFinishedStockEditor(
                               assembly,
                               warehouseBoxEntry ? warehouseDisplayQty : warehouseOnHand,
@@ -1473,6 +1534,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       setLines={factorySetLines}
                       locationId={warehouseLocationId}
                       assemblies={assemblies}
+                      listFloor={floorFilter === 'floor2' ? 'floor2' : 'floor1'}
                       canEdit={canManage}
                       recipeDraft={setRecipeDraft}
                       onRecipeDraftChange={setSetRecipeDraft}

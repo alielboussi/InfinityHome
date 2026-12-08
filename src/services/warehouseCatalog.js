@@ -52,7 +52,7 @@ import {
   pickSkuFamilyIdentitySource,
 } from '../utils/warehouseSkuFamilyIdentity.js';
 
-const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
+const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v3';
 
 export function invalidateWarehouseCatalogCache() {
   cacheClear(WAREHOUSE_CATALOG_CACHE_KEY);
@@ -1432,6 +1432,13 @@ export async function uploadWarehouseAssemblyImage(assemblyId, file) {
     updated_at: now,
   }).eq('id', id);
   if (updErr) throw new Error(updErr.message || 'Failed to save image on product');
+
+  try {
+    const { syncWarehouseSkuFamilyFloor1CatalogImage } = await import('../utils/warehouseFloor1CatalogImage.js');
+    await syncWarehouseSkuFamilyFloor1CatalogImage(db, id, publicUrl);
+  } catch (syncErr) {
+    console.warn('[uploadWarehouseAssemblyImage] SKU family image sync failed:', syncErr?.message || syncErr);
+  }
 
   invalidateWarehouseCatalogCache();
   return publicUrl;

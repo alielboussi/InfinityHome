@@ -4,6 +4,10 @@ import { patchWarehouseAssemblyFields, saveWarehouseFactorySetRecipeQuantities }
 import WarehouseAssemblyThumbnail from './WarehouseAssemblyThumbnail';
 import { formatAssemblyDimensions } from '../utils/warehouseAssemblySpecs';
 import { overlaySkuFamilyIdentity } from '../utils/warehouseSkuFamilyIdentity';
+import {
+  resolveWarehouseFloor2PortalImageUrl,
+} from '../utils/farmWarehouseCatalogView';
+import { resolveFloor1CatalogImageUrlForAssembly } from '../utils/warehouseFloor1CatalogImage';
 
 function recipeKey(setId, componentId) {
   return `${setId}:${componentId}`;
@@ -23,6 +27,8 @@ function SetRecipeComponentRow({
   line,
   setId,
   displayComp,
+  allAssemblies,
+  listFloor = 'floor1',
   canEdit,
   savingRecipe,
   recipeDraft,
@@ -75,14 +81,24 @@ function SetRecipeComponentRow({
 
   const sku = String(displayComp?.family_sku || '').trim() || '—';
   const name = String(displayComp?.name || '').trim() || 'Product';
+  const useFloor2Wip = listFloor === 'floor2';
+  const thumbUrl = displayComp
+    ? (useFloor2Wip
+      ? resolveWarehouseFloor2PortalImageUrl(displayComp, allAssemblies)
+      : resolveFloor1CatalogImageUrlForAssembly(displayComp, allAssemblies))
+    : '';
+  const thumbAssembly = displayComp
+    ? { ...displayComp, image_url: thumbUrl || '' }
+    : null;
+  const thumbCanEdit = canEdit && (useFloor2Wip ? !thumbUrl : true);
 
   return (
     <tr className="warehouse-set-recipe-table__row">
       <td className="warehouse-set-recipe-table__photo">
-        {displayComp ? (
+        {thumbAssembly ? (
           <WarehouseAssemblyThumbnail
-            assembly={displayComp}
-            canEdit={canEdit}
+            assembly={thumbAssembly}
+            canEdit={thumbCanEdit}
             thumbSize="40mm"
             onUpdated={(id, url) => onComponentFieldsUpdated?.(id, { image_url: url })}
             onError={onError}
@@ -197,6 +213,8 @@ export default function WarehouseSetRecipeExpandPanel({
   setLines,
   locationId,
   assemblies,
+  /** floor1 = catalog image_url; floor2 = WIP / farm mirror photos */
+  listFloor = 'floor1',
   canEdit,
   recipeDraft,
   onRecipeDraftChange,
@@ -209,7 +227,11 @@ export default function WarehouseSetRecipeExpandPanel({
   const setId = String(setAssembly?.id || '');
 
   const resolveDisplayComp = useCallback((line) => {
-    const comp = line?.component;
+    const cid = String(line?.component_assembly_id || '');
+    const fromCatalog = cid
+      ? (assemblies || []).find((row) => String(row.id) === cid)
+      : null;
+    const comp = fromCatalog || line?.component;
     if (!comp) return null;
     return overlaySkuFamilyIdentity(comp, assemblies);
   }, [assemblies]);
@@ -283,6 +305,8 @@ export default function WarehouseSetRecipeExpandPanel({
                 line={line}
                 setId={setId}
                 displayComp={resolveDisplayComp(line)}
+                allAssemblies={assemblies}
+                listFloor={listFloor}
                 canEdit={canEdit}
                 savingRecipe={saving}
                 recipeDraft={recipeDraft}

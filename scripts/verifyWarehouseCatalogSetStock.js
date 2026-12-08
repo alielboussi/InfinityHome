@@ -246,6 +246,30 @@ if (!setPanel.includes('warehouse-set-recipe-table__sku')) {
   console.error('[verifyWarehouseCatalogSetStock] set expand must show component SKU');
   process.exit(1);
 }
+if (!setPanel.includes('resolveFloor1CatalogImageUrlForAssembly')) {
+  console.error('[verifyWarehouseCatalogSetStock] set components must resolve Floor 1 catalog photos');
+  process.exit(1);
+}
+const floor1Img = fs.readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/utils/warehouseFloor1CatalogImage.js'),
+  'utf8',
+);
+if (!floor1Img.includes('resolveFloor1CatalogImageUrlForAssembly')) {
+  console.error('[verifyWarehouseCatalogSetStock] Floor 1 images must use SKU-family catalog resolver');
+  process.exit(1);
+}
+if (!setPanel.includes('resolveWarehouseFloor2PortalImageUrl')) {
+  console.error('[verifyWarehouseCatalogSetStock] set components must show Floor 2 WIP on Floor 2 list');
+  process.exit(1);
+}
+if (!setPanel.includes('listFloor')) {
+  console.error('[verifyWarehouseCatalogSetStock] set expand must choose photo floor');
+  process.exit(1);
+}
+if (!portalPage.includes('listFloor={floorFilter')) {
+  console.error('[verifyWarehouseCatalogSetStock] warehouse list must pass floor for set component photos');
+  process.exit(1);
+}
 if (!portalPage.includes('isWarehouseSetAssembly(item)) return 0')) {
   console.error('[verifyWarehouseCatalogSetStock] stock m³ must skip set assembly rows');
   process.exit(1);

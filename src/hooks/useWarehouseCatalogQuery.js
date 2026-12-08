@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchWarehouseCatalog } from '../services/warehouseCatalog';
 import { cachePeek } from '../utils/staleCache';
 
-export const WAREHOUSE_CATALOG_QUERY_KEY = ['warehouse', 'catalog', 'v2'];
-const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
+export const WAREHOUSE_CATALOG_QUERY_KEY = ['warehouse', 'catalog', 'v3'];
+const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v3';
 
 export function useWarehouseCatalogQuery(options = {}) {
   const { enabled = true } = options;
