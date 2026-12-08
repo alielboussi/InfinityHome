@@ -71,8 +71,8 @@ if (!whSrc.includes('module.exports')) {
   console.error('[fail] api/warehouse-mobile.js must be a CJS wrapper (like api/health.js)');
   process.exit(1);
 }
-if (!whSrc.includes("import('../server/handlers/warehouse-mobile.js')")) {
-  console.error('[fail] api/warehouse-mobile.js must dynamically import the ESM handler');
+if (!whSrc.includes('warehouse-mobile.vercel.cjs')) {
+  console.error('[fail] api/warehouse-mobile.js must require the CJS warehouse-mobile bundle');
   process.exit(1);
 }
 

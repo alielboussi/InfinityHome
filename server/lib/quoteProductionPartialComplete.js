@@ -339,7 +339,7 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
     ? Math.max(1, Math.floor(Number(qty)))
     : Math.max(1, Number(entry.slices?.[entry.slices.length - 1]?.qty) || 0);
 
-  const nextMeta = tagLastLineSliceDisposition(meta, itemId, 'floor1');
+  let nextMeta = tagLastLineSliceDisposition(meta, itemId, 'floor1');
   const now = new Date().toISOString();
 
   const orderComplete = await completeQuoteOrderIfAllLinesDone(sb, {

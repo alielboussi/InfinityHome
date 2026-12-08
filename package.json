@@ -12,6 +12,7 @@
     "bwip-js": "^4.11.4",
     "dejavu-fonts-ttf": "^2.37.3",
     "dotenv": "^16.4.5",
+    "esbuild": "^0.25.12",
     "firebase": "^11.10.0",
     "firebase-admin": "^13.4.0",
     "font-awesome": "^4.7.0",
@@ -36,7 +37,7 @@
     "start": "react-scripts start",
     "build": "react-scripts build",
     "prebuild": "node scripts/checkEnv.js",
-    "postinstall": "node scripts/silenceHtml5QrcodeSourceMaps.js && node scripts/patchWebpackDevServerMiddleware.js",
+    "postinstall": "node scripts/silenceHtml5QrcodeSourceMaps.js && node scripts/patchWebpackDevServerMiddleware.js && node scripts/bundleWarehouseMobileApi.js",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
   },

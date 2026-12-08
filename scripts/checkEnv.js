@@ -583,6 +583,16 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/bundleWarehouseMobileApi.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[warehouse-mobile-bundle:fail] bundleWarehouseMobileApi.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyVercelApiModules.js', {
     cwd: process.cwd(),
     stdio: 'inherit',
