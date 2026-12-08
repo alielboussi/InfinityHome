@@ -138,7 +138,10 @@ export function buildWarehouseReturnCustomerLabelZpl(opts = {}) {
   const customerPhone = zplEscape(opts.customerPhone);
   const dateText = zplEscape(formatProductionLabelBlockDate(printedAt));
   const timeText = zplEscape(formatProductionLabelBlockTime(printedAt));
-  const companyLine = zplEscape(COMPANY_NAME);
+  const bannerRaw = String(opts.destinationBanner || opts.destination_banner || '').trim();
+  const companyLine = bannerRaw
+    ? zplEscape(`${COMPANY_NAME} — ${bannerRaw}`)
+    : zplEscape(COMPANY_NAME);
 
   const labelField = (y, text) => (
     `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`

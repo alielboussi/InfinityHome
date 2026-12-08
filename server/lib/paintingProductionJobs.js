@@ -798,7 +798,42 @@ export async function sendPartialCarpentryQuoteLineToPainting(sb, {
     console.warn('[sendPartialCarpentryQuoteLineToPainting] WhatsApp notify failed:', waErr?.message || waErr);
   }
 
-  return { job: await serializePaintingJobForClient(sb, inserted) };
+  let labelJobId = null;
+  let labelPrintWarning = null;
+  try {
+    const sliceKey = progress.slices?.[progress.slices.length - 1]?.completed_at || now;
+    const { printProductionCompletionLabels } = await import('./productionCompletionLabelPrint.js');
+    const printResult = await printProductionCompletionLabels(sb, {
+      destination: 'painting',
+      customerOrder: true,
+      name: String(row.product_name || 'Product').trim(),
+      sku: quoteDisplay?.quote_number || String(ctx.assembly.family_sku || '').trim(),
+      qty,
+      printedBy: sentByName || 'Carpentry workshop',
+      source: 'carpentry_partial_to_painting',
+      customerName: quoteDisplay?.customer_name,
+      customerPhone: quoteDisplay?.customer_phone,
+      quoteNumber: quoteDisplay?.quote_number,
+      quoteId: qid,
+      itemId: iid,
+      originDepartment: 'carpentry',
+      idempotencyKey: `carpentry_painting:${qid}:${iid}:${sliceKey}:${jobId}:${qty}`,
+    });
+    labelJobId = printResult.label_job_id;
+    if (!labelJobId) {
+      labelPrintWarning = 'Unit sent to painting but labels were not sent to the printer.';
+    }
+  } catch (printErr) {
+    const { formatZebraPrintError } = await import('./formatZebraPrintError.js');
+    labelPrintWarning = formatZebraPrintError(printErr);
+    console.warn('[sendPartialCarpentryQuoteLineToPainting] label print failed:', printErr?.message || printErr);
+  }
+
+  return {
+    job: await serializePaintingJobForClient(sb, inserted),
+    label_job_id: labelJobId,
+    label_print_warning: labelPrintWarning,
+  };
 }
 
 export async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 } = {}) {
@@ -969,15 +1004,18 @@ export async function finishPaintingProductionJob(sb, {
   const quoteIdForJob = String(job.metadata?.carpentry_quote_id || job.metadata?.quote_id || '').trim();
   const paintingCustomerOrder = job.metadata?.customer_order === true || Boolean(quoteIdForJob);
   if (dest === 'floor1' && paintingCustomerOrder) {
-    const { createAndCreditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
-    const temp = await createAndCreditCustomerOrderTempFloor1(sb, {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const temp = await creditCustomerOrderTempFloor1(sb, {
       quoteId: quoteIdForJob || job.id,
       quoteNumber: job.metadata?.quote_number,
       name: String(job.product_name || '').trim() || 'Customer order',
       qty,
       customerName: job.metadata?.customer_name,
       customerPhone: job.metadata?.customer_phone,
+      quotationItemId: job.metadata?.quote_line_id || job.metadata?.quotation_item_id,
       printedBy: printedBy || 'Painting workshop',
+      originDepartment: 'painting',
+      idempotencyKey: `temp_floor1:painting_job:${job.id}:${qty}`,
     });
     floor1Credited = true;
     productId = temp.assembly_id;
@@ -1054,12 +1092,24 @@ export async function finishPaintingProductionJob(sb, {
   const operator = String(printedBy || '').trim() || 'Painting workshop';
   if (quoteId && !catalogManufacture && !(dest === 'floor1' && floor1Credited)) {
     try {
-      const { printQuoteOrderLabelsForQuote } = await import('./quoteProductionRouting.js');
-      labelJobId = await printQuoteOrderLabelsForQuote(sb, {
-        quoteId,
+      const { printProductionCompletionLabels } = await import('./productionCompletionLabelPrint.js');
+      const printResult = await printProductionCompletionLabels(sb, {
+        destination: dest,
+        customerOrder: paintingCustomerOrder,
+        name: labelName,
+        sku: job.metadata?.quote_number || rawSku,
+        qty,
         printedBy: operator,
-        qtyFallback: qty,
+        source: 'painting_job_finish',
+        customerName: job.metadata?.customer_name,
+        customerPhone: job.metadata?.customer_phone,
+        quoteNumber: job.metadata?.quote_number,
+        quoteId,
+        itemId: job.metadata?.quote_line_id,
+        originDepartment: 'painting',
+        idempotencyKey: `painting_finish:${job.id}:${dest}:${qty}`,
       });
+      labelJobId = printResult.label_job_id;
       if (!labelJobId) {
         labelPrintWarning = 'Job completed but labels were not sent to the printer (Zebra Weblink is not configured on the server).';
       }

@@ -12,6 +12,7 @@ import { resolveLabelPhotoFloor } from './warehouseLabelPhotoFloor.js';
 import { buildWarehouseProductionLabelZpl } from './zebraProductionLabelZpl.js';
 import { buildWarehouseReturnCustomerLabelZpl } from './zebraReturnCustomerLabelZpl.js';
 import { formatProductionLabelBlockDate } from './warehouseProductionLabelCatTime.js';
+import { PRODUCTION_COMPLETION_LABEL_KIND } from '../../src/utils/productionCompletionLabelKind.js';
 
 export async function enqueueWarehouseProductionLabelJob(db, {
   name,
@@ -34,19 +35,40 @@ export async function enqueueWarehouseProductionLabelJob(db, {
   customerName: customerNameInput,
   customerPhone: customerPhoneInput,
   quoteNumber: quoteNumberInput,
+  labelKind = null,
+  destinationBanner = '',
+  originDepartment = '',
+  completionIdempotencyKey = null,
+  quoteId = null,
+  itemId = null,
 } = {}) {
   const labelName = String(name || '').trim();
   const copies = Math.max(1, Math.floor(Number(qty) || 0));
   const customerName = String(customerNameInput || '').trim();
   const customerPhone = String(customerPhoneInput || '').trim();
   const quoteNumber = String(quoteNumberInput || '').trim();
-  const labelSku = customerName
+  const kind = String(labelKind || '').trim().toLowerCase();
+  const useCustomerTemplate =
+    kind === PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_DELIVERY
+    || kind === PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_PAINTING
+    || (Boolean(customerName) && !kind);
+  const useTempWarehouseTemplate =
+    kind === PRODUCTION_COMPLETION_LABEL_KIND.TEMP_CUSTOMER_FLOOR1;
+  const labelSku = useCustomerTemplate
     ? (quoteNumber || String(sku || '').trim())
     : String(sku || '').trim();
   if (!labelName || !labelSku) return null;
 
   const printedAtEarly = printedAtInput ? new Date(printedAtInput) : new Date();
-  if (customerName) {
+  const bannerLine = String(destinationBanner || '').trim();
+  const tempReserveLine = useTempWarehouseTemplate
+    ? 'CUSTOMER RESERVED — NOT FOR SALE'
+    : '';
+  const tempBoxLine = useTempWarehouseTemplate && quoteNumber
+    ? `Order: ${quoteNumber}${originDepartment ? ` | ${originDepartment}` : ''}`
+    : boxLine;
+
+  if (useCustomerTemplate) {
     const zpl = buildWarehouseReturnCustomerLabelZpl({
       name: labelName,
       sku: labelSku,
@@ -54,6 +76,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
       customerPhone,
       printedAt: printedAtEarly,
       copies,
+      destinationBanner: bannerLine,
     });
     if (isZebraWeblinkPrintConfigured()) {
       await sendZplToZebraPrinter({ zpl });
@@ -65,6 +88,10 @@ export async function enqueueWarehouseProductionLabelJob(db, {
         payload: {
           job_type: 'warehouse_customer_order',
           source,
+          label_kind: kind || PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_DELIVERY,
+          completion_idempotency_key: completionIdempotencyKey,
+          quote_id: quoteId,
+          item_id: itemId,
           printed_at: printedAtEarly.toISOString(),
           items: [{ name: labelName, sku: labelSku, qty: copies, zpl }],
         },
@@ -103,8 +130,8 @@ export async function enqueueWarehouseProductionLabelJob(db, {
         imageQrUrl,
         color,
         boxUnitsPerCarton,
-        boxLine,
-        boxRowKind,
+        boxLine: tempBoxLine,
+        boxRowKind: useTempWarehouseTemplate ? 'order' : boxRowKind,
         boxRowLabel,
         dimLength,
         dimWidth,
@@ -112,6 +139,8 @@ export async function enqueueWarehouseProductionLabelJob(db, {
         dimensionsLine,
         photoFloor,
         catalogNumber,
+        destinationBanner: bannerLine,
+        reserveLine: tempReserveLine,
       });
       return 'zebra-weblink';
     } catch (err) {
@@ -134,8 +163,8 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     imageQrUrl,
     color,
     boxUnitsPerCarton,
-    boxLine,
-    boxRowKind,
+    boxLine: tempBoxLine,
+    boxRowKind: useTempWarehouseTemplate ? 'order' : boxRowKind,
     boxRowLabel,
     dimLength,
     dimWidth,
@@ -143,12 +172,18 @@ export async function enqueueWarehouseProductionLabelJob(db, {
     dimensionsLine,
     photoFloor,
     catalogNumber,
+    destinationBanner: bannerLine,
+    reserveLine: tempReserveLine,
     copies: 1,
   });
 
   const payload = {
     job_type: 'warehouse_production',
     source,
+    label_kind: kind || PRODUCTION_COMPLETION_LABEL_KIND.PERMANENT_FLOOR1,
+    completion_idempotency_key: completionIdempotencyKey,
+    quote_id: quoteId,
+    item_id: itemId,
     print_date: formatProductionLabelBlockDate(printedAt),
     printed_at: printedAt.toISOString(),
     printed_by: operator,

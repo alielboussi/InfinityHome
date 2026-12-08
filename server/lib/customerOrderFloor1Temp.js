@@ -3,13 +3,39 @@
  * Retired (hidden) after Floor 1 stock is sent on a delivery.
  */
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import { PRODUCTION_COMPLETION_LABEL_KIND } from '../../src/utils/productionCompletionLabelKind.js';
 import { newUuid } from './uuid.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
+import {
+  applyLabelPrintLedgerPatch,
+  labelPrintLedgerJobId,
+  printProductionCompletionLabels,
+} from './productionCompletionLabelPrint.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const PACKETS = 'warehouse_packets';
 const LINKS = 'warehouse_assembly_packets';
 const INVENTORY = 'warehouse_assembly_inventory';
+const PACKET_INVENTORY = 'warehouse_packet_inventory';
+
+async function creditTempFloor1PacketUnits(sb, { packetId, qty, now }) {
+  const pid = String(packetId || '').trim();
+  const n = Math.max(1, Math.floor(Number(qty) || 1));
+  if (!pid) return;
+  const { data: pktInv } = await sb
+    .from(PACKET_INVENTORY)
+    .select('quantity')
+    .eq('packet_id', pid)
+    .eq('location_id', WAREHOUSE_FACTORY_LOCATION_ID)
+    .maybeSingle();
+  const prevPkt = Math.max(0, Number(pktInv?.quantity) || 0);
+  await sb.from(PACKET_INVENTORY).upsert({
+    packet_id: pid,
+    location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+    quantity: prevPkt + n,
+    updated_at: now,
+  }, { onConflict: 'packet_id,location_id' });
+}
 
 export function isCustomerOrderTempFloor1Meta(meta) {
   const m = meta && typeof meta === 'object' ? meta : {};
@@ -26,6 +52,154 @@ function quoteSkuToken(quoteNumber, quoteId) {
   return digits || fallback || 'TEMP';
 }
 
+async function findExistingCustomerOrderTempAssembly(sb, { quoteId, quotationItemId }) {
+  const qid = String(quoteId || '').trim();
+  if (!qid) return null;
+  const itemId = String(quotationItemId || '').trim();
+  const { data, error } = await sb
+    .from(ASSEMBLIES)
+    .select('id, name, family_sku, metadata')
+    .filter('metadata->>quote_id', 'eq', qid);
+  if (error || !data?.length) return null;
+  const rows = data.filter((row) => isCustomerOrderTempFloor1Meta(row.metadata));
+  if (!itemId) return rows[0] || null;
+  const matched = rows.find((row) => {
+    const m = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    const line = String(m.quotation_item_id || '').trim();
+    return line === itemId || !line;
+  });
+  return matched || null;
+}
+
+async function printTempFloor1Labels(sb, {
+  displayName,
+  sku,
+  n,
+  printedBy,
+  customerName,
+  customerPhone,
+  quoteNumber,
+  quoteId,
+  quotationItemId,
+  originDepartment,
+  idempotencyKey,
+  routingMetadata,
+}) {
+  let meta = routingMetadata;
+  const existingJob = idempotencyKey && meta ? labelPrintLedgerJobId(meta, idempotencyKey) : null;
+  if (existingJob) return { label_job_id: existingJob, ledger_meta: meta };
+
+  const result = await printProductionCompletionLabels(sb, {
+    kind: PRODUCTION_COMPLETION_LABEL_KIND.TEMP_CUSTOMER_FLOOR1,
+    tempFloor1: true,
+    destination: 'floor1',
+    customerOrder: true,
+    name: displayName,
+    sku,
+    qty: n,
+    printedBy,
+    source: 'customer_order_floor1_temp',
+    customerName,
+    customerPhone,
+    quoteNumber,
+    quoteId,
+    itemId: quotationItemId,
+    originDepartment,
+    idempotencyKey,
+    routingMetadata: meta,
+  });
+  if (idempotencyKey && result.label_job_id && meta) {
+    meta = applyLabelPrintLedgerPatch(meta, idempotencyKey, result.label_job_id);
+  }
+  return { label_job_id: result.label_job_id, ledger_meta: meta };
+}
+
+/**
+ * Create or top-up customer-order temp Floor 1 stock and print temp SKU labels (one per unit).
+ */
+export async function creditCustomerOrderTempFloor1(sb, {
+  quoteId,
+  quoteNumber = '',
+  name,
+  qty = 1,
+  customerName = '',
+  customerPhone = '',
+  quotationItemId = '',
+  quoteProductId = '',
+  printedBy = 'Floor 1 stock',
+  originDepartment = '',
+  idempotencyKey = '',
+  routingMetadata = null,
+} = {}) {
+  const qid = String(quoteId || '').trim();
+  const displayName = String(name || '').trim() || String(quoteNumber || '').trim() || 'Customer order';
+  const n = Math.max(1, Math.floor(Number(qty) || 1));
+  if (!qid) throw new Error('quote_id required for Floor 1 customer product');
+
+  const existing = await findExistingCustomerOrderTempAssembly(sb, { quoteId: qid, quotationItemId });
+  const now = new Date().toISOString();
+
+  if (existing?.id) {
+    const sku = String(existing.family_sku || '').trim();
+    const { data: pktRow } = await sb
+      .from(PACKETS)
+      .select('id')
+      .eq('assembly_id', existing.id)
+      .limit(1)
+      .maybeSingle();
+    await creditTempFloor1PacketUnits(sb, { packetId: pktRow?.id, qty: n, now });
+    await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
+    const { data: invRow } = await sb
+      .from(INVENTORY)
+      .select('quantity')
+      .eq('assembly_id', existing.id)
+      .eq('location_id', WAREHOUSE_FACTORY_LOCATION_ID)
+      .maybeSingle();
+    const totalQty = Math.max(0, Number(invRow?.quantity) || 0);
+
+    const printMeta = await printTempFloor1Labels(sb, {
+      displayName: String(existing.name || displayName).trim(),
+      sku,
+      n,
+      printedBy,
+      customerName,
+      customerPhone,
+      quoteNumber,
+      quoteId: qid,
+      quotationItemId,
+      originDepartment,
+      idempotencyKey: idempotencyKey || `temp_floor1:${qid}:${quotationItemId || 'line'}:${n}:${now}`,
+      routingMetadata,
+    });
+
+    return {
+      assembly_id: existing.id,
+      family_sku: sku,
+      name: String(existing.name || displayName).trim(),
+      qty: n,
+      total_qty: totalQty,
+      label_job_id: printMeta.label_job_id,
+      ledger_metadata: printMeta.ledger_meta,
+      reused: true,
+    };
+  }
+
+  return createAndCreditCustomerOrderTempFloor1(sb, {
+    quoteId: qid,
+    quoteNumber,
+    name: displayName,
+    qty: n,
+    customerName,
+    customerPhone,
+    quotationItemId,
+    quoteProductId,
+    printedBy,
+    originDepartment,
+    idempotencyKey,
+    routingMetadata,
+  });
+}
+
 export async function createAndCreditCustomerOrderTempFloor1(sb, {
   quoteId,
   quoteNumber = '',
@@ -36,6 +210,9 @@ export async function createAndCreditCustomerOrderTempFloor1(sb, {
   quotationItemId = '',
   quoteProductId = '',
   printedBy = 'Floor 1 stock',
+  originDepartment = '',
+  idempotencyKey = '',
+  routingMetadata = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
   const displayName = String(name || '').trim() || String(quoteNumber || '').trim() || 'Customer order';
@@ -91,28 +268,29 @@ export async function createAndCreditCustomerOrderTempFloor1(sb, {
     created_at: now,
   });
 
-  await sb.from(INVENTORY).upsert({
-    assembly_id: assemblyId,
-    location_id: WAREHOUSE_FACTORY_LOCATION_ID,
-    quantity: n,
-    updated_at: now,
-  }, { onConflict: 'assembly_id,location_id' });
+  await creditTempFloor1PacketUnits(sb, { packetId, qty: n, now });
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
 
   let labelJobId = null;
+  let ledgerMeta = routingMetadata;
   try {
-    const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
-    labelJobId = await enqueueWarehouseProductionLabelJob(sb, {
-      name: displayName,
+    const key = idempotencyKey || `temp_floor1:create:${qid}:${quotationItemId || 'line'}:${assemblyId}:${n}`;
+    const printMeta = await printTempFloor1Labels(sb, {
+      displayName,
       sku,
-      qty: n,
+      n,
       printedBy,
-      source: 'customer_order_floor1_temp',
-      printedAt: new Date(),
       customerName,
       customerPhone,
-      quoteNumber: quoteNumber || null,
+      quoteNumber,
+      quoteId: qid,
+      quotationItemId,
+      originDepartment,
+      idempotencyKey: key,
+      routingMetadata: ledgerMeta,
     });
+    labelJobId = printMeta.label_job_id;
+    ledgerMeta = printMeta.ledger_meta;
   } catch (labelErr) {
     console.warn('[createAndCreditCustomerOrderTempFloor1] label print failed:', labelErr?.message || labelErr);
   }
@@ -124,6 +302,8 @@ export async function createAndCreditCustomerOrderTempFloor1(sb, {
     name: displayName,
     qty: n,
     label_job_id: labelJobId,
+    ledger_metadata: ledgerMeta,
+    reused: false,
   };
 }
 

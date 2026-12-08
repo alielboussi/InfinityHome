@@ -1,4 +1,3 @@
-import { formatProductionElapsed as formatElapsed } from '../shared/lib/formatProductionElapsed';
 import { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -25,7 +24,6 @@ import {
 import { isCompletedAwaitingDelivery } from '../shared/lib/deliveryAdminDisplayStatus';
 import { theme } from '../shared/theme';
 import ProductionJobMaterialsModal from '../components/ProductionJobMaterialsModal';
-import RunningRepairElapsed from '../components/RunningRepairElapsed';
 import { WorkshopRepairKindBadge } from '../shared/components/WorkshopInboxKindBadges';
 
 
@@ -46,14 +44,12 @@ export function RepairCard({
   textAlign,
   busy,
   onPlay,
-  onPause,
   onStop,
   onMaterials,
 }) {
   const status = row.status;
-  const timerStatus = row.timer_status || 'ready';
+  const timerStatus = String(row.timer_status || 'ready').toLowerCase();
   const isSubmitted = status === 'submitted';
-  const isRunning = timerStatus === 'running';
   const isPaused = timerStatus === 'paused';
   const canPlay = isSubmitted || isPaused;
   const inRepair = status === 'in_progress';
@@ -90,16 +86,15 @@ export function RepairCard({
           {tUi('returnLeather', locale)}: {row.leather_code}
         </Text>
       ) : null}
-      {(inRepair || row.elapsed_ms > 0) ? (
-        <View style={styles.timerRow}>
-          <Text style={styles.timerLabel}>{tUi('quoteOrderTimer', locale)}</Text>
-          <RunningRepairElapsed row={row} style={styles.timerValue} />
-          {inRepair ? (
-            <Text style={styles.statusChip}>
-              {tUi(`repairTimerStatus_${timerStatus}`, locale)}
-            </Text>
-          ) : null}
-        </View>
+      {isSubmitted ? (
+        <Text style={[styles.workflowStatus, { textAlign }]}>
+          {tUi('returnRepairAwaitingStart', locale)}
+        </Text>
+      ) : null}
+      {inRepair ? (
+        <Text style={[styles.workflowStatus, { textAlign }]}>
+          {tUi('returnRepairInProgress', locale)}
+        </Text>
       ) : null}
       <View style={styles.iconRow}>
         {canPlay ? (
@@ -110,16 +105,6 @@ export function RepairCard({
             accessibilityLabel={tUi('returnAccept', locale)}
           >
             <MaterialCommunityIcons name="play-circle" size={52} color={KIOSK_ICON_BLUE_ON_DARK} />
-          </Pressable>
-        ) : null}
-        {isRunning ? (
-          <Pressable
-            style={styles.iconBtn}
-            disabled={busy}
-            onPress={() => onPause(row)}
-            accessibilityLabel={tUi('upholsteryJobPause', locale)}
-          >
-            <MaterialCommunityIcons name="pause-circle" size={52} color={KIOSK_ICON_BLUE_ON_DARK} />
           </Pressable>
         ) : null}
         {canMaterials ? (
@@ -214,8 +199,6 @@ export default function WarehouseRepairsScreen({
     runOp(row, 'return-order-resume', {}, { timerAction: 'resume' });
   };
 
-  const onPause = (row) => runOp(row, 'return-order-pause', {}, { timerAction: 'pause' });
-
   const onStop = (row) => {
     Alert.alert(
       tUi('repairCompleteConfirm', locale),
@@ -284,7 +267,6 @@ export default function WarehouseRepairsScreen({
               textAlign={textAlign}
               busy={busyId === item.id}
               onPlay={onPlay}
-              onPause={onPause}
               onStop={onStop}
               onMaterials={(row) => setRepairMaterials(row)}
             />
@@ -335,6 +317,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#92400e',
     marginBottom: 6,
+  },
+  workflowStatus: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: theme.primary,
+    marginTop: 8,
+    marginBottom: 4,
   },
   iconRow: { flexDirection: 'row', justifyContent: 'center', gap: 20, marginTop: 16 },
   iconBtn: { alignItems: 'center' },

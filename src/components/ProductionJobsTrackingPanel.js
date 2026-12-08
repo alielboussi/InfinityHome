@@ -1,11 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FaPause, FaPlay } from 'react-icons/fa';
 import { fetchProductionJobsTracking, approveProductionFloor1Credit } from '../services/productionJobsTrackingApi';
 import { formatWarehouseAdminDateTime } from '../utils/warehouseAdminFormat';
 import { productionDepartmentLabel, productionFlowStatusColor, productionFlowStatusTone } from '../utils/productionJobFlowStatus';
-import RunningProductionJobElapsed from './RunningProductionJobElapsed';
-import { formatProductionElapsed } from '../utils/formatProductionElapsed';
-import { computeTrackingJobElapsedMs } from './RunningProductionJobElapsed';
 import ProductionTrackingFunnelFilter from './ProductionTrackingFunnelFilter';
 import {
   applyProductionTrackingFilters,
@@ -94,7 +90,6 @@ function ProductionTrackingHandoffInlay({ row }) {
 
 function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
   const completed = isProductionTrackingJobCompleted(row);
-  const live = row.timer_status === 'running' || row.timer_status === 'paused';
   const quoteShape = trackingRowAsQuote(row);
   const showCustomerShowroom = isProductionQuoteShowroomOrder(quoteShape)
     || isProductionQuoteCustomerOrder(quoteShape);
@@ -131,24 +126,6 @@ function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
         <span className={`production-tracking-card__dept production-tracking-card__dept--${String(row.department || '').trim().toLowerCase()}`}>
           {row.department_label || productionDepartmentLabel(row.department)}
         </span>
-        {row.timer_status === 'paused' ? (
-          <span
-            className="production-tracking-card__timer-chip production-tracking-card__timer-chip--paused"
-            title="Paused"
-            aria-label="Paused"
-          >
-            <FaPause />
-          </span>
-        ) : null}
-        {row.timer_status === 'running' ? (
-          <span
-            className="production-tracking-card__timer-chip production-tracking-card__timer-chip--running"
-            title="Play"
-            aria-label="Running"
-          >
-            <FaPlay />
-          </span>
-        ) : null}
       </div>
 
       <div className="production-tracking-card__title">{row.product_name || '—'}</div>
@@ -179,19 +156,6 @@ function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
         />
       </div>
 
-      <div className="production-tracking-card__timer">
-        <div className="production-tracking-card__timer-label">Time elapsed</div>
-        <div className="production-tracking-card__timer-value">
-          {live ? (
-            <>
-              <RunningProductionJobElapsed job={row} />
-              {row.timer_status === 'paused' ? ' (paused)' : ''}
-            </>
-          ) : (
-            formatProductionElapsed(computeTrackingJobElapsedMs(row))
-          )}
-        </div>
-      </div>
       {row.pending_floor1_credit ? (
         <div className="production-tracking-card__actions">
           <p className="production-tracking-card__line-value">

@@ -173,6 +173,26 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/verifyProductionWorkflowRefactor.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[production-workflow-refactor:fail] verifyProductionWorkflowRefactor.js failed.');
+  process.exit(1);
+}
+
+try {
+  require('child_process').execSync('node scripts/verifyZebraProductionLabelIntegration.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[zebra-production-label:fail] verifyZebraProductionLabelIntegration.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyHassanOrderProductionSend.js', {
     cwd: process.cwd(),
     stdio: 'inherit',

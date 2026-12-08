@@ -37,10 +37,14 @@ export async function setPaintingProductionJobUnitsCompleted(jobId, completedCou
   });
 }
 
-export async function finishPaintingProductionJob(jobId, { destination = 'delivery' } = {}) {
+export async function finishPaintingProductionJob(
+  jobId,
+  { destination = 'delivery', confirm_text: confirmText = 'OK' } = {},
+) {
   return warehouseMobileRequest('painting-job-finish', {
     job_id: jobId,
     destination: destination === 'floor1' ? 'floor1' : 'delivery',
+    confirm_text: String(confirmText || 'OK').trim(),
   });
 }
 

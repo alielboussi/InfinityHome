@@ -3,8 +3,11 @@ import {
   applyPartialLineProgressPatch,
   allQuoteLinesFullyCompleted,
   lineRemainingQty,
+  lineProgressEntry,
+  quoteLineHandedOffQty,
   quoteLineOrderedQty,
 } from '../../src/utils/quoteProductionLineProgress.js';
+import { quoteLineFloor2AssemblyId } from '../../src/utils/quoteProductionLineSet.js';
 import { buildProductionLineSummaryRow } from '../../src/utils/quoteProductionItemFields.js';
 import {
   filterLinesForProductionLineSet,
@@ -69,6 +72,9 @@ export async function markQuoteLinePartialReady(sb, {
   const summary = buildProductionLineSummaryRow(raw, meta);
   const remaining = lineRemainingQty(summary, meta);
   let add = Math.max(1, Math.floor(Number(readyQty) || 0));
+  if (normalizedRoute === 'carpentry') {
+    add = Math.min(1, add);
+  }
   if (add > remaining) {
     throw new Error(`Only ${remaining} remaining on this line.`);
   }
@@ -152,6 +158,121 @@ export async function markQuoteLinePartialReady(sb, {
   };
 }
 
+/** Set absolute completed qty on a line; can reduce only undispatched units (restores Floor 2 WIP). */
+export async function setQuoteLineCompletedCount(sb, {
+  quoteId,
+  route,
+  itemId,
+  completedQty,
+  userId = null,
+  productionLineSet = null,
+} = {}) {
+  const qid = String(quoteId || '').trim();
+  const normalizedRoute = String(route || '').trim().toLowerCase();
+  const iid = String(itemId || '').trim();
+  if (!qid || !iid) throw new Error('quote_id and item_id required');
+
+  const routing = await getQuoteProductionRouting(sb, qid);
+  if (!routing?.sent_to_production_at) throw new Error('Quote has not been sent to production');
+  if (routing.route !== normalizedRoute) throw new Error('Quote route mismatch');
+  if (routing.completed_at) throw new Error('Quote production already completed');
+
+  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
+  if (!run || run.completed_at) throw new Error('No active production run for this quote');
+
+  const items = await loadQuoteItems(sb, qid);
+  const raw = findQuoteLine(items, itemId);
+  if (!raw) throw new Error('Quote line not found');
+
+  const meta = routing.metadata && typeof routing.metadata === 'object' ? { ...routing.metadata } : {};
+  const summary = buildProductionLineSummaryRow(raw, meta);
+  const ordered = quoteLineOrderedQty(summary);
+  const target = Math.max(0, Math.min(ordered, Math.floor(Number(completedQty) || 0)));
+
+  const entry = lineProgressEntry(meta, iid) || {};
+  const current = Math.max(0, Number(entry.completed_qty) || 0);
+  if (target === current) {
+    return { quote_id: qid, item_id: iid, completed_qty: current, changed: false };
+  }
+  if (target > current) {
+    return markQuoteLinePartialReady(sb, {
+      quoteId: qid,
+      route: normalizedRoute,
+      itemId: iid,
+      readyQty: target - current,
+      userId,
+      productionLineSet,
+    });
+  }
+
+  const handed = quoteLineHandedOffQty(summary, meta);
+  if (target < handed) {
+    throw new Error(
+      `Cannot set completed qty below ${handed} — those units were already sent to painting, delivery, or Floor 2.`,
+    );
+  }
+
+  let toRemove = current - target;
+  const slices = Array.isArray(entry.slices) ? [...entry.slices] : [];
+  const keptRev = [];
+  let floor2Restore = 0;
+  for (let i = slices.length - 1; i >= 0; i -= 1) {
+    const slice = slices[i];
+    const disposition = String(slice?.disposition || '').trim();
+    const q = Math.max(1, Math.floor(Number(slice?.qty) || 0));
+    if (toRemove > 0 && !disposition) {
+      if (toRemove >= q) {
+        toRemove -= q;
+        floor2Restore += q;
+        continue;
+      }
+      throw new Error('Cannot partially undo this ready batch — set completed qty to 0 or contact support.');
+    }
+    keptRev.push(slice);
+  }
+  if (toRemove > 0) {
+    throw new Error('Cannot reduce completed qty — remove handoff destinations first or contact support.');
+  }
+  const newSlices = keptRev.reverse();
+  const now = new Date().toISOString();
+  const map = { ...(meta.line_progress || {}) };
+  map[iid] = {
+    ...entry,
+    ordered_qty: Math.max(ordered, Number(entry.ordered_qty) || ordered),
+    completed_qty: target,
+    slices: newSlices,
+    updated_at: now,
+    reverted_by: userId || null,
+    reverted_at: now,
+  };
+  const progressPatch = { ...meta, line_progress: map };
+
+  if (floor2Restore > 0) {
+    const assemblyId = quoteLineFloor2AssemblyId(raw) || run?.assembly_id || meta.primary_assembly_id;
+    if (assemblyId) {
+      const { creditFloor2ForQuoteLineHandoff } = await import('./quoteProductionFloor2LineDeduct.js');
+      await creditFloor2ForQuoteLineHandoff(sb, assemblyId, floor2Restore);
+    }
+  }
+
+  const { error: upErr } = await sb.from(ROUTING).update({
+    metadata: progressPatch,
+    updated_at: now,
+  }).eq('quote_id', qid);
+  if (upErr) throw new Error(upErr.message || 'Failed to save line progress');
+
+  const lines = items.map((it) => buildProductionLineSummaryRow(it, progressPatch));
+  return {
+    quote_id: qid,
+    item_id: iid,
+    completed_qty: target,
+    changed: true,
+    floor2_restored: floor2Restore,
+    lines,
+    line_progress: progressPatch.line_progress,
+  };
+}
+
 function appendPartialDeliveryHold(meta, patch) {
   const list = Array.isArray(meta.partial_delivery_holds) ? [...meta.partial_delivery_holds] : [];
   list.push(patch);
@@ -204,6 +325,9 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
   userId = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
+  const normalizedRoute = String(route || '').trim().toLowerCase();
+  const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
+  assertProductionHandoffTargetAllowed(normalizedRoute, 'floor1');
   const routing = await getQuoteProductionRouting(sb, qid);
   if (!routing) throw new Error('Quote routing not found');
 
@@ -237,15 +361,75 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
     };
   }
 
+  const items = await loadQuoteItems(sb, qid);
+  const raw = findQuoteLine(items, itemId);
+  const summary = raw ? buildProductionLineSummaryRow(raw, meta) : null;
+  const lineName = String(summary?.name || '').trim();
+  const slice = entry.slices?.[entry.slices.length - 1];
+  const sliceKey = slice?.completed_at || now;
+  const dept = String(route || routing.route || 'upholstery').toLowerCase();
+  const isCustomerOrder = meta.customer_order === true;
+
+  if (isCustomerOrder) {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const { data: quoteRow } = await sb.from('quotations').select('quote_number').eq('id', qid).maybeSingle();
+    const temp = await creditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: lineName || meta.quote_number || 'Customer order',
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: 'Floor 1 stock',
+      originDepartment: dept,
+      idempotencyKey: `temp_floor1:partial:${qid}:${itemId}:${sliceKey}:${sliceQty}`,
+      routingMetadata: nextMeta,
+    });
+    const ledgerMeta = temp.ledger_metadata && typeof temp.ledger_metadata === 'object'
+      ? temp.ledger_metadata
+      : nextMeta;
+    const receipts = Array.isArray(ledgerMeta.partial_floor1_receipts) ? [...ledgerMeta.partial_floor1_receipts] : [];
+    receipts.push({
+      id: newUuid(),
+      quote_id: qid,
+      item_id: String(itemId),
+      quantity: sliceQty,
+      assembly_id: String(temp.assembly_id),
+      registered_at: now,
+      by: userId || null,
+      pending_approval: false,
+      customer_temp_floor1: true,
+      department: dept,
+    });
+    ledgerMeta.partial_floor1_receipts = receipts;
+    ledgerMeta.floor1_temp_assembly_id = temp.assembly_id;
+    ledgerMeta.floor1_credited = true;
+    ledgerMeta.floor1_awaiting_hassan = false;
+    ledgerMeta.pending_floor1_credit = null;
+    const { error } = await sb.from(ROUTING).update({
+      metadata: ledgerMeta,
+      updated_at: now,
+    }).eq('quote_id', qid);
+    if (error) throw new Error(error.message || 'Failed to save Floor 1 handoff');
+    return {
+      metadata: ledgerMeta,
+      floor1_credited: true,
+      quantity: sliceQty,
+      temp_assembly_id: temp.assembly_id,
+      label_job_id: temp.label_job_id,
+      order_completed: false,
+    };
+  }
+
+  let labelLedgerMeta = nextMeta;
   try {
-    const items = await loadQuoteItems(sb, qid);
-    const raw = findQuoteLine(items, itemId);
-    const summary = raw ? buildProductionLineSummaryRow(raw, meta) : null;
     const { printQuoteOrderLineLabels } = await import('./quoteProductionRouting.js');
-    await printQuoteOrderLineLabels(sb, {
+    const printed = await printQuoteOrderLineLabels(sb, {
       lines: [{
         ...raw,
-        name: String(summary?.name || '').trim(),
+        name: lineName,
         quantity: sliceQty,
       }],
       quoteNumber: meta.quote_number,
@@ -253,7 +437,15 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
       customerPhone: meta.customer_phone,
       qtyFallback: sliceQty,
       printedBy: 'Floor 1 stock',
+      destination: 'floor1',
+      customerOrder: false,
+      showroomOrder: meta.showroom_order === true,
+      quoteId: qid,
+      originDepartment: dept,
+      idempotencyKeyPrefix: `partial_floor1:${qid}:${itemId}:${sliceKey}:${sliceQty}`,
+      routingMetadata: nextMeta,
     });
+    if (printed?.ledger_metadata) labelLedgerMeta = printed.ledger_metadata;
   } catch (labelErr) {
     console.warn('[handoffQuoteLinePartialToFloor1] label print failed:', labelErr?.message || labelErr);
   }
@@ -262,6 +454,11 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
   const assemblyId = run?.assembly_id || meta.primary_assembly_id || null;
   if (!assemblyId) throw new Error('No assembly linked for Floor 1 stock');
 
+  nextMeta = {
+    ...labelLedgerMeta,
+    ...nextMeta,
+    label_print_ledger: labelLedgerMeta.label_print_ledger || nextMeta.label_print_ledger,
+  };
   const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
   nextMeta.pending_floor1_credit = buildPendingFloor1Credit({
     assemblyId,
@@ -302,6 +499,9 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
   userId = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
+  const normalizedRoute = String(route || '').trim().toLowerCase();
+  const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
+  assertProductionHandoffTargetAllowed(normalizedRoute, 'delivery');
   const routing = await getQuoteProductionRouting(sb, qid);
   if (!routing) throw new Error('Quote routing not found');
 
@@ -367,16 +567,13 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
     by: userId || null,
   };
 
-  const nextMeta = appendPartialDeliveryHold(nextMetaTagged, hold);
-  const { error } = await sb.from(ROUTING).update({
-    metadata: nextMeta,
-    updated_at: now,
-  }).eq('quote_id', qid);
-  if (error) throw new Error(error.message || 'Failed to register partial delivery');
+  let nextMeta = appendPartialDeliveryHold(nextMetaTagged, hold);
 
   try {
     const { printQuoteOrderLineLabels } = await import('./quoteProductionRouting.js');
-    await printQuoteOrderLineLabels(sb, {
+    const slice = entry.slices?.[entry.slices.length - 1];
+    const sliceKey = slice?.completed_at || now;
+    const printed = await printQuoteOrderLineLabels(sb, {
       lines: [{
         ...raw,
         name,
@@ -387,10 +584,24 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
       customerPhone: meta.customer_phone,
       qtyFallback: sliceQty,
       printedBy: 'Production complete',
+      destination: 'delivery',
+      customerOrder: meta.customer_order === true,
+      showroomOrder: meta.showroom_order === true,
+      quoteId: qid,
+      originDepartment: String(route || routing.route || 'upholstery').toLowerCase(),
+      idempotencyKeyPrefix: `partial_delivery:${qid}:${itemId}:${sliceKey}:${sliceQty}`,
+      routingMetadata: nextMeta,
     });
+    if (printed?.ledger_metadata) nextMeta = printed.ledger_metadata;
   } catch (labelErr) {
     console.warn('[handoffQuoteLinePartialToDelivery] label print failed:', labelErr?.message || labelErr);
   }
+
+  const { error } = await sb.from(ROUTING).update({
+    metadata: nextMeta,
+    updated_at: now,
+  }).eq('quote_id', qid);
+  if (error) throw new Error(error.message || 'Failed to register partial delivery');
 
   try {
     const { notifyDeliveryOrderReadyForDriver } = await import('./productionExpoPush.js');
@@ -415,13 +626,34 @@ export async function handoffQuoteLinePartialToPainting(sb, {
   userId = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
+  const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
+  assertProductionHandoffTargetAllowed('carpentry', 'painting');
+  const routing = await getQuoteProductionRouting(sb, qid);
+  if (!routing) throw new Error('Quote routing not found');
+  const meta = routing.metadata && typeof routing.metadata === 'object' ? { ...routing.metadata } : {};
+  const entry = meta.line_progress?.[String(itemId)];
+  if (!entry) throw new Error('No completed qty on this line yet');
+  const sliceQty = qty != null
+    ? Math.max(1, Math.floor(Number(qty)))
+    : Math.max(1, Number(entry.slices?.[entry.slices.length - 1]?.qty) || 0);
+  const nextMeta = tagLastLineSliceDisposition(meta, itemId, 'painting');
+  const now = new Date().toISOString();
+
   const { sendPartialCarpentryQuoteLineToPainting } = await import('./paintingProductionJobs.js');
-  return sendPartialCarpentryQuoteLineToPainting(sb, {
+  const painted = await sendPartialCarpentryQuoteLineToPainting(sb, {
     quoteId: qid,
     itemId,
-    productQty: qty,
+    productQty: sliceQty,
     userId,
   });
+
+  const { error } = await sb.from(ROUTING).update({
+    metadata: nextMeta,
+    updated_at: now,
+  }).eq('quote_id', qid);
+  if (error) throw new Error(error.message || 'Failed to save painting handoff');
+
+  return { ...painted, metadata: nextMeta };
 }
 
 export async function assertQuoteReadyForFullComplete(sb, quoteId, { productionLineSet = null } = {}) {

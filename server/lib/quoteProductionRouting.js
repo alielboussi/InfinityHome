@@ -83,38 +83,53 @@ export async function printQuoteOrderLineLabels(sb, {
   customerPhone,
   qtyFallback = 1,
   printedBy = 'Floor 1 stock',
-}) {
-  const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
+  destination = 'delivery',
+  customerOrder = true,
+  showroomOrder = false,
+  tempFloor1 = false,
+  quoteId = '',
+  originDepartment = '',
+  idempotencyKeyPrefix = '',
+  routingMetadata = null,
+} = {}) {
+  const { printQuoteLineCompletionLabels } = await import('./productionCompletionLabelPrint.js');
   const quoteNo = String(quoteNumber || '').trim();
   const enriched = await attachQuoteProductNames(sb, lines);
   const named = enriched.filter((line) => String(line?.name || '').trim());
   const jobs = named.length
     ? named.map((line) => ({
+      ...line,
       name: String(line.name).trim(),
       qty: Math.max(1, Math.floor(Number(line.quantity ?? line.qty) || qtyFallback || 1)),
     }))
     : [];
-  let lastId = null;
   const printJobs = jobs.length
     ? jobs
     : (enriched || []).map((line) => ({
+      ...line,
       name: String(line?.name || line?.sku || quoteNo || 'Product').trim() || 'Product',
       qty: Math.max(1, Math.floor(Number(line?.quantity ?? line?.qty) || qtyFallback || 1)),
     }));
-  for (const job of printJobs) {
-    lastId = await enqueueWarehouseProductionLabelJob(sb, {
-      name: job.name,
-      sku: quoteNo || job.name,
-      qty: job.qty,
-      printedBy,
-      source: 'quote_production_complete',
-      printedAt: new Date(),
-      customerName,
-      customerPhone,
-      quoteNumber: quoteNo || null,
-    });
-  }
-  return lastId;
+  const result = await printQuoteLineCompletionLabels(sb, {
+    lines: printJobs.map((job) => ({ ...job, quantity: job.qty })),
+    quoteNumber: quoteNo,
+    customerName,
+    customerPhone,
+    qtyFallback,
+    printedBy,
+    destination,
+    customerOrder,
+    showroomOrder,
+    tempFloor1,
+    quoteId,
+    originDepartment,
+    idempotencyKey: idempotencyKeyPrefix,
+    routingMetadata,
+  });
+  return {
+    label_job_id: result.label_job_id,
+    ledger_metadata: result.ledger_metadata,
+  };
 }
 
 export async function printQuoteOrderLabelsForQuote(sb, {
@@ -127,7 +142,7 @@ export async function printQuoteOrderLabelsForQuote(sb, {
   const { quote, items, routing } = await loadQuoteBundle(sb, qid);
   const meta = routing?.metadata && typeof routing.metadata === 'object' ? routing.metadata : {};
   const lines = (items || []).map((it) => buildProductionLineSummaryRow(it, meta));
-  return printQuoteOrderLineLabels(sb, {
+  const printed = await printQuoteOrderLineLabels(sb, {
     lines,
     quoteNumber: quote?.quote_number || meta.quote_number,
     customerName: meta.customer_name,
@@ -135,6 +150,7 @@ export async function printQuoteOrderLabelsForQuote(sb, {
     qtyFallback,
     printedBy,
   });
+  return printed?.label_job_id ?? printed;
 }
 
 async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
@@ -684,6 +700,10 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
     })
   );
 
+  const routingRow = { ...routing, quote_id: qid };
+  const { assertHassanShowroomMaterialsBeforeStart } = await import('./hassanProductionStartGate.js');
+  await assertHassanShowroomMaterialsBeforeStart(sb, routingRow);
+
   if (isFloor2Card) {
     const { assertFloor2CardCanStartTimer } = await import('./quoteProductionFloor2LineDeduct.js');
     await assertFloor2CardCanStartTimer(sb, scopedLines);
@@ -881,14 +901,15 @@ export async function completeQuoteProductionOrder(sb, {
   const isCustomerOrder = routeMeta.customer_order === true;
   let floor1TempPrinted = false;
   if (dest === 'floor1' && isCustomerOrder) {
-    const { createAndCreditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
     const lineName = String(
       summaryLines.find((l) => String(l?.name || '').trim())?.name
       || routeMeta.lines?.[0]?.name
       || quoteRow?.quote_number
       || 'Customer order',
     ).trim();
-    const temp = await createAndCreditCustomerOrderTempFloor1(sb, {
+    const routeName = String(routingRow?.route || run.metadata?.route || '').toLowerCase();
+    const temp = await creditCustomerOrderTempFloor1(sb, {
       quoteId: qid,
       quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
       name: lineName,
@@ -898,12 +919,17 @@ export async function completeQuoteProductionOrder(sb, {
       quotationItemId: summaryLines[0]?.id || routeMeta.lines?.[0]?.id,
       quoteProductId: summaryLines[0]?.quote_product_id || routeMeta.lines?.[0]?.quote_product_id,
       printedBy: producedBy || 'Floor 1 stock',
+      originDepartment: routeName,
+      idempotencyKey: `temp_floor1:complete:${qid}:${summaryLines[0]?.id || 'line'}:${finishQty}`,
+      routingMetadata: routeMeta,
     });
     floor1TempPrinted = true;
     floor1Credited = true;
     await sb.from(RUNS).update({ assembly_id: temp.assembly_id, updated_at: now }).eq('id', run.id);
     run.assembly_id = temp.assembly_id;
-    const prevMeta = routingRow?.metadata && typeof routingRow.metadata === 'object' ? routingRow.metadata : {};
+    const prevMeta = temp.ledger_metadata && typeof temp.ledger_metadata === 'object'
+      ? temp.ledger_metadata
+      : (routingRow?.metadata && typeof routingRow.metadata === 'object' ? routingRow.metadata : {});
     await sb.from(ROUTING).update({
       metadata: {
         ...prevMeta,
@@ -958,6 +984,7 @@ export async function completeQuoteProductionOrder(sb, {
   }
 
   let labelJobId = null;
+  const routeName = String(routingRow?.route || run.metadata?.route || '').toLowerCase();
   const progressMap = routeMeta.line_progress && typeof routeMeta.line_progress === 'object'
     ? routeMeta.line_progress
     : {};
@@ -983,21 +1010,35 @@ export async function completeQuoteProductionOrder(sb, {
         })
         .filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);
       if (labelLines.length) {
-        labelJobId = await printQuoteOrderLineLabels(sb, {
+        const printed = await printQuoteOrderLineLabels(sb, {
           lines: labelLines,
           quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
           customerName: routeMeta.customer_name,
           customerPhone: routeMeta.customer_phone,
           qtyFallback: finishQty,
           printedBy: dest === 'floor1' ? 'Floor 1 stock' : 'Production complete',
+          destination: dest,
+          customerOrder: routeMeta.customer_order === true,
+          showroomOrder: routeMeta.showroom_order === true,
+          tempFloor1: false,
+          quoteId: qid,
+          originDepartment: routeName,
+          idempotencyKeyPrefix: `quote_complete:${qid}:${dest}:${finishQty}`,
+          routingMetadata: routeMeta,
         });
+        labelJobId = printed?.label_job_id ?? null;
+        if (printed?.ledger_metadata) {
+          await sb.from(ROUTING).update({
+            metadata: printed.ledger_metadata,
+            updated_at: now,
+          }).eq('quote_id', qid);
+        }
       }
     } catch (labelErr) {
       console.warn('[completeQuoteProductionOrder] label print failed:', labelErr?.message || labelErr);
     }
   }
 
-  const routeName = String(routingRow?.route || run.metadata?.route || '').toLowerCase();
   if ((routeName === 'upholstery' || routeName === 'carpentry') && !hadLineSlices) {
     try {
       const alias = producedBy || (await (async () => {

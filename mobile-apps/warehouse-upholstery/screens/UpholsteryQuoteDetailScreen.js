@@ -1,5 +1,4 @@
-import { formatProductionElapsed as formatElapsed } from '../shared/lib/formatProductionElapsed';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -24,8 +23,6 @@ import {
   fetchUpholsteryProductionQuotes,
   handoffUpholsteryQuoteLine,
   markUpholsteryQuoteLineReady,
-  pauseUpholsteryQuote,
-  resumeUpholsteryQuote,
 } from '../services/productionApi';
 import ProductionJobMaterialsModal from '../components/ProductionJobMaterialsModal';
 import ConfirmTypeOkModal from '../shared/components/ConfirmTypeOkModal';
@@ -39,17 +36,9 @@ import {
   productionQuoteDetailCustomerLabel,
   useProductionQuoteArabicMap,
 } from '../shared/quoteProductionOrderUi';
-import {
-  QuoteProductionDispositionModal,
-  QuoteProductionWorkshopLineRows,
-} from '../shared/quoteProductionPartialUi';
+import { QuoteProductionWorkshopLineRows } from '../shared/quoteProductionPartialUi';
 import { displayQuoteFieldValue } from '../shared/quoteArabicTranslate';
-import {
-  applyQuoteOrderTimerFrozenPatch,
-  isQuoteOrderFullyCompleteLines,
-} from '../shared/lib/quoteOrderTimerFreeze';
-
-
+import { isQuoteOrderFullyCompleteLines } from '../shared/lib/quoteOrderTimerFreeze';
 
 export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
@@ -60,14 +49,11 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
   const quoteId = String(quote.quote_id || initialQuote.quote_id || '');
   const productionLineSet = quote.production_line_set || initialQuote.production_line_set || null;
   const cardListId = String(quote.production_card_id || initialQuote.production_card_id || quoteId);
-  const startedAt = quote.run_started_at || quote.accepted_at;
   const [accepted, setAccepted] = useState(Boolean(quote.accepted_at));
   const [completed, setCompleted] = useState(Boolean(quote.completed_at));
-  const [tick, setTick] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const [endConfirmVisible, setEndConfirmVisible] = useState(false);
-  const [endDestVisible, setEndDestVisible] = useState(false);
 
   const reloadQuote = useCallback(async ({ quiet = false } = {}) => {
     if (!quoteId) {
@@ -98,33 +84,6 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
     }, [reloadQuote]),
   );
 
-  const isPaused = useMemo(
-    () => String(quote.timer_status || '').toLowerCase() === 'paused' || Boolean(quote.run_paused_at),
-    [quote.timer_status, quote.run_paused_at],
-  );
-  const accumulatedMs = useMemo(
-    () => Math.max(0, Number(quote.accumulated_ms) || 0),
-    [quote.accumulated_ms],
-  );
-
-  useEffect(() => {
-    if (!accepted || completed || !startedAt || isPaused) return undefined;
-    const id = setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [accepted, completed, startedAt, isPaused]);
-
-  const elapsedLabel = useMemo(() => {
-    if (!accepted) return '—';
-    if (completed) {
-      const frozen = Math.max(0, Number(quote.accumulated_ms) || accumulatedMs);
-      return frozen > 0 ? formatElapsed(frozen) : '—';
-    }
-    if (isPaused) return formatElapsed(Math.max(0, Number(quote.accumulated_ms) || accumulatedMs));
-    if (!startedAt) return '—';
-    const runningMs = Math.max(0, tick - new Date(startedAt).getTime());
-    return formatElapsed(accumulatedMs + runningMs);
-  }, [startedAt, accepted, completed, tick, isPaused, accumulatedMs]);
-
   const lines = Array.isArray(quote.lines) ? quote.lines : [];
   const arabicExtraPhrases = useMemo(
     () => [quote.customer_name, quote.customer_phone].map((s) => String(s || '').trim()).filter(Boolean),
@@ -152,9 +111,6 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       ...prev,
       accepted_at: nowIso,
       run_started_at: nowIso,
-      timer_status: 'running',
-      accumulated_ms: 0,
-      run_paused_at: null,
     }));
     setBusy(true);
     try {
@@ -180,83 +136,16 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
     }
   };
 
-  const onPause = async () => {
-    const snapshot = quote;
-    const pausedAt = new Date().toISOString();
-    setQuote((prev) => ({
-      ...prev,
-      timer_status: 'paused',
-      run_paused_at: pausedAt,
-      accumulated_ms: accumulatedMs,
-    }));
-    setBusy(true);
-    try {
-      const result = await pauseUpholsteryQuote(quoteId, { productionLineSet });
-      const acc = Math.max(0, Number(result?.accumulated_ms) || accumulatedMs);
-      setQuote((prev) => ({
-        ...prev,
-        timer_status: 'paused',
-        run_paused_at: result?.paused_at || pausedAt,
-        accumulated_ms: acc,
-      }));
-    } catch (e) {
-      setQuote(snapshot);
-      const msg = String(e?.message || '');
-      const body = /unknown op/i.test(msg)
-        ? tUi('quoteOrderPauseServerStale', locale)
-        : msg;
-      Alert.alert(tUi('quoteOrderFailed', locale), body);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onResume = async () => {
-    const snapshot = quote;
-    const resumedAt = new Date().toISOString();
-    setQuote((prev) => ({
-      ...prev,
-      timer_status: 'running',
-      run_paused_at: null,
-      run_started_at: resumedAt,
-      accumulated_ms: accumulatedMs,
-    }));
-    setTick(Date.now());
-    setBusy(true);
-    try {
-      const result = await resumeUpholsteryQuote(quoteId, { productionLineSet });
-      const acc = Math.max(0, Number(result?.accumulated_ms) || accumulatedMs);
-      setQuote((prev) => ({
-        ...prev,
-        timer_status: 'running',
-        run_paused_at: null,
-        run_started_at: result?.resumed_at || resumedAt,
-        accumulated_ms: acc,
-      }));
-    } catch (e) {
-      setQuote(snapshot);
-      const msg = String(e?.message || '');
-      const body = /unknown op/i.test(msg)
-        ? tUi('quoteOrderPauseServerStale', locale)
-        : msg;
-      Alert.alert(tUi('quoteOrderFailed', locale), body);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const freezeTimerIfOrderComplete = useCallback(() => {
-    if (!isQuoteOrderFullyCompleteLines(lines)) return;
-    setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
-  }, [lines, tick]);
-
-  const finishQuoteWithDestination = async (destination) => {
-    setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
+  const finishQuoteFloor1 = async () => {
     setCompleted(true);
     setBusy(true);
     const finishNotice = tUi('quoteOrderCompleteDone', locale);
     try {
-      await completeUpholsteryQuote(quoteId, { destination, productionLineSet });
+      await completeUpholsteryQuote(quoteId, {
+        destination: 'floor1',
+        productionLineSet,
+        confirm_text: 'OK',
+      });
       setBusy(false);
       navigation.navigate({
         name: 'UpholsteryQuotes',
@@ -265,6 +154,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       });
     } catch (e) {
       setBusy(false);
+      setCompleted(Boolean(quote?.completed_at));
       Alert.alert(tUi('quoteOrderFailed', locale), e?.message || '');
     }
   };
@@ -302,42 +192,19 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       <QuoteProductionFloor2ShortfallBanner quote={quote} textAlign={textAlign} tUi={tUi} locale={locale} />
       <Text style={[styles.name, { textAlign }]}>{customerName}</Text>
       <Text style={[styles.phone, { textAlign }]}>{quote.customer_phone || '—'}</Text>
-      <View style={styles.timerBox}>
-        <Text style={[styles.timerLabel, { textAlign }]}>{tUi('quoteOrderTimer', locale)}</Text>
-        <Text style={styles.timer}>{elapsedLabel}</Text>
-      </View>
       {!accepted && !completed ? (
         <Pressable style={[kiosk.btn, styles.actionBtn]} disabled={busy} onPress={onAccept}>
           <Text style={kiosk.btnText}>{tUi('quoteOrderAcceptStart', locale)}</Text>
         </Pressable>
       ) : null}
       {accepted && !completed ? (
-        <View style={styles.orderControlRow}>
-          {isPaused ? (
-            <Pressable
-              style={[kiosk.btn, kiosk.btnPrimary, styles.orderControlBtn]}
-              disabled={busy}
-              onPress={onResume}
-            >
-              <Text style={[kiosk.btnText, kiosk.btnPrimaryText]}>{tUi('quoteOrderResume', locale)}</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={[kiosk.btn, styles.orderControlBtn, styles.pauseBtn]}
-              disabled={busy}
-              onPress={onPause}
-            >
-              <Text style={kiosk.btnText}>{tUi('quoteOrderPause', locale)}</Text>
-            </Pressable>
-          )}
-          <Pressable
-            style={[kiosk.btn, styles.orderControlBtn, styles.danger]}
-            disabled={busy}
-            onPress={onComplete}
-          >
-            <Text style={kiosk.btnText}>{tUi('quoteOrderEnd', locale)}</Text>
-          </Pressable>
-        </View>
+        <Pressable
+          style={[kiosk.btn, styles.actionBtn, styles.danger, { marginBottom: 16 }]}
+          disabled={busy}
+          onPress={onComplete}
+        >
+          <Text style={kiosk.btnText}>{tUi('quoteOrderEnd', locale)}</Text>
+        </Pressable>
       ) : null}
       <Text style={[kiosk.label, styles.section, { textAlign }]}>{tUi('quoteOrderMaterials', locale)}</Text>
       {!completed && quote.sent_to_production_at ? (
@@ -367,6 +234,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
         arabicMap={arabicMap}
         orderOpen={accepted && !completed}
         allowFloor1Handoff
+        allowDeliveryHandoff={false}
         onMarkReady={async (line, qty) => {
           const markResult = await markUpholsteryQuoteLineReady(quoteId, line.id, qty, { productionLineSet });
           alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
@@ -393,10 +261,15 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
           void reloadQuote({ quiet: true });
           return markResult;
         }}
-        onHandoffWillStart={freezeTimerIfOrderComplete}
-        onHandoff={async (line, target, qty) => {
+        onHandoff={async (line, target, qty, extra = {}) => {
           try {
-            const result = await handoffUpholsteryQuoteLine(quoteId, line.id, target, qty);
+            const result = await handoffUpholsteryQuoteLine(
+              quoteId,
+              line.id,
+              target,
+              qty,
+              { confirm_text: extra.confirm_text || 'OK' },
+            );
             if (result?.order_completed) {
               navigation.navigate({
                 name: 'UpholsteryQuotes',
@@ -416,9 +289,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
               setCompleted(Boolean(found.completed_at));
             }
             if (isQuoteOrderFullyCompleteLines(nextLines) && !found?.completed_at) {
-              setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
-              setCompleted(true);
-              setEndDestVisible(true);
+              setEndConfirmVisible(true);
               return;
             }
             void reloadQuote({ quiet: true });
@@ -431,7 +302,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
     <ConfirmTypeOkModal
       visible={endConfirmVisible}
       title={tUi('quoteOrderEndConfirmTitle', locale)}
-      message={tUi('quoteOrderEndConfirmBody', locale)}
+      message={`${tUi('upholsteryHandoffFloor1Confirm', locale)}\n\n${tUi('upholsteryFinishFloor1Only', locale)}`}
       typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
       confirmLabel={tUi('quoteOrderEnd', locale)}
       cancelLabel={tUi('cancel', locale)}
@@ -439,25 +310,8 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       onCancel={() => setEndConfirmVisible(false)}
       onConfirm={() => {
         setEndConfirmVisible(false);
-        setEndDestVisible(true);
+        void finishQuoteFloor1();
       }}
-    />
-    <QuoteProductionDispositionModal
-      visible={endDestVisible}
-      title={tUi('quoteOrderDispositionTitle', locale)}
-      message={tUi('quoteOrderDispositionPrompt', locale)}
-      textAlign={textAlign}
-      tUi={tUi}
-      locale={locale}
-        choices={[
-          { key: 'floor1', label: tUi('quoteLineHandoffFloor1', locale) },
-          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
-        ]}
-        onPick={(key) => {
-          setEndDestVisible(false);
-          void finishQuoteWithDestination(key === 'floor1' ? 'floor1' : 'delivery');
-        }}
-      onCancel={() => setEndDestVisible(false)}
     />
     <ProductionJobMaterialsModal
       visible={materialsOpen}
@@ -484,17 +338,10 @@ const styles = StyleSheet.create({
   quoteNum: { color: theme.primary, fontWeight: '700', fontSize: 18, marginBottom: 4 },
   name: { color: theme.text, fontSize: 17, fontWeight: '600' },
   phone: { color: theme.textMuted, fontSize: 13, marginTop: 4 },
-  timerBox: { marginVertical: 16, padding: 16, backgroundColor: theme.surface, borderRadius: 12 },
-  timerLabel: { color: theme.textMuted },
-  timer: { color: theme.primary, fontSize: 28, fontWeight: '700', marginTop: 8, textAlign: 'center' },
   actionBtn: { alignSelf: 'stretch', marginBottom: 8, minHeight: 52, paddingVertical: 14 },
-  orderControlRow: { flexDirection: 'row', gap: 10, marginBottom: 16, paddingBottom: 8 },
-  orderControlBtn: { flex: 1, alignSelf: 'stretch', minHeight: 52, paddingVertical: 14 },
-  pauseBtn: { backgroundColor: '#334155' },
   materialsHint: { color: theme.textMuted, fontSize: 13, marginBottom: 12, lineHeight: 18 },
   danger: { backgroundColor: '#7f1d1d' },
   section: { marginTop: 16, marginBottom: 8 },
-  line: { color: theme.textSecondary, marginBottom: 4 },
   wrenchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   wrenchRowText: { marginLeft: 4 },
 });

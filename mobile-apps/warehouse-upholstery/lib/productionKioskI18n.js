@@ -178,6 +178,14 @@ const UI_STRINGS = {
     en: 'Type Ok to confirm ending production.',
     ar: 'اكتب Ok للتأكيد على إنهاء الإنتاج.',
   },
+  upholsteryHandoffFloor1Confirm: {
+    en: 'Completed quantity will credit Warehouse Floor 1.',
+    ar: 'الكمية المكتملة تُضاف إلى مخزون الطابق الأول في المستودع.',
+  },
+  upholsteryFinishFloor1Only: {
+    en: 'Destination: Warehouse Floor 1 only.',
+    ar: 'الوجهة: مخزون الطابق الأول في المستودع فقط.',
+  },
   jobFinishTypeOkHint: {
     en: 'Type Ok to confirm finishing this job.',
     ar: 'اكتب Ok لتأكيد إنهاء المهمة.',
@@ -922,6 +930,8 @@ const UI_STRINGS = {
   returnCustomer: { en: 'Customer', ar: 'العميل' },
   returnLeather: { en: 'Leather', ar: 'الجلد' },
   returnTimerRunning: { en: '(running)', ar: '(قيد التنفيذ)' },
+  returnRepairAwaitingStart: { en: 'Awaiting start', ar: 'بانتظار البدء' },
+  returnRepairInProgress: { en: 'In repair', ar: 'قيد الإصلاح' },
   returnAccept: { en: 'Accept', ar: 'قبول' },
   returnComplete: { en: 'Complete', ar: 'إكمال' },
   returnShip: { en: 'Ship return', ar: 'شحن المرتجع' },

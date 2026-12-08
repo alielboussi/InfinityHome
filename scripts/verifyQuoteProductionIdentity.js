@@ -58,7 +58,10 @@ assert(delivery.includes('if (!qid) continue'), 'quote delivery rows require quo
 assert(painting.includes('carpentry_quote_id: qid'), 'painting jobs must store carpentry quote_id');
 assert(painting.includes('quote_id: qid'), 'painting jobs must store quote_id');
 assert(painting.includes('destination = \'delivery\''), 'painting finish default is delivery');
-assert(painting.includes('createAndCreditCustomerOrderTempFloor1'), 'painting Floor 1 still allowed');
+assert(
+  painting.includes('creditCustomerOrderTempFloor1') || painting.includes('createAndCreditCustomerOrderTempFloor1'),
+  'painting Floor 1 still allowed',
+);
 assert(
   painting.includes("sb.from('quotations').select('id, quote_number, customer_id')"),
   'painting display must read quotations customer_id',

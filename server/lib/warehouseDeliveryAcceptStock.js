@@ -110,6 +110,12 @@ export async function deductSourceStockOnDeliverySubmit(sb, entries, {
         source_stock_deducted_at: now,
         stock_deduct_location_id: fromLoc,
       };
+      try {
+        const { retireCustomerOrderTempFloor1IfEmpty } = await import('./customerOrderFloor1Temp.js');
+        await retireCustomerOrderTempFloor1IfEmpty(sb, aid);
+      } catch (retireErr) {
+        console.warn('[deductSourceStockOnDeliverySubmit] temp Floor 1 retire:', retireErr?.message || retireErr);
+      }
     }
   }
 

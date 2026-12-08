@@ -796,6 +796,8 @@ const UI_STRINGS = {
   returnCustomer: { en: 'Customer', ar: 'العميل' },
   returnLeather: { en: 'Leather', ar: 'الجلد' },
   returnTimerRunning: { en: '(running)', ar: '(قيد التنفيذ)' },
+  returnRepairAwaitingStart: { en: 'Awaiting start', ar: 'بانتظار البدء' },
+  returnRepairInProgress: { en: 'In repair', ar: 'قيد الإصلاح' },
   returnAccept: { en: 'Accept', ar: 'قبول' },
   returnComplete: { en: 'Complete', ar: 'إكمال' },
   returnShip: { en: 'Ship return', ar: 'شحن المرتجع' },

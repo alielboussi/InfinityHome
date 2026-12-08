@@ -1,5 +1,4 @@
 // @refresh reset — full remount (avoids stale jobFilter after chips were removed).
-import QuoteOrderElapsed from '../shared/components/QuoteOrderElapsed';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -26,13 +25,11 @@ import {
   fetchCarpentryProductionQuotes,
   finishCarpentryProductionJob,
   fetchProductionStoreroomMaterials,
-  pauseCarpentryProductionJob,
   resumeCarpentryProductionJob,
   acceptCarpentryQuote,
-  pauseCarpentryQuote,
-  resumeCarpentryQuote,
   completeCarpentryQuote,
   markCarpentryQuoteLineReady,
+  setCarpentryQuoteLineCompletedCount,
   handoffCarpentryQuoteLine,
 } from '../services/carpentryApi';
 import StoreroomDeductionPromptModal from '../productionKiosk/shared/components/StoreroomDeductionPromptModal';
@@ -45,14 +42,12 @@ import {
 import ProductionJobMaterialsModal from '../productionKiosk/components/ProductionJobMaterialsModal';
 import { QuoteProductionDispositionModal, QuoteProductionWorkshopLineRows } from '../productionKiosk/shared/quoteProductionPartialUi';
 import { theme } from '../shared/theme';
-import RunningJobElapsed from '../productionKiosk/components/RunningJobElapsed';
 import JobMaterialsInlineList from '../shared/components/JobMaterialsInlineList';
 import { subscribeProductionRefresh } from '../productionKiosk/lib/productionRefreshBus';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { Image } from 'react-native';
 import {
   mergeJobInList,
-  optimisticPauseJobPatch,
   optimisticResumeJobPatch,
   serverJobPatchFromResponse,
 } from '../shared/lib/productionJobTimerOptimistic';
@@ -67,7 +62,6 @@ import { WorkshopJobInboxBadges } from '../shared/components/WorkshopInboxKindBa
 import { QuoteProductionOrderBadges } from '../shared/quoteProductionOrderUi';
 import { alertQuoteFloor2QtyCappedIfNeeded } from '../shared/quoteFloor2QtyCapAlert';
 import { repairSearchBlob } from '../shared/lib/productionInboxKinds';
-import RunningRepairElapsed from '../productionKiosk/components/RunningRepairElapsed';
 
 function normalizeSearchDigits(value) {
   return String(value || '').replace(/\D/g, '');
@@ -118,13 +112,11 @@ function matchesJobsSearch(item, rawQuery) {
 }
 
 function QuoteOrderJobCard({
-  quote, locale, textAlign, busy, onMaterials, onPlay, onPause, onStop, onQuoteLinesChanged,
+  quote, locale, textAlign, busy, onMaterials, onPlay, onStop, onQuoteLinesChanged,
 }) {
   const canMaterials = Boolean(quote?.sent_to_production_at || quote?.sent_to_production) && !quote?.completed_at;
   const accepted = Boolean(quote?.accepted_at);
-  const paused = String(quote?.timer_status || '').toLowerCase() === 'paused' || Boolean(quote?.run_paused_at);
-  const canPlay = !accepted || paused;
-  const canPause = accepted && !paused;
+  const canPlay = !accepted;
   const showroom = String(quote?.showroom_order) === 'true' || quote?.showroom_order === true;
   const orderOpen = accepted && !quote?.completed_at;
   return (
@@ -141,13 +133,9 @@ function QuoteOrderJobCard({
         <Text style={styles.jobMetaCenter}>
           {showroom ? '—' : (quote.customer_phone || '—')}
         </Text>
-        <View style={styles.timerRowCenter}>
-          <Text style={styles.timerLabel}>{tUi('quoteOrderTimer', locale)}</Text>
-          <QuoteOrderElapsed quote={quote} style={styles.timerValue} />
-          <Text style={styles.statusChip}>
-            {quote.accepted_at ? tUi('carpentryQuoteInProduction', locale) : tUi('carpentryQuoteAwaiting', locale)}
-          </Text>
-        </View>
+        <Text style={[styles.statusChip, { textAlign: 'center', marginBottom: 12 }]}>
+          {quote.accepted_at ? tUi('carpentryQuoteInProduction', locale) : tUi('carpentryQuoteAwaiting', locale)}
+        </Text>
         <QuoteProductionWorkshopLineRows
           lines={quote.lines}
           route="carpentry"
@@ -164,11 +152,19 @@ function QuoteOrderJobCard({
             const next = Math.max(0, Math.floor(Number(count) || 0));
             if (next === completed) return 0;
             if (next < completed) {
-              Alert.alert(
-                tUi('upholsteryCompletedItemsLabel', locale),
-                tUi('quoteLineCompletedOnlyIncrease', locale),
-              );
-              return 0;
+              try {
+                await setCarpentryQuoteLineCompletedCount(
+                  quote.quote_id,
+                  line.id,
+                  next,
+                  { productionLineSet: quote.production_line_set },
+                );
+                onQuoteLinesChanged?.();
+                return 0;
+              } catch (err) {
+                Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
+                return 0;
+              }
             }
             const add = next - completed;
             try {
@@ -192,8 +188,16 @@ function QuoteOrderJobCard({
             qty,
             { productionLineSet: quote.production_line_set },
           )}
-          onHandoff={async (line, target, qty) => {
-            await handoffCarpentryQuoteLine(quote.quote_id, line.id, target, qty);
+          onHandoff={async (line, target, qty, extra = {}) => {
+            const result = await handoffCarpentryQuoteLine(quote.quote_id, line.id, target, qty, extra);
+            const warn = String(result?.label_print_warning || '').trim();
+            if (warn) {
+              Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
+            }
+            if (result?.order_completed) {
+              onQuoteLinesChanged?.();
+              return;
+            }
             onQuoteLinesChanged?.();
           }}
         />
@@ -212,17 +216,6 @@ function QuoteOrderJobCard({
           >
             <MaterialCommunityIcons name="play-circle" size={52} color="#22c55e" />
             <Text style={styles.iconCaption}>{tUi('quoteOrderAcceptStart', locale)}</Text>
-          </Pressable>
-        ) : null}
-        {canPause ? (
-          <Pressable
-            style={styles.iconBtn}
-            disabled={busy}
-            onPress={() => onPause?.(quote)}
-            accessibilityLabel={tUi('quoteOrderPause', locale)}
-          >
-            <MaterialCommunityIcons name="pause-circle" size={52} color="#f59e0b" />
-            <Text style={styles.iconCaption}>{tUi('quoteOrderPause', locale)}</Text>
           </Pressable>
         ) : null}
         {canMaterials ? (
@@ -258,10 +251,9 @@ function resolveCarpentryJobImage(job) {
 }
 
 function JobCard({
-  job, locale, textAlign, busy, timerLocked, onPause, onPlay, onFinish, onMaterials,
+  job, locale, textAlign, busy, timerLocked, onPlay, onFinish, onMaterials,
 }) {
   const isCompleted = job.status === 'completed';
-  const isRunning = job.status === 'running';
   const thumb = resolveCarpentryJobImage(job);
   const showJobPhoto = Boolean(thumb) && !isCompleted;
   const canPlay = job.status === 'ready' || job.status === 'paused';
@@ -288,15 +280,11 @@ function JobCard({
       {job.dimensions_display ? (
         <Text style={[styles.jobDims, { textAlign }]}>{job.dimensions_display}</Text>
       ) : null}
-      <View style={styles.timerRow}>
-        <Text style={styles.timerLabel}>{tUi('quoteOrderTimer', locale)}</Text>
-        <RunningJobElapsed job={job} style={styles.timerValue} />
-        <Text style={styles.statusChip}>
-          {isJobAwaitingDelivery(job)
-            ? tUi('upholsteryJobStatus_completedAwaitingDelivery', locale)
-            : tUi(`upholsteryJobStatus_${job.status}`, locale)}
-        </Text>
-      </View>
+      <Text style={[styles.statusChip, { marginBottom: 12 }]}>
+        {isJobAwaitingDelivery(job)
+          ? tUi('upholsteryJobStatus_completedAwaitingDelivery', locale)
+          : tUi(`upholsteryJobStatus_${job.status}`, locale)}
+      </Text>
 
       <View style={styles.iconRow}>
         {canPlay ? (
@@ -310,19 +298,6 @@ function JobCard({
             accessibilityLabel={tUi('upholsteryJobResume', locale)}
           >
             <MaterialCommunityIcons name="play-circle" size={52} color="#22c55e" />
-          </ProductionPressableHint>
-        ) : null}
-        {isRunning ? (
-          <ProductionPressableHint
-            hintKey="hintJobPause"
-            locale={locale}
-            textAlign={textAlign}
-            disabled={busy || Boolean(timerLocked)}
-            onPress={() => onPause(job.job_id || job.id)}
-            style={styles.iconBtn}
-            accessibilityLabel={tUi('upholsteryJobPause', locale)}
-          >
-            <MaterialCommunityIcons name="pause-circle" size={52} color="#f59e0b" />
           </ProductionPressableHint>
         ) : null}
         {!isCompleted ? (
@@ -465,7 +440,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     }
   };
 
-  const runOptimisticTimerOp = useCallback(async (jobId, mode) => {
+  const startProductionJob = useCallback(async (jobId) => {
     const id = String(jobId || '').trim();
     if (!id || timerOpsRef.current.has(id)) return;
 
@@ -475,17 +450,14 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
       if (!job) return prev;
       applied = true;
       jobsSnapshotRef.current = prev;
-      const patch = mode === 'pause' ? optimisticPauseJobPatch(job) : optimisticResumeJobPatch();
-      return mergeJobInList(prev, id, patch);
+      return mergeJobInList(prev, id, optimisticResumeJobPatch());
     });
     if (!applied) return;
 
     timerOpsRef.current.add(id);
     setTimerBusyId(id);
     try {
-      const result = mode === 'pause'
-        ? await pauseCarpentryProductionJob(id)
-        : await resumeCarpentryProductionJob(id);
+      const result = await resumeCarpentryProductionJob(id);
       const serverPatch = serverJobPatchFromResponse(result);
       if (serverPatch) {
         setJobs((prev) => mergeJobInList(prev, id, serverPatch));
@@ -500,7 +472,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
   }, [locale]);
 
   const onPlay = (jobId) => {
-    void runOptimisticTimerOp(jobId, 'resume');
+    void startProductionJob(jobId);
   };
 
   const patchQuoteOrder = (quoteId, patch) => {
@@ -509,33 +481,17 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     )));
   };
 
-  const runQuoteTimer = async (quote, mode) => {
+  const runQuoteStart = async (quote) => {
     const id = String(quote?.quote_id || '').trim();
-    if (!id || quoteTimerBusyId) return;
+    if (!id || quoteTimerBusyId || quote.accepted_at) return;
     setQuoteTimerBusyId(id);
     const snapshot = quote;
     try {
-      if (mode === 'play') {
-        if (!quote.accepted_at) {
-          await acceptCarpentryQuote(id, { productionLineSet: quote.production_line_set });
-        } else {
-          await resumeCarpentryQuote(id, { productionLineSet: quote.production_line_set });
-        }
-        patchQuoteOrder(id, {
-          accepted_at: quote.accepted_at || new Date().toISOString(),
-          timer_status: 'running',
-          run_paused_at: null,
-          run_started_at: new Date().toISOString(),
-        });
-      } else if (mode === 'pause') {
-        const acc = Math.max(0, Number(quote.accumulated_ms) || 0);
-        patchQuoteOrder(id, {
-          timer_status: 'paused',
-          run_paused_at: new Date().toISOString(),
-          accumulated_ms: acc,
-        });
-        await pauseCarpentryQuote(id, { productionLineSet: quote.production_line_set });
-      }
+      await acceptCarpentryQuote(id, { productionLineSet: quote.production_line_set });
+      patchQuoteOrder(id, {
+        accepted_at: new Date().toISOString(),
+        run_started_at: new Date().toISOString(),
+      });
       void loadJobs({ showLoading: false });
     } catch (e) {
       patchQuoteOrder(id, snapshot);
@@ -555,6 +511,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
         destination: sendToPainting ? 'delivery' : destination,
         sendToPainting: Boolean(sendToPainting),
         productionLineSet: quote.production_line_set,
+        confirm_text: 'OK',
       });
       setQuoteOrders((prev) => prev.filter((q) => String(q.quote_id) !== id));
     } catch (e) {
@@ -563,10 +520,6 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     } finally {
       setQuoteTimerBusyId('');
     }
-  };
-
-  const onPause = (jobId) => {
-    void runOptimisticTimerOp(jobId, 'pause');
   };
 
   const completeFinishJob = async (jobId, preferredStoreroomLocationId, destination) => {
@@ -668,10 +621,6 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     void runRepairOp(row, 'return-order-resume', {}, { timerAction: 'resume' });
   };
 
-  const onRepairPause = (row) => {
-    void runRepairOp(row, 'return-order-pause', {}, { timerAction: 'pause' });
-  };
-
   const onRepairStop = (row) => {
     Alert.alert(
       tUi('repairCompleteConfirm', locale),
@@ -765,12 +714,10 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
               textAlign={textAlign}
               busy={repairBusyId === item.repair.id}
               onPlay={onRepairPlay}
-              onPause={onRepairPause}
               onStop={onRepairStop}
               onMaterials={(row) => setRepairMaterials(row)}
               tUi={tUi}
               textForDisplay={textForDisplay}
-              RunningRepairElapsed={RunningRepairElapsed}
             />
           ) : item._kind === 'quote' ? (
             <QuoteOrderJobCard
@@ -779,8 +726,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
               textAlign={textAlign}
               busy={quoteTimerBusyId === String(item.quote.quote_id)}
               onQuoteLinesChanged={() => loadJobs({ showLoading: false })}
-              onPlay={(q) => runQuoteTimer(q, 'play')}
-              onPause={(q) => runQuoteTimer(q, 'pause')}
+              onPlay={(q) => runQuoteStart(q)}
               onStop={(q) => setQuoteStopTarget(q)}
               onMaterials={(q) => setMaterialsTarget({
                 jobKind: 'quote',
@@ -798,7 +744,6 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
               busy={busyId === String(item.job.job_id || item.job.id)}
               timerLocked={timerBusyId === String(item.job.job_id || item.job.id)}
               onPlay={onPlay}
-              onPause={onPause}
               onFinish={onFinish}
               onMaterials={(jobRow) => setMaterialsTarget({
                 jobKind: 'carpentry',

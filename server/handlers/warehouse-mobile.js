@@ -354,6 +354,19 @@ async function opScanResolve(body) {
   if (assembly) {
     return { kind: 'assembly', assembly };
   }
+  const qtDigits = String(scan || '').trim().replace(/^qt[#\s-]*/i, '').replace(/\D/g, '');
+  if (qtDigits) {
+    const quoteLabel = `QT#${qtDigits}`;
+    const { isCustomerOrderTempFloor1Meta } = await import('../lib/customerOrderFloor1Temp.js');
+    const tempHit = (assemblies || []).find((a) => {
+      if (!isCustomerOrderTempFloor1Meta(a?.metadata)) return false;
+      const qn = String(a.metadata?.quote_number || '').trim().toUpperCase();
+      return qn === quoteLabel.toUpperCase();
+    });
+    if (tempHit) {
+      return { kind: 'assembly', assembly: tempHit, resolved_via: 'quote_number' };
+    }
+  }
   return { kind: 'unknown', scan };
 }
 
@@ -2032,12 +2045,11 @@ async function opUpholsteryJobFinish(body, user) {
   await assertProductionKioskUser(user);
   const jobId = String(body.job_id || body.jobId || '').trim();
   if (!jobId) throw new Error('job_id required');
+  const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
+  assertProductionCompletionConfirmText(body);
   const sb = getService();
   const printedBy = (await productionWhatsappProducerName(user)) || 'Upholstery production';
-  const destRaw = String(body.destination || body.finish_destination || body.finishDestination || 'delivery')
-    .trim()
-    .toLowerCase();
-  const destination = destRaw === 'floor1' ? 'floor1' : 'delivery';
+  const destination = 'floor1';
   const { finishUpholsteryProductionJob } = await import('../lib/upholsteryProductionJobs.js');
   return finishUpholsteryProductionJob(sb, {
     jobId,
@@ -2235,6 +2247,8 @@ async function opPaintingJobFinish(body, user) {
   await assertPaintingWorkshopUser(user);
   const jobId = String(body.job_id || body.jobId || '').trim();
   if (!jobId) throw new Error('job_id required');
+  const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
+  assertProductionCompletionConfirmText(body);
   const sb = createFirestoreServerClient();
   const { finishPaintingProductionJob } = await import('../lib/paintingProductionJobs.js');
   const destinationRaw = String(body.destination || body.finish_destination || body.finishDestination || 'delivery')
@@ -2337,18 +2351,18 @@ async function opProductionQuoteComplete(body, user) {
   if (!quoteId) throw new Error('quote_id required');
   const sb = getService();
   const { completeQuoteProductionOrder } = await import('../lib/quoteProductionRouting.js');
-  const destRaw = String(body.destination || body.finish_destination || body.finishDestination || '').trim().toLowerCase();
-  const destination = destRaw === 'floor1'
-    ? 'floor1'
-    : (destRaw === 'labels' || destRaw === 'label' || destRaw === 'print_labels' || destRaw === 'print-label'
-      ? 'labels'
-      : 'delivery');
   const sendToPainting = body.send_to_painting === true || body.sendToPainting === true;
-  if (String(route || '').toLowerCase() === 'carpentry' && destination === 'floor1' && !sendToPainting) {
-    throw new Error('Carpentry orders cannot credit Floor 1. Send to Delivery or Painting.');
-  }
-  const deferDeliveryQueue = destination === 'floor1'
-    || destination === 'labels'
+  const { assertProductionFinishDestinationAllowed, normalizeProductionFinishDestination } = await import(
+    '../../src/utils/productionFinishDestination.js',
+  );
+  const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
+  assertProductionCompletionConfirmText(body);
+  const destination = assertProductionFinishDestinationAllowed(route, body.destination || body.finish_destination || body.finishDestination || 'delivery', {
+    sendToPainting,
+  });
+  const destNorm = normalizeProductionFinishDestination(destination, { sendToPainting });
+  const deferDeliveryQueue = destNorm === 'floor1'
+    || destNorm === 'labels'
     || body.defer_delivery_queue === true
     || body.deferDeliveryQueue === true
     || sendToPainting;
@@ -2510,6 +2524,27 @@ async function opProductionQuoteLineReady(body, user) {
   });
 }
 
+async function opProductionQuoteLineSetCompleted(body, user) {
+  const route = await assertQuoteRouteUser(user, body.route);
+  const quoteId = String(body.quote_id || body.quoteId || '').trim();
+  const itemId = String(body.item_id || body.itemId || '').trim();
+  const completedQty = body.completed_qty ?? body.completedQty ?? body.count;
+  if (!quoteId || !itemId) throw new Error('quote_id and item_id required');
+  if (completedQty == null || completedQty === '') {
+    throw new Error('completed_qty required');
+  }
+  const sb = getService();
+  const { setQuoteLineCompletedCount } = await import('../lib/quoteProductionPartialComplete.js');
+  return setQuoteLineCompletedCount(sb, {
+    quoteId,
+    route,
+    itemId,
+    completedQty,
+    userId: user?.id || user?.uid,
+    productionLineSet: body.production_line_set ?? body.productionLineSet ?? null,
+  });
+}
+
 async function opProductionQuoteLineHandoff(body, user) {
   const route = await assertQuoteRouteUser(user, body.route);
   const quoteId = String(body.quote_id || body.quoteId || '').trim();
@@ -2517,12 +2552,10 @@ async function opProductionQuoteLineHandoff(body, user) {
   const target = String(body.handoff || body.target || '').trim().toLowerCase();
   const qty = body.qty ?? body.quantity ?? null;
   if (!quoteId || !itemId) throw new Error('quote_id and item_id required');
-  if (!['floor1', 'painting', 'delivery'].includes(target)) {
-    throw new Error('handoff must be floor1, painting, or delivery');
-  }
-  if (target === 'painting' && String(route || '').toLowerCase() !== 'carpentry') {
-    throw new Error('Only carpentry orders can send ready units to painting');
-  }
+  const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
+  const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
+  assertProductionCompletionConfirmText(body);
+  assertProductionHandoffTargetAllowed(route, target);
   const sb = getService();
   const {
     handoffQuoteLinePartialToDelivery,
@@ -6279,6 +6312,9 @@ export default async function handler(req, res) {
         break;
       case 'production-quote-line-ready':
         result = await opProductionQuoteLineReady(body, user);
+        break;
+      case 'production-quote-line-set-completed':
+        result = await opProductionQuoteLineSetCompleted(body, user);
         break;
       case 'production-quote-line-handoff':
         result = await opProductionQuoteLineHandoff(body, user);

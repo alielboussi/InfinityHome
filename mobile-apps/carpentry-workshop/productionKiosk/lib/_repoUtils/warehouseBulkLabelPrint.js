@@ -104,7 +104,7 @@ export function warehouseBulkLabelPrintSummary(jobs) {
   return { productCount: list.length, totalLabels };
 }
 
-/** Dialog rows for selected assemblies (includes zero stock — user sets qty). */
+/** Dialog rows for selected assemblies (includes zero stock and missing SKU — user sets qty). */
 export function buildWarehouseBulkLabelDialogRows(assemblies, {
   warehouseLocationId,
   finishedStockByAssembly,
@@ -112,13 +112,16 @@ export function buildWarehouseBulkLabelDialogRows(assemblies, {
   packetsByAssembly,
   selectedIds,
 }) {
+  const byId = new Map((assemblies || []).map((assembly) => [String(assembly.id), assembly]));
+  const ids = selectedIds && selectedIds.size
+    ? [...selectedIds].map((id) => String(id))
+    : [...byId.keys()];
   const rows = [];
-  (assemblies || []).forEach((assembly) => {
-    const id = String(assembly.id);
-    if (selectedIds && !selectedIds.has(id)) return;
-    const name = String(assembly.name || '').trim();
+  ids.forEach((id) => {
+    const assembly = byId.get(id);
+    if (!assembly) return;
+    const name = String(assembly.name || '').trim() || id;
     const sku = String(assembly.family_sku || '').trim();
-    if (!name || !sku) return;
 
     const pktList = packetsByAssembly?.get(id) || [];
     const plan = resolveWarehouseLabelPrintPlan(

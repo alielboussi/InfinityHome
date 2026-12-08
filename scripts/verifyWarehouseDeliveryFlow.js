@@ -515,10 +515,12 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
-    .includes("key: 'floor1'")
+    .includes('upholsteryHandoffFloor1Confirm')
+    && !fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
+      .includes("key: 'delivery'")
     && !fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
       .includes("key: 'painting'"),
-  'upholstery order finish must offer Floor 1 and delivery only',
+  'upholstery order finish must credit Floor 1 only (typed OK)',
 );
 assert(
   /listOrderDeliveriesForMobile[\s\S]*listQuoteOrdersAwaitingDriver/.test(deliveryQueue),

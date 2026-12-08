@@ -21,18 +21,15 @@ export default function WorkshopRepairInboxCard({
   textAlign,
   busy,
   onPlay,
-  onPause,
   onStop,
   onMaterials,
   tUi,
   textForDisplay,
-  RunningRepairElapsed,
 }) {
   const display = typeof textForDisplay === 'function' ? textForDisplay : (v) => String(v ?? '');
   const status = row.status;
-  const timerStatus = row.timer_status || 'ready';
+  const timerStatus = String(row.timer_status || 'ready').toLowerCase();
   const isSubmitted = status === 'submitted';
-  const isRunning = timerStatus === 'running';
   const isPaused = timerStatus === 'paused';
   const canPlay = isSubmitted || isPaused;
   const inRepair = status === 'in_progress';
@@ -49,6 +46,16 @@ export default function WorkshopRepairInboxCard({
           {tUi('deliveryStatus_completedAwaiting', locale)}
         </Text>
       ) : null}
+      {isSubmitted ? (
+        <Text style={[styles.workflowStatus, { textAlign }]}>
+          {tUi('returnRepairAwaitingStart', locale)}
+        </Text>
+      ) : null}
+      {inRepair ? (
+        <Text style={[styles.workflowStatus, { textAlign }]}>
+          {tUi('returnRepairInProgress', locale)}
+        </Text>
+      ) : null}
       <Text style={[styles.customerName, { textAlign }]}>{customerLabel}</Text>
       <Text style={[styles.product, { textAlign }]}>
         {display(row.assembly_name, '—')} × {row.quantity}
@@ -59,17 +66,6 @@ export default function WorkshopRepairInboxCard({
       {row.customer_phone ? (
         <Text style={[styles.meta, { textAlign }]}>{row.customer_phone}</Text>
       ) : null}
-      {(inRepair || row.elapsed_ms > 0) && RunningRepairElapsed ? (
-        <View style={styles.timerRow}>
-          <Text style={styles.timerLabel}>{tUi('quoteOrderTimer', locale)}</Text>
-          <RunningRepairElapsed row={row} style={styles.timerValue} />
-          {inRepair ? (
-            <Text style={styles.statusChip}>
-              {tUi(`repairTimerStatus_${timerStatus}`, locale)}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
       <View style={styles.iconRow}>
         {canPlay ? (
           <Pressable
@@ -79,16 +75,6 @@ export default function WorkshopRepairInboxCard({
             accessibilityLabel={tUi('returnAccept', locale)}
           >
             <MaterialCommunityIcons name="play-circle" size={52} color={theme.primary} />
-          </Pressable>
-        ) : null}
-        {isRunning ? (
-          <Pressable
-            style={styles.iconBtn}
-            disabled={busy}
-            onPress={() => onPause(row)}
-            accessibilityLabel={tUi('upholsteryJobPause', locale)}
-          >
-            <MaterialCommunityIcons name="pause-circle" size={52} color={theme.primary} />
           </Pressable>
         ) : null}
         {canMaterials ? (
@@ -135,18 +121,11 @@ const styles = StyleSheet.create({
     color: '#92400e',
     marginBottom: 6,
   },
-  timerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' },
-  timerLabel: { fontSize: 13, color: theme.muted },
-  timerValue: { fontSize: 20, fontWeight: '800', color: theme.primary },
-  statusChip: {
-    fontSize: 12,
-    fontWeight: '600',
+  workflowStatus: {
+    fontSize: 13,
+    fontWeight: '700',
     color: theme.primary,
-    borderWidth: 1,
-    borderColor: theme.primary,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    marginBottom: 8,
   },
   iconRow: {
     flexDirection: 'row',

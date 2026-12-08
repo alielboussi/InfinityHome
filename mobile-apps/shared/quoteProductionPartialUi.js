@@ -134,7 +134,7 @@ export function QuoteProductionWorkshopLineRows({
   orderOpen = false,
   allowPaintingHandoff = false,
   allowFloor1Handoff = false,
-  allowDeliveryHandoff = String(route || '').toLowerCase() !== 'carpentry',
+  allowDeliveryHandoff = true,
   dispositionMessage,
   onMarkReady,
   onHandoffWillStart,

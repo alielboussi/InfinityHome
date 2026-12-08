@@ -1,5 +1,4 @@
-import { formatProductionElapsed as formatElapsed } from '../shared/lib/formatProductionElapsed';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -24,9 +23,6 @@ import {
   fetchProductionQuoteArabicTranslations,
   handoffCarpentryQuoteLine,
   markCarpentryQuoteLineReady,
-  pauseCarpentryQuote,
-  resumeCarpentryQuote,
-  sendCarpentryQuoteToPainting,
 } from '../services/carpentryApi';
 import ProductionJobMaterialsModal from '../productionKiosk/components/ProductionJobMaterialsModal';
 import ConfirmTypeOkModal from '../productionKiosk/shared/components/ConfirmTypeOkModal';
@@ -44,11 +40,7 @@ import {
   QuoteProductionDispositionModal,
   QuoteProductionWorkshopLineRows,
 } from '../productionKiosk/shared/quoteProductionPartialUi';
-import {
-  applyQuoteOrderTimerFrozenPatch,
-  isQuoteOrderFullyCompleteLines,
-} from '../shared/lib/quoteOrderTimerFreeze';
-import { computeQuoteOrderElapsedMs } from '../shared/lib/quoteOrderElapsed';
+import { isQuoteOrderFullyCompleteLines } from '../shared/lib/quoteOrderTimerFreeze';
 
 export default function QuoteDetailScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
@@ -59,10 +51,8 @@ export default function QuoteDetailScreen({ route, navigation }) {
   const quoteId = String(quote.quote_id || initialQuote.quote_id || '');
   const productionLineSet = quote.production_line_set || initialQuote.production_line_set || null;
   const cardListId = String(quote.production_card_id || initialQuote.production_card_id || quoteId);
-  const startedAt = quote.run_started_at || quote.accepted_at;
   const [accepted, setAccepted] = useState(Boolean(quote.accepted_at));
   const [completed, setCompleted] = useState(Boolean(quote.completed_at));
-  const [tick, setTick] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const [endConfirmVisible, setEndConfirmVisible] = useState(false);
@@ -97,26 +87,6 @@ export default function QuoteDetailScreen({ route, navigation }) {
     }, [reloadQuote]),
   );
 
-  const isPaused = useMemo(
-    () => String(quote.timer_status || '').toLowerCase() === 'paused' || Boolean(quote.run_paused_at),
-    [quote.timer_status, quote.run_paused_at],
-  );
-  const accumulatedMs = useMemo(
-    () => Math.max(0, Number(quote.accumulated_ms) || 0),
-    [quote.accumulated_ms],
-  );
-
-  useEffect(() => {
-    if (!accepted || completed || !startedAt || isPaused) return undefined;
-    const id = setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [accepted, completed, startedAt, isPaused]);
-
-  const elapsedLabel = useMemo(() => {
-    if (!accepted && !quote.run_started_at) return '—';
-    return formatElapsed(computeQuoteOrderElapsedMs({ ...quote, accepted_at: quote.accepted_at || startedAt }, tick));
-  }, [quote, accepted, startedAt, tick]);
-
   const lines = Array.isArray(quote.lines) ? quote.lines : [];
   const arabicExtraPhrases = useMemo(
     () => [quote.customer_name, quote.customer_phone].map((s) => String(s || '').trim()).filter(Boolean),
@@ -140,9 +110,6 @@ export default function QuoteDetailScreen({ route, navigation }) {
       ...prev,
       accepted_at: nowIso,
       run_started_at: nowIso,
-      timer_status: 'running',
-      accumulated_ms: 0,
-      run_paused_at: null,
     }));
     setBusy(true);
     try {
@@ -168,76 +135,10 @@ export default function QuoteDetailScreen({ route, navigation }) {
     }
   };
 
-  const onPause = async () => {
-    const snapshot = quote;
-    const pausedAt = new Date().toISOString();
-    setQuote((prev) => ({
-      ...prev,
-      timer_status: 'paused',
-      run_paused_at: pausedAt,
-      accumulated_ms: accumulatedMs,
-    }));
-    setBusy(true);
-    try {
-      const result = await pauseCarpentryQuote(quoteId, { productionLineSet });
-      const acc = Math.max(0, Number(result?.accumulated_ms) || accumulatedMs);
-      setQuote((prev) => ({
-        ...prev,
-        timer_status: 'paused',
-        run_paused_at: result?.paused_at || pausedAt,
-        accumulated_ms: acc,
-      }));
-    } catch (e) {
-      setQuote(snapshot);
-      const msg = String(e?.message || '');
-      const body = /unknown op/i.test(msg)
-        ? tUi('quoteOrderPauseServerStale', locale)
-        : msg;
-      Alert.alert(tUi('quoteOrderFailed', locale), body);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onResume = async () => {
-    const snapshot = quote;
-    const resumedAt = new Date().toISOString();
-    setQuote((prev) => ({
-      ...prev,
-      timer_status: 'running',
-      run_paused_at: null,
-      run_started_at: resumedAt,
-      accumulated_ms: accumulatedMs,
-    }));
-    setTick(Date.now());
-    setBusy(true);
-    try {
-      const result = await resumeCarpentryQuote(quoteId, { productionLineSet });
-      const acc = Math.max(0, Number(result?.accumulated_ms) || accumulatedMs);
-      setQuote((prev) => ({
-        ...prev,
-        timer_status: 'running',
-        run_paused_at: null,
-        run_started_at: result?.resumed_at || resumedAt,
-        accumulated_ms: acc,
-      }));
-    } catch (e) {
-      setQuote(snapshot);
-      const msg = String(e?.message || '');
-      const body = /unknown op/i.test(msg)
-        ? tUi('quoteOrderPauseServerStale', locale)
-        : msg;
-      Alert.alert(tUi('quoteOrderFailed', locale), body);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const freezeTimerIfOrderComplete = useCallback(() => {
+  const markOrderCompleteIfLinesDone = useCallback(() => {
     if (!isQuoteOrderFullyCompleteLines(lines)) return;
-    setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
     setCompleted(true);
-  }, [lines, tick]);
+  }, [lines]);
 
   const finishQuote = async ({ sendToPainting = false, destination = 'delivery' } = {}) => {
     setBusy(true);
@@ -250,11 +151,8 @@ export default function QuoteDetailScreen({ route, navigation }) {
         destination: sendToPainting ? 'delivery' : destination,
         sendToPainting: Boolean(sendToPainting),
         productionLineSet,
+        confirm_text: 'OK',
       });
-      if (sendToPainting && !result?.sent_to_painting) {
-        await sendCarpentryQuoteToPainting(quoteId);
-      }
-      setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
       setCompleted(true);
       setBusy(false);
       navigation.navigate({
@@ -307,10 +205,6 @@ export default function QuoteDetailScreen({ route, navigation }) {
         <QuoteProductionFloor2ShortfallBanner quote={quote} textAlign={textAlign} tUi={tUi} locale={locale} />
         <Text style={styles.nameCenter}>{customerName}</Text>
         <Text style={styles.phoneCenter}>{isProductionQuoteShowroomOrder(quote) ? '—' : (quote.customer_phone || '—')}</Text>
-        <View style={styles.timerBox}>
-          <Text style={[styles.timerLabel, { textAlign }]}>{tUi('quoteOrderTimer', locale)}</Text>
-          <Text style={styles.timer}>{elapsedLabel}</Text>
-        </View>
         {completed ? (
           <Text style={[kiosk.metaLine, { textAlign: 'center', marginBottom: 12 }]}>
             {tUi('quoteOrderLockedViewOnly', locale)}
@@ -318,25 +212,17 @@ export default function QuoteDetailScreen({ route, navigation }) {
         ) : null}
         {!completed ? (
           <View style={styles.orderControlRow}>
-            {!accepted || isPaused ? (
-              <Pressable style={styles.iconControl} disabled={busy} onPress={accepted ? onResume : onAccept}>
+            {!accepted ? (
+              <Pressable style={styles.iconControl} disabled={busy} onPress={onAccept}>
                 <MaterialCommunityIcons name="play-circle" size={56} color="#22c55e" />
-                <Text style={styles.iconControlLabel}>
-                  {accepted ? tUi('quoteOrderResume', locale) : tUi('quoteOrderAcceptStart', locale)}
-                </Text>
+                <Text style={styles.iconControlLabel}>{tUi('quoteOrderAcceptStart', locale)}</Text>
               </Pressable>
             ) : (
-              <Pressable style={styles.iconControl} disabled={busy} onPress={onPause}>
-                <MaterialCommunityIcons name="pause-circle" size={56} color="#f59e0b" />
-                <Text style={styles.iconControlLabel}>{tUi('quoteOrderPause', locale)}</Text>
-              </Pressable>
-            )}
-            {accepted ? (
               <Pressable style={styles.iconControl} disabled={busy} onPress={onComplete}>
                 <MaterialCommunityIcons name="stop-circle" size={56} color={theme.danger} />
                 <Text style={styles.iconControlLabel}>{tUi('quoteOrderEnd', locale)}</Text>
               </Pressable>
-            ) : null}
+            )}
           </View>
         ) : null}
         <Text style={[kiosk.label, styles.section, { textAlign }]}>{tUi('quoteOrderMaterials', locale)}</Text>
@@ -369,62 +255,15 @@ export default function QuoteDetailScreen({ route, navigation }) {
           allowPaintingHandoff
           allowFloor1Handoff={false}
           allowDeliveryHandoff
-          useCompletedQtyStepper
-          onSetCompleted={async (line, count) => {
-            const completed = Math.max(0, Number(line.production_completed_qty) || 0);
-            const next = Math.max(0, Math.floor(Number(count) || 0));
-            if (next === completed) return 0;
-            if (next < completed) {
-              Alert.alert(
-                tUi('upholsteryCompletedItemsLabel', locale),
-                tUi('quoteLineCompletedOnlyIncrease', locale),
-              );
-              return 0;
-            }
-            const add = next - completed;
-            try {
-              const markResult = await markCarpentryQuoteLineReady(quoteId, line.id, add, { productionLineSet });
-              alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
-              const ready = Math.max(0, Math.floor(Number(markResult?.ready_qty ?? add) || 0));
-              if (ready > 0) {
-                setQuote((prev) => {
-                  const nextLines = (Array.isArray(prev.lines) ? prev.lines : []).map((row) => {
-                    if (String(row.id) !== String(line.id)) return row;
-                    const ordered = Math.max(
-                      Number(row.ordered_qty) || Number(row.quantity) || 1,
-                      1,
-                    );
-                    const done = Math.max(Number(row.production_completed_qty) || 0, 0) + ready;
-                    return {
-                      ...row,
-                      production_completed_qty: done,
-                      production_remaining_qty: Math.max(0, ordered - done),
-                    };
-                  });
-                  return { ...prev, lines: nextLines };
-                });
-                void reloadQuote({ quiet: true });
-              }
-              return ready;
-            } catch (err) {
-              Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
-              return 0;
-            }
-          }}
+          singleUnitPlusComplete
           onMarkReady={async (line, qty) => {
             const markResult = await markCarpentryQuoteLineReady(quoteId, line.id, qty, { productionLineSet });
             alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
-            const add = Math.max(
-              1,
-              Math.floor(Number(markResult?.ready_qty ?? qty) || 0),
-            );
+            const add = Math.max(1, Math.floor(Number(markResult?.ready_qty ?? qty) || 0));
             setQuote((prev) => {
               const nextLines = (Array.isArray(prev.lines) ? prev.lines : []).map((row) => {
                 if (String(row.id) !== String(line.id)) return row;
-                const ordered = Math.max(
-                  Number(row.ordered_qty) || Number(row.quantity) || 1,
-                  1,
-                );
+                const ordered = Math.max(Number(row.ordered_qty) || Number(row.quantity) || 1, 1);
                 const done = Math.max(Number(row.production_completed_qty) || 0, 0) + add;
                 return {
                   ...row,
@@ -437,9 +276,9 @@ export default function QuoteDetailScreen({ route, navigation }) {
             void reloadQuote({ quiet: true });
             return markResult;
           }}
-          onHandoffWillStart={freezeTimerIfOrderComplete}
-          onHandoff={async (line, target, qty) => {
-            const result = await handoffCarpentryQuoteLine(quoteId, line.id, target, qty);
+          onHandoffWillStart={markOrderCompleteIfLinesDone}
+          onHandoff={async (line, target, qty, extra = {}) => {
+            const result = await handoffCarpentryQuoteLine(quoteId, line.id, target, qty, extra);
             if (result?.order_completed) {
               navigation.goBack();
               return;
@@ -455,7 +294,6 @@ export default function QuoteDetailScreen({ route, navigation }) {
               setCompleted(Boolean(found.completed_at));
             }
             if (isQuoteOrderFullyCompleteLines(nextLines) && !found?.completed_at) {
-              setQuote((prev) => applyQuoteOrderTimerFrozenPatch(prev, { tick }));
               setCompleted(true);
               setEndDestVisible(true);
               return;
@@ -491,23 +329,8 @@ export default function QuoteDetailScreen({ route, navigation }) {
         ]}
         onPick={(key) => {
           setEndDestVisible(false);
-          const confirmBody = key === 'painting'
-            ? tUi('quoteFinishConfirmPainting', locale)
-            : tUi('quoteFinishConfirmDelivery', locale);
-          Alert.alert(
-            tUi('quoteOrderDispositionTitle', locale),
-            confirmBody,
-            [
-              { text: tUi('cancel', locale), style: 'cancel' },
-              {
-                text: tUi('confirm', locale),
-                onPress: () => {
-                  if (key === 'painting') void finishQuote({ sendToPainting: true });
-                  else void finishQuote({ destination: 'delivery' });
-                },
-              },
-            ],
-          );
+          if (key === 'painting') void finishQuote({ sendToPainting: true });
+          else void finishQuote({ destination: 'delivery' });
         }}
         onCancel={() => setEndDestVisible(false)}
       />

@@ -3,10 +3,10 @@ import { resolveQuoteLineQuantity } from '../../src/utils/quotationDisplay.js';
 import { buildProductionLineSummaryRow } from '../../src/utils/quoteProductionItemFields.js';
 import { assertSingleShowroomRoute, inferShowroomWorkshopRoute } from '../../src/utils/quoteShowroomOrder.js';
 import { sendQuoteToProduction } from './quoteProductionRouting.js';
+import { resolveWarehouseFloor2LocationId } from './warehouseProductionDeliveryStaging.js';
 import { newUuid } from './uuid.js';
 
 const ROUTING = 'quote_production_routing';
-const FLOOR2_LOC = 'warehouse_floor_2_staging';
 
 async function nextQuoteNumber(sb) {
   const { data: recent, error } = await sb
@@ -27,10 +27,12 @@ async function nextQuoteNumber(sb) {
 export async function loadFloor2QtyMap(sb, assemblyIds) {
   const ids = [...new Set((assemblyIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
   if (!ids.length) return new Map();
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) return new Map();
   const { data, error } = await sb
     .from('warehouse_assembly_inventory')
     .select('assembly_id, quantity')
-    .eq('location_id', FLOOR2_LOC)
+    .eq('location_id', floor2Id)
     .in('assembly_id', ids);
   if (error) throw new Error(error.message || 'Failed to load Floor 2 stock');
   const map = new Map();

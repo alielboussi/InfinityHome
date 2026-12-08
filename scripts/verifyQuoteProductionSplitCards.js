@@ -24,6 +24,8 @@ assert(routing.includes('customerQuoteNeedsSplitCards'), 'list must split mixed 
 assert(routing.includes('production_line_set'), 'routing must expose production_line_set on list rows');
 assert(routing.includes('assertFloor2CardCanStartTimer'), 'accept must gate Floor 2 timer on stock');
 assert(read('server/lib/quoteProductionFloor2LineDeduct.js').includes('deductFloor2ForQuoteLineReady'), 'line ready must deduct Floor 2');
+assert(read('server/lib/quoteProductionFloor2LineDeduct.js').includes('resolveWarehouseFloor2LocationId'), 'Floor 2 stock must use configured Warehouse Floor 2 location');
+assert(!read('server/lib/showroomQuoteOrder.js').includes('warehouse_floor_2_staging'), 'showroom Floor 2 qty must not use legacy staging id');
 assert(read('server/lib/quoteProductionPartialComplete.js').includes('deductFloor2ForQuoteLineReady'), 'partial ready must call Floor 2 deduct');
 assert(read('server/lib/quoteProductionPartialComplete.js').includes('floor2_qty_capped'), 'partial ready must flag Floor 2 qty cap');
 assert(read('mobile-apps/shared/quoteFloor2QtyCapAlert.js').includes('floor2_qty_capped'), 'apps must alert when Floor 2 caps qty');

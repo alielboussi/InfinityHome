@@ -17,6 +17,8 @@ import {
 } from './quoteProductionOrderUi';
 import { displayQuoteFieldValue, formatQuoteLineQtyLabel } from './quoteArabicTranslate';
 import JobCompletedUnitsRow from './components/JobCompletedUnitsRow';
+import ConfirmTypeOkModal from './components/ConfirmTypeOkModal';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 function lineImageUrl(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
@@ -134,13 +136,15 @@ export function QuoteProductionWorkshopLineRows({
   orderOpen = false,
   allowPaintingHandoff = false,
   allowFloor1Handoff = false,
-  allowDeliveryHandoff = String(route || '').toLowerCase() !== 'carpentry',
+  allowDeliveryHandoff = true,
   dispositionMessage,
   onMarkReady,
   onHandoffWillStart,
   onHandoff,
   /** Same completed-qty stepper as manufacture jobs (Upholstery). */
   useCompletedQtyStepper = false,
+  /** Carpentry: + completes exactly one unit (destination + type OK). */
+  singleUnitPlusComplete = false,
   onSetCompleted,
 }) {
   const list = Array.isArray(lines) ? lines : [];
@@ -149,24 +153,43 @@ export function QuoteProductionWorkshopLineRows({
   const [qtyDraft, setQtyDraft] = useState('');
   const [confirmQty, setConfirmQty] = useState(null);
   const [handoffPick, setHandoffPick] = useState(null);
+  const [okHandoff, setOkHandoff] = useState(null);
+  const [busyLineKey, setBusyLineKey] = useState('');
 
   if (!list.length) return null;
 
+  const isCarpentryRoute = String(route || '').toLowerCase() === 'carpentry';
   const resolvedDispositionMessage =
     dispositionMessage
-    ?? (allowPaintingHandoff
+    ?? (allowPaintingHandoff || (isCarpentryRoute && allowDeliveryHandoff)
       ? tUi('quoteOrderCarpentryDispositionPrompt', locale)
       : (allowFloor1Handoff ? tUi('quoteOrderDispositionPrompt', locale) : ''));
 
-  const invokeHandoff = (line, target, qty) => {
+  const invokeHandoff = (line, target, qty, extra = {}) => {
     onHandoffWillStart?.(line, target, qty);
-    Promise.resolve(onHandoff?.(line, target, qty)).catch((err) => {
+    Promise.resolve(onHandoff?.(line, target, qty, extra)).catch((err) => {
       Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
     });
   };
 
+  const completeSingleUnit = async (line, target) => {
+    const key = String(line?.id || '');
+    if (!key || busyLineKey) return;
+    setBusyLineKey(key);
+    try {
+      const markResult = await onMarkReady?.(line, 1);
+      const readyQty = Math.max(1, Math.floor(Number(markResult?.ready_qty ?? 1) || 0));
+      await Promise.resolve(onHandoff?.(line, target, readyQty, { confirm_text: 'OK' }));
+    } catch (err) {
+      Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
+    } finally {
+      setBusyLineKey('');
+      setOkHandoff(null);
+    }
+  };
+
   const runHandoffPrompt = (line, qty) => {
-    const useModal = Boolean(allowPaintingHandoff);
+    const useModal = Boolean(allowPaintingHandoff || (isCarpentryRoute && allowDeliveryHandoff));
     if (useModal) {
       setHandoffPick({ line, qty });
       return;
@@ -250,11 +273,21 @@ export function QuoteProductionWorkshopLineRows({
             : String(displayQty);
         const title = `${qtyLead} × ${nameShown}`;
         const canMark = orderOpen && remaining > 0 && row.id;
+        const plusBusy = busyLineKey === key;
 
         return (
           <View key={key} style={styles.lineBlock}>
             <View style={styles.lineTitleRow}>
-              {useCompletedQtyStepper ? null : canMark ? (
+              {useCompletedQtyStepper ? null : singleUnitPlusComplete && canMark ? (
+                <Pressable
+                  style={[styles.plusBtn, plusBusy && styles.plusBtnDisabled]}
+                  disabled={plusBusy || Boolean(busyLineKey)}
+                  onPress={() => setHandoffPick({ line: row, qty: 1 })}
+                  accessibilityLabel={tUi('quoteLinePlusOneUnit', locale)}
+                >
+                  <MaterialCommunityIcons name="plus" size={26} color="#22c55e" />
+                </Pressable>
+              ) : !useCompletedQtyStepper && canMark ? (
                 <Pressable
                   style={styles.checkBox}
                   onPress={() => {
@@ -385,9 +418,45 @@ export function QuoteProductionWorkshopLineRows({
         onPick={(target) => {
           const payload = handoffPick;
           setHandoffPick(null);
-          if (payload?.line) invokeHandoff(payload.line, target, payload.qty);
+          if (!payload?.line) return;
+          const qtyHandoff = Math.max(1, Math.floor(Number(payload.qty) || 1));
+          if (singleUnitPlusComplete || isCarpentryRoute) {
+            setOkHandoff({ line: payload.line, target, qty: qtyHandoff });
+            return;
+          }
+          invokeHandoff(payload.line, target, qtyHandoff);
         }}
         onCancel={() => setHandoffPick(null)}
+      />
+      <ConfirmTypeOkModal
+        visible={Boolean(okHandoff)}
+        title={tUi('quoteLineHandoffTitle', locale)}
+        message={tUi('quoteLineCompleteOneUnitConfirm', locale)}
+        typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
+        confirmLabel={tUi('confirmCompletion', locale)}
+        cancelLabel={tUi('cancel', locale)}
+        textAlign={textAlign}
+        onCancel={() => setOkHandoff(null)}
+        onConfirm={() => {
+          if (!okHandoff?.line || !okHandoff?.target) return;
+          if (singleUnitPlusComplete) {
+            void completeSingleUnit(okHandoff.line, okHandoff.target);
+            return;
+          }
+          const key = String(okHandoff.line?.id || '');
+          const qty = Math.max(1, Math.floor(Number(okHandoff.qty) || 1));
+          if (key) setBusyLineKey(key);
+          Promise.resolve(
+            onHandoff?.(okHandoff.line, okHandoff.target, qty, { confirm_text: 'OK' }),
+          )
+            .catch((err) => {
+              Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
+            })
+            .finally(() => {
+              setBusyLineKey('');
+              setOkHandoff(null);
+            });
+        }}
       />
     </>
   );
@@ -408,6 +477,17 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   checkBoxSpacer: { width: 22 },
+  plusBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: '#22c55e',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  plusBtnDisabled: { opacity: 0.45 },
   thumbWrap: { marginTop: 8 },
   thumbWrapInline: { marginTop: 0 },
   thumb: { width: 72, height: 72, borderRadius: 8, backgroundColor: '#1e293b' },

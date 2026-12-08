@@ -4,8 +4,7 @@ import {
   quoteLineFloor2AssemblyId,
 } from '../../src/utils/quoteProductionLineSet.js';
 import { loadFloor2QtyMap } from './showroomQuoteOrder.js';
-
-const FLOOR2_LOC = 'warehouse_floor_2_staging';
+import { resolveWarehouseFloor2LocationId } from './warehouseProductionDeliveryStaging.js';
 
 async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
   const { data } = await sb
@@ -61,7 +60,11 @@ export async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
   const aid = quoteLineFloor2AssemblyId(rawItem);
   if (!aid) throw new Error('Floor 2 product is missing assembly id on this line.');
   const want = Math.max(1, Math.floor(Number(requestedQty) || 0));
-  const have = await loadAssemblyInventoryQty(sb, aid, FLOOR2_LOC);
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) {
+    throw new Error('Warehouse Floor 2 location is not configured — stock cannot be checked.');
+  }
+  const have = await loadAssemblyInventoryQty(sb, aid, floor2Id);
   if (have <= 0) {
     throw new Error('Not enough Floor 2 WIP stock for this product.');
   }
@@ -69,9 +72,9 @@ export async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
   if (take <= 0) {
     throw new Error('Not enough Floor 2 WIP stock for this product.');
   }
-  await adjustAssemblyInventory(sb, aid, FLOOR2_LOC, -take);
-  await recomputeWarehouseLocationStockServer(sb, FLOOR2_LOC);
-  const remaining = await loadAssemblyInventoryQty(sb, aid, FLOOR2_LOC);
+  await adjustAssemblyInventory(sb, aid, floor2Id, -take);
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  const remaining = await loadAssemblyInventoryQty(sb, aid, floor2Id);
   return { deducted: take, ready_qty: take, assembly_id: aid, remaining };
 }
 
@@ -79,5 +82,20 @@ export async function floor2AvailableForQuoteLine(sb, rawItem) {
   if (!isQuoteLineFloor2Wip(rawItem)) return null;
   const aid = quoteLineFloor2AssemblyId(rawItem);
   if (!aid) return 0;
-  return await loadAssemblyInventoryQty(sb, aid, FLOOR2_LOC);
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) return 0;
+  return await loadAssemblyInventoryQty(sb, aid, floor2Id);
+}
+
+/** Credit finished carpentry units back onto Warehouse Floor 2 (same assembly SKU). */
+export async function creditFloor2ForQuoteLineHandoff(sb, assemblyId, qty) {
+  const aid = String(assemblyId || '').trim();
+  const n = Math.max(1, Math.floor(Number(qty) || 1));
+  if (!aid) throw new Error('assembly_id required for Floor 2 credit.');
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) throw new Error('Warehouse Floor 2 location is not configured.');
+  await adjustAssemblyInventory(sb, aid, floor2Id, n);
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  const remaining = await loadAssemblyInventoryQty(sb, aid, floor2Id);
+  return { assembly_id: aid, credited: n, remaining, floor2_location_id: floor2Id };
 }

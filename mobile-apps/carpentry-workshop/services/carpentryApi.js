@@ -127,6 +127,7 @@ export async function completeCarpentryQuote(quoteId, {
   sendToPainting = false,
   productQty = 1,
   productionLineSet = null,
+  confirm_text: confirmText = 'OK',
 } = {}) {
   const dest = String(destination || 'delivery').toLowerCase() === 'floor1' ? 'floor1' : 'delivery';
   return warehouseMobileRequest('production-quote-complete', {
@@ -136,6 +137,7 @@ export async function completeCarpentryQuote(quoteId, {
     destination: deferDeliveryQueue || sendToPainting ? 'delivery' : dest,
     send_to_painting: Boolean(sendToPainting),
     product_qty: Math.max(1, Math.floor(Number(productQty) || 1)),
+    confirm_text: String(confirmText || 'OK').trim(),
     ...quoteCardPayload(productionLineSet),
   });
 }
@@ -173,13 +175,24 @@ export async function markCarpentryQuoteLineReady(quoteId, itemId, readyQty, { p
   });
 }
 
-export async function handoffCarpentryQuoteLine(quoteId, itemId, handoff, qty) {
+export async function setCarpentryQuoteLineCompletedCount(quoteId, itemId, completedQty, { productionLineSet = null } = {}) {
+  return warehouseMobileRequest('production-quote-line-set-completed', {
+    route: CARPENTRY_ROUTE,
+    quote_id: quoteId,
+    item_id: itemId,
+    completed_qty: completedQty,
+    ...quoteCardPayload(productionLineSet),
+  });
+}
+
+export async function handoffCarpentryQuoteLine(quoteId, itemId, handoff, qty, { confirm_text: confirmText = 'OK' } = {}) {
   return warehouseMobileRequest('production-quote-line-handoff', {
     route: CARPENTRY_ROUTE,
     quote_id: quoteId,
     item_id: itemId,
     handoff,
     qty,
+    confirm_text: String(confirmText || 'OK').trim(),
   });
 }
 

@@ -23,7 +23,6 @@ import {
   fetchPaintingProductionJobs,
   fetchPaintingReturnOrders,
   finishPaintingProductionJob,
-  pausePaintingProductionJob,
   resumePaintingProductionJob,
   setPaintingProductionJobUnitsCompleted,
 } from '../services/paintingApi';
@@ -31,7 +30,6 @@ import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import ProductionJobMaterialsModal from '../components/ProductionJobMaterialsModal';
 import { theme } from '../shared/theme';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
-import RunningJobElapsed from '../components/RunningJobElapsed';
 import JobMaterialsInlineList from '../shared/components/JobMaterialsInlineList';
 import { subscribeProductionRefresh } from '../lib/productionRefreshBus';
 import { RepairCard } from './WarehouseRepairsScreen';
@@ -41,7 +39,6 @@ import {
 } from '../shared/lib/repairReturnQueueUi';
 import {
   mergeJobInList,
-  optimisticPauseJobPatch,
   optimisticResumeJobPatch,
   optimisticSetUnitsCompletedPatch,
   serverJobPatchFromResponse,
@@ -72,13 +69,11 @@ function JobCard({
   busy,
   timerLocked,
   unitBusy,
-  onPause,
   onPlay,
   onFinish,
   onMaterials,
   onSetUnitsCompleted,
 }) {
-  const isRunning = job.status === 'running';
   const canPlay = job.status === 'ready' || job.status === 'paused';
   const isCompleted = job.status === 'completed';
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
@@ -157,15 +152,11 @@ function JobCard({
           {tUi('paintingJobSentBy', locale)}: {textForDisplay(sentBy, '—')}
         </Text>
       ) : null}
-      <View style={styles.timerRow}>
-        <Text style={styles.timerLabel}>{tUi('quoteOrderTimer', locale)}</Text>
-        <RunningJobElapsed job={job} style={styles.timerValue} />
-        <Text style={styles.statusChip}>
-          {isJobAwaitingDelivery(job)
-            ? tUi('upholsteryJobStatus_completedAwaitingDelivery', locale)
-            : tUi(`upholsteryJobStatus_${job.status}`, locale)}
-        </Text>
-      </View>
+      <Text style={[styles.statusChip, { marginBottom: 12 }]}>
+        {isJobAwaitingDelivery(job)
+          ? tUi('upholsteryJobStatus_completedAwaitingDelivery', locale)
+          : tUi(`upholsteryJobStatus_${job.status}`, locale)}
+      </Text>
 
       {!isCompleted ? (
         <JobCompletedUnitsRow
@@ -192,19 +183,6 @@ function JobCard({
           >
             <MaterialCommunityIcons name="play-circle" size={52} color="#22c55e" />
             <Text style={styles.iconCaption}>{tUi('quoteOrderAcceptStart', locale)}</Text>
-          </ProductionPressableHint>
-        ) : null}
-        {isRunning ? (
-          <ProductionPressableHint
-            hintKey="hintJobPause"
-            locale={locale}
-            textAlign={textAlign}
-            disabled={busy || Boolean(timerLocked)}
-            onPress={() => onPause(job.job_id || job.id)}
-            style={styles.iconBtn}
-          >
-            <MaterialCommunityIcons name="pause-circle" size={52} color="#f59e0b" />
-            <Text style={styles.iconCaption}>{tUi('quoteOrderPause', locale)}</Text>
           </ProductionPressableHint>
         ) : null}
         {!isCompleted ? (
@@ -293,13 +271,13 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
       setJobs(Array.isArray(jobList) ? jobList : []);
       setReturns(Array.isArray(returnList) ? returnList : []);
     } catch (e) {
-      setError(e?.message || tUi('upholsteryJobLoadFailed', locale));
+      setError(e?.message || 'Load failed');
       setJobs([]);
       setReturns([]);
     } finally {
       setLoading(false);
     }
-  }, [allowed, locale]);
+  }, [allowed]);
 
   useFocusEffect(
     useCallback(() => {
@@ -322,7 +300,7 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
     }
   };
 
-  const runOptimisticTimerOp = useCallback(async (jobId, mode) => {
+  const startPaintingJob = useCallback(async (jobId) => {
     const id = String(jobId || '').trim();
     if (!id || timerOpsRef.current.has(id)) return;
 
@@ -332,17 +310,14 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
       if (!job) return prev;
       applied = true;
       jobsSnapshotRef.current = prev;
-      const patch = mode === 'pause' ? optimisticPauseJobPatch(job) : optimisticResumeJobPatch();
-      return mergeJobInList(prev, id, patch);
+      return mergeJobInList(prev, id, optimisticResumeJobPatch());
     });
     if (!applied) return;
 
     timerOpsRef.current.add(id);
     setTimerBusyId(id);
     try {
-      const result = mode === 'pause'
-        ? await pausePaintingProductionJob(id)
-        : await resumePaintingProductionJob(id);
+      const result = await resumePaintingProductionJob(id);
       const serverPatch = serverJobPatchFromResponse(result);
       if (serverPatch) {
         setJobs((prev) => mergeJobInList(prev, id, serverPatch));
@@ -357,11 +332,7 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
   }, [locale]);
 
   const onPlay = (jobId) => {
-    void runOptimisticTimerOp(jobId, 'resume');
-  };
-
-  const onPause = (jobId) => {
-    void runOptimisticTimerOp(jobId, 'pause');
+    void startPaintingJob(jobId);
   };
 
   const onSetUnitsCompleted = useCallback(async (jobId, completedCount) => {
@@ -393,7 +364,7 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
 
   const completePaintingFinish = (jobId, destination) => {
     wrapJobBusy(jobId, async () => {
-      const result = await finishPaintingProductionJob(jobId, { destination });
+      const result = await finishPaintingProductionJob(jobId, { destination, confirm_text: 'OK' });
       const dest = result?.finish_destination || destination;
       const warn = String(result?.label_print_warning || '').trim();
       if (warn) {
@@ -460,8 +431,6 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
     runReturnOp(row, 'return-order-resume', {}, { timerAction: 'resume' });
   };
 
-  const onReturnPause = (row) => runReturnOp(row, 'return-order-pause', {}, { timerAction: 'pause' });
-
   const onReturnStop = (row) => {
     Alert.alert(
       tUi('repairCompleteConfirm', locale),
@@ -526,7 +495,6 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
                   textAlign={textAlign}
                   busy={busyId === `return:${row.id}`}
                   onPlay={onReturnPlay}
-                  onPause={onReturnPause}
                   onStop={onReturnStop}
                   onMaterials={(r) => setRepairMaterials(r)}
                 />
@@ -543,7 +511,6 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
               timerLocked={timerBusyId === String(jobRow.job_id || jobRow.id)}
               unitBusy={unitBusyId === String(jobRow.job_id || jobRow.id)}
               onPlay={onPlay}
-              onPause={onPause}
               onFinish={onFinish}
               onMaterials={(job) => setMaterialsJob(job)}
               onSetUnitsCompleted={onSetUnitsCompleted}

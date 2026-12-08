@@ -154,9 +154,15 @@ export async function setUpholsteryProductionJobUnitsCompleted(jobId, completedC
   return payload?.job || payload;
 }
 
-export async function finishUpholsteryProductionJob(jobId, { destination = 'delivery' } = {}) {
-  const dest = String(destination || 'delivery').toLowerCase() === 'floor1' ? 'floor1' : 'delivery';
-  return productionOp('upholstery-job-finish', { job_id: jobId, destination: dest });
+export async function finishUpholsteryProductionJob(
+  jobId,
+  { destination = 'floor1', confirm_text: confirmText = 'OK' } = {},
+) {
+  return productionOp('upholstery-job-finish', {
+    job_id: jobId,
+    destination: 'floor1',
+    confirm_text: String(confirmText || 'OK').trim(),
+  });
 }
 
 /** Lightweight preset refresh — same data as portal /warehouse-production-presets. */
@@ -589,13 +595,15 @@ export async function acceptUpholsteryQuote(quoteId, { productionLineSet = null 
   });
 }
 
-export async function completeUpholsteryQuote(quoteId, { destination = 'delivery', productionLineSet = null } = {}) {
-  const raw = String(destination || 'delivery').toLowerCase();
-  const dest = raw === 'floor1' ? 'floor1' : (raw === 'labels' || raw === 'label' || raw === 'print_labels' ? 'labels' : 'delivery');
+export async function completeUpholsteryQuote(
+  quoteId,
+  { destination = 'floor1', productionLineSet = null, confirm_text: confirmText = 'OK' } = {},
+) {
   return productionOp('production-quote-complete', {
     route: UPHOLSTERY_ROUTE,
     quote_id: quoteId,
-    destination: dest,
+    destination: 'floor1',
+    confirm_text: String(confirmText || 'OK').trim(),
     ...quoteCardPayload(productionLineSet),
   });
 }
@@ -626,13 +634,20 @@ export async function markUpholsteryQuoteLineReady(quoteId, itemId, readyQty, { 
   });
 }
 
-export async function handoffUpholsteryQuoteLine(quoteId, itemId, handoff, qty) {
+export async function handoffUpholsteryQuoteLine(
+  quoteId,
+  itemId,
+  handoff,
+  qty,
+  { confirm_text: confirmText = 'OK' } = {},
+) {
   return productionOp('production-quote-line-handoff', {
     route: UPHOLSTERY_ROUTE,
     quote_id: quoteId,
     item_id: itemId,
-    handoff,
+    handoff: 'floor1',
     qty,
+    confirm_text: String(confirmText || 'OK').trim(),
   });
 }
 

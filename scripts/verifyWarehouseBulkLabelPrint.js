@@ -100,11 +100,29 @@ const { pathToFileURL } = require('url');
   assert.strictEqual(sofa.dimWidth, 40);
   assert.strictEqual(sofa.dimHeight, 90);
 
+  const selectedOnly = buildWarehouseBulkLabelDialogRows(
+    [
+      { id: 'a1', name: 'Sofa', family_sku: 'SKU1' },
+      { id: 'a2', name: 'Chair' },
+      { id: 'a3', name: 'Table', family_sku: 'SKU3' },
+    ],
+    {
+      warehouseLocationId: loc,
+      finishedStockByAssembly: stock,
+      colorsByAssembly: new Map(),
+      selectedIds: new Set(['a1', 'a2', 'a3']),
+    },
+  );
+  assert.strictEqual(selectedOnly.length, 3);
+  assert.strictEqual(selectedOnly.find((r) => r.assemblyId === 'a2').sku, '');
+
   const farmPage = require('fs').readFileSync(
     path.join(__dirname, '../src/FarmWarehouse1Page.js'),
     'utf8',
   );
   assert(farmPage.includes('dimLength: job.dimLength'), 'farm bulk print sends product dimensions');
+  assert(farmPage.includes('bulkLabelSelected.forEach'), 'farm bulk dialog lists every selected product');
+  assert(!farmPage.includes('.filter((r) => r.assemblyId && r.sku && r.name)'), 'farm bulk must not drop selected products without SKU');
   const dialog = require('fs').readFileSync(
     path.join(__dirname, '../src/components/WarehouseCatalogBulkLabelDialog.js'),
     'utf8',

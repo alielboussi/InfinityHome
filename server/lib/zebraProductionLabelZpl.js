@@ -91,7 +91,11 @@ export function buildWarehouseProductionLabelZpl(opts = {}) {
   const imageQr = qrEscape(photoQrUrl || buildProductPhotoQrUrl(String(opts.sku || '').trim(), {
     photoFloor: opts.photoFloor ?? opts.photo_floor,
   }));
-  const companyLine = zplEscape(COMPANY_NAME);
+  const bannerRaw = String(opts.destinationBanner || opts.destination_banner || '').trim();
+  const reserveRaw = String(opts.reserveLine || opts.reserve_line || '').trim();
+  const companyLine = bannerRaw
+    ? zplEscape(`${COMPANY_NAME} — ${bannerRaw}`)
+    : (reserveRaw ? zplEscape(`${COMPANY_NAME} — ${reserveRaw}`) : zplEscape(COMPANY_NAME));
 
   const widthDots = mmToDots(widthMm, dpi);
   const layout = computeProductionLabelLayout({

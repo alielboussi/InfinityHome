@@ -19,6 +19,7 @@ import {
 } from './quoteProductionOrderUi';
 import { displayQuoteFieldValue, formatQuoteLineQtyLabel } from './quoteArabicTranslate';
 import JobCompletedUnitsRow from './components/JobCompletedUnitsRow';
+import ConfirmTypeOkModal from './components/ConfirmTypeOkModal';
 
 function lineImageUrl(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
@@ -137,7 +138,10 @@ export function QuoteProductionWorkshopLineRows({
   orderOpen = false,
   allowPaintingHandoff = false,
   allowFloor1Handoff = false,
-  allowDeliveryHandoff = String(route || '').toLowerCase() !== 'carpentry',
+  allowDeliveryHandoff = (() => {
+    const r = String(route || '').trim().toLowerCase();
+    return r !== 'carpentry' && r !== 'upholstery';
+  })(),
   dispositionMessage,
   onMarkReady,
   onHandoffWillStart,
@@ -152,10 +156,14 @@ export function QuoteProductionWorkshopLineRows({
   const [qtyDraft, setQtyDraft] = useState('');
   const [confirmQty, setConfirmQty] = useState(null);
   const [handoffPick, setHandoffPick] = useState(null);
+  const [okHandoff, setOkHandoff] = useState(null);
   const insets = useSafeAreaInsets();
   const modalBottom = { paddingBottom: kioskModalBottomPad(insets) };
 
   if (!list.length) return null;
+
+  const floor1OnlyHandoff =
+    String(route || '').trim().toLowerCase() === 'upholstery' && allowFloor1Handoff && !allowDeliveryHandoff;
 
   const resolvedDispositionMessage =
     dispositionMessage
@@ -163,14 +171,18 @@ export function QuoteProductionWorkshopLineRows({
       ? tUi('quoteOrderCarpentryDispositionPrompt', locale)
       : (allowFloor1Handoff ? tUi('quoteOrderDispositionPrompt', locale) : ''));
 
-  const invokeHandoff = (line, target, qty) => {
+  const invokeHandoff = (line, target, qty, extra = {}) => {
     onHandoffWillStart?.(line, target, qty);
-    Promise.resolve(onHandoff?.(line, target, qty)).catch((err) => {
+    Promise.resolve(onHandoff?.(line, target, qty, extra)).catch((err) => {
       Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
     });
   };
 
   const runHandoffPrompt = (line, qty) => {
+    if (floor1OnlyHandoff) {
+      setOkHandoff({ line, target: 'floor1', qty });
+      return;
+    }
     const useModal = Boolean(allowPaintingHandoff);
     if (useModal) {
       setHandoffPick({ line, qty });
@@ -393,6 +405,23 @@ export function QuoteProductionWorkshopLineRows({
           if (payload?.line) invokeHandoff(payload.line, target, payload.qty);
         }}
         onCancel={() => setHandoffPick(null)}
+      />
+      <ConfirmTypeOkModal
+        visible={Boolean(okHandoff)}
+        title={tUi('quoteLineHandoffTitle', locale)}
+        message={tUi('upholsteryHandoffFloor1Confirm', locale)}
+        typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
+        confirmLabel={tUi('quoteLineHandoffFloor1', locale)}
+        cancelLabel={tUi('cancel', locale)}
+        textAlign={textAlign}
+        onCancel={() => setOkHandoff(null)}
+        onConfirm={() => {
+          const payload = okHandoff;
+          setOkHandoff(null);
+          if (payload?.line) {
+            invokeHandoff(payload.line, payload.target || 'floor1', payload.qty, { confirm_text: 'OK' });
+          }
+        }}
       />
     </>
   );
