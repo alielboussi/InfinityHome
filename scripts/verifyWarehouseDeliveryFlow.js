@@ -489,12 +489,12 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'server/lib/quoteProductionRouting.js'), 'utf8')
-    .includes('createAndCreditCustomerOrderTempFloor1'),
+    .includes('creditCustomerOrderTempFloor1'),
   'quote Floor 1 complete must create a customer temp product when the order has no catalog assembly',
 );
 assert(
   fs.readFileSync(path.join(root, 'server/lib/paintingProductionJobs.js'), 'utf8')
-    .includes('createAndCreditCustomerOrderTempFloor1'),
+    .includes('creditCustomerOrderTempFloor1'),
   'painting Floor 1 complete must create a customer temp product',
 );
 assert(
