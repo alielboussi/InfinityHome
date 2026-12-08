@@ -70,6 +70,16 @@ export function farmProductHasFloor1Route(row) {
   return readFarmDeliveryRoutes(row).includes('floor1');
 }
 
+/** Farm catalog product with Floor 2 route — may appear on Floor 2 lists at qty 0. */
+export function farmProductHasFloor2Route(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const isFarm = meta.farm_catalog === true || meta.farm_warehouse_product === true
+    || row?.farm_catalog === true
+    || row?.farm_warehouse_product === true;
+  if (!isFarm) return false;
+  return readFarmDeliveryRoutes(row).includes('floor2');
+}
+
 export function farmProductDisplayName(product) {
   return String(
     product?.name

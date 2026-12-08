@@ -88,6 +88,21 @@ assert(farmView.includes('dim_length'), 'Factory to Farm catalog rows include pr
 assert(farmView.includes('debit_disabled'), 'Factory to Farm marks Floor 2 debit disabled when qty < 0');
 assert(farmView.includes('readWarehouseFloor2WipImageUrl'), 'Factory to Farm uses Floor 2 WIP images');
 assert(farmView.includes('copyFloor2IdentityForFarmProduct'), 'farm create must copy identity from matching Floor 2 SKU');
+assert(farmView.includes('warehouseAssemblyFloor2WipImageUrl'), 'farm images must use Floor 2 WIP only');
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('ensureWarehouseFloor2FromFarmCatalogCreate'),
+  'farm create must seed Floor 2 warehouse row at qty 0',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('factory_set_component'),
+  'farm Floor 2 mirror skips factory set components',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8').includes('farm_home_warehouse_id'),
+  'farm catalog records home warehouse on create',
+);
+assert(farmView.includes('warehouse_floor2_farm_mirror'), 'warehouse Floor 2 mirror flag for farm creates');
+assert(farmView.includes('resolveWarehouseFloor2PortalImageUrl'), 'Floor 2 portal must match farm image rules');
 
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
 assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
@@ -170,7 +185,11 @@ assert(
 assert(farmCreatePage.includes('Suggest a name'), 'warehouse product form offers Suggest a name');
 assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes length cm');
 assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');
+assert(farmCreatePage.includes('wh-farm-wip-photo'), 'farm create form allows optional product photo');
+assert(farmCreatePage.includes('wh-farm-qty'), 'farm product form includes stock qty');
+assert(farmCreatePage.includes('uploadWarehouseFloor2WipImage'), 'farm create uploads WIP photo after save');
 assert(farmCreatePage.includes('dim_length'), 'farm create form stores dim_length');
+assert(farmSave.includes('shouldWriteFarmQty'), 'farm save persists stock on create and edit');
 const farmSave = fs.readFileSync(path.join(root, 'src/services/warehouseCatalog.js'), 'utf8');
 assert(farmSave.includes('row.dim_length = dimLength'), 'farm product save persists dimensions');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
@@ -242,7 +261,11 @@ assert(farmSendUi.includes('formatWarehouseBoxAndUnitStock'), 'farm delivery sho
 const {
   assembliesWithMatchingSku,
   buildFarmWarehouseCandidates,
+  copyFloor2IdentityForFarmProduct,
+  farmImageUrl,
   findAssemblyBySkuInScope,
+  readWarehouseFloor2FarmMirror,
+  resolveWarehouseFloor2PortalImageUrl,
   isFarmCatalogAssembly,
   isFarmProductListedAtWarehouse,
 } = await import('../src/utils/farmWarehouseCatalogView.js');
@@ -295,6 +318,43 @@ assert(
 assert(farmRows[0].quantity === 2 && farmRows[0].farm_qty === 2, 'farm list must expose on-hand qty');
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: false })?.id === 'w1');
 assert(findAssemblyBySkuInScope([floor2, farmOnly], 'SKU-1', { farmCatalog: true })?.id === 'f1');
+const floor1Photo = {
+  id: 'w-photo',
+  family_sku: 'SKU-P',
+  image_url: 'https://example.com/floor1.jpg',
+  metadata: {},
+};
+const floor2Wip = {
+  ...floor1Photo,
+  metadata: { floor2_wip_image_url: 'https://example.com/wip.jpg' },
+};
+assert(!copyFloor2IdentityForFarmProduct(floor1Photo).image_url, 'farm create must not copy Floor 1 catalog photo');
+assert(
+  copyFloor2IdentityForFarmProduct(floor2Wip).image_url === 'https://example.com/wip.jpg',
+  'farm create copies Floor 2 WIP when present',
+);
+assert(!farmImageUrl(floor1Photo, []), 'farm list must not show Floor 1 photo without WIP');
+assert(farmImageUrl(floor2Wip, []) === 'https://example.com/wip.jpg', 'farm list shows Floor 2 WIP');
+const mirroredWarehouse = {
+  ...floor1Photo,
+  id: 'w-mirror',
+  metadata: { warehouse_floor2_farm_mirror: true },
+};
+assert(
+  !resolveWarehouseFloor2PortalImageUrl(mirroredWarehouse, []),
+  'mirrored Floor 2 must not use Floor 1 catalog photo',
+);
+const farmPeerP = {
+  id: 'f-p',
+  name: 'Farm Scarla',
+  family_sku: 'SKU-P',
+  metadata: { farm_catalog: true },
+};
+assert(
+  resolveWarehouseFloor2PortalImageUrl(mirroredWarehouse, [floor2Wip, farmPeerP]) === 'https://example.com/wip.jpg',
+  'mirrored Floor 2 uses same WIP as farm SKU family',
+);
+assert(readWarehouseFloor2FarmMirror(mirroredWarehouse), 'mirror flag readable');
 assert(assembliesWithMatchingSku([floor2, farmOnly], 'SKU-1').length === 2, 'same SKU must match farm and Floor 2 products');
 const sharedSkuStock = {
   assembly_id: 'f1',

@@ -10,6 +10,7 @@ import {
   readWarehouseFloor2WipFamilyImageUrl,
   readWarehouseFloor2WipImageUrl,
 } from '../utils/warehouseFloor2WipImage';
+import { resolveWarehouseFloor2PortalImageUrl } from '../utils/farmWarehouseCatalogView';
 import { rewriteLegacyStorageUrl } from '../utils/storageImageUrl';
 import { fileToSquareCatalogImage } from '../utils/squareCatalogImage';
 
@@ -43,6 +44,7 @@ export default function WarehouseFloor2WipThumbnail({
   assembly,
   imageKind = 'component',
   familyAssemblyIds,
+  allAssemblies = null,
   canEdit,
   onUpdated,
   onFamilyUpdated,
@@ -58,8 +60,9 @@ export default function WarehouseFloor2WipThumbnail({
   const rawUrl = isFamily
     ? readWarehouseFloor2WipFamilyImageUrl(assembly)
     : readWarehouseFloor2WipImageUrl(assembly);
-  const catalogFallback = String(assembly?.image_url || '').trim();
-  const resolvedUrl = rawUrl || catalogFallback;
+  const resolvedUrl = rawUrl || (isFamily
+    ? String(assembly?.image_url || '').trim()
+    : resolveWarehouseFloor2PortalImageUrl(assembly, allAssemblies));
   const displayUrl = resolvedUrl
     ? rewriteLegacyStorageUrl(resolvedUrl, { bucket: 'productimages' })
     : '';

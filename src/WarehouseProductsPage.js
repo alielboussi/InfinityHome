@@ -56,7 +56,11 @@ import {
   isUncategorizedWarehouseProduct,
 } from './utils/warehouseCatalogProductCompleteness';
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
-import { farmProductHasFloor1Route } from './utils/farmDeliveryRoutes';
+import { farmProductHasFloor1Route, farmProductHasFloor2Route } from './utils/farmDeliveryRoutes';
+import {
+  resolveWarehouseFloor2PortalImageUrl,
+  warehouseProductListedOnFloor2AtZero,
+} from './utils/farmWarehouseCatalogView';
 import { isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
@@ -422,7 +426,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const includeSets = !isIncompleteView && !isUncategorizedView;
     const base = (assemblies || []).filter((a) => {
       if (isWarehouseAccessorySubcategory(a)) return false;
-      if (isFarmCatalogAssembly(a)) return farmProductHasFloor1Route(a);
+      if (isFarmCatalogAssembly(a)) return farmProductHasFloor1Route(a) || farmProductHasFloor2Route(a);
       if (isWarehouseSetAssembly(a)) return includeSets;
       return true;
     });
@@ -554,6 +558,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     packets,
     warehouseCatalogProducts,
     warehouseSetStockContext.qtyById,
+    assemblies,
   ]);
 
   const filteredAssemblies = useMemo(() => {
@@ -578,6 +583,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         {
           qtyZero: qtyZeroActive,
           listOnFloor1WhenZero: farmProductHasFloor1Route(a),
+          listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies),
         },
       );
     };
@@ -599,6 +605,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     floorFilter,
     qtyZeroActive,
     floor2QtyById,
+    assemblies,
   ]);
 
   useEffect(() => {
@@ -1169,6 +1176,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                 : 0;
               const isSetRow = isWarehouseSetAssembly(assembly);
               const displayAsm = overlaySkuFamilyIdentity(assembly, assemblies);
+              const thumbAsm = floorFilter === 'floor2'
+                ? {
+                  ...displayAsm,
+                  image_url: resolveWarehouseFloor2PortalImageUrl(assembly, assemblies) || '',
+                }
+                : displayAsm;
               const factorySetLines = isSetRow
                 ? (factorySetLinesBySetId.get(String(assembly.id)) || [])
                 : [];
@@ -1202,8 +1215,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       <span className="warehouse-assembly-card__expand-icon" aria-hidden />
                     </button>
                     <WarehouseAssemblyThumbnail
-                      assembly={displayAsm}
-                      canEdit={canManage}
+                      assembly={thumbAsm}
+                      canEdit={canManage && floorFilter !== 'floor2'}
                       thumbSize="40mm"
                       onUpdated={handleAssemblyImageUpdated}
                       onError={(msg) => setError(msg)}

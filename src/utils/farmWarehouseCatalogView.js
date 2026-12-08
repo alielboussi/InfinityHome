@@ -1,6 +1,7 @@
 import {
   readWarehouseFloor2WipFamilyImageUrl,
   readWarehouseFloor2WipImageUrl,
+  warehouseAssemblyFloor2WipImageUrl,
 } from './warehouseFloor2WipImage.js';
 import { readFarmCatalogNumber } from './farmBoardCatalogNumber.js';
 import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
@@ -44,14 +45,57 @@ export function isFarmProductListedAtWarehouse(row, locationId, farmLocationId =
   return here > 0;
 }
 
+export const WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY = 'warehouse_floor2_farm_mirror';
+
 export function isFarmCatalogAssembly(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
   return meta.farm_catalog === true || meta.farm_warehouse_product === true;
 }
 
-export function farmCatalogMetadata(existing = {}) {
+export function readWarehouseFloor2FarmMirror(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return meta[WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY] === true;
+}
+
+/** Warehouse row tied to a farm-group catalog product (same SKU) — list on Floor 2 at qty 0. */
+export function warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies) {
+  if (!assembly?.id || isFarmCatalogAssembly(assembly)) return false;
+  const key = normalizeWarehouseSkuKey(assembly.family_sku);
+  if (!key) return false;
+  return (allAssemblies || []).some((row) => {
+    if (!row?.id || !isFarmCatalogAssembly(row)) return false;
+    return normalizeWarehouseSkuKey(row.family_sku) === key;
+  });
+}
+
+export function warehouseProductListedOnFloor2AtZero(assembly, allAssemblies, { skipSetComponentIds } = {}) {
+  if (!assembly?.id) return false;
+  const skipIds = skipSetComponentIds instanceof Set ? skipSetComponentIds : null;
+  if (skipIds?.has(String(assembly.id))) return false;
+  if (readWarehouseFloor2FarmMirror(assembly)) return true;
+  if (isFarmCatalogAssembly(assembly)) {
+    return readFarmDeliveryRoutes(assembly).includes('floor2');
+  }
+  return warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies);
+}
+
+export const FARM_HOME_WAREHOUSE_ID_META_KEY = 'farm_home_warehouse_id';
+export const FARM_HOME_WAREHOUSE_KEY_META_KEY = 'farm_home_warehouse_key';
+
+export function readFarmHomeWarehouseId(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return String(meta[FARM_HOME_WAREHOUSE_ID_META_KEY] || '').trim();
+}
+
+export function farmCatalogMetadata(existing = {}, { farmHomeWarehouseId, farmHomeWarehouseKey } = {}) {
   const meta = existing && typeof existing === 'object' ? { ...existing } : {};
   meta.farm_catalog = true;
+  if (farmHomeWarehouseId) {
+    meta[FARM_HOME_WAREHOUSE_ID_META_KEY] = String(farmHomeWarehouseId);
+  }
+  if (farmHomeWarehouseKey) {
+    meta[FARM_HOME_WAREHOUSE_KEY_META_KEY] = String(farmHomeWarehouseKey).toLowerCase();
+  }
   return meta;
 }
 
@@ -60,14 +104,32 @@ export function farmImageUrl(assembly, allAssemblies = null) {
     const fromFamily = warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies);
     if (fromFamily) return fromFamily;
   }
-  const wip = readWarehouseFloor2WipImageUrl(assembly) || readWarehouseFloor2WipFamilyImageUrl(assembly);
+  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
   if (wip) return wip;
-  const direct = String(assembly?.image_url || assembly?.thumbnail_url || '').trim();
-  if (direct) return direct;
-  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
-  const fromMeta = String(meta.image_url || meta.photo_url || '').trim();
-  if (fromMeta) return fromMeta;
   return '';
+}
+
+/**
+ * Floor 2 portal / WIP thumbnails — farm-mirrored SKUs use the same source as the farm list, not Floor 1 image_url.
+ */
+export function resolveWarehouseFloor2PortalImageUrl(assembly, allAssemblies = null) {
+  if (!assembly?.id) return '';
+  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
+  if (wip) return wip;
+  const peers = allAssemblies || [];
+  if (warehouseProductListedOnFloor2AtZero(assembly, peers)) {
+    const fromFarm = farmImageUrl(assembly, peers);
+    if (fromFarm) return fromFarm;
+    const key = normalizeWarehouseSkuKey(assembly.family_sku);
+    if (key) {
+      const farmPeer = peers.find((row) => (
+        isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key
+      ));
+      if (farmPeer) return farmImageUrl(farmPeer, peers) || '';
+    }
+    return '';
+  }
+  return String(assembly?.image_url || assembly?.thumbnail_url || '').trim();
 }
 
 function isExcludedFromFarmList(assembly) {
@@ -239,9 +301,8 @@ export function copyFloor2IdentityForFarmProduct(floor2Asm, current = {}) {
   if (!floor2Asm) return current;
   const name = String(current.name || '').trim() || String(floor2Asm.name || '').trim();
   const category_id = current.category_id || floor2Asm.category_id || null;
-  const image_url = String(current.image_url || '').trim()
-    || String(floor2Asm.image_url || floor2Asm.thumbnail_url || '').trim()
-    || null;
+  const wipImage = warehouseAssemblyFloor2WipImageUrl(floor2Asm);
+  const image_url = String(current.image_url || '').trim() || wipImage || null;
   return {
     ...current,
     name,

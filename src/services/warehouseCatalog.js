@@ -47,6 +47,10 @@ import {
   warehouseSkuInsertErrorMessage,
 } from '../utils/farmWarehouseCatalogView.js';
 import { normalizeFarmCatalogNumber } from '../utils/farmBoardCatalogNumber.js';
+import {
+  assembliesWithMatchingSkuFromList,
+  pickSkuFamilyIdentitySource,
+} from '../utils/warehouseSkuFamilyIdentity.js';
 
 const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v2';
 
@@ -741,12 +745,20 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   });
 
   let farmFloor2Match = null;
+  let farmHomeWarehouseKey = '';
   if (isFarmPortal && !id) {
     const { data: skuPeers, error: skuPeerErr } = await db
       .from(ASSEMBLIES)
       .select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height, units_per_carton');
     if (skuPeerErr) throw new Error(skuPeerErr.message || 'Failed to match Floor 2 SKU');
-    farmFloor2Match = findAssemblyBySkuInScope(skuPeers || [], familySku, { farmCatalog: false });
+    const skuFamilyPeers = assembliesWithMatchingSkuFromList(skuPeers || [], familySku);
+    const identitySource = pickSkuFamilyIdentitySource(skuFamilyPeers);
+    farmFloor2Match = identitySource && !isFarmCatalogAssembly(identitySource)
+      ? identitySource
+      : findAssemblyBySkuInScope(skuPeers || [], familySku, { farmCatalog: false });
+    const { data: homeLocRows } = await db.from('locations').select('id, name, metadata');
+    const farmStockLoc = resolveFarmGroupStockLocation(homeLocRows || [], warehouseLocationId);
+    farmHomeWarehouseKey = String(farmStockLoc?.key || 'farm').toLowerCase();
   }
 
   if (!isSet) {
@@ -790,6 +802,10 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     ...(isFarmPortal && !id ? {
       metadata: farmCatalogMetadata(
         farmCatalogNumber ? { farm_catalog_number: farmCatalogNumber } : {},
+        {
+          farmHomeWarehouseId: warehouseLocationId,
+          farmHomeWarehouseKey: farmHomeWarehouseKey || 'farm',
+        },
       ),
     } : {}),
   };
@@ -907,27 +923,57 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     }
   }
 
-  if (!id && !isSet && isFarmPortal) {
-    const { data: existingMeta } = await db.from(ASSEMBLIES).select('metadata').eq('id', assemblyId).maybeSingle();
-    const { error: farmMetaErr } = await db.from(ASSEMBLIES).update({
-      metadata: farmCatalogMetadata(
-        existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {},
-      ),
-      updated_at: new Date().toISOString(),
-    }).eq('id', assemblyId);
-    if (farmMetaErr) throw new Error(farmMetaErr.message || 'Failed to tag farm catalog product');
+  let warehouseFloor2AssemblyId = null;
+  if (!isSet && isFarmPortal) {
     const { data: locRows } = await db.from('locations').select('id, name');
-    const farmLocationId = warehouseLocationId
-      || resolveFarmGroupStockLocation(locRows || [], '')?.id;
-    const farmQtyRaw = payload?.farm_qty;
-    const farmQtyParsed = Math.floor(Number(farmQtyRaw));
-    const farmQty = String(farmQtyRaw ?? '').trim() === '' || !Number.isFinite(farmQtyParsed)
-      ? 1
-      : Math.max(0, farmQtyParsed);
-    if (!farmLocationId) {
-      throw new Error('Farm Warehouse 1 location is missing — product was created but stock was not stored.');
+    const farmStockLoc = resolveFarmGroupStockLocation(locRows || [], warehouseLocationId);
+    const farmLocationId = farmStockLoc?.id ? String(farmStockLoc.id) : '';
+    if (!id) {
+      const { data: existingMeta } = await db.from(ASSEMBLIES).select('metadata').eq('id', assemblyId).maybeSingle();
+      const prevMeta = existingMeta?.metadata && typeof existingMeta.metadata === 'object'
+        ? existingMeta.metadata
+        : {};
+      const { error: farmMetaErr } = await db.from(ASSEMBLIES).update({
+        metadata: farmCatalogMetadata(prevMeta, {
+          farmHomeWarehouseId: farmLocationId || warehouseLocationId,
+          farmHomeWarehouseKey: farmStockLoc?.key || farmHomeWarehouseKey || 'farm',
+        }),
+        updated_at: new Date().toISOString(),
+      }).eq('id', assemblyId);
+      if (farmMetaErr) throw new Error(farmMetaErr.message || 'Failed to tag farm catalog product');
     }
-    await setWarehouseAssemblyQuantity(assemblyId, farmLocationId, farmQty);
+    const shouldWriteFarmQty = !id
+      || Object.prototype.hasOwnProperty.call(payload || {}, 'farm_qty');
+    if (shouldWriteFarmQty) {
+      const farmQtyRaw = payload?.farm_qty;
+      const farmQtyParsed = Math.floor(Number(farmQtyRaw));
+      const farmQty = String(farmQtyRaw ?? '').trim() === '' || !Number.isFinite(farmQtyParsed)
+        ? (!id ? 1 : 0)
+        : Math.max(0, farmQtyParsed);
+      if (!farmLocationId) {
+        throw new Error('Farm group warehouse location is missing — stock was not stored. Run node scripts/ensureFarmWarehouseLocation.js');
+      }
+      await setWarehouseAssemblyQuantity(assemblyId, farmLocationId, farmQty);
+    }
+    if (!id) {
+      try {
+        const { ensureWarehouseFloor2FromFarmCatalogCreate } = await import('../utils/carpentryCatalogMutations');
+        const mirror = await ensureWarehouseFloor2FromFarmCatalogCreate(db, {
+          farmAssemblyId: assemblyId,
+          familySku,
+        });
+        if (mirror?.skipped !== 'factory_set_component') {
+          warehouseFloor2AssemblyId = mirror?.warehouse_assembly_id
+            ? String(mirror.warehouse_assembly_id)
+            : null;
+        }
+      } catch (floor2MirrorErr) {
+        console.warn(
+          '[saveWarehouseAssembly] Floor 2 mirror after farm create failed:',
+          floor2MirrorErr?.message || floor2MirrorErr,
+        );
+      }
+    }
   }
 
   if (!id && !isSet && createPortal === 'warehouse-floor-2') {
@@ -960,7 +1006,11 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   }
 
   invalidateWarehouseCatalogCache();
-  return { ...row, id: assemblyId };
+  return {
+    ...row,
+    id: assemblyId,
+    ...(warehouseFloor2AssemblyId ? { warehouse_floor2_assembly_id: warehouseFloor2AssemblyId } : {}),
+  };
 }
 
 /** Sets on Floor 1: target qty consumes component stock per factory recipe. */

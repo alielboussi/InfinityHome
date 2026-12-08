@@ -1,10 +1,7 @@
 import { isFarmCatalogAssembly } from './farmWarehouseCatalogView.js';
 import { normalizeWarehouseProductSku, normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 import { mergeWarehouseFloor2WipImageMetadata } from './warehouseFloor2WipImage.js';
-import {
-  readWarehouseFloor2WipFamilyImageUrl,
-  readWarehouseFloor2WipImageUrl,
-} from './warehouseFloor2WipImage.js';
+import { warehouseAssemblyFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
 
 /** Fields kept in sync across farm + floor assemblies that share family_sku. */
 export const WAREHOUSE_SKU_FAMILY_IDENTITY_KEYS = Object.freeze([
@@ -30,9 +27,7 @@ export function pickSkuFamilyIdentitySource(peers) {
   if (!list.length) return null;
   const warehousePeers = list.filter((row) => !isFarmCatalogAssembly(row));
   const pool = warehousePeers.length ? warehousePeers : list;
-  const withWip = pool.find(
-    (row) => readWarehouseFloor2WipImageUrl(row) || readWarehouseFloor2WipFamilyImageUrl(row),
-  );
+  const withWip = pool.find((row) => warehouseAssemblyFloor2WipImageUrl(row));
   return withWip || pool[0] || list[0];
 }
 
@@ -51,11 +46,7 @@ export function warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies) {
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
   const source = resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies || peers);
   if (!source) return '';
-  return (
-    readWarehouseFloor2WipImageUrl(source)
-    || readWarehouseFloor2WipFamilyImageUrl(source)
-    || String(source.image_url || source.thumbnail_url || '').trim()
-  );
+  return warehouseAssemblyFloor2WipImageUrl(source);
 }
 
 /** Overlay shared identity from SKU family for list display (keeps row id / farm metadata). */

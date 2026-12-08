@@ -18,13 +18,21 @@ import {
   isWarehouseSetRecipeLocation,
   warehouseCatalogAllowsSetCreate,
 } from '../../src/constants/warehouseShowroomLocations.js';
-import { resolveFarmWarehouse1Location } from '../../src/constants/farmWarehouseLocations.js';
+import {
+  resolveFarmGroupStockLocation,
+  resolveFarmWarehouse1Location,
+} from '../../src/constants/farmWarehouseLocations.js';
 import {
   copyFloor2IdentityForFarmProduct,
   farmCatalogMetadata,
   findAssemblyBySkuInScope,
+  isFarmCatalogAssembly,
   messageForSharedSkuInsertError,
 } from '../../src/utils/farmWarehouseCatalogView.js';
+import {
+  assembliesWithMatchingSkuFromList,
+  pickSkuFamilyIdentitySource,
+} from '../../src/utils/warehouseSkuFamilyIdentity.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import { farmProductHasFloor1Route } from '../../src/utils/farmDeliveryRoutes.js';
 import {
@@ -855,11 +863,27 @@ export async function saveAssemblyForMobile(sb, payload) {
     dim_height: dimHeight,
     created_at: now,
     updated_at: now,
-    ...(isFarmPortal ? { metadata: farmCatalogMetadata({}) } : {}),
+    ...(isFarmPortal ? {
+      metadata: farmCatalogMetadata({}, {
+        farmHomeWarehouseId: warehouseLocationId,
+        farmHomeWarehouseKey: 'farm',
+      }),
+    } : {}),
   };
   if (isFarmPortal) {
+    const { data: locRows } = await sb.from('locations').select('id, name, metadata');
+    const farmStockLoc = resolveFarmGroupStockLocation(locRows || [], warehouseLocationId);
+    row.metadata = farmCatalogMetadata(row.metadata || {}, {
+      farmHomeWarehouseId: farmStockLoc?.id || warehouseLocationId,
+      farmHomeWarehouseKey: farmStockLoc?.key || 'farm',
+    });
     const { data: skuRows } = await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height');
-    const floor2 = findAssemblyBySkuInScope(skuRows || [], familySku, { farmCatalog: false });
+    const identitySource = pickSkuFamilyIdentitySource(
+      assembliesWithMatchingSkuFromList(skuRows || [], familySku),
+    );
+    const floor2 = identitySource && !isFarmCatalogAssembly(identitySource)
+      ? identitySource
+      : findAssemblyBySkuInScope(skuRows || [], familySku, { farmCatalog: false });
     const copied = copyFloor2IdentityForFarmProduct(floor2, {
       name: row.name,
       category_id: row.category_id,
@@ -899,13 +923,21 @@ export async function saveAssemblyForMobile(sb, payload) {
 
   if (isFarmPortal) {
     const { data: existingMeta } = await sb.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+    const farmStockLoc = resolveFarmGroupStockLocation(
+      (await sb.from('locations').select('id, name, metadata')).data || [],
+      warehouseLocationId,
+    );
     await sb.from(ASSEMBLIES).update({
       metadata: farmCatalogMetadata(
         existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {},
+        {
+          farmHomeWarehouseId: farmStockLoc?.id || warehouseLocationId,
+          farmHomeWarehouseKey: farmStockLoc?.key || 'farm',
+        },
       ),
       updated_at: now,
     }).eq('id', id);
-    const farmId = String(warehouseLocationId || '').trim();
+    const farmId = String(farmStockLoc?.id || warehouseLocationId || '').trim();
     const farmQty = Math.max(0, Math.floor(Number(payload?.farm_qty ?? payload?.quantity ?? 0) || 0));
     if (farmId) {
       await sb.from('warehouse_assembly_inventory').upsert({
@@ -915,6 +947,11 @@ export async function saveAssemblyForMobile(sb, payload) {
         updated_at: now,
       }, { onConflict: 'assembly_id,location_id' });
     }
+    const { ensureWarehouseFloor2FromFarmCatalogCreate } = await import('../../src/utils/carpentryCatalogMutations.js');
+    await ensureWarehouseFloor2FromFarmCatalogCreate(sb, {
+      farmAssemblyId: id,
+      familySku,
+    });
   }
 
   return row;

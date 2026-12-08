@@ -5,6 +5,8 @@ import './kitwe-catalog-page.css';
 import { canManageCatalog, getCurrentUser } from './accessControl';
 import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './utils/warehouseFloor2WipImage';
+import { parseCarpentryMeta } from './utils/carpentryCatalogView';
+import { warehouseProductListedOnFloor2AtZero } from './utils/farmWarehouseCatalogView';
 import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import {
@@ -224,7 +226,11 @@ export default function WarehouseFloor2Page({
       .filter((group) => {
         const asm = assemblyById.get(String(group.assemblyIds?.[0] || ''));
         if (isWarehouseAccessorySubcategory(asm)) return false;
-        return Math.max(0, Number(group.totalQty) || 0) > 0;
+        const qty = Math.max(0, Number(group.totalQty) || 0);
+        if (qty > 0) return true;
+        if (!asm) return false;
+        if (parseCarpentryMeta(asm).selected) return true;
+        return warehouseProductListedOnFloor2AtZero(asm, [...assemblyById.values()]);
       }),
     [displayFloor2Stock, assemblyById],
   );
@@ -537,6 +543,7 @@ export default function WarehouseFloor2Page({
                   <div className="kitwe-catalog-product-row__wip">
                     <WarehouseFloor2WipThumbnail
                       assembly={asm || { id: aid, name: group.familyBase, metadata: {} }}
+                      allAssemblies={[...assemblyById.values()]}
                       canEdit={canManage}
                       compactLabel="WIP"
                       onUpdated={handleAssemblyImageUpdated}

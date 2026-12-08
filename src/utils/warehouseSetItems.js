@@ -33,6 +33,13 @@ export function collectSetComponentAssemblyIds(setItems) {
 }
 
 /** Set components in the factory floor recipe (Floors catalog — not Kitwe/Lusaka showroom kits). */
+/** True when this product assembly is a line on a factory set recipe (Floor 1 sets). */
+export function isFactorySetComponentAssemblyId(assemblyId, setItems, locationId = WAREHOUSE_FACTORY_LOCATION_ID) {
+  const id = String(assemblyId || '').trim();
+  if (!id) return false;
+  return collectFactorySetComponentAssemblyIds(setItems, locationId).has(id);
+}
+
 export function collectFactorySetComponentAssemblyIds(
   setItems,
   locationId = WAREHOUSE_FACTORY_LOCATION_ID,

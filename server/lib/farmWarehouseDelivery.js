@@ -4,6 +4,7 @@ import {
   farmGroupWarehouseDefForLocation,
   listFarmGroupWarehouseLocations,
   listFarmWarehouseLocations,
+  resolveFarmGroupStockLocation,
   resolveFarmWarehouse1Location,
 } from '../../src/constants/farmWarehouseLocations.js';
 import {
@@ -18,7 +19,7 @@ import {
   messageForSharedSkuInsertError,
 } from '../../src/utils/farmWarehouseCatalogView.js';
 import { normalizeWarehouseProductSku, normalizeWarehouseSkuKey } from '../../src/utils/warehouseScanResolver.js';
-import { readWarehouseFloor2WipImageUrl } from '../../src/utils/warehouseFloor2WipImage.js';
+import { warehouseAssemblyFloor2WipImageUrl } from '../../src/utils/warehouseFloor2WipImage.js';
 import { allocateFarmDeliveryNumber } from './warehouseFarmDeliveryNumber.js';
 import { allocateFarmReturnNumber, parseFarmReturnSequence } from './warehouseFarmReturnNumber.js';
 import { adjustAssemblyStock, getAssemblyStockQty } from './warehouseReturnStock.js';
@@ -114,6 +115,8 @@ async function insertFinishedProduct(sb, {
   dimHeight,
   unitsPerCarton,
   turkishName,
+  farmHomeWarehouseId,
+  farmHomeWarehouseKey,
 }) {
   const familySku = normalizeWarehouseProductSku(sku);
   if (!familySku) throw new Error('SKU is required.');
@@ -122,7 +125,10 @@ async function insertFinishedProduct(sb, {
   const now = new Date().toISOString();
   const id = newUuid();
   let metadata = farmCatalog
-    ? farmCatalogMetadata(sourceMetadata && typeof sourceMetadata === 'object' ? sourceMetadata : {})
+    ? farmCatalogMetadata(
+      sourceMetadata && typeof sourceMetadata === 'object' ? sourceMetadata : {},
+      { farmHomeWarehouseId, farmHomeWarehouseKey },
+    )
     : warehouseProductMetadataFromFarm(sourceMetadata);
   if (!farmCatalog) {
     delete metadata.farm_catalog;
@@ -268,7 +274,7 @@ async function insertWarehouseCloneFromFarm(sb, farmAsm, line) {
     const row = await insertFinishedProduct(sb, {
       name: line?.name || farmAsm?.name,
       sku,
-      imageUrl: farmImageUrl(farmAsm || {}) || farmAsm?.image_url || farmAsm?.thumbnail_url,
+      imageUrl: warehouseAssemblyFloor2WipImageUrl(farmAsm || {}) || null,
       categoryId: farmAsm?.category_id,
       farmCatalog: false,
       sourceMetadata: farmAsm?.metadata,
@@ -333,7 +339,7 @@ async function findOrCreateFarmAssemblyFromWarehouse(sb, warehouseAsm, line) {
   return insertFinishedProduct(sb, {
     name: line?.name || warehouseAsm?.name,
     sku,
-    imageUrl: farmImageUrl(warehouseAsm || {}) || warehouseAsm?.image_url,
+    imageUrl: warehouseAssemblyFloor2WipImageUrl(warehouseAsm || {}) || null,
     categoryId: warehouseAsm?.category_id,
     farmCatalog: true,
     sourceMetadata: warehouseAsm?.metadata,
@@ -583,12 +589,18 @@ export async function createFarmCatalogProduct(sb, {
     dim_width: parsedWidth,
     dim_height: parsedHeight,
   });
+  const farmStockLoc = resolveFarmGroupStockLocation(
+    (await sb.from('locations').select('id, name, metadata')).data || [],
+    farmId,
+  );
   const created = await insertFinishedProduct(sb, {
     name: copied.name,
     sku: familySku,
     imageUrl: copied.image_url,
     categoryId: copied.category_id,
     farmCatalog: true,
+    farmHomeWarehouseId: farmStockLoc?.id || farmId,
+    farmHomeWarehouseKey: farmStockLoc?.key || 'farm',
     dimLength: copied.dim_length,
     dimWidth: copied.dim_width,
     dimHeight: copied.dim_height,
@@ -602,6 +614,11 @@ export async function createFarmCatalogProduct(sb, {
     await adjustAssemblyStock(sb, created.id, farmId, qty);
     await recomputeWarehouseLocationStockServer(sb, farmId);
   }
+  const { ensureWarehouseFloor2FromFarmCatalogCreate } = await import('../../src/utils/carpentryCatalogMutations.js');
+  await ensureWarehouseFloor2FromFarmCatalogCreate(sb, {
+    farmAssemblyId: created.id,
+    familySku,
+  });
   return {
     assembly: created,
     assembly_id: created.id,
