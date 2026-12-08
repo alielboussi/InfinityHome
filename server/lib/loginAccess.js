@@ -144,16 +144,25 @@ export async function assertLoginAllowed(authUser) {
     const now = new Date().toISOString();
 
     if (!snap.exists) {
+      const byEmail = await getLoginAccessRecord(null, email);
+      const inheritedAccess = byEmail?.id && byEmail.id !== uid && byEmail.mobile_access
+        ? normalizeMobileAccessGrant(byEmail.mobile_access, email)
+        : defaultMobileAccessGrant();
+      const inheritedDisplayName = byEmail?.mobile_display_name || byEmail?.display_name || null;
       await ref.set({
         uid,
         email,
-        display_name: displayName,
-        login_enabled: true,
+        display_name: displayName || byEmail?.display_name || null,
+        mobile_display_name: inheritedDisplayName,
+        login_enabled: byEmail?.login_enabled !== false,
         created_at: now,
         updated_at: now,
         last_seen_at: now,
-        mobile_access: defaultMobileAccessGrant(),
+        mobile_access: inheritedAccess,
       });
+      if (byEmail?.login_enabled === false || byEmail?.access_revoked === true) {
+        throw disabledError();
+      }
       return { uid, email, login_enabled: true };
     }
 

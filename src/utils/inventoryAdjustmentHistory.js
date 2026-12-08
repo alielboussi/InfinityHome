@@ -1,5 +1,5 @@
 import { collapseOpeningStockRows } from './computedInventoryQty';
-import { resolveAdjustmentDelta } from './inventoryVarianceAdjustments';
+import { resolveAdjustmentDelta } from './inventoryVarianceAdjustments.js';
 import { dedupeInventoryRows } from './inventoryApi';
 import { getMaxSetQty } from './setInventoryUtils';
 

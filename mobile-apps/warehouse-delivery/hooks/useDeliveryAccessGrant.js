@@ -26,12 +26,15 @@ export function useDeliveryAccessGrant() {
   const [allowed, setAllowed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [bootstrapped, setBootstrapped] = useState(false);
+  /** @type {'unknown' | 'verify_failed' | 'delivery_off' | 'ok'} */
+  const [accessBlockReason, setAccessBlockReason] = useState('unknown');
   const [accessHint, setAccessHint] = useState('');
   const lastForegroundRefreshRef = useRef(0);
 
   const refresh = useCallback(async ({ background = false } = {}) => {
     if (!background) setLoading(true);
     if (!background) setAccessHint('');
+    if (!background) setAccessBlockReason('unknown');
     try {
       await waitForFirebaseAuthReady();
       await ensureFirebaseAuthToken(false);
@@ -44,6 +47,7 @@ export function useDeliveryAccessGrant() {
           const fallbackGrant = buildDeliveryAppAdminFallbackGrant();
           setGrant(fallbackGrant);
           setAllowed(true);
+          setAccessBlockReason('ok');
           setAccessHint(
             formatAccessHint(
               access.error,
@@ -55,8 +59,10 @@ export function useDeliveryAccessGrant() {
         }
         setAllowed(false);
         if (access.reason === 'disabled') {
+          setAccessBlockReason('delivery_off');
           setAccessHint(formatAccessHint(access.error, 'Your account has been disabled.'));
         } else {
+          setAccessBlockReason('verify_failed');
           setAccessHint(formatAccessHint(access.error, 'Could not verify login. Check connection and try again.'));
         }
         return;
@@ -75,14 +81,18 @@ export function useDeliveryAccessGrant() {
       setProductionAppDisplayName(name);
       if (name) setUserDisplayName(name);
 
-      const nextAllowed = evaluateWarehouseDeliveryDriverAppAccess(nextGrant, email);
+      const serverDeliveryAllowed = user.delivery_app_allowed === true;
+      const clientDeliveryAllowed = evaluateWarehouseDeliveryDriverAppAccess(nextGrant, email);
+      const nextAllowed = serverDeliveryAllowed || clientDeliveryAllowed;
       setAllowed(nextAllowed);
 
       if (!nextAllowed) {
+        setAccessBlockReason('delivery_off');
         setAccessHint(
           'Delivery app access is off. On the web, open User Access → Delivery, enable Warehouse Delivery (Android), Save, then tap Check access again.',
         );
       } else {
+        setAccessBlockReason('ok');
         prefetchDeliveryDrivers();
       }
     } finally {
@@ -107,6 +117,7 @@ export function useDeliveryAccessGrant() {
         setUserDisplayName('');
         setGrant(defaultMobileAccessGrant());
         setAccessHint('');
+        setAccessBlockReason('unknown');
         invalidateDeliveryDriversCache();
         setLoading(false);
         setBootstrapped(true);
@@ -139,5 +150,6 @@ export function useDeliveryAccessGrant() {
     allowed,
     refresh,
     accessHint,
+    accessBlockReason,
   };
 }

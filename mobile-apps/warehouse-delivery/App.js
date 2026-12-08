@@ -43,6 +43,7 @@ function MainStack({ navigationRef }) {
     allowed,
     refresh,
     accessHint,
+    accessBlockReason,
   } = useDeliveryAccessGrant();
 
   useDeliveryPushNotifications(navigationRef, { allowed });
@@ -62,6 +63,7 @@ function MainStack({ navigationRef }) {
             allowed={allowed}
             onRefreshAccess={() => refresh({ background: false })}
             accessHint={accessHint}
+            accessBlockReason={accessBlockReason}
             accessBooting={accessBooting}
           />
         )}

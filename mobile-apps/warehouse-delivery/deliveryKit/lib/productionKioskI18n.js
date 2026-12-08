@@ -1125,6 +1125,10 @@ const UI_STRINGS = {
   deliveryFarmDone: { en: 'Done', ar: 'تم' },
   deliveryQtyShort: { en: 'Qty {n}', ar: 'الكمية {n}' },
   deliveryAccessDenied: { en: 'You do not have access to Delivery.', ar: 'ليست لديك صلاحية تطبيق التسليم.' },
+  deliveryAccessVerifyFailed: {
+    en: 'Could not load your access from the server.',
+    ar: 'تعذر تحميل صلاحياتك من الخادم.',
+  },
   deliveryBoxesOnTruck: { en: 'Boxes on truck', ar: 'الصناديق على الشاحنة' },
   deliverySessionRenewed: { en: 'Session renewed — continue scanning.', ar: 'تم تجديد الجلسة — تابع المسح.' },
   deliverySetNeedOneComponent: { en: 'Select at least one set component for the truck.', ar: 'اختر مكون طقم واحداً على الأقل للشاحنة.' },

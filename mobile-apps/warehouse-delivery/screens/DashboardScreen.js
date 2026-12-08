@@ -65,6 +65,7 @@ export default function DashboardScreen({
   allowed,
   onRefreshAccess,
   accessHint,
+  accessBlockReason = 'unknown',
   accessBooting = false,
 }) {
   const insets = useSafeAreaInsets();
@@ -184,7 +185,9 @@ export default function DashboardScreen({
           onToggleLocale={toggleLocale}
         />
         <Text style={[kiosk.noticeErr, { textAlign: 'center' }]}>
-          {tUi('deliveryAccessDenied', ready ? locale : 'en')}
+          {accessBlockReason === 'verify_failed'
+            ? tUi('deliveryAccessVerifyFailed', ready ? locale : 'en')
+            : tUi('deliveryAccessDenied', ready ? locale : 'en')}
         </Text>
         {userEmail ? (
           <Text style={[styles.user, { textAlign: 'center', marginTop: 12 }]}>Signed in as {userEmail}</Text>

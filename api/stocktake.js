@@ -405,7 +405,7 @@ async function handleAuthProfile(req, res) {
   try {
     const { getLoginAccessRecord } = await import('../server/lib/loginAccess.js');
     const { normalizeMobileAccessGrant } = await import('../server/lib/mobileAccessDefaults.js');
-    loginRecord = await getLoginAccessRecord(authUser.id);
+    loginRecord = await getLoginAccessRecord(authUser.id, authUser.email);
     mobileAccess = normalizeMobileAccessGrant(
       loginRecord?.mobile_access || {},
       authUser.email,
