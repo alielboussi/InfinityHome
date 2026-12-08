@@ -33,6 +33,8 @@ export default function WarehouseAssemblyThumbnail({
   canEdit,
   onUpdated,
   onError,
+  /** CSS length for square thumb, e.g. `40mm` */
+  thumbSize,
 }) {
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
@@ -100,6 +102,7 @@ export default function WarehouseAssemblyThumbnail({
       <div
         ref={wrapRef}
         className={`warehouse-assembly-thumb-wrap${displayUrl ? ' has-image' : ''}`}
+        style={thumbSize ? { '--warehouse-assembly-thumb-size': thumbSize } : undefined}
         onMouseEnter={displayUrl ? showZoom : undefined}
         onMouseLeave={displayUrl ? hideZoom : undefined}
         onFocus={displayUrl ? showZoom : undefined}

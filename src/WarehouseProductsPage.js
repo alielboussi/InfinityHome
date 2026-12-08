@@ -81,10 +81,22 @@ import { WarehouseBulkLabelSelectCheckbox } from './components/WarehouseCatalogB
 import WarehouseCatalogListChrome from './components/WarehouseCatalogListChrome';
 import WarehouseCatalogBulkLabelDialog from './components/WarehouseCatalogBulkLabelDialog';
 import { buildWarehouseBulkLabelDialogRows } from './utils/warehouseBulkLabelPrint';
+import {
+  addBulkLabelIds,
+  readBulkLabelSelection,
+  removeBulkLabelIds,
+  writeBulkLabelSelection,
+} from './utils/warehouseBulkLabelSelection';
 import WarehouseSalesStoragePanel from './components/WarehouseSalesStoragePanel';
 import { warehouseCatalogViewFromPath } from './utils/routeSuspenseKey';
-import { expandWarehouseSetItemsRows } from './utils/warehouseSetItems';
+import { buildSetItemsByAssemblyAndLocation, expandWarehouseSetItemsRows, setItemsAssemblyLocationKey } from './utils/warehouseSetItems';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from './constants/warehouseShowroomLocations';
+import {
+  assembliesWithMatchingSkuFromList,
+  overlaySkuFamilyIdentity,
+} from './utils/warehouseSkuFamilyIdentity';
+import { factorySetRecipeLinesForSet } from './utils/warehouseSetAssemblySpecs';
+import WarehouseSetRecipeExpandPanel from './components/WarehouseSetRecipeExpandPanel';
 
 export default function WarehouseProductsPage({ embedInHub = false, initialFloorFilter = 'floor1' } = {}) {
   const queryClient = useQueryClient();
@@ -148,10 +160,14 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     setSearchParams(params, { replace: true });
   };
   const [expanded, setExpanded] = useState(() => new Set());
+  const [setRecipeDraft, setSetRecipeDraft] = useState({});
   const [saving, setSaving] = useState(false);
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [categoryDialogAssembly, setCategoryDialogAssembly] = useState(null);
-  const [bulkLabelSelected, setBulkLabelSelected] = useState(() => new Set());
+  const warehouseBulkStorageKey = `floor1:${String(warehouseLocationId || 'warehouse')}`;
+  const [bulkLabelSelected, setBulkLabelSelected] = useState(
+    () => readBulkLabelSelection(`floor1:${String(warehouseLocationId || 'warehouse')}`),
+  );
   const [bulkLabelBusy, setBulkLabelBusy] = useState(false);
   const [bulkLabelDialogOpen, setBulkLabelDialogOpen] = useState(false);
   const [listPage, setListPage] = useState(1);
@@ -159,6 +175,15 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   const [stockQtyDraftById, setStockQtyDraftById] = useState({});
   const [setItems, setSetItems] = useState([]);
   const hasCatalogRef = useRef(false);
+
+  useEffect(() => {
+    const stored = readBulkLabelSelection(warehouseBulkStorageKey);
+    setBulkLabelSelected((prev) => (prev.size > 0 ? prev : stored));
+  }, [warehouseBulkStorageKey]);
+
+  useEffect(() => {
+    writeBulkLabelSelection(warehouseBulkStorageKey, bulkLabelSelected);
+  }, [warehouseBulkStorageKey, bulkLabelSelected]);
 
   const applyCatalog = useCallback((data) => {
     setAssemblies(data.assemblies);
@@ -225,6 +250,29 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   const sortedCategories = useMemo(
     () => [...(categories || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))),
     [categories],
+  );
+
+  const assemblyById = useMemo(
+    () => new Map((assemblies || []).map((a) => [String(a.id), a])),
+    [assemblies],
+  );
+
+  const factorySetLinesBySetId = useMemo(() => {
+    const locId = String(warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID);
+    const byLoc = buildSetItemsByAssemblyAndLocation(setItems, assemblies);
+    const out = new Map();
+    (assemblies || []).forEach((a) => {
+      if (!isWarehouseSetAssembly(a)) return;
+      const key = setItemsAssemblyLocationKey(a.id, locId);
+      const lines = byLoc.get(key) || [];
+      if (lines.length) out.set(String(a.id), lines);
+    });
+    return out;
+  }, [assemblies, setItems, warehouseLocationId]);
+
+  const resolveCatalogAssembly = useCallback(
+    (assemblyId) => assemblyById.get(String(assemblyId || '')) || null,
+    [assemblyById],
   );
 
   const packetsByAssembly = useMemo(
@@ -467,15 +515,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const peers = warehouseCatalogProducts;
     const qtyOn = (item, which) => {
       const id = String(item.id);
-      const isComp = warehouseSetStockContext.setComponentIds.has(id);
+      if (isWarehouseSetAssembly(item)) return 0;
       if (which === 'floor2') {
-        return Math.max(0, Math.floor(Number(
-          (isComp ? leftoverByScope.floor2[id] : floor2QtyById.get(id)) || 0,
-        )));
+        return Math.max(0, Math.floor(Number(floor2QtyById.get(id)) || 0));
       }
-      return Math.max(0, Math.floor(Number(
-        (isComp ? leftoverByScope.floor1[id] : warehouseSetStockContext.qtyById.get(id)) || 0,
-      )));
+      return Math.max(0, Math.floor(Number(warehouseSetStockContext.qtyById.get(id)) || 0));
     };
     const volFor = (which) => sumFarmProductsStockVolumeM3(peers, {
       resolveLocQty: (item) => qtyOn(item, which),
@@ -634,7 +678,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   }, [allFilteredAssemblyIds, bulkLabelSelected, bulkLabelAllPagesSelected]);
 
   const handleBulkLabelSelectAllPages = (checked) => {
-    setBulkLabelSelected(checked ? new Set(allFilteredAssemblyIds) : new Set());
+    setBulkLabelSelected((prev) => (
+      checked
+        ? addBulkLabelIds(prev, allFilteredAssemblyIds)
+        : removeBulkLabelIds(prev, allFilteredAssemblyIds)
+    ));
   };
 
   const handleBulkLabelToggleOne = (assemblyId, checked) => {
@@ -699,7 +747,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   }, [assemblyColors, colorCatalogById]);
 
   const bulkLabelDialogRows = useMemo(
-    () => buildWarehouseBulkLabelDialogRows(assemblies, {
+    () => buildWarehouseBulkLabelDialogRows(warehouseCatalogProducts, {
       warehouseLocationId,
       finishedStockByAssembly,
       colorsByAssembly,
@@ -707,7 +755,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       selectedIds: bulkLabelSelected,
     }),
     [
-      assemblies,
+      warehouseCatalogProducts,
       warehouseLocationId,
       finishedStockByAssembly,
       colorsByAssembly,
@@ -870,9 +918,14 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   }, []);
 
   const handleAssemblyFieldsUpdated = useCallback((assemblyId, patch) => {
-    setAssemblies((prev) => prev.map((row) => (
-      String(row.id) === String(assemblyId) ? { ...row, ...patch } : row
-    )));
+    setAssemblies((prev) => {
+      const origin = prev.find((row) => String(row.id) === String(assemblyId));
+      const peerIds = new Set(
+        assembliesWithMatchingSkuFromList(prev, origin?.family_sku).map((row) => String(row.id)),
+      );
+      if (!peerIds.size) peerIds.add(String(assemblyId));
+      return prev.map((row) => (peerIds.has(String(row.id)) ? { ...row, ...patch } : row));
+    });
   }, []);
 
   return (
@@ -1067,6 +1120,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
               onSelectAll={handleBulkLabelSelectAllPages}
               selectedCount={bulkLabelSelected.size}
               onBulkPrintClick={() => setBulkLabelDialogOpen(true)}
+              onClearSelection={() => setBulkLabelSelected(new Set())}
               bulkBusy={bulkLabelBusy}
               disabled={!warehouseLocationId}
               showFunnel={!isSalesStorageView}
@@ -1116,6 +1170,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
               const boxUnitsForLabel = assemblyUsesWarehouseBoxLabels(assembly, pktList)
                 ? unitsPerBox
                 : 0;
+              const isSetRow = isWarehouseSetAssembly(assembly);
+              const displayAsm = overlaySkuFamilyIdentity(assembly, assemblies);
+              const factorySetLines = isSetRow
+                ? (factorySetLinesBySetId.get(String(assembly.id)) || [])
+                : [];
               return (
                 <div key={assembly.id} className="warehouse-assembly-card">
                   <div
@@ -1137,13 +1196,18 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       className="warehouse-assembly-card__expand"
                       onClick={() => toggleExpanded(assembly.id)}
                       aria-expanded={isOpen}
-                      aria-label={isOpen ? 'Collapse packets' : 'Show packets'}
+                      aria-label={
+                        isSetRow
+                          ? (isOpen ? 'Hide set components' : 'Show set components')
+                          : (isOpen ? 'Collapse packets' : 'Show packets')
+                      }
                     >
                       <span className="warehouse-assembly-card__expand-icon" aria-hidden />
                     </button>
                     <WarehouseAssemblyThumbnail
-                      assembly={assembly}
+                      assembly={displayAsm}
                       canEdit={canManage}
+                      thumbSize="40mm"
                       onUpdated={handleAssemblyImageUpdated}
                       onError={(msg) => setError(msg)}
                     />
@@ -1153,7 +1217,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                           {isWarehouseSetAssembly(assembly) ? 'Set' : (isWarehouseAccessory(assembly) ? 'Accessory' : 'Product')}
                         </span>
                         <WarehouseAssemblyInlineName
-                          assembly={assembly}
+                          assembly={displayAsm}
                           canEdit={canManage}
                           onUpdated={handleAssemblyFieldsUpdated}
                           onError={(msg) => setError(msg)}
@@ -1161,7 +1225,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       </div>
                       <div className="warehouse-assembly-card__meta">
                         <WarehouseAssemblyInlineSku
-                          assembly={assembly}
+                          assembly={displayAsm}
                           canEdit={canManage}
                           onUpdated={handleAssemblyFieldsUpdated}
                           onError={(msg) => setError(msg)}
@@ -1195,9 +1259,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                         </span>
                       </div>
                       <WarehouseAssemblyInlineSpecs
-                        assembly={assembly}
+                        assembly={displayAsm}
                         stockQty={complete}
-                        canEdit={canManage}
+                        canEdit={canManage && !isSetRow}
+                        setRecipeLines={isSetRow && factorySetLines.length ? factorySetLines : null}
+                        resolveSetComponent={isSetRow ? resolveCatalogAssembly : null}
+                        volumePeers={warehouseCatalogProducts}
                         onUpdated={handleAssemblyFieldsUpdated}
                         onError={(msg) => setError(msg)}
                       />
@@ -1210,13 +1277,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       ) : null}
                     </div>
                     <div className="warehouse-assembly-card__stock">
+                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id)) ? (
                       <div className="warehouse-assembly-card__stock-label">
-                        {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
-                          ? 'Extra after sets'
-                          : usePacketStock
-                            ? `Complete units @ ${warehouseLocationName}`
-                            : `Finished @ ${warehouseLocationName}`}
+                        Extra after sets
                       </div>
+                      ) : null}
                       {warehouseSetStockContext.setComponentIds.has(String(assembly.id)) ? (
                         <strong className={`warehouse-assembly-card__stock-qty${leftoverQtyForList(assembly.id) > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''}`}>
                           Extra {leftoverQtyForList(assembly.id)}
@@ -1239,6 +1304,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               Floor 2 Qty {floor2QtyById.get(String(assembly.id)) ?? 0}
                             </div>
                           ) : null}
+                          {allFloorsTab ? (
                           <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${
                             ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
                               + (floor2QtyById.get(String(assembly.id)) ?? 0)) > 0
@@ -1249,6 +1315,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                             Total {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
                               + (floor2QtyById.get(String(assembly.id)) ?? 0)}
                           </div>
+                          ) : null}
                         </div>
                       ) : (
                       <strong
@@ -1391,7 +1458,21 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       </div>
                     ) : null}
                   </div>
-                  {isOpen && useFinishedBoxReceiving && pktList.length === 1 && (
+                  {isOpen && isSetRow ? (
+                    <WarehouseSetRecipeExpandPanel
+                      setAssembly={assembly}
+                      setLines={factorySetLines}
+                      locationId={warehouseLocationId}
+                      assemblies={assemblies}
+                      canEdit={canManage}
+                      recipeDraft={setRecipeDraft}
+                      onRecipeDraftChange={setSetRecipeDraft}
+                      onSaved={refreshCatalog}
+                      onError={(msg) => setError(msg)}
+                      onComponentFieldsUpdated={handleAssemblyFieldsUpdated}
+                    />
+                  ) : null}
+                  {isOpen && !isSetRow && useFinishedBoxReceiving && pktList.length === 1 && (
                     <div className="warehouse-finished-box-stock-panel">
                       <p className="warehouse-field-hint" style={{ padding: '8px 12px', margin: 0 }}>
                         Enter <strong>boxes</strong> on the packet line below. Finished units = boxes × {unitsPerBox}.
@@ -1437,7 +1518,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       </table>
                     </div>
                   )}
-                  {isOpen && !usePacketStock && !useFinishedBoxReceiving && warehouseLocationId && (
+                  {isOpen && !isSetRow && !usePacketStock && !useFinishedBoxReceiving && warehouseLocationId && (
                     <table className="warehouse-finished-stock-table">
                       <thead>
                         <tr>
@@ -1516,7 +1597,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       </tbody>
                     </table>
                   )}
-                  {isOpen && usePacketStock && (
+                  {isOpen && !isSetRow && usePacketStock && (
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
                       <thead>
                         <tr style={{ background: '#0f172a' }}>

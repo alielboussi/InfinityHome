@@ -78,24 +78,38 @@ export function productionNamesConflict(proposedName, existingName) {
   return false;
 }
 
+function isFarmCatalogAssemblyRow(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  return meta.farm_catalog === true || meta.farm_warehouse_product === true;
+}
+
+export function assemblyRowInProductionNameCatalogScope(row, { farmCatalog = false } = {}) {
+  const isFarm = isFarmCatalogAssemblyRow(row);
+  return farmCatalog ? isFarm : !isFarm;
+}
+
 export async function findProductionNameClash(sb, proposedName, {
   excludePacketId,
   excludeAssemblyId,
+  farmCatalog = false,
 } = {}) {
   const name = String(proposedName || '').trim();
   if (!name) return null;
 
   const [{ data: packets, error: pErr }, { data: assemblies, error: aErr }] = await Promise.all([
     sb.from('warehouse_packets').select('id, name, assembly_id'),
-    sb.from('warehouse_assemblies').select('id, name'),
+    sb.from('warehouse_assemblies').select('id, name, metadata'),
   ]);
   if (pErr) throw new Error(pErr.message || 'Failed to validate packet names');
   if (aErr) throw new Error(aErr.message || 'Failed to validate product names');
 
-  const rows = [
-    ...(packets || []).map((row) => ({ ...row, kind: 'packet' })),
-    ...(assemblies || []).map((row) => ({ ...row, kind: 'assembly' })),
-  ];
+  const assemblyRows = (assemblies || []).filter((row) => assemblyRowInProductionNameCatalogScope(row, { farmCatalog }))
+    .map((row) => ({ ...row, kind: 'assembly' }));
+  const packetRows = farmCatalog
+    ? []
+    : (packets || []).map((row) => ({ ...row, kind: 'packet' }));
+
+  const rows = [...packetRows, ...assemblyRows];
 
   return rows.find((row) => {
     if (row.kind === 'packet' && String(row.id) === String(excludePacketId || '')) return false;

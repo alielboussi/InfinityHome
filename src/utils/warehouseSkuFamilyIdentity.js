@@ -1,0 +1,154 @@
+import { isFarmCatalogAssembly } from './farmWarehouseCatalogView.js';
+import { normalizeWarehouseProductSku, normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
+import { mergeWarehouseFloor2WipImageMetadata } from './warehouseFloor2WipImage.js';
+import {
+  readWarehouseFloor2WipFamilyImageUrl,
+  readWarehouseFloor2WipImageUrl,
+} from './warehouseFloor2WipImage.js';
+
+/** Fields kept in sync across farm + floor assemblies that share family_sku. */
+export const WAREHOUSE_SKU_FAMILY_IDENTITY_KEYS = Object.freeze([
+  'name',
+  'category_id',
+  'dim_length',
+  'dim_width',
+  'dim_height',
+  'units_per_carton',
+]);
+
+export function assembliesWithMatchingSkuFromList(assemblies, sku) {
+  const key = normalizeWarehouseSkuKey(sku);
+  if (!key) return [];
+  return (assemblies || []).filter(
+    (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === key,
+  );
+}
+
+/** Prefer warehouse/floor row over farm_catalog clone for shared identity. */
+export function pickSkuFamilyIdentitySource(peers) {
+  const list = (peers || []).filter((row) => row?.id);
+  if (!list.length) return null;
+  const warehousePeers = list.filter((row) => !isFarmCatalogAssembly(row));
+  const pool = warehousePeers.length ? warehousePeers : list;
+  const withWip = pool.find(
+    (row) => readWarehouseFloor2WipImageUrl(row) || readWarehouseFloor2WipFamilyImageUrl(row),
+  );
+  return withWip || pool[0] || list[0];
+}
+
+/** Floor / warehouse assembly used for WIP photo on farm-group warehouse UIs. */
+export function resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies) {
+  const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
+  if (!peers.length) return assembly || null;
+  const warehousePeers = peers.filter((row) => !isFarmCatalogAssembly(row));
+  if (warehousePeers.length) {
+    return pickSkuFamilyIdentitySource(warehousePeers) || warehousePeers[0];
+  }
+  return pickSkuFamilyIdentitySource(peers) || assembly;
+}
+
+export function warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies) {
+  const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
+  const source = resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies || peers);
+  if (!source) return '';
+  return (
+    readWarehouseFloor2WipImageUrl(source)
+    || readWarehouseFloor2WipFamilyImageUrl(source)
+    || String(source.image_url || source.thumbnail_url || '').trim()
+  );
+}
+
+/** Overlay shared identity from SKU family for list display (keeps row id / farm metadata). */
+export function overlaySkuFamilyIdentity(assembly, allAssemblies) {
+  if (!assembly?.id) return assembly;
+  const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly.family_sku);
+  if (peers.length <= 1) return assembly;
+  const source = pickSkuFamilyIdentitySource(peers);
+  if (!source) return assembly;
+  return {
+    ...assembly,
+    name: source.name ?? assembly.name,
+    category_id: source.category_id ?? assembly.category_id,
+    dim_length: source.dim_length ?? assembly.dim_length,
+    dim_width: source.dim_width ?? assembly.dim_width,
+    dim_height: source.dim_height ?? assembly.dim_height,
+    units_per_carton: source.units_per_carton ?? assembly.units_per_carton,
+  };
+}
+
+export function pickSkuFamilyIdentityPatch(patch) {
+  const out = {};
+  if (!patch || typeof patch !== 'object') return out;
+  WAREHOUSE_SKU_FAMILY_IDENTITY_KEYS.forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(patch, key)) out[key] = patch[key];
+  });
+  return out;
+}
+
+/** Push name/category/dims to every assembly row with the same family_sku. */
+export async function syncWarehouseSkuFamilyIdentityRows(sb, originAssemblyId, patch) {
+  const identityPatch = pickSkuFamilyIdentityPatch(patch);
+  if (!Object.keys(identityPatch).length || !sb) return { synced: 0 };
+  const originId = String(originAssemblyId || '').trim();
+  if (!originId) return { synced: 0 };
+
+  const { data: origin, error } = await sb
+    .from('warehouse_assemblies')
+    .select('family_sku')
+    .eq('id', originId)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load product for SKU family sync');
+  const familySku = normalizeWarehouseProductSku(origin?.family_sku);
+  if (!familySku) return { synced: 0 };
+
+  const { data: peers, error: peerErr } = await sb
+    .from('warehouse_assemblies')
+    .select('id')
+    .eq('family_sku', familySku);
+  if (peerErr) throw new Error(peerErr.message || 'Failed to load SKU family peers');
+  const peerIds = (peers || [])
+    .map((row) => String(row.id || '').trim())
+    .filter((id) => id && id !== originId);
+  if (!peerIds.length) return { synced: 0 };
+
+  const syncPatch = { ...identityPatch, updated_at: new Date().toISOString() };
+  const { error: updErr } = await sb
+    .from('warehouse_assemblies')
+    .update(syncPatch)
+    .in('id', peerIds);
+  if (updErr) throw new Error(updErr.message || 'Failed to sync product details across SKU family');
+  return { synced: peerIds.length };
+}
+
+/** Copy Floor 2 WIP image metadata to all rows sharing family_sku. */
+export async function syncWarehouseSkuFamilyFloor2WipImage(sb, originAssemblyId, imageUrl) {
+  const originId = String(originAssemblyId || '').trim();
+  if (!originId || !sb) return { synced: 0 };
+  const { data: origin, error } = await sb
+    .from('warehouse_assemblies')
+    .select('family_sku, metadata')
+    .eq('id', originId)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load product for image sync');
+  const familySku = normalizeWarehouseProductSku(origin?.family_sku);
+  if (!familySku) return { synced: 0 };
+
+  const { data: peers, error: peerErr } = await sb
+    .from('warehouse_assemblies')
+    .select('id, metadata')
+    .eq('family_sku', familySku);
+  if (peerErr) throw new Error(peerErr.message || 'Failed to load SKU family peers');
+  const now = new Date().toISOString();
+  let synced = 0;
+  for (const row of peers || []) {
+    if (String(row.id) === originId) continue;
+    const metadata = mergeWarehouseFloor2WipImageMetadata(row.metadata, imageUrl);
+    const { error: updErr } = await sb
+      .from('warehouse_assemblies')
+      .update({ metadata, updated_at: now })
+      .eq('id', row.id);
+    if (updErr) throw new Error(updErr.message || 'Failed to sync Floor 2 image across SKU family');
+    synced += 1;
+  }
+  return { synced };
+}

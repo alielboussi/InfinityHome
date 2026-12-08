@@ -743,6 +743,33 @@ async function saveSetAssemblyForMobile(sb, payload, createPortal) {
   return refreshedSet || row;
 }
 
+export async function saveSetRecipeQuantitiesForMobile(sb, payload, user) {
+  const setId = String(payload?.set_assembly_id || payload?.id || payload?.assembly_id || '').trim();
+  const locationId = String(
+    payload?.location_id || payload?.set_location_id || WAREHOUSE_FACTORY_LOCATION_ID,
+  ).trim();
+  const lines = payload?.set_components || payload?.lines || [];
+  const portal = String(payload?.portal || payload?.create_portal || 'warehouse-products').trim();
+  if (!setId) throw new Error('Set id is required.');
+
+  const { data: assembly, error: aErr } = await sb.from(ASSEMBLIES).select('id, item_kind, name').eq('id', setId).maybeSingle();
+  if (aErr) throw new Error(aErr.message || 'Failed to load set.');
+  if (!assembly) throw new Error('Set not found.');
+  if (String(assembly.item_kind || '').toLowerCase() !== WAREHOUSE_ITEM_KIND.SET) {
+    throw new Error('Product is not a set.');
+  }
+
+  const { data: allAssemblies, error: listErr } = await sb.from(ASSEMBLIES).select('id, item_kind, name');
+  if (listErr) throw new Error(listErr.message || 'Failed to load catalog.');
+  const assembliesById = new Map((allAssemblies || []).map((a) => [String(a.id), a]));
+  await syncAssemblySetItemsMobile(sb, setId, locationId, lines, assembliesById, portal);
+  const componentIds = (lines || []).map(
+    (line) => String(line?.component_assembly_id || line?.assembly_id || '').trim(),
+  ).filter(Boolean);
+  await applySeaterSetCoverImageFromComponents(sb, setId, componentIds);
+  return { saved: true, set_assembly_id: setId, saved_by: user?.email || null };
+}
+
 export async function saveAssemblyForMobile(sb, payload) {
   const updateId = String(payload?.id || payload?.assembly_id || '').trim();
   if (updateId) {
@@ -878,8 +905,7 @@ export async function saveAssemblyForMobile(sb, payload) {
       ),
       updated_at: now,
     }).eq('id', id);
-    const { data: locRows } = await sb.from('locations').select('id, name');
-    const farmId = resolveFarmWarehouse1Location(locRows || [])?.id || warehouseLocationId;
+    const farmId = String(warehouseLocationId || '').trim();
     const farmQty = Math.max(0, Math.floor(Number(payload?.farm_qty ?? payload?.quantity ?? 0) || 0));
     if (farmId) {
       await sb.from('warehouse_assembly_inventory').upsert({

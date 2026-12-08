@@ -17,6 +17,12 @@ import {
   isFarmProductListedAtWarehouse,
 } from './utils/farmWarehouseCatalogView';
 import {
+  assembliesWithMatchingSkuFromList,
+  overlaySkuFamilyIdentity,
+  resolveSkuFamilyFloor2ImageAssembly,
+  warehouseSkuFamilyFloor2ImageUrl,
+} from './utils/warehouseSkuFamilyIdentity';
+import {
   fetchCarpentryCatalog,
   fetchFarmCatalogList,
   getCachedCarpentryCatalog,
@@ -44,6 +50,12 @@ import WarehouseProductionLabelPrintDialog, {
 } from './components/WarehouseProductionLabelPrintDialog';
 import WarehouseCatalogBulkLabelDialog from './components/WarehouseCatalogBulkLabelDialog';
 import { WarehouseBulkLabelSelectCheckbox } from './components/WarehouseCatalogBulkLabelToolbar';
+import {
+  addBulkLabelIds,
+  readBulkLabelSelection,
+  removeBulkLabelIds,
+  writeBulkLabelSelection,
+} from './utils/warehouseBulkLabelSelection';
 import { printWarehouseProductionLabel } from './services/warehouseProductionApi';
 import { FaTag } from 'react-icons/fa';
 import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
@@ -168,7 +180,10 @@ export default function FarmWarehouse1Page({
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [bulkLabelOpen, setBulkLabelOpen] = useState(false);
   const [bulkLabelBusy, setBulkLabelBusy] = useState(false);
-  const [bulkLabelSelected, setBulkLabelSelected] = useState(() => new Set());
+  const farmBulkStorageKey = `farm:${activeWarehouseKey || 'farm'}`;
+  const [bulkLabelSelected, setBulkLabelSelected] = useState(
+    () => readBulkLabelSelection(`farm:${activeWarehouseKey || 'farm'}`),
+  );
   const [warehouses, setWarehouses] = useState(() =>
     FARM_GROUP_WAREHOUSE_DEFS.map((d) => ({ id: d.key, name: d.name, label: d.label, key: d.key })),
   );
@@ -199,6 +214,16 @@ export default function FarmWarehouse1Page({
       String(item.assembly_id || item.id) === id ? { ...item, ...patch } : item
     )));
   }, []);
+
+  const patchSkuFamilyAcrossLocal = useCallback((assemblyId, patch) => {
+    const id = String(assemblyId || '').trim();
+    if (!id) return;
+    patchFarmAssemblyLocal(id, patch);
+    const asm = assemblyById.get(id);
+    assembliesWithMatchingSkuFromList([...assemblyById.values()], asm?.family_sku).forEach((peer) => {
+      if (String(peer.id) !== id) patchFarmAssemblyLocal(peer.id, patch);
+    });
+  }, [assemblyById, patchFarmAssemblyLocal]);
 
   const packetsByAssembly = useMemo(() => {
     const snap = getCachedProductionPortalSnapshot();
@@ -430,20 +455,22 @@ export default function FarmWarehouse1Page({
     rowsByAssemblyId,
   ]);
 
-  const farmBulkLabelCandidates = useMemo(
-    () => filteredStockFamilyGroups.map((group) => {
+  const farmBulkLabelById = useMemo(() => {
+    const map = new Map();
+    filteredStockFamilyGroups.forEach((group) => {
       const row = (group.rows || [])[0];
       const aid = String(row?.assembly_id || group.assemblyIds?.[0] || '');
+      if (!aid) return;
       const asm = assemblyById.get(aid);
       const source = rows.find((r) => String(r.assembly_id || r.id) === aid) || row || {};
       const locQty = locationQtyByAssembly.get(aid)
         ?? qtyAtLocation(source, activeWarehouse.id);
       const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
       const stockOnHand = farmInventoryBoxCount(locQty, per);
-      return {
+      map.set(aid, {
         assemblyId: aid,
-        name: String(asm?.name || group.familyBase || '').trim() || aid,
-        sku: String(asm?.family_sku || '').trim(),
+        name: String(asm?.name || source?.name || group.familyBase || '').trim() || aid,
+        sku: String(asm?.family_sku || source?.family_sku || '').trim(),
         stockOnHand,
         defaultCopies: stockOnHand,
         catalogNumber: readFarmCatalogNumber({ ...asm, ...source }),
@@ -451,28 +478,75 @@ export default function FarmWarehouse1Page({
         dimLength: asm?.dim_length ?? source?.dim_length,
         dimWidth: asm?.dim_width ?? source?.dim_width,
         dimHeight: asm?.dim_height ?? source?.dim_height,
-      };
-    }).filter((r) => r.assemblyId && r.sku && r.name),
-    [filteredStockFamilyGroups, assemblyById, rows, locationQtyByAssembly, activeWarehouse.id],
-  );
+      });
+    });
+    return map;
+  }, [filteredStockFamilyGroups, assemblyById, rows, locationQtyByAssembly, activeWarehouse.id]);
 
   const farmBulkLabelIds = useMemo(
-    () => new Set(farmBulkLabelCandidates.map((r) => r.assemblyId)),
-    [farmBulkLabelCandidates],
+    () => new Set(farmBulkLabelById.keys()),
+    [farmBulkLabelById],
   );
 
-  const farmBulkLabelRows = useMemo(
-    () => farmBulkLabelCandidates.filter((r) => bulkLabelSelected.has(r.assemblyId)),
-    [farmBulkLabelCandidates, bulkLabelSelected],
-  );
+  const farmBulkLabelRows = useMemo(() => {
+    const list = [];
+    bulkLabelSelected.forEach((id) => {
+      const key = String(id);
+      const fromList = farmBulkLabelById.get(key);
+      if (fromList) {
+        list.push(fromList);
+        return;
+      }
+      const asm = assemblyById.get(key);
+      const source = rowsByAssemblyId.get(key) || {};
+      if (!asm && !source.assembly_id && !source.id) return;
+      const locQty = locationQtyByAssembly.get(key)
+        ?? qtyAtLocation(source, activeWarehouse.id);
+      const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
+      const stockOnHand = farmInventoryBoxCount(locQty, per);
+      list.push({
+        assemblyId: key,
+        name: String(asm?.name || source?.name || '').trim() || key,
+        sku: String(asm?.family_sku || source?.family_sku || '').trim(),
+        stockOnHand,
+        defaultCopies: stockOnHand,
+        catalogNumber: readFarmCatalogNumber({ ...asm, ...source }),
+        photoFloor: 'floor1',
+        dimLength: asm?.dim_length ?? source?.dim_length,
+        dimWidth: asm?.dim_width ?? source?.dim_width,
+        dimHeight: asm?.dim_height ?? source?.dim_height,
+      });
+    });
+    list.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return list;
+  }, [
+    bulkLabelSelected,
+    farmBulkLabelById,
+    assemblyById,
+    rowsByAssemblyId,
+    locationQtyByAssembly,
+    activeWarehouse.id,
+  ]);
 
   const farmBulkAllSelected = farmBulkLabelIds.size > 0
     && [...farmBulkLabelIds].every((id) => bulkLabelSelected.has(id));
   const farmBulkSomeSelected = !farmBulkAllSelected
     && [...farmBulkLabelIds].some((id) => bulkLabelSelected.has(id));
 
+  useEffect(() => {
+    setBulkLabelSelected(readBulkLabelSelection(farmBulkStorageKey));
+  }, [farmBulkStorageKey]);
+
+  useEffect(() => {
+    writeBulkLabelSelection(farmBulkStorageKey, bulkLabelSelected);
+  }, [farmBulkStorageKey, bulkLabelSelected]);
+
   const handleFarmBulkSelectAll = (checked) => {
-    setBulkLabelSelected(checked ? new Set(farmBulkLabelIds) : new Set());
+    setBulkLabelSelected((prev) => (
+      checked
+        ? addBulkLabelIds(prev, farmBulkLabelIds)
+        : removeBulkLabelIds(prev, farmBulkLabelIds)
+    ));
   };
 
   const handleFarmBulkToggleOne = (assemblyId, checked) => {
@@ -513,9 +587,12 @@ export default function FarmWarehouse1Page({
   const handleAssemblyImageUpdated = useCallback((assemblyId, imageUrl) => {
     const id = String(assemblyId || '');
     if (!id) return;
-    const existing = assemblyById.get(id) || { id };
-    const metadata = mergeWarehouseFloor2WipImageMetadata(existing.metadata, imageUrl);
-    patchFarmAssemblyLocal(id, { metadata, image_url: existing.image_url || imageUrl });
+    const peers = assembliesWithMatchingSkuFromList([...assemblyById.values()], assemblyById.get(id)?.family_sku);
+    peers.forEach((peer) => {
+      const existing = assemblyById.get(String(peer.id)) || peer;
+      const metadata = mergeWarehouseFloor2WipImageMetadata(existing.metadata, imageUrl);
+      patchFarmAssemblyLocal(String(peer.id), { metadata });
+    });
   }, [assemblyById, patchFarmAssemblyLocal]);
 
   const load = useCallback(async ({ forceFresh = false, silent = false } = {}) => {
@@ -658,7 +735,7 @@ export default function FarmWarehouse1Page({
           name: c.name || prev.name,
           family_sku: c.family_sku || prev.family_sku,
           category_id: c.category_id ?? prev.category_id,
-          image_url: farmImageUrl(c) || farmImageUrl(prev) || c.image_url || prev.image_url,
+          image_url: farmImageUrl(c, assemblies) || farmImageUrl(prev, assemblies) || c.image_url || prev.image_url,
           farm_delivery_routes: mergedRoutes,
           metadata: farmCatalogMetadata({
             ...prevMeta,
@@ -765,7 +842,7 @@ export default function FarmWarehouse1Page({
     try {
       const saved = await postSetFarmProductName(id, trimmed);
       const nextName = String(saved?.name || trimmed).trim() || trimmed;
-      patchFarmAssemblyLocal(id, { name: nextName });
+      patchSkuFamilyAcrossLocal(id, { name: nextName });
     } catch (err) {
       patchFarmAssemblyLocal(id, { name: currentDisplay });
       setError(err?.message || 'Failed to save product name');
@@ -773,10 +850,10 @@ export default function FarmWarehouse1Page({
       nameSaveLockRef.current = false;
       setBusyId('');
     }
-  }, [assemblyById, cancelNameEdit, patchFarmAssemblyLocal]);
+  }, [assemblyById, cancelNameEdit, patchFarmAssemblyLocal, patchSkuFamilyAcrossLocal]);
 
   const handleAssemblyDimsUpdated = (assemblyId, patch) => {
-    patchFarmAssemblyLocal(assemblyId, patch);
+    patchSkuFamilyAcrossLocal(assemblyId, patch);
   };
 
   const handleDuplicateFarmProduct = async (assemblyId) => {
@@ -1160,7 +1237,11 @@ export default function FarmWarehouse1Page({
                       if (el) el.indeterminate = Boolean(farmBulkSomeSelected);
                     }}
                     disabled={bulkLabelBusy || farmBulkLabelIds.size === 0}
-                    onChange={(e) => handleFarmBulkSelectAll(e.target.checked)}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      handleFarmBulkSelectAll(!farmBulkAllSelected);
+                    }}
+                    onChange={() => {}}
                     aria-label="Select all products for bulk print"
                   />
                 </label>
@@ -1168,14 +1249,24 @@ export default function FarmWarehouse1Page({
                   type="button"
                   className="warehouse-label-print-btn"
                   onClick={() => setBulkLabelOpen(true)}
-                  disabled={bulkLabelBusy || farmBulkLabelRows.length < 1}
+                  disabled={bulkLabelBusy || bulkLabelSelected.size < 1}
                   title="Bulk print labels for selected products"
                   aria-label="Bulk print farm labels"
                 >
                   <FaTag aria-hidden />
                 </button>
                 {bulkLabelSelected.size > 0 ? (
-                  <span className="farm-stock-heading__selected">{bulkLabelSelected.size} selected</span>
+                  <span className="farm-stock-heading__selected">
+                    {bulkLabelSelected.size} selected
+                    <button
+                      type="button"
+                      className="farm-stock-heading__clear"
+                      disabled={bulkLabelBusy}
+                      onClick={() => setBulkLabelSelected(new Set())}
+                    >
+                      Clear
+                    </button>
+                  </span>
                 ) : null}
               </div>
             ) : null}
@@ -1202,16 +1293,19 @@ export default function FarmWarehouse1Page({
               if (!row) return null;
               const aid = String(row.assembly_id);
               const asm = assemblyById.get(aid);
-              const sku = asm?.family_sku || '—';
               const source = rows.find((r) => String(r.assembly_id || r.id) === aid) || row;
+              const farmPeers = [...assemblyById.values()];
+              const displayAsm = overlaySkuFamilyIdentity(asm || source, farmPeers);
+              const imageAsm = resolveSkuFamilyFloor2ImageAssembly(asm, farmPeers) || displayAsm;
+              const wipPreviewUrl = warehouseSkuFamilyFloor2ImageUrl(asm, farmPeers);
+              const sku = displayAsm?.family_sku || asm?.family_sku || '—';
               const locQty = locationQtyByAssembly.get(aid)
                 ?? qtyAtLocation(source, activeWarehouse.id);
-              const farmPeers = [...assemblyById.values()];
-              const perBox = resolveFarmUnitsPerCarton(asm || source, farmPeers);
-              const volumeQty = farmDimensionVolumeQty(asm || source, locQty, farmPeers);
+              const perBox = resolveFarmUnitsPerCarton(displayAsm || source, farmPeers);
+              const volumeQty = farmDimensionVolumeQty(displayAsm || source, locQty, farmPeers);
               const boxed = perBox > 1;
               const labelCopies = farmInventoryBoxCount(locQty, perBox);
-              const displayName = String(asm?.name || group.familyBase || '').trim() || aid;
+              const displayName = String(displayAsm?.name || asm?.name || group.familyBase || '').trim() || aid;
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
               return (
@@ -1236,8 +1330,14 @@ export default function FarmWarehouse1Page({
                   <div className="kitwe-catalog-product-row__wip">
                     <WarehouseFloor2WipThumbnail
                       assembly={{
-                        ...(asm || { id: aid, name: group.familyBase }),
-                        image_url: farmImageUrl(asm) || asm?.image_url || '',
+                        ...(imageAsm || { id: aid, name: group.familyBase }),
+                        metadata: {
+                          ...(imageAsm?.metadata && typeof imageAsm.metadata === 'object' ? imageAsm.metadata : {}),
+                          ...(wipPreviewUrl
+                            ? mergeWarehouseFloor2WipImageMetadata(imageAsm?.metadata, wipPreviewUrl)
+                            : {}),
+                        },
+                        image_url: wipPreviewUrl || farmImageUrl(asm, farmPeers) || '',
                       }}
                       canEdit={canEditWipPhoto}
                       compactLabel="Photo"
@@ -1296,7 +1396,7 @@ export default function FarmWarehouse1Page({
                       </strong>
                     )}
                     <WarehouseAssemblyInlineSpecs
-                      assembly={asm || { id: aid, ...(source || {}) }}
+                      assembly={displayAsm || { id: aid, ...(source || {}) }}
                       stockQty={volumeQty}
                       volumeQtyUnit={boxed ? 'boxes' : 'in stock'}
                       canEdit={canIncreaseFarmStock}
@@ -1310,11 +1410,11 @@ export default function FarmWarehouse1Page({
                         type="button"
                         className="kitwe-catalog-product-row__category-link"
                         onClick={() => setCategoryDialogAssembly(
-                          asm || { id: aid, name: displayName, category_id: null },
+                          displayAsm || asm || { id: aid, name: displayName, category_id: null },
                         )}
-                        title="Assign category"
+                        title={categoryName(displayAsm?.category_id ?? asm?.category_id)}
                       >
-                        {categoryName(asm?.category_id)}
+                        {categoryName(displayAsm?.category_id ?? asm?.category_id)}
                       </button>
                     ) : (
                       <span className="kitwe-catalog-product-row__category-label">

@@ -26,6 +26,7 @@ import {
   fetchCatalogForMobile,
   findOrCreateWarehouseColorServer,
   saveAssemblyForMobile,
+  saveSetRecipeQuantitiesForMobile,
   savePacketForMobile,
   bulkSyncProductTurkishNames,
   setAssemblyProductQuantityForMobile,
@@ -3292,9 +3293,12 @@ async function opPacketNameCheck(body) {
   const sb = getService();
   const excludePacketId = body.exclude_packet_id || body.excludePacketId || '';
   const excludeAssemblyId = body.exclude_assembly_id || body.excludeAssemblyId || '';
+  const farmCatalog = body.farm_catalog === true || body.farmCatalog === true
+    || String(body.create_portal || body.portal || '') === 'warehouse-farm-1';
   const clash = await findProductionNameClash(sb, name, {
     excludePacketId,
     excludeAssemblyId,
+    farmCatalog,
   });
   if (!clash) {
     return { taken: false, name };
@@ -3311,7 +3315,7 @@ async function opPacketNameCheck(body) {
     existing_assembly_id: clash.kind === 'assembly'
       ? clash.id
       : (clash.assembly_id || null),
-    existing_kind: clash.kind,
+    existing_kind: farmCatalog && clash.kind === 'assembly' ? 'farm_assembly' : clash.kind,
     reason: sameFullName ? 'exact_name' : 'base_name_in_use',
     lookup_hint: lookupHint,
   };
@@ -3596,6 +3600,19 @@ async function opAssemblySave(body, user) {
   }
   const assembly = await saveAssemblyForMobile(getService(), body);
   return { assembly, created_by: user?.email || null };
+}
+
+async function opSetRecipeQuantitiesSave(body, user) {
+  const grant = await mobileAccessGrantForUser(user);
+  const allowed = canManageCatalog(user)
+    || isLoginAccessAdmin(user?.email)
+    || isWarehouseCatalogAddProductAllowed(grant);
+  if (!allowed) {
+    const err = new Error('You do not have permission to edit set components.');
+    err.status = 403;
+    throw err;
+  }
+  return saveSetRecipeQuantitiesForMobile(getService(), body, user);
 }
 
 async function opAssemblyDelete(body, user) {
@@ -5712,6 +5729,9 @@ export default async function handler(req, res) {
         break;
       case 'assembly-save':
         result = await opAssemblySave(body, user);
+        break;
+      case 'set-recipe-quantities-save':
+        result = await opSetRecipeQuantitiesSave(body, user);
         break;
       case 'assembly-delete':
         result = await opAssemblyDelete(body, user);

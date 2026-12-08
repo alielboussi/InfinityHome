@@ -1,4 +1,5 @@
 import {
+  assemblyRowInProductionNameCatalogScope,
   productionNamesConflict,
 } from '../server/lib/productionCatalogNameCheck.js';
 
@@ -58,6 +59,25 @@ if (!productionNamesConflict('Rosa Dining Chair', 'Rosa Dining Chair - Mukwa')) 
 }
 if (productionNamesConflict('Maya', 'Rosa Dining Chair - Mukwa')) {
   console.error('[verifyProductionCatalogNameCheck] unrelated girl name should not clash with Rosa chair');
+  process.exit(1);
+}
+
+const floorRow = { id: '1', name: 'Scarla 3 Seater', metadata: {} };
+const farmRow = { id: '2', name: 'Scarla 3 Seater', metadata: { farm_catalog: true } };
+if (!assemblyRowInProductionNameCatalogScope(floorRow, { farmCatalog: false })) {
+  console.error('[verifyProductionCatalogNameCheck] floor product must be in warehouse name scope');
+  process.exit(1);
+}
+if (assemblyRowInProductionNameCatalogScope(floorRow, { farmCatalog: true })) {
+  console.error('[verifyProductionCatalogNameCheck] floor product must not be in farm name scope');
+  process.exit(1);
+}
+if (!assemblyRowInProductionNameCatalogScope(farmRow, { farmCatalog: true })) {
+  console.error('[verifyProductionCatalogNameCheck] farm product must be in farm name scope');
+  process.exit(1);
+}
+if (assemblyRowInProductionNameCatalogScope(farmRow, { farmCatalog: false })) {
+  console.error('[verifyProductionCatalogNameCheck] farm product must not block warehouse name scope');
   process.exit(1);
 }
 

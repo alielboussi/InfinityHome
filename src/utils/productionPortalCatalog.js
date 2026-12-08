@@ -64,7 +64,9 @@ export function parseStoreroomMaterialMeta(assembly) {
   const uom = block && typeof block === 'object'
     ? normalizeMaterialUom(block.default_uom)
     : '';
-  return { default_uom: uom };
+  const minRaw = block && typeof block === 'object' ? Number(block.min_qty) : 0;
+  const min_qty = Number.isFinite(minRaw) && minRaw > 0 ? Math.floor(minRaw) : 0;
+  return { default_uom: uom, min_qty };
 }
 
 /** On-hand across storeroom locations on a catalog row (API or portal picker). */

@@ -2,7 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../src/constants/warehouseShowroomLocations.js';
+import { KITWE_LOCATION_ID } from '../src/constants/warehouseShowroomLocations.js';
 import { attachWarehouseStockTotals } from '../src/utils/warehouseCatalogStock.js';
+import { buildWarehouseFloorLeftoverByScope } from '../src/utils/warehouseFloorLeftoverMaps.js';
 import {
   buildWarehouseAssemblyLeftoverQtyMap,
   computeSetComponentUnitsReserved,
@@ -10,6 +12,11 @@ import {
   computeWarehouseComponentLeftoverQty,
   formatWarehouseSetStockCount,
 } from '../src/utils/warehouseSetMath.js';
+import {
+  formatWarehouseSetDimensionsLabel,
+  warehouseSetUnitVolumeM3,
+  warehouseSetStockVolumeM3,
+} from '../src/utils/warehouseSetAssemblySpecs.js';
 
 const setId = 'set-1';
 const threeSeater = 'prod-3';
@@ -131,9 +138,47 @@ if (leftoverMap[productB] !== 1) {
   process.exit(1);
 }
 
+const { collectFactorySetComponentAssemblyIds } = await import('../src/utils/warehouseSetItems.js');
+const kitweOnlyItems = [
+  {
+    set_assembly_id: 'set-kitwe',
+    component_assembly_id: 'butterfly-chair',
+    quantity: 1,
+    location_id: KITWE_LOCATION_ID,
+  },
+];
+if (collectFactorySetComponentAssemblyIds(kitweOnlyItems).has('butterfly-chair')) {
+  console.error('[verifyWarehouseCatalogSetStock] kitwe-only components must not be factory extras');
+  process.exit(1);
+}
+const dualRecipeItems = [
+  ...excessSetItems,
+  {
+    set_assembly_id: setA,
+    component_assembly_id: productB,
+    quantity: 2,
+    location_id: KITWE_LOCATION_ID,
+  },
+];
+const scopedLeftover = buildWarehouseFloorLeftoverByScope({
+  floor1QtyMap: excessCatalog.assemblyWarehouseQty,
+  floor2QtyMap: {},
+  setItems: dualRecipeItems,
+  assemblies: excessCatalog.assemblies,
+  recipeLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
+});
+if (scopedLeftover.floor1[productB] !== 1 || scopedLeftover.all[productB] !== 1) {
+  console.error('[verifyWarehouseCatalogSetStock] factory leftover scope must ignore kitwe recipe rows');
+  process.exit(1);
+}
+
 console.log('[verifyWarehouseCatalogSetStock] ok');
 
 const portalPage = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/WarehouseProductsPage.js'), 'utf8');
+if (!portalPage.includes('buildWarehouseFloorLeftoverByScope')) {
+  console.error('[verifyWarehouseCatalogSetStock] web portal must scope floor leftovers to factory recipe');
+  process.exit(1);
+}
 if (!portalPage.includes('buildWarehouseAssemblyLeftoverQtyMap')) {
   console.error('[verifyWarehouseCatalogSetStock] web portal must compute set component leftovers');
   process.exit(1);
@@ -165,3 +210,44 @@ if (!setQtyJs.includes('setCatalogScopeIdsAtLocation')) {
   process.exit(1);
 }
 console.log('[verifyWarehouseCatalogSetStock] set recipe qty ok');
+
+const specLines = [
+  { component_assembly_id: threeSeater, quantity: 2 },
+  { component_assembly_id: single, quantity: 1 },
+];
+const asmById = (id) => {
+  if (String(id) === threeSeater) return { dim_length: 100, dim_width: 50, dim_height: 40 };
+  if (String(id) === single) return { dim_length: 80, dim_width: 40, dim_height: 35 };
+  return null;
+};
+const perSetM3 = warehouseSetUnitVolumeM3(specLines, asmById);
+const threeSetsM3 = warehouseSetStockVolumeM3(specLines, asmById, 3);
+if (perSetM3 == null || threeSetsM3 == null || threeSetsM3 !== perSetM3 * 3) {
+  console.error('[verifyWarehouseCatalogSetStock] set component volume rollup failed', { perSetM3, threeSetsM3 });
+  process.exit(1);
+}
+if (!formatWarehouseSetDimensionsLabel(specLines, asmById).includes('cm')) {
+  console.error('[verifyWarehouseCatalogSetStock] set summed dimensions label missing');
+  process.exit(1);
+}
+if (!portalPage.includes('WarehouseSetRecipeExpandPanel')) {
+  console.error('[verifyWarehouseCatalogSetStock] web portal must expand set components in floor list');
+  process.exit(1);
+}
+const setPanel = fs.readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/components/WarehouseSetRecipeExpandPanel.js'),
+  'utf8',
+);
+if (!setPanel.includes('warehouse-set-recipe-table')) {
+  console.error('[verifyWarehouseCatalogSetStock] set expand must use recipe table layout');
+  process.exit(1);
+}
+if (!setPanel.includes('warehouse-set-recipe-table__sku')) {
+  console.error('[verifyWarehouseCatalogSetStock] set expand must show component SKU');
+  process.exit(1);
+}
+if (!portalPage.includes('isWarehouseSetAssembly(item)) return 0')) {
+  console.error('[verifyWarehouseCatalogSetStock] stock m³ must skip set assembly rows');
+  process.exit(1);
+}
+console.log('[verifyWarehouseCatalogSetStock] set volume ok');

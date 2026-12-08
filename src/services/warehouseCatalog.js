@@ -38,7 +38,7 @@ import { resolveSeaterSetCoverImageUrl } from '../utils/warehouseSeaterSetCoverI
 import { applyWarehouseSetQuantityFromRecipe } from '../utils/warehouseSetAssemblyQty.js';
 import { WAREHOUSE_CATALOG_ROLE } from '../utils/warehouseAccessoryCatalog.js';
 import { resolveWarehouseFloor2Location } from '../constants/warehouseFloorLocations.js';
-import { resolveFarmWarehouse1Location } from '../constants/farmWarehouseLocations.js';
+import { resolveFarmGroupStockLocation } from '../constants/farmWarehouseLocations.js';
 import {
   copyFloor2IdentityForFarmProduct,
   farmCatalogMetadata,
@@ -263,10 +263,22 @@ export async function assertUniqueWarehouseSku(sku, {
   }
 }
 
+const farmDuplicateInFlight = new Map();
+
 /** Copy a farm catalog product onto a new SKU (same details, stock starts at 0). */
 export async function duplicateFarmCatalogAssembly(sourceId) {
   const sid = String(sourceId || '').trim();
   if (!sid) throw new Error('Product is required.');
+  const pending = farmDuplicateInFlight.get(sid);
+  if (pending) return pending;
+  const run = duplicateFarmCatalogAssemblyOnce(sid).finally(() => {
+    farmDuplicateInFlight.delete(sid);
+  });
+  farmDuplicateInFlight.set(sid, run);
+  return run;
+}
+
+async function duplicateFarmCatalogAssemblyOnce(sid) {
   const { data: source, error } = await db.from(ASSEMBLIES).select('*').eq('id', sid).maybeSingle();
   if (error) throw new Error(error.message || 'Failed to load product');
   if (!source || !isFarmCatalogAssembly(source)) {
@@ -905,8 +917,9 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     }).eq('id', assemblyId);
     if (farmMetaErr) throw new Error(farmMetaErr.message || 'Failed to tag farm catalog product');
     const { data: locRows } = await db.from('locations').select('id, name');
-    const farmLocationId = resolveFarmWarehouse1Location(locRows || [])?.id || warehouseLocationId;
-    const farmQtyRaw = payload?.farm_qty ?? payload?.floor1_qty;
+    const farmLocationId = warehouseLocationId
+      || resolveFarmGroupStockLocation(locRows || [], '')?.id;
+    const farmQtyRaw = payload?.farm_qty;
     const farmQtyParsed = Math.floor(Number(farmQtyRaw));
     const farmQty = String(farmQtyRaw ?? '').trim() === '' || !Number.isFinite(farmQtyParsed)
       ? 1
@@ -960,6 +973,26 @@ export async function setWarehouseSetQuantityFromRecipe(setAssemblyId, locationI
   });
   invalidateWarehouseCatalogCache();
   return result;
+}
+
+/** Per-set component qty on the factory floor recipe (warehouse_set_items). */
+export async function saveWarehouseFactorySetRecipeQuantities(
+  setAssemblyId,
+  lines = [],
+  { locationId, assemblies } = {},
+) {
+  const setId = String(setAssemblyId || '').trim();
+  if (!setId) throw new Error('Set not found.');
+  const loc = String(locationId || WAREHOUSE_FACTORY_LOCATION_ID);
+  const assembliesById = new Map((assemblies || []).map((a) => [String(a.id), a]));
+  await syncAssemblySetItems(
+    setId,
+    loc,
+    lines,
+    assembliesById,
+    'warehouse-products',
+  );
+  invalidateWarehouseCatalogCache();
 }
 
 export async function setWarehouseAssemblyQuantity(assemblyId, locationId, quantity) {
@@ -1416,6 +1449,9 @@ export async function uploadWarehouseFloor2WipImage(assemblyId, file) {
   }).eq('id', id);
   if (updErr) throw new Error(updErr.message || 'Failed to save Floor 2 WIP image');
 
+  const { syncWarehouseSkuFamilyFloor2WipImage } = await import('../utils/warehouseSkuFamilyIdentity.js');
+  await syncWarehouseSkuFamilyFloor2WipImage(db, id, publicUrl);
+
   invalidateWarehouseCatalogCache();
   return publicUrl;
 }
@@ -1435,6 +1471,8 @@ export async function removeWarehouseFloor2WipImage(assemblyId) {
     updated_at: new Date().toISOString(),
   }).eq('id', id);
   if (updErr) throw new Error(updErr.message || 'Failed to remove Floor 2 WIP image');
+  const { syncWarehouseSkuFamilyFloor2WipImage } = await import('../utils/warehouseSkuFamilyIdentity.js');
+  await syncWarehouseSkuFamilyFloor2WipImage(db, id, '');
   invalidateWarehouseCatalogCache();
 }
 
@@ -1559,6 +1597,8 @@ export async function patchWarehouseAssemblyFields(assemblyId, fields) {
   if (Object.keys(patch).length <= 1) return { id };
   const { error } = await db.from(ASSEMBLIES).update(patch).eq('id', id);
   if (error) throw new Error(error.message || 'Failed to update product');
+  const { syncWarehouseSkuFamilyIdentityRows } = await import('../utils/warehouseSkuFamilyIdentity.js');
+  await syncWarehouseSkuFamilyIdentityRows(db, id, patch);
   invalidateWarehouseCatalogCache();
   return { id, ...patch };
 }

@@ -1,8 +1,12 @@
-import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
+import {
+  readWarehouseFloor2WipFamilyImageUrl,
+  readWarehouseFloor2WipImageUrl,
+} from './warehouseFloor2WipImage.js';
 import { readFarmCatalogNumber } from './farmBoardCatalogNumber.js';
 import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
 import { buildCarpentryFinishingCandidates } from './carpentryFinishingView.js';
 import { normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
+import { warehouseSkuFamilyFloor2ImageUrl } from './warehouseSkuFamilyIdentity.js';
 
 /** On-hand at one farm-group warehouse (Farm / PEP / Lubambe / Factory / Exterior Room). */
 export function farmGroupQtyAtLocation(row, locationId, farmLocationId = '') {
@@ -51,13 +55,19 @@ export function farmCatalogMetadata(existing = {}) {
   return meta;
 }
 
-export function farmImageUrl(assembly) {
+export function farmImageUrl(assembly, allAssemblies = null) {
+  if (allAssemblies?.length) {
+    const fromFamily = warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies);
+    if (fromFamily) return fromFamily;
+  }
+  const wip = readWarehouseFloor2WipImageUrl(assembly) || readWarehouseFloor2WipFamilyImageUrl(assembly);
+  if (wip) return wip;
   const direct = String(assembly?.image_url || assembly?.thumbnail_url || '').trim();
   if (direct) return direct;
   const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
   const fromMeta = String(meta.image_url || meta.photo_url || '').trim();
   if (fromMeta) return fromMeta;
-  return readWarehouseFloor2WipImageUrl(assembly) || '';
+  return '';
 }
 
 function isExcludedFromFarmList(assembly) {
@@ -90,7 +100,7 @@ export function buildFarmWarehouseCandidates(assemblies, floor2InventoryRows, fa
     if (isExcludedFromFarmList(row)) continue;
     const aid = String(row.id);
     const farmQty = farmQtyByAssembly.get(aid) || 0;
-    const image = farmImageUrl(row);
+    const image = farmImageUrl(row, assemblies);
     results.push({
       id: aid,
       assembly_id: aid,
@@ -131,24 +141,69 @@ export function buildFarmReturnSendCatalogRows(
   ).filter((row) => Math.max(0, Math.floor(Number(row.farm_qty) || 0)) > 0);
 }
 
-/** Floor 2 → Farm picker (Floor 2 WIP with qty); excludes farm-only catalog rows. */
+function signedFloor2QtyByAssembly(floor2InventoryRows, floor2LocationId) {
+  const floor2 = String(floor2LocationId || '');
+  const qtyBy = new Map();
+  for (const row of floor2InventoryRows || []) {
+    if (floor2 && String(row.location_id || '') && String(row.location_id) !== floor2) continue;
+    const aid = String(row.assembly_id || '').trim();
+    if (!aid) continue;
+    const n = Number(row.quantity);
+    qtyBy.set(aid, Number.isFinite(n) ? Math.trunc(n) : 0);
+  }
+  return qtyBy;
+}
+
+/** Floor 2 → Farm picker (Floor 2 WIP); signed qty, Floor 2 photos + dimensions. */
 export function buildFarmSendCatalogRows(assemblies, floor2InventoryRows, floor2LocationId) {
   const floor2 = String(floor2LocationId || '');
-  const floor2Inv = (floor2InventoryRows || []).map((row) => ({ ...row, location_id: floor2 }));
+  const floor2Inv = (floor2InventoryRows || []).map((row) => ({
+    ...row,
+    location_id: String(row.location_id || floor2),
+  }));
   const warehouseOnly = (assemblies || []).filter((row) => !isFarmCatalogAssembly(row));
-  return buildCarpentryFinishingCandidates(warehouseOnly, floor2Inv, floor2)
-    .filter((row) => Math.max(0, Math.floor(Number(row.floor2_qty) || 0)) > 0)
-    .map((row) => {
-      const aid = String(row.assembly_id || row.id);
-      const wipImage = readWarehouseFloor2WipImageUrl(row);
-      return {
-        assembly_id: aid,
-        name: row.name,
-        family_sku: row.family_sku,
-        floor2_qty: row.floor2_qty,
-        floor2_image_url: wipImage,
-      };
-    });
+  const asmById = new Map(warehouseOnly.map((row) => [String(row.id), row]));
+  const signedQty = signedFloor2QtyByAssembly(floor2Inv, floor2);
+  const toCard = (asm, qty) => {
+    const aid = String(asm.assembly_id || asm.id);
+    const wipImage = String(
+      readWarehouseFloor2WipImageUrl(asm)
+      || readWarehouseFloor2WipFamilyImageUrl(asm)
+      || '',
+    ).trim();
+    return {
+      assembly_id: aid,
+      name: asm.name,
+      family_sku: asm.family_sku,
+      floor2_qty: qty,
+      floor2_image_url: wipImage,
+      dim_length: asm.dim_length ?? null,
+      dim_width: asm.dim_width ?? null,
+      dim_height: asm.dim_height ?? null,
+      debit_disabled: qty < 0,
+    };
+  };
+  const listed = new Set();
+  const out = [];
+  for (const row of buildCarpentryFinishingCandidates(warehouseOnly, floor2Inv, floor2)) {
+    const aid = String(row.assembly_id || row.id);
+    const asm = asmById.get(aid) || row;
+    const qty = signedQty.has(aid)
+      ? signedQty.get(aid)
+      : Math.trunc(Number(row.floor2_qty) || 0);
+    if (qty === 0) continue;
+    listed.add(aid);
+    out.push(toCard(asm, qty));
+  }
+  for (const [aid, qty] of signedQty) {
+    if (qty >= 0 || listed.has(aid)) continue;
+    const asm = asmById.get(aid);
+    if (!asm?.id) continue;
+    if (asm?.metadata?.storeroom?.is_storeroom_material === true) continue;
+    listed.add(aid);
+    out.push(toCard(asm, qty));
+  }
+  return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 
 export function findAssemblyBySkuInScope(assemblies, sku, { farmCatalog = false } = {}) {

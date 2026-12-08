@@ -99,6 +99,8 @@ export async function checkProductionProductName(name, options = {}) {
       name: trimmed,
       exclude_packet_id: options.excludePacketId,
       exclude_assembly_id: options.excludeAssemblyId,
+      farm_catalog: options.farmCatalog === true,
+      create_portal: options.farmCatalog ? 'warehouse-farm-1' : undefined,
     });
   } catch (err) {
     if (!isUnknownWarehouseOpError(err?.message)) throw err;

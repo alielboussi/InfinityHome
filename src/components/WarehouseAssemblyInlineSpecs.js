@@ -5,6 +5,10 @@ import {
   formatAssemblyDimensions,
   formatAssemblyVolumeAmount,
 } from '../utils/warehouseAssemblySpecs';
+import {
+  formatWarehouseSetDimensionsLabel,
+  formatWarehouseSetTotalVolumeAmount,
+} from '../utils/warehouseSetAssemblySpecs';
 
 function volumeSourceAssembly(assembly, dimL, dimW, dimH) {
   const draftComplete = [dimL, dimW, dimH].every((v) => v !== '' && v != null);
@@ -39,6 +43,10 @@ export default function WarehouseAssemblyInlineSpecs({
   canEdit,
   onUpdated,
   onError,
+  /** When set: read-only dims/volume from factory set recipe components. */
+  setRecipeLines = null,
+  resolveSetComponent = null,
+  volumePeers = [],
 }) {
   const [dimL, setDimL] = useState(() => numOrEmpty(assembly?.dim_length));
   const [dimW, setDimW] = useState(() => numOrEmpty(assembly?.dim_width));
@@ -72,15 +80,78 @@ export default function WarehouseAssemblyInlineSpecs({
     }
   }, [assembly?.id, canEdit, dimH, dimL, dimW, onError, onUpdated, saving]);
 
-  const dimDisplay = formatAssemblyDimensions(assembly) || '—';
+  const setDerived = Boolean(setRecipeLines?.length && typeof resolveSetComponent === 'function');
+  const setDimDisplay = setDerived
+    ? (formatWarehouseSetDimensionsLabel(setRecipeLines, resolveSetComponent) || '—')
+    : '';
+  const dimDisplay = setDerived ? setDimDisplay : (formatAssemblyDimensions(assembly) || '—');
   const volumeTitle = useMemo(() => {
+    if (setDerived) {
+      const amount = formatWarehouseSetTotalVolumeAmount(
+        setRecipeLines,
+        resolveSetComponent,
+        stockQty,
+        volumePeers,
+      );
+      if (amount == null) {
+        return 'Set volume is the sum of component m³ × qty per set × sets on hand';
+      }
+      return `Component m³ per set × ${stockQty} ${volumeQtyUnit} = ${amount} m³`;
+    }
     const src = volumeSourceAssembly(assembly, dimL, dimW, dimH);
     const amount = formatAssemblyVolumeAmount(src, stockQty);
     if (amount == null) {
       return `Enter length, width, and height in cm; total volume is unit size × qty ${volumeQtyUnit} (m³)`;
     }
     return `L × W × H (cm) × ${stockQty} ${volumeQtyUnit} ÷ 1,000,000 = ${amount} m³`;
-  }, [assembly, dimH, dimL, dimW, stockQty, volumeQtyUnit]);
+  }, [
+    assembly,
+    dimH,
+    dimL,
+    dimW,
+    resolveSetComponent,
+    setDerived,
+    setRecipeLines,
+    stockQty,
+    volumePeers,
+    volumeQtyUnit,
+  ]);
+
+  if (setDerived) {
+    const setVolDisplay = formatWarehouseSetTotalVolumeAmount(
+      setRecipeLines,
+      resolveSetComponent,
+      stockQty,
+      volumePeers,
+    );
+    return (
+      <div className="warehouse-assembly-card__specs">
+        <div className="warehouse-inline-spec warehouse-inline-spec--locked">
+          <span className="warehouse-inline-spec__label">Dimensions:</span>
+          <span
+            className="warehouse-inline-spec__value"
+            title="Summed from component L × W × H (cm) × qty per set"
+          >
+            {dimDisplay}
+          </span>
+        </div>
+        <div className="warehouse-inline-spec warehouse-inline-spec--locked">
+          <span className="warehouse-inline-spec__label">Total volume (m³):</span>
+          <span
+            className="warehouse-inline-spec__value warehouse-inline-spec__value--calc"
+            title={volumeTitle}
+          >
+            {setVolDisplay == null ? '—' : (
+              <>
+                {setVolDisplay}{' '}
+                m<sup>3</sup>
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   if (!canEdit) {
     return (

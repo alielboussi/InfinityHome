@@ -47,7 +47,10 @@ import {
   warehouseCatalogAllowsSetCreate,
 } from './constants/warehouseShowroomLocations';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
-import { resolveFarmWarehouse1Location } from './constants/farmWarehouseLocations';
+import {
+  resolveFarmGroupWarehouseByKey,
+  resolveFarmWarehouse1Location,
+} from './constants/farmWarehouseLocations';
 import { findAssemblyBySkuInScope, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import { readFarmCatalogNumber } from './utils/farmBoardCatalogNumber';
 import db from './dataClient';
@@ -92,6 +95,22 @@ function dimFieldValue(value) {
   return Number.isFinite(n) ? String(n) : '';
 }
 
+function farmWarehouseKeyFromSearchParams(searchParams) {
+  const direct = String(searchParams.get('warehouse') || '').trim().toLowerCase();
+  if (direct) return direct;
+  const ret = String(searchParams.get('return') || '').trim();
+  if (!ret || !ret.includes('?')) return '';
+  try {
+    const floor = String(new URLSearchParams(ret.split('?')[1] || '').get('floor') || '')
+      .trim()
+      .toLowerCase();
+    if (!floor || floor === 'all' || floor === '1' || floor === '2' || floor === 'floors') return '';
+    return floor;
+  } catch {
+    return '';
+  }
+}
+
 export default function WarehouseProductEditPage() {
   const { productId } = useParams();
   const [searchParams] = useSearchParams();
@@ -102,10 +121,13 @@ export default function WarehouseProductEditPage() {
     ? 'warehouse-floor-2'
     : (portalParam === 'warehouse-farm-1' ? 'warehouse-farm-1' : 'warehouse-products');
   const isFarmPortal = createPortal === 'warehouse-farm-1';
+  const farmWarehouseKey = isFarmPortal ? farmWarehouseKeyFromSearchParams(searchParams) : '';
   const returnPath = searchParams.get('return')
     || (createPortal === 'warehouse-floor-2'
       ? '/warehouse-floors?floor=2'
-      : (isFarmPortal ? '/warehouse-floors?floor=farm' : '/warehouse-products'));
+      : (isFarmPortal
+        ? `/warehouse-floors?floor=${encodeURIComponent(farmWarehouseKey || 'farm')}`
+        : '/warehouse-products'));
   const allowSetCreate = warehouseCatalogAllowsSetCreate(createPortal);
   const newKind = allowSetCreate && searchParams.get('kind') === 'set' ? 'set' : 'product';
   const canManage = useMemo(() => canManageCatalog(getCurrentUser()), []);
@@ -191,12 +213,12 @@ export default function WarehouseProductEditPage() {
       if (isNew && createPortal === 'warehouse-farm-1') {
         const { data: locRows, error: locErr } = await db.from('locations').select('id, name');
         if (locErr) throw new Error(locErr.message || 'Failed to load locations');
-        const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+        const farmLoc = resolveFarmGroupWarehouseByKey(locRows || [], farmWarehouseKey);
         if (!farmLoc?.id) {
-          setError('Farm Warehouse 1 location is missing — run node scripts/ensureFarmWarehouseLocation.js');
+          setError('Farm group warehouse location is missing — run node scripts/ensureFarmWarehouseLocation.js');
         } else {
           setWarehouseLocationId(farmLoc.id);
-          setWarehouseLocationName(farmLoc.name || 'Farm');
+          setWarehouseLocationName(farmLoc.label || farmLoc.name || 'Farm');
           setError('');
         }
       }
@@ -301,7 +323,7 @@ export default function WarehouseProductEditPage() {
     } finally {
       setLoading(false);
     }
-  }, [applyCatalogSnapshot, createPortal, isNew, productId, newKind]);
+  }, [applyCatalogSnapshot, createPortal, farmWarehouseKey, isNew, productId, newKind]);
 
   const warehouseSetRecipeLocationId = warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
 
@@ -582,6 +604,7 @@ export default function WarehouseProductEditPage() {
     try {
       const next = await suggestUnusedProductionBaseName({
         excludeAssemblyId: isNew ? '' : productId,
+        farmCatalog: isFarmPortal,
       });
       if (!next) throw new Error('Could not generate a name.');
       setProductForm((f) => ({ ...f, name: next }));
@@ -657,6 +680,7 @@ export default function WarehouseProductEditPage() {
       }
       const nameCheck = await checkProductionProductName(productForm.name, {
         excludeAssemblyId: isNew ? '' : productId,
+        farmCatalog: isFarmPortal,
       });
       if (nameCheck?.taken) {
         setError(formatProductionNameClashMessage(nameCheck));
@@ -1110,18 +1134,20 @@ export default function WarehouseProductEditPage() {
           ) : null}
           {isNew && isFarmPortal && !isSetForm ? (
             <div className="warehouse-field">
-              <label htmlFor="wh-farm-qty">Farm quantity</label>
+              <label htmlFor="wh-farm-qty">
+                {`Stock at ${warehouseLocationName || 'selected warehouse'}`}
+              </label>
               <input
                 id="wh-farm-qty"
                 type="number"
                 min="0"
                 step="1"
-                placeholder="On-hand at Farm"
+                placeholder={`On-hand at ${warehouseLocationName || 'warehouse'}`}
                 value={productForm.farm_qty}
                 onChange={(e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value }))}
               />
               <p className="warehouse-field-hint">
-                Saved as Farm / PEP / Lubambe / Factory / Exterior Room stock. You may type the same SKU as Floor 2 — catalogs stay separate.
+                {`Initial quantity at ${warehouseLocationName || 'the warehouse you selected on the list'}. SKU may match Floor 2 — farm catalogs stay separate.`}
               </p>
             </div>
           ) : null}

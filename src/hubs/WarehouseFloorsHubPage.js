@@ -68,6 +68,7 @@ export default function WarehouseFloorsHubPage() {
               canAddProduct={canAddFarmProduct}
               createPortal="warehouse-farm-1"
               returnTo={`/warehouse-floors?floor=${encodeURIComponent(floor)}`}
+              warehouseKey={isAll ? '' : floor}
               floor="farm"
               productOnly
               compact

@@ -18,6 +18,7 @@ export function normalizeWarehouseItemKind(assembly) {
 
 export function isWarehouseProductAssembly(assembly) {
   if (isWarehouseAccessory(assembly) || isWarehouseAccessorySubcategory(assembly)) return false;
+  if (assembly?.metadata?.retired_at) return false;
   return normalizeWarehouseItemKind(assembly) === WAREHOUSE_CATALOG_LEVEL.PRODUCT;
 }
 

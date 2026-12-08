@@ -11,6 +11,7 @@ const mustInclude = [
   ['src/constants/farmWarehouseLocations.js', 'Farm Warehouse 1'],
   ['src/constants/farmWarehouseLocations.js', 'listFarmWarehouseLocations'],
   ['src/constants/farmWarehouseLocations.js', 'listFarmGroupWarehouseLocations'],
+  ['src/constants/farmWarehouseLocations.js', 'resolveFarmGroupWarehouseByKey'],
   ['src/constants/farmWarehouseLocations.js', "name: 'PEP'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Lubambe'"],
   ['src/constants/farmWarehouseLocations.js', "name: 'Factory'"],
@@ -122,6 +123,7 @@ assert(farmDel.includes('setFarmDeliveryRoutes'), 'farm products can save delive
 assert(farmDel.includes('farmCatalogMetadata'), 'saving farm routes must keep farm_catalog on metadata');
 assert(farmDel.includes('setFarmProductDimensions'), 'farm products can save L×W×H dimensions');
 assert(farmDel.includes('setFarmProductName'), 'farm products can save product name');
+assert(farmDel.includes('syncWarehouseSkuFamilyIdentityRows'), 'farm name/dims sync across shared SKU');
 assert(farmDel.includes('createFarmCatalogProduct'), 'farm catalog create required');
 assert(farmDel.includes('duplicateFarmCatalogProduct'), 'farm catalog duplicate copies details onto a new SKU');
 assert(farmDel.includes('farmGroupLocations'), 'catalog farm list must include PEP/Lubambe/Factory/Exterior Room');
@@ -135,8 +137,18 @@ assert(farmDel.includes('WHFRMD'), 'Floor 2 → Farm draft reuse migrates to WHF
 
 const hub = fs.readFileSync(path.join(root, 'src/hubs/WarehouseFloorsHubPage.js'), 'utf8');
 assert(hub.includes('warehouse-farm-1'), 'Farm hub must open Floor 1-style product create');
+assert(hub.includes('warehouseKey'), 'Farm create must pass selected warehouse chip to new product form');
 assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)');
 const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
+const skuFamily = fs.readFileSync(path.join(root, 'src/utils/warehouseSkuFamilyIdentity.js'), 'utf8');
+assert(skuFamily.includes('syncWarehouseSkuFamilyIdentityRows'), 'SKU family identity sync helper');
+assert(skuFamily.includes('warehouseSkuFamilyFloor2ImageUrl'), 'warehouse UIs use Floor 2 image from SKU family');
+assert(
+  fs.readFileSync(path.join(root, 'src/services/warehouseCatalog.js'), 'utf8').includes('syncWarehouseSkuFamilyIdentityRows'),
+  'portal inline edits propagate across SKU family',
+);
+assert(farmPage.includes('overlaySkuFamilyIdentity'), 'farm warehouse list overlays shared SKU details');
+assert(farmPage.includes('resolveSkuFamilyFloor2ImageAssembly'), 'farm warehouse photos target Floor 2 assembly');
 assert(farmPage.includes('postSetFarmProductName'), 'web farm page saves name via catalog-farm-update-name');
 assert(farmPage.includes('void saveFarmProductName'), 'web farm page saves name on blur, not discard');
 assert(farmPage.includes('patchFarmAssemblyLocal'), 'farm name/dims/category patch the list immediately');
@@ -150,6 +162,11 @@ assert(!farmDel.includes('Catalog numbers are only for Melamine'), 'farm Cat. # 
 const farmCreatePage = fs.readFileSync(path.join(root, 'src/WarehouseProductEditPage.js'), 'utf8');
 assert(farmCreatePage.includes('suggestUnusedProductionBaseName'), 'warehouse/floor/farm product create suggests unused production names');
 assert(farmCreatePage.includes('checkProductionProductName'), 'warehouse product save blocks duplicate names like carpentry create');
+assert(farmCreatePage.includes('farmCatalog: isFarmPortal'), 'farm product save must scope name clash to farm catalog only');
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/productionCatalogNameCheck.js'), 'utf8').includes('farmCatalog'),
+  'production name clash must separate farm vs warehouse assemblies',
+);
 assert(farmCreatePage.includes('Suggest a name'), 'warehouse product form offers Suggest a name');
 assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes length cm');
 assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');

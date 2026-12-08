@@ -420,6 +420,8 @@ export async function setFarmProductName(sb, { assemblyId, name } = {}) {
     .select('id, name')
     .maybeSingle();
   if (updErr) throw new Error(updErr.message || 'Failed to save product name');
+  const { syncWarehouseSkuFamilyIdentityRows } = await import('../../src/utils/warehouseSkuFamilyIdentity.js');
+  await syncWarehouseSkuFamilyIdentityRows(sb, aid, { name: data?.name || trimmed });
   return { assembly_id: aid, name: data?.name || trimmed };
 }
 
@@ -459,6 +461,12 @@ export async function setFarmProductDimensions(sb, { assemblyId, dimLength, dimW
     .select('id, dim_length, dim_width, dim_height')
     .maybeSingle();
   if (updErr) throw new Error(updErr.message || 'Failed to save dimensions');
+  const { syncWarehouseSkuFamilyIdentityRows } = await import('../../src/utils/warehouseSkuFamilyIdentity.js');
+  await syncWarehouseSkuFamilyIdentityRows(sb, aid, {
+    dim_length: data.dim_length,
+    dim_width: data.dim_width,
+    dim_height: data.dim_height,
+  });
   return {
     assembly_id: String(data.id),
     dim_length: data.dim_length,

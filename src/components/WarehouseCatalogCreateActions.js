@@ -12,6 +12,7 @@ export default function WarehouseCatalogCreateActions({
   floor = '1',
   productOnly = false,
   compact = false,
+  warehouseKey = '',
   onAccessoryCreated,
 } = {}) {
   const navigate = useNavigate();
@@ -24,6 +25,8 @@ export default function WarehouseCatalogCreateActions({
       params.set('portal', createPortal);
     }
     if (returnTo) params.set('return', returnTo);
+    const whKey = String(warehouseKey || '').trim().toLowerCase();
+    if (whKey && whKey !== 'all') params.set('warehouse', whKey);
     if (kind === 'set') params.set('kind', 'set');
     const q = params.toString();
     return `/warehouse-products/new${q ? `?${q}` : ''}`;
