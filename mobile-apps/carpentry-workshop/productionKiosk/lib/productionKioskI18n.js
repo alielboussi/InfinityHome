@@ -182,6 +182,12 @@ const UI_STRINGS = {
     en: 'Type Ok to confirm ending production.',
     ar: 'اكتب Ok للتأكيد على إنهاء الإنتاج.',
   },
+  quoteLinePlusOneUnit: { en: 'Complete one unit', ar: 'إكمال وحدة واحدة' },
+  quoteLineCompleteOneUnitConfirm: {
+    en: 'Mark one unit complete and choose where it goes?',
+    ar: 'تعليم وحدة واحدة كمكتملة واختيار وجهتها؟',
+  },
+  confirmCompletion: { en: 'Confirm completion', ar: 'تأكيد الإكمال' },
   jobFinishTypeOkHint: {
     en: 'Type Ok to confirm finishing this job.',
     ar: 'اكتب Ok لتأكيد إنهاء المهمة.',
