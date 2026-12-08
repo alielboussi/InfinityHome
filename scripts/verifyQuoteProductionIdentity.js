@@ -67,12 +67,22 @@ assert(
   'painting display must read quotations customer_id',
 );
 
-assert(mobile.includes('Carpentry orders cannot credit Floor 1'), 'mobile complete must block carpentry Floor 1');
+assert(
+  routing.includes('Carpentry orders cannot credit Floor 1'),
+  'complete must block carpentry Floor 1',
+);
+assert(
+  mobile.includes('assertProductionFinishDestinationAllowed'),
+  'mobile complete must validate finish destination',
+);
 
 assert(!carpJobs.includes("key: 'floor1'"), 'carpentry Orders UI must not offer Floor 1');
 assert(carpJobs.includes("key: 'painting'") && carpJobs.includes("key: 'delivery'"), 'carpentry Orders: painting + delivery');
 assert(!carpDetail.includes("key: 'floor1'"), 'carpentry quote detail must not offer Floor 1');
-assert(uphJobs.includes("key: 'floor1'"), 'upholstery Orders keep Floor 1');
+assert(
+  uphJobs.includes("destination: 'floor1'") && uphJobs.includes('completeUpholsteryQuote'),
+  'upholstery Orders keep Floor 1',
+);
 assert(paintJobs.includes("onFloor1: () => completePaintingFinish(jobId, 'floor1')"), 'painting finish keeps Floor 1');
 
 assert(
