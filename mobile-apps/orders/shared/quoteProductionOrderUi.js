@@ -58,7 +58,14 @@ export function normalizeProductionQuoteLine(line) {
     aluminum_thickness_mm: trim(line.aluminum_thickness_mm) || trim(meta.aluminum_thickness_mm),
     accessories: line.accessories ?? meta.accessories,
     description: trim(line.description) || trim(meta.description) || line.description,
-    line_image_url: trim(line.line_image_url) || trim(meta.line_image_url) || trim(meta.floor2_image_url),
+    line_image_urls: Array.isArray(line.line_image_urls)
+      ? line.line_image_urls
+      : (Array.isArray(meta.line_image_urls) ? meta.line_image_urls : []),
+    line_image_url: trim(line.line_image_url)
+      || trim((Array.isArray(line.line_image_urls) && line.line_image_urls[0]) || '')
+      || trim(meta.line_image_url)
+      || trim((Array.isArray(meta.line_image_urls) && meta.line_image_urls[0]) || '')
+      || trim(meta.floor2_image_url),
     production_completed_qty: line.production_completed_qty,
     production_remaining_qty: line.production_remaining_qty,
     ordered_qty: line.ordered_qty,
