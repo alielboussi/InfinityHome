@@ -4,7 +4,7 @@
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-vercel-protection-bypass');
 }
 
 function resolveAction(req) {
@@ -195,6 +195,18 @@ module.exports = async (req, res) => {
     }
     if (action === 'product-photo') {
       await handleProductPhoto(req, res);
+      return;
+    }
+    if (action === 'auth-profile') {
+      if (req.method !== 'GET' && req.method !== 'POST') {
+        res.statusCode = 405;
+        res.setHeader('Allow', 'GET, POST, OPTIONS');
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
+        return;
+      }
+      const { handleAuthProfile } = await import('../server/handlers/auth-profile.js');
+      await handleAuthProfile(req, res);
       return;
     }
     await handleHealth(res);

@@ -10,7 +10,6 @@ import {
   applyWarehouseStocktakeOnSubmit,
   shouldSkipLegacyInventoryForLocation,
 } from '../server/lib/warehouseStocktakeApply.js';
-import handleWarehouseMobile from '../server/handlers/warehouse-mobile.js';
 import { buildVarianceRows } from '../server/lib/stocktakeVarianceRows.js';
 import { reconcileInventoryFromVariance } from '../src/utils/reconcileInventoryFromVariance.js';
 
@@ -358,95 +357,7 @@ async function loadComboSkuFilters(sb) {
   return { setSkus, setNames };
 }
 
-function buildAuthUserPayload(authUser) {
-  const metadata = authUser?.user_metadata || {};
-  return resolveSessionUserFromAuth({
-    id: authUser?.id || null,
-    email: authUser?.email || null,
-    full_name: metadata.full_name || metadata.name || metadata.display_name || null,
-    user_metadata: metadata,
-  });
-}
-
-async function handleAuthProfile(req, res) {
-  const header = req.headers?.authorization || req.headers?.Authorization || '';
-  const match = String(header).match(/^Bearer\s+(.+)$/i);
-  if (!match) {
-    res.status(401).json({ ok: false, error: 'Authentication required' });
-    return;
-  }
-  const token = match[1].trim();
-  if (!token) {
-    res.status(401).json({ ok: false, error: 'Authentication required' });
-    return;
-  }
-
-  let authUser = null;
-  try {
-    const { verifyBearerUser } = await import('../server/lib/verifyBearerUser.js');
-    authUser = await verifyBearerUser(req);
-  } catch (err) {
-    const status = err?.status === 403 ? 403 : 401;
-    res.status(status).json({
-      ok: false,
-      error: err?.message || 'Invalid session',
-      code: err?.code || null,
-    });
-    return;
-  }
-
-  if (!authUser?.id || !authUser?.email) {
-    res.status(401).json({ ok: false, error: 'Authenticated account has no usable identity.' });
-    return;
-  }
-
-  let mobileAccess = null;
-  let loginRecord = null;
-  try {
-    const { getLoginAccessRecord } = await import('../server/lib/loginAccess.js');
-    const { normalizeMobileAccessGrant } = await import('../server/lib/mobileAccessDefaults.js');
-    loginRecord = await getLoginAccessRecord(authUser.id, authUser.email);
-    mobileAccess = normalizeMobileAccessGrant(
-      loginRecord?.mobile_access || {},
-      authUser.email,
-    );
-  } catch (_) {
-    const { normalizeMobileAccessGrant } = await import('../server/lib/mobileAccessDefaults.js');
-    mobileAccess = normalizeMobileAccessGrant({}, authUser.email);
-  }
-
-  const profileUser = buildAuthUserPayload(authUser);
-  if (loginRecord?.display_name) {
-    profileUser.display_name = loginRecord.display_name;
-  }
-  if (loginRecord?.mobile_display_name) {
-    profileUser.mobile_display_name = loginRecord.mobile_display_name;
-  }
-
-  let productionAppAllowed = false;
-  let deliveryAppAllowed = false;
-  try {
-    const { evaluateWarehouseProductionAppAccess, evaluateWarehouseDeliveryDriverAppAccess } = await import('../src/mobile/mobileAccessManifest.js');
-    productionAppAllowed = evaluateWarehouseProductionAppAccess(mobileAccess, authUser.email);
-    deliveryAppAllowed = evaluateWarehouseDeliveryDriverAppAccess(mobileAccess, authUser.email);
-  } catch (err) {
-    console.warn('[auth-profile] access evaluation failed:', err?.message || err);
-    const { isProductionLoginAccessAdminEmail } = await import('../src/mobile/mobileAccessManifest.js');
-    const admin = isProductionLoginAccessAdminEmail(authUser.email);
-    productionAppAllowed = admin;
-    deliveryAppAllowed = admin;
-  }
-
-  res.status(200).json({
-    ok: true,
-    user: {
-      ...profileUser,
-      mobile_access: mobileAccess,
-      production_app_allowed: productionAppAllowed,
-      delivery_app_allowed: deliveryAppAllowed,
-    },
-  });
-}
+import { buildAuthUserPayload, handleAuthProfile } from '../server/handlers/auth-profile.js';
 
 async function handleLogin(req, res) {
   const body = req.body || {};
@@ -1967,8 +1878,10 @@ export default async function handler(req, res) {
       case 'period-detail': return handlePeriodDetail(req, res);
       case 'period-variance': return handlePeriodVariance(req, res);
       case 'period-count-sheet': return handlePeriodCountSheet(req, res);
-      case 'warehouse-mobile':
+      case 'warehouse-mobile': {
+        const { default: handleWarehouseMobile } = await import('../server/handlers/warehouse-mobile.js');
         return handleWarehouseMobile(req, res);
+      }
       default: return res.status(400).json({ ok: false, error: 'Unknown action' });
     }
   } catch (e) {

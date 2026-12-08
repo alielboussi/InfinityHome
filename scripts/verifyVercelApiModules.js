@@ -5,7 +5,7 @@
  *
  * Mobile apps (all use the same production host):
  * - Warehouse Catalog, Delivery, Upholstery, Carpentry, Painting, Orders
- *   → sign-in: GET /api/auth-profile  → api/stocktake.js
+ *   → sign-in: GET /api/auth-profile  → api/health.js (action auth-profile)
  *   → data ops: POST /api/warehouse-mobile → api/stocktake.js
  * - Photos: /api/warehouse-catalog-photo, /api/warehouse-production-photo → api/admin.js
  * - Orders Hassan: /api/quote-production → api/admin.js
@@ -51,8 +51,8 @@ const vercel = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'
 const rewrites = vercel.rewrites || [];
 const authDest = rewrites.find((r) => r.source === '/api/auth-profile')?.destination || '';
 const whDest = rewrites.find((r) => r.source === '/api/warehouse-mobile')?.destination || '';
-if (!authDest.includes('/api/stocktake')) {
-  console.error('[fail] vercel.json must route /api/auth-profile to api/stocktake');
+if (!authDest.includes('/api/health')) {
+  console.error('[fail] vercel.json must route /api/auth-profile to api/health (lightweight handler)');
   process.exit(1);
 }
 if (!whDest.includes('/api/stocktake')) {
@@ -77,5 +77,5 @@ if (failed) {
   process.exit(1);
 }
 console.log(
-  `verifyVercelApiModules: ok (${files.length} handlers; ${MOBILE_LOGIN_APPS.length} mobile apps on stocktake auth)`,
+  `verifyVercelApiModules: ok (${files.length} handlers; ${MOBILE_LOGIN_APPS.length} mobile apps on health auth-profile)`,
 );

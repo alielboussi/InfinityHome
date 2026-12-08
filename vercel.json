@@ -46,7 +46,7 @@
   ],
   "rewrites": [
     { "source": "/api/stocktake-login", "destination": "/api/stocktake?action=login" },
-    { "source": "/api/auth-profile", "destination": "/api/stocktake?action=auth-profile" },
+    { "source": "/api/auth-profile", "destination": "/api/health?action=auth-profile" },
     { "source": "/api/stocktake-locations", "destination": "/api/stocktake?action=locations" },
     { "source": "/api/stocktake-location-state", "destination": "/api/stocktake?action=location-state" },
     { "source": "/api/stocktake-catalog", "destination": "/api/stocktake?action=catalog" },

@@ -21,6 +21,11 @@ const warehouseMobileSrc = fs.readFileSync(
   'utf8',
 );
 const stocktakeSrc = fs.readFileSync(path.join(root, 'api/stocktake.js'), 'utf8');
+const authProfileHandlerSrc = fs.readFileSync(
+  path.join(root, 'server/handlers/auth-profile.js'),
+  'utf8',
+);
+const healthApiSrc = fs.readFileSync(path.join(root, 'api/health.js'), 'utf8');
 const hookCandidates = [
   path.join(root, 'mobile-apps/warehouse-upholstery/hooks/useProductionAccessGrant.js'),
   path.join(root, 'mobile-apps/warehouse-production/hooks/useProductionAccessGrant.js'),
@@ -67,8 +72,12 @@ assert(
   'warehouse-mobile production-access-self must use evaluateWarehouseProductionAppAccess',
 );
 assert(
-  stocktakeSrc.includes('production_app_allowed'),
-  'auth-profile must return production_app_allowed',
+  authProfileHandlerSrc.includes('production_app_allowed'),
+  'auth-profile handler must return production_app_allowed',
+);
+assert(
+  healthApiSrc.includes("action === 'auth-profile'"),
+  'api/health.js must serve auth-profile for mobile sign-in',
 );
 assert(
   hookSrc.includes('production_app_allowed'),
