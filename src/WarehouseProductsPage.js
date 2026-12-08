@@ -95,7 +95,6 @@ import {
   assembliesWithMatchingSkuFromList,
   overlaySkuFamilyIdentity,
 } from './utils/warehouseSkuFamilyIdentity';
-import { factorySetRecipeLinesForSet } from './utils/warehouseSetAssemblySpecs';
 import WarehouseSetRecipeExpandPanel from './components/WarehouseSetRecipeExpandPanel';
 
 export default function WarehouseProductsPage({ embedInHub = false, initialFloorFilter = 'floor1' } = {}) {
@@ -552,11 +551,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     isIncompleteView,
     isSalesStorageView,
     isUncategorizedView,
-    leftoverByScope,
     packets,
     warehouseCatalogProducts,
     warehouseSetStockContext.qtyById,
-    warehouseSetStockContext.setComponentIds,
   ]);
 
   const filteredAssemblies = useMemo(() => {

@@ -613,7 +613,7 @@ export default function WarehouseProductEditPage() {
     } finally {
       setNameGenBusy(false);
     }
-  }, [isNew, nameGenBusy, productId, saving]);
+  }, [isFarmPortal, isNew, nameGenBusy, productId, saving]);
 
   const handleGenerateProductSku = useCallback(async () => {
     setSkuGenBusy(true);

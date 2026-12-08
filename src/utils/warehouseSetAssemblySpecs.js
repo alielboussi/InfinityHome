@@ -3,7 +3,6 @@ import {
   assemblyUnitVolumeCm3,
   assemblyVolumeM3,
   formatAssemblyDimensions,
-  formatAssemblyVolumeAmount,
 } from './warehouseAssemblySpecs.js';
 import { expandWarehouseSetItemsRows } from './warehouseSetItems.js';
 
