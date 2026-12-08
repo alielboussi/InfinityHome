@@ -66,6 +66,15 @@ if (!fs.existsSync(whApi)) {
   console.error('[fail] missing api/warehouse-mobile.js');
   process.exit(1);
 }
+const whSrc = fs.readFileSync(whApi, 'utf8');
+if (!whSrc.includes('module.exports')) {
+  console.error('[fail] api/warehouse-mobile.js must be a CJS wrapper (like api/health.js)');
+  process.exit(1);
+}
+if (!whSrc.includes("import('../server/handlers/warehouse-mobile.js')")) {
+  console.error('[fail] api/warehouse-mobile.js must dynamically import the ESM handler');
+  process.exit(1);
+}
 
 let failed = false;
 for (const name of files) {

@@ -12,7 +12,8 @@
       "maxDuration": 60
     },
     "api/warehouse-mobile.js": {
-      "maxDuration": 60
+      "maxDuration": 60,
+      "includeFiles": "{server,src}/**"
     },
     "api/notify.js": {
       "maxDuration": 300
