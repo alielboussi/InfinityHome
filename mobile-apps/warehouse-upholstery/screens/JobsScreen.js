@@ -29,11 +29,13 @@ import {
   acceptUpholsteryQuote,
   completeUpholsteryQuote,
   markUpholsteryQuoteLineReady,
+  setUpholsteryQuoteLineCompletedCount,
   handoffUpholsteryQuoteLine,
 } from '../services/productionApi';
 import ProductionJobMaterialsModal from '../components/ProductionJobMaterialsModal';
 import { QuoteProductionOrderBadges } from '../shared/quoteProductionOrderUi';
-import { QuoteProductionWorkshopLineRows } from '../shared/quoteProductionPartialUi';
+import { QuoteProductionDispositionModal, QuoteProductionWorkshopLineRows } from '../shared/quoteProductionPartialUi';
+import { alertQuoteFloor2QtyCappedIfNeeded } from '../shared/quoteFloor2QtyCapAlert';
 import ConfirmTypeOkModal from '../shared/components/ConfirmTypeOkModal';
 import JobCompletedUnitsRow from '../shared/components/JobCompletedUnitsRow';
 // One shared stepper only — do not declare JobCompletedUnitsRow in this file.
@@ -138,29 +140,40 @@ function QuoteOrderJobCard({
           orderOpen={orderOpen}
           allowPaintingHandoff={false}
           allowFloor1Handoff
-          allowDeliveryHandoff={false}
+          allowDeliveryHandoff
+          requireHandoffChoice
+          singleUnitPlusComplete
           useCompletedQtyStepper
           onSetCompleted={async (line, count) => {
             const completed = Math.max(0, Number(line.production_completed_qty) || 0);
             const next = Math.max(0, Math.floor(Number(count) || 0));
             if (next === completed) return 0;
             if (next < completed) {
-              Alert.alert(
-                tUi('upholsteryCompletedItemsLabel', locale),
-                tUi('quoteLineCompletedOnlyIncrease', locale),
-              );
-              return 0;
+              try {
+                await setUpholsteryQuoteLineCompletedCount(
+                  quote.quote_id,
+                  line.id,
+                  next,
+                  { productionLineSet: quote.production_line_set },
+                );
+                onQuoteLinesChanged?.();
+                return 0;
+              } catch (err) {
+                Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
+                return 0;
+              }
             }
             const add = next - completed;
             try {
-              await markUpholsteryQuoteLineReady(
+              const markResult = await markUpholsteryQuoteLineReady(
                 quote.quote_id,
                 line.id,
                 add,
                 { productionLineSet: quote.production_line_set },
               );
+              alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
               onQuoteLinesChanged?.();
-              return add;
+              return Math.max(0, Math.floor(Number(markResult?.ready_qty ?? add) || 0));
             } catch (err) {
               Alert.alert(tUi('quoteOrderFailed', locale), err?.message || String(err));
               return 0;
@@ -173,9 +186,13 @@ function QuoteOrderJobCard({
             { productionLineSet: quote.production_line_set },
           )}
           onHandoff={async (line, target, qty, extra = {}) => {
-            await handoffUpholsteryQuoteLine(quote.quote_id, line.id, target, qty, {
+            const result = await handoffUpholsteryQuoteLine(quote.quote_id, line.id, target, qty, {
               confirm_text: extra.confirm_text || 'OK',
             });
+            const warn = String(result?.label_print_warning || '').trim();
+            if (warn) {
+              Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
+            }
             onQuoteLinesChanged?.();
           }}
         />
@@ -206,15 +223,17 @@ function QuoteOrderJobCard({
             <Text style={styles.iconCaption}>{tUi('quoteOrderMaterials', locale)}</Text>
           </Pressable>
         ) : null}
+        {accepted ? (
         <Pressable
           style={styles.iconBtn}
-          disabled={busy || !accepted}
+          disabled={busy}
           onPress={() => onStop?.(quote)}
           accessibilityLabel={tUi('quoteOrderEnd', locale)}
         >
           <MaterialCommunityIcons name="stop-circle" size={52} color={theme.danger} />
           <Text style={styles.iconCaption}>{tUi('quoteOrderEnd', locale)}</Text>
         </Pressable>
+        ) : null}
       </View>
       )}
     </View>
@@ -516,16 +535,18 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     }
   };
 
-  const finishQuoteFromCard = async (quote) => {
+  const finishQuoteFromCard = async (quote, { destination = 'floor1' } = {}) => {
     const id = String(quote?.quote_id || '').trim();
     if (!id) return;
     setQuoteTimerBusyId(id);
     try {
-      await completeUpholsteryQuote(id, {
-        destination: 'floor1',
+      const result = await completeUpholsteryQuote(id, {
+        destination: destination === 'delivery' ? 'delivery' : 'floor1',
         productionLineSet: quote.production_line_set,
         confirm_text: 'OK',
       });
+      const warn = String(result?.label_print_warning || '').trim();
+      if (warn) Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
       setQuoteOrders((prev) => prev.filter((q) => String(q.quote_id) !== id));
     } catch (e) {
       Alert.alert(tUi('quoteOrderFailed', locale), e?.message || '');
@@ -690,7 +711,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
                 jobId: String(q.quote_id || ''),
                 productionRoute: 'upholstery',
                 initialLines: q.manual_material_lines || [],
-                allowFloor2WipDeduction: false,
+                allowFloor2WipDeduction: true,
               })}
             />
           ) : (
@@ -724,20 +745,25 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
           ) : null
         }
       />
-      <ConfirmTypeOkModal
+      <QuoteProductionDispositionModal
         visible={Boolean(quoteStopTarget)}
-        title={tUi('quoteOrderEndConfirmTitle', locale)}
-        message={`${tUi('upholsteryHandoffFloor1Confirm', locale)}\n\n${tUi('upholsteryFinishFloor1Only', locale)}`}
-        typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
-        confirmLabel={tUi('quoteOrderEnd', locale)}
-        cancelLabel={tUi('cancel', locale)}
+        title={tUi('quoteOrderDispositionTitle', locale)}
+        message={tUi('quoteOrderDispositionPrompt', locale)}
         textAlign={textAlign}
-        onCancel={() => setQuoteStopTarget(null)}
-        onConfirm={() => {
+        tUi={tUi}
+        locale={locale}
+        requireChoice
+        choices={[
+          { key: 'floor1', label: tUi('quoteLineHandoffFloor1', locale) },
+          { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
+        ]}
+        onPick={(key) => {
           const q = quoteStopTarget;
           setQuoteStopTarget(null);
-          if (q) void finishQuoteFromCard(q);
+          if (!q) return;
+          void finishQuoteFromCard(q, { destination: key === 'delivery' ? 'delivery' : 'floor1' });
         }}
+        onCancel={() => setQuoteStopTarget(null)}
       />
       <ConfirmTypeOkModal
         visible={Boolean(jobFinishTarget)}
@@ -779,8 +805,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
         productionRoute={materialsTarget?.productionRoute || ''}
         initialLines={materialsTarget?.initialLines || []}
         allowFloor2WipDeduction={materialsTarget?.jobKind === 'quote'
-          ? false
-          : materialsTarget?.allowFloor2WipDeduction !== false}
+          || materialsTarget?.allowFloor2WipDeduction !== false}
         onClose={() => setMaterialsTarget(null)}
         onSaved={() => {
           setMaterialsTarget(null);

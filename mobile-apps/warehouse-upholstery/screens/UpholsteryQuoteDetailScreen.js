@@ -23,6 +23,7 @@ import {
   fetchUpholsteryProductionQuotes,
   handoffUpholsteryQuoteLine,
   markUpholsteryQuoteLineReady,
+  setUpholsteryQuoteLineCompletedCount,
 } from '../services/productionApi';
 import ProductionJobMaterialsModal from '../components/ProductionJobMaterialsModal';
 import ConfirmTypeOkModal from '../shared/components/ConfirmTypeOkModal';
@@ -36,7 +37,10 @@ import {
   productionQuoteDetailCustomerLabel,
   useProductionQuoteArabicMap,
 } from '../shared/quoteProductionOrderUi';
-import { QuoteProductionWorkshopLineRows } from '../shared/quoteProductionPartialUi';
+import {
+  QuoteProductionDispositionModal,
+  QuoteProductionWorkshopLineRows,
+} from '../shared/quoteProductionPartialUi';
 import { displayQuoteFieldValue } from '../shared/quoteArabicTranslate';
 import { isQuoteOrderFullyCompleteLines } from '../shared/lib/quoteOrderTimerFreeze';
 
@@ -54,6 +58,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
   const [busy, setBusy] = useState(false);
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const [endConfirmVisible, setEndConfirmVisible] = useState(false);
+  const [endDestVisible, setEndDestVisible] = useState(false);
 
   const reloadQuote = useCallback(async ({ quiet = false } = {}) => {
     if (!quoteId) {
@@ -136,17 +141,19 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
     }
   };
 
-  const finishQuoteFloor1 = async () => {
+  const finishQuote = async ({ destination = 'floor1' } = {}) => {
     setCompleted(true);
     setBusy(true);
     const finishNotice = tUi('quoteOrderCompleteDone', locale);
     try {
-      await completeUpholsteryQuote(quoteId, {
-        destination: 'floor1',
+      const result = await completeUpholsteryQuote(quoteId, {
+        destination: destination === 'delivery' ? 'delivery' : 'floor1',
         productionLineSet,
         confirm_text: 'OK',
       });
+      const warn = String(result?.label_print_warning || '').trim();
       setBusy(false);
+      if (warn) Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
       navigation.navigate({
         name: 'UpholsteryQuotes',
         params: { finishNotice },
@@ -221,7 +228,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       ) : null}
       {!completed && quote.sent_to_production_at && productionLineSet !== 'floor2_wip' ? (
         <Text style={[styles.materialsHint, { textAlign }]}>
-          {tUi('quoteOrderMaterialsFloor1Hint', locale)}
+          {tUi('quoteOrderMaterialsFloor2Hint', locale)}
         </Text>
       ) : null}
       <Text style={[kiosk.label, styles.section, { textAlign }]}>{tUi('quoteOrderLines', locale)}</Text>
@@ -234,7 +241,25 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
         arabicMap={arabicMap}
         orderOpen={accepted && !completed}
         allowFloor1Handoff
-        allowDeliveryHandoff={false}
+        allowDeliveryHandoff
+        requireHandoffChoice
+        singleUnitPlusComplete
+        useCompletedQtyStepper
+        onSetCompleted={async (line, count) => {
+          const completed = Math.max(0, Number(line.production_completed_qty) || 0);
+          const next = Math.max(0, Math.floor(Number(count) || 0));
+          if (next === completed) return 0;
+          if (next < completed) {
+            await setUpholsteryQuoteLineCompletedCount(quoteId, line.id, next, { productionLineSet });
+            void reloadQuote({ quiet: true });
+            return 0;
+          }
+          const add = next - completed;
+          const markResult = await markUpholsteryQuoteLineReady(quoteId, line.id, add, { productionLineSet });
+          alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
+          void reloadQuote({ quiet: true });
+          return Math.max(0, Math.floor(Number(markResult?.ready_qty ?? add) || 0));
+        }}
         onMarkReady={async (line, qty) => {
           const markResult = await markUpholsteryQuoteLineReady(quoteId, line.id, qty, { productionLineSet });
           alertQuoteFloor2QtyCappedIfNeeded(markResult, { tUi, locale });
@@ -270,6 +295,8 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
               qty,
               { confirm_text: extra.confirm_text || 'OK' },
             );
+            const warn = String(result?.label_print_warning || '').trim();
+            if (warn) Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
             if (result?.order_completed) {
               navigation.navigate({
                 name: 'UpholsteryQuotes',
@@ -302,7 +329,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
     <ConfirmTypeOkModal
       visible={endConfirmVisible}
       title={tUi('quoteOrderEndConfirmTitle', locale)}
-      message={`${tUi('upholsteryHandoffFloor1Confirm', locale)}\n\n${tUi('upholsteryFinishFloor1Only', locale)}`}
+      message={tUi('quoteOrderEndConfirmBody', locale)}
       typeHint={tUi('quoteOrderEndTypeOkHint', locale)}
       confirmLabel={tUi('quoteOrderEnd', locale)}
       cancelLabel={tUi('cancel', locale)}
@@ -310,8 +337,26 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       onCancel={() => setEndConfirmVisible(false)}
       onConfirm={() => {
         setEndConfirmVisible(false);
-        void finishQuoteFloor1();
+        setEndDestVisible(true);
       }}
+    />
+    <QuoteProductionDispositionModal
+      visible={endDestVisible}
+      title={tUi('quoteOrderDispositionTitle', locale)}
+      message={tUi('quoteOrderDispositionPrompt', locale)}
+      textAlign={textAlign}
+      tUi={tUi}
+      locale={locale}
+      requireChoice
+      choices={[
+        { key: 'floor1', label: tUi('quoteLineHandoffFloor1', locale) },
+        { key: 'delivery', label: tUi('quoteLineHandoffDelivery', locale) },
+      ]}
+      onPick={(key) => {
+        setEndDestVisible(false);
+        void finishQuote({ destination: key === 'delivery' ? 'delivery' : 'floor1' });
+      }}
+      onCancel={() => setEndDestVisible(false)}
     />
     <ProductionJobMaterialsModal
       visible={materialsOpen}
@@ -321,7 +366,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
       jobId={quoteId}
       productionRoute="upholstery"
       initialLines={quote.manual_material_lines || []}
-      allowFloor2WipDeduction={false}
+      allowFloor2WipDeduction
       onClose={() => setMaterialsOpen(false)}
       onSaved={async () => {
         setMaterialsOpen(false);
