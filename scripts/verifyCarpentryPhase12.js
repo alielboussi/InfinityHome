@@ -120,8 +120,10 @@ try {
 
   const dash = read('mobile-apps/carpentry-workshop/screens/DashboardScreen.js');
   assert(
-    !dash.includes("key: 'painting'"),
-    'carpentry dashboard must not have Floor 2 to Painting tile',
+    dash.includes("key: 'painting'")
+    && dash.includes("navigate('Painting')")
+    && dash.includes('carpentry_painting'),
+    'carpentry dashboard must have Floor 2 to Painting for Floor 2 WIP sends',
   );
 
   const jobsScreen = read('mobile-apps/carpentry-workshop/screens/JobsScreen.js');

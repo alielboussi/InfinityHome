@@ -52,14 +52,73 @@ export async function assertFloor2CardCanStartTimer(sb, lines = []) {
   }
 }
 
+/**
+ * Hassan / Orders app: scanning Floor 2 WIP into a showroom order deducts stock immediately.
+ */
+export async function debitFloor2ForShowroomOrderCreate(sb, lines = []) {
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) {
+    throw new Error('Warehouse Floor 2 location is not configured — stock cannot be deducted.');
+  }
+  const needed = new Map();
+  const nameById = new Map();
+  for (const line of lines || []) {
+    const aid = String(line.assembly_id || line.floor2_assembly_id || '').trim();
+    if (!aid) continue;
+    const qty = Math.max(1, Math.floor(Number(line.quantity) || 0));
+    needed.set(aid, (needed.get(aid) || 0) + qty);
+    if (!nameById.has(aid)) {
+      nameById.set(aid, String(line.name || line.assembly?.name || aid).trim());
+    }
+  }
+  if (!needed.size) return { floor2_location_id: floor2Id, debited: [] };
+  for (const [aid, need] of needed.entries()) {
+    const have = await loadAssemblyInventoryQty(sb, aid, floor2Id);
+    if (have < need) {
+      throw new Error(
+        `Insufficient Floor 2 stock for "${nameById.get(aid) || aid}" (need ${need}, have ${have}).`,
+      );
+    }
+  }
+  const debited = [];
+  for (const [aid, need] of needed.entries()) {
+    await adjustAssemblyInventory(sb, aid, floor2Id, -need);
+    debited.push([aid, need]);
+  }
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  return { floor2_location_id: floor2Id, debited };
+}
+
+export async function restoreFloor2ShowroomOrderDebit(sb, debited = []) {
+  const rows = Array.isArray(debited) ? debited : [];
+  if (!rows.length) return;
+  const floor2Id = await resolveWarehouseFloor2LocationId(sb);
+  if (!floor2Id) return;
+  for (const [aid, qty] of rows) {
+    const n = Math.max(0, Math.floor(Number(qty) || 0));
+    if (!aid || !n) continue;
+    await adjustAssemblyInventory(sb, String(aid), floor2Id, n);
+  }
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+}
+
+function lineAlreadyDebitedAtShowroomCreate(rawItem) {
+  const meta = rawItem?.metadata && typeof rawItem.metadata === 'object' ? rawItem.metadata : {};
+  return Math.max(0, Math.floor(Number(meta.floor2_debited_qty) || 0)) > 0
+    || meta.floor2_debited_at_order === true;
+}
+
 /** Cap partial ready qty by Floor 2 on-hand; deduct immediately (not via materials). */
 export async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
   if (!isQuoteLineFloor2Wip(rawItem)) {
     return { deducted: 0, ready_qty: Math.max(1, Math.floor(Number(requestedQty) || 0)) };
   }
+  const want = Math.max(1, Math.floor(Number(requestedQty) || 0));
+  if (lineAlreadyDebitedAtShowroomCreate(rawItem)) {
+    return { deducted: 0, ready_qty: want, already_debited: true };
+  }
   const aid = quoteLineFloor2AssemblyId(rawItem);
   if (!aid) throw new Error('Floor 2 product is missing assembly id on this line.');
-  const want = Math.max(1, Math.floor(Number(requestedQty) || 0));
   const floor2Id = await resolveWarehouseFloor2LocationId(sb);
   if (!floor2Id) {
     throw new Error('Warehouse Floor 2 location is not configured — stock cannot be checked.');

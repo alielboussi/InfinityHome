@@ -67,7 +67,10 @@ export async function resumeCarpentryProductionJob(jobId) {
 }
 
 export async function finishCarpentryProductionJob(jobId, { preferredStoreroomLocationId, destination = 'delivery' } = {}) {
-  const dest = String(destination || 'delivery').toLowerCase() === 'floor1' ? 'floor1' : 'delivery';
+  const raw = String(destination || 'delivery').trim().toLowerCase();
+  const dest = (raw === 'floor2' || raw === 'painting' || raw === 'delivery' || raw === 'floor1')
+    ? raw
+    : 'delivery';
   return warehouseMobileRequest('carpentry-job-finish', {
     job_id: jobId,
     preferred_storeroom_location_id: preferredStoreroomLocationId || undefined,

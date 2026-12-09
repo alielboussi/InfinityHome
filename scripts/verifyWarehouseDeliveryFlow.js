@@ -515,12 +515,12 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
-    .includes('upholsteryHandoffFloor1Confirm')
-    && !fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
+    .includes("key: 'floor1'")
+    && fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
       .includes("key: 'delivery'")
     && !fs.readFileSync(path.join(root, 'mobile-apps/warehouse-upholstery/screens/JobsScreen.js'), 'utf8')
       .includes("key: 'painting'"),
-  'upholstery order finish must credit Floor 1 only (typed OK)',
+  'upholstery order finish must offer Floor 1 or Delivery only',
 );
 assert(
   /listOrderDeliveriesForMobile[\s\S]*listQuoteOrdersAwaitingDriver/.test(deliveryQueue),
@@ -562,6 +562,16 @@ assert(
   deliveryQueue.includes('jobListedOnDeliveryQueue')
   && deliveryQueue.includes("if (dest !== 'delivery') return false"),
   'Delivery Orders must list only jobs finished with send to delivery',
+);
+assert(
+  deliveryQueue.includes('reclaimMisqueuedCarpentryManufactureJobs')
+  && deliveryQueue.includes('carpentry_manufacture_floor2_only'),
+  'misqueued carpentry manufacture jobs must leave Delivery and credit Floor 2',
+);
+assert(
+  deliveryQueue.includes('quoteMergeKey')
+  && deliveryQueue.includes('stripQtySuffixFromLineName'),
+  'Delivery Orders must collapse duplicate quote cards and keep a single line qty',
 );
 
 console.log('verifyWarehouseDeliveryFlow: ok');

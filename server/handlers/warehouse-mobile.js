@@ -2154,7 +2154,9 @@ async function opCarpentryJobFinish(body, user) {
   const destRaw = String(body.destination || body.finish_destination || body.finishDestination || 'delivery')
     .trim()
     .toLowerCase();
-  const destination = destRaw === 'floor1' ? 'floor1' : destRaw === 'floor2' ? 'floor2' : 'delivery';
+  const destination = (destRaw === 'floor2' || destRaw === 'painting' || destRaw === 'delivery' || destRaw === 'floor1')
+    ? destRaw
+    : 'delivery';
   const producedBy = await productionWhatsappProducerName(user);
   return finishCarpentryProductionJob(sb, {
     jobId,

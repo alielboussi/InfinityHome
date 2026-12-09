@@ -1,4 +1,4 @@
-import { quoteLineOrderDisplayName } from './quoteProductionItemFields.js';
+import { quoteItemLineImageUrl, quoteLineOrderDisplayName } from './quoteProductionItemFields.js';
 
 export function formatQuoteOrderLinesTitle(lines) {
   const parts = (Array.isArray(lines) ? lines : [])
@@ -32,6 +32,7 @@ export function mapQuoteItemsToOrderDisplayLines(items, productById = new Map())
         assembly_id: it.assembly_id || it.floor2_assembly_id || null,
         floor2_assembly_id: it.floor2_assembly_id || null,
         quote_product_id: it.quote_product_id || it.product_id || null,
+        line_image_url: quoteItemLineImageUrl(it) || quoteItemLineImageUrl(qp) || null,
       };
     })
     .filter(Boolean);
@@ -47,6 +48,7 @@ export function quoteDisplayLinesFromRoutingMeta(routingMeta) {
         ...line,
         name,
         quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+        line_image_url: line.line_image_url || quoteItemLineImageUrl(line) || null,
       };
     })
     .filter(Boolean);

@@ -362,13 +362,14 @@ export async function finishUpholsteryProductionJob(sb, {
   labelPrintedBy = 'Upholstery production',
   destination = 'delivery',
 }) {
-  const dest = String(destination || 'delivery').trim().toLowerCase() === 'floor1'
-    ? 'floor1'
-    : 'delivery';
   const job = await loadJob(sb, jobId);
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
   const linkedQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || job.quote_id || '').trim();
+  const catalogManufacture = job.metadata?.catalog_manufacture === true || !linkedQuoteId;
+  const dest = catalogManufacture
+    ? 'floor1'
+    : (String(destination || 'delivery').trim().toLowerCase() === 'floor1' ? 'floor1' : 'delivery');
 
   const ctx = await loadUpholsteryManufactureContext(sb, job.raw_assembly_id);
   const meta = job.metadata || {};
@@ -481,34 +482,43 @@ export async function finishUpholsteryProductionJob(sb, {
 
   let pendingFloor1 = null;
   if (dest === 'floor1') {
-    const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
-    pendingFloor1 = buildPendingFloor1Credit({
-      assemblyId: output.output_assembly_id,
-      qty,
-      requestedBy: userId,
-      requestedEmail: user?.email,
-      source: 'upholstery_job',
-    });
-    await logWarehouseProductionStockIncrease({
-      user,
-      assembly: output.outputAssembly,
-      delta: qty,
-      qtyBefore: 0,
-      qtyAfter: 0,
-      warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
-      source: 'warehouse_production_app_floor1_pending',
-    });
-    await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    if (catalogManufacture) {
+      const { adjustAssemblyInventory, loadAssemblyInventoryQty } = await import('./storeroomBomDeduction.js');
+      const qtyBefore = await loadAssemblyInventoryQty(sb, output.output_assembly_id, WAREHOUSE_FACTORY_LOCATION_ID);
+      await adjustAssemblyInventory(sb, output.output_assembly_id, WAREHOUSE_FACTORY_LOCATION_ID, qty);
+      floor1Credited = true;
+      await logWarehouseProductionStockIncrease({
+        user,
+        assembly: output.outputAssembly,
+        delta: qty,
+        qtyBefore,
+        qtyAfter: qtyBefore + qty,
+        warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
+        source: 'warehouse_production_app_floor1',
+      });
+      await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
+      await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    } else {
+      const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
+      pendingFloor1 = buildPendingFloor1Credit({
+        assemblyId: output.output_assembly_id,
+        qty,
+        requestedBy: userId,
+        requestedEmail: user?.email,
+        source: 'upholstery_job',
+      });
+      await logWarehouseProductionStockIncrease({
+        user,
+        assembly: output.outputAssembly,
+        delta: qty,
+        qtyBefore: 0,
+        qtyAfter: 0,
+        warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
+        source: 'warehouse_production_app_floor1_pending',
+      });
+      await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    }
   } else {
-    await logWarehouseProductionStockIncrease({
-      user,
-      assembly: output.outputAssembly,
-      delta: qty,
-      qtyBefore: 0,
-      qtyAfter: qty,
-      warehouseLocationId: 'warehouse_floor_2_staging',
-      source: 'warehouse_production_app_delivery_queue',
-    });
     await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
   }
 
@@ -527,12 +537,12 @@ export async function finishUpholsteryProductionJob(sb, {
       finish_destination: dest,
       floor1_credited: floor1Credited,
       production_locked: true,
-      floor1_awaiting_hassan: dest === 'floor1',
+      floor1_awaiting_hassan: dest === 'floor1' && !floor1Credited,
       pending_floor1_credit: pendingFloor1,
     }),
   });
 
-  if (dest === 'delivery') {
+  if (dest === 'delivery' && !catalogManufacture) {
     const { registerProductionJobAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
     await registerProductionJobAwaitingDriver(sb, {
       jobsTable: 'upholstery_production_jobs',

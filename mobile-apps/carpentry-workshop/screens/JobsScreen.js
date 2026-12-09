@@ -51,7 +51,6 @@ import {
   optimisticResumeJobPatch,
   serverJobPatchFromResponse,
 } from '../shared/lib/productionJobTimerOptimistic';
-import { alertProductionFinishDisposition } from '../shared/lib/productionFinishDispositionAlert';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import {
   mergeReturnOrderRow,
@@ -539,9 +538,11 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
     }
     const doneKey = dest === 'floor2'
       ? 'carpentryManufactureFinishFloor2'
-      : dest === 'floor1'
-        ? 'paintingJobFinishDoneFloor1'
-        : 'paintingJobFinishDoneDelivery';
+      : dest === 'painting'
+        ? 'quoteFinishConfirmPainting'
+        : dest === 'floor1'
+          ? 'paintingJobFinishDoneFloor1'
+          : 'paintingJobFinishDoneDelivery';
     Alert.alert(tUi('upholsteryJobFinish', locale), tUi(doneKey, locale));
   };
 
@@ -554,12 +555,21 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
   };
 
   const promptJobFinishDisposition = (jobId, preferredStoreroomLocationId) => {
-    alertProductionFinishDisposition({
-      tUi,
-      locale,
-      onFloor1: () => wrapBusy(jobId, () => completeFinishJob(jobId, preferredStoreroomLocationId, 'floor1')),
-      onDelivery: () => wrapBusy(jobId, () => completeFinishJob(jobId, preferredStoreroomLocationId, 'delivery')),
-    });
+    Alert.alert(
+      tUi('quoteOrderDispositionTitle', locale),
+      tUi('quoteOrderCarpentryDispositionPrompt', locale),
+      [
+        { text: tUi('cancel', locale), style: 'cancel' },
+        {
+          text: tUi('quoteLineHandoffPainting', locale),
+          onPress: () => wrapBusy(jobId, () => completeFinishJob(jobId, preferredStoreroomLocationId, 'painting')),
+        },
+        {
+          text: tUi('quoteLineHandoffDelivery', locale),
+          onPress: () => wrapBusy(jobId, () => completeFinishJob(jobId, preferredStoreroomLocationId, 'delivery')),
+        },
+      ],
+    );
   };
 
   const proceedFinishJob = (job) => {

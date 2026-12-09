@@ -87,6 +87,10 @@ export default function ShowroomOrderCreateScreen({
       return;
     }
     if (cart.some((c) => c.assembly_id === aid)) return;
+    if (stockQty < 1) {
+      Alert.alert(tUi('loadFailed', locale), `No Floor 2 stock for "${product.name}".`);
+      return;
+    }
     setCart((prev) => [...prev, {
       assembly_id: aid,
       name: product.name,
@@ -101,9 +105,11 @@ export default function ShowroomOrderCreateScreen({
 
   const setLineQty = (aid, text) => {
     const n = Math.max(1, Math.floor(Number(text) || 1));
-    setCart((prev) => prev.map((l) => (
-      (l.assembly_id || l.id) === aid ? { ...l, quantity: n } : l
-    )));
+    setCart((prev) => prev.map((l) => {
+      if ((l.assembly_id || l.id) !== aid) return l;
+      const cap = Math.max(1, Math.floor(Number(l.stockQty) || 0) || 1);
+      return { ...l, quantity: Math.min(n, cap) };
+    }));
   };
 
   const removeLine = (aid) => setCart((prev) => prev.filter((l) => (l.assembly_id || l.id) !== aid));
@@ -114,6 +120,14 @@ export default function ShowroomOrderCreateScreen({
       return;
     }
     if (!cart.length || busy) return;
+    const overStock = cart.find((l) => l.assembly_id && Number(l.quantity) > Number(l.stockQty || 0));
+    if (overStock) {
+      Alert.alert(
+        tUi('loadFailed', locale),
+        `Floor 2 stock for "${overStock.name}" is ${overStock.stockQty || 0}. Reduce qty before sending.`,
+      );
+      return;
+    }
     setBusy(true);
     try {
       const res = await createOrdersShowroomQuote(

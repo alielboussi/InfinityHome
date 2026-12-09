@@ -324,16 +324,18 @@ export async function finishCarpentryProductionJob(sb, {
   destination = 'delivery',
 }) {
   const destRaw = String(destination || 'delivery').trim().toLowerCase();
-  const dest = destRaw === 'floor1' ? 'floor1' : destRaw === 'floor2' ? 'floor2' : 'delivery';
   const job = await loadJob(sb, jobId);
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
 
   const productId = String(job.assembly_id || '').trim();
   const meta = job.metadata || {};
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
-  const linkedQuoteId = dest === 'floor2'
-    ? ''
-    : String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || '').trim();
+  const linkedQuoteIdRaw = String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || '').trim();
+  const catalogManufacture = meta.catalog_manufacture === true || !linkedQuoteIdRaw;
+  const dest = catalogManufacture
+    ? 'floor2'
+    : (destRaw === 'painting' ? 'painting' : 'delivery');
+  const linkedQuoteId = dest === 'floor2' ? '' : linkedQuoteIdRaw;
   let materialUsageRows = Array.isArray(meta.material_usage_rows) ? meta.material_usage_rows : [];
   const storeroomIds = Array.isArray(meta.storeroom_location_ids) ? meta.storeroom_location_ids : [];
 
@@ -343,18 +345,25 @@ export async function finishCarpentryProductionJob(sb, {
 
   let runId = null;
   let manufactureResult = null;
-  if (meta.catalog_manufacture) {
-    const { completeCarpentryCatalogManufacture } = await import('./carpentryManufacture.js');
-    manufactureResult = await completeCarpentryCatalogManufacture(sb, {
-      assemblyId: productId,
-      productQty: qty,
-      userId,
-      producedBy,
-      carpentryJobId: job.id,
-      preferredStoreroomLocationId,
-    });
-    runId = manufactureResult.run_id;
-  } else {
+  if (catalogManufacture) {
+    if (meta.catalog_manufacture === true) {
+      const { completeCarpentryCatalogManufacture } = await import('./carpentryManufacture.js');
+      manufactureResult = await completeCarpentryCatalogManufacture(sb, {
+        assemblyId: productId,
+        productQty: qty,
+        userId,
+        producedBy,
+        carpentryJobId: job.id,
+        preferredStoreroomLocationId,
+      });
+      runId = manufactureResult.run_id;
+    } else if (productId && outputLocationId) {
+      const { adjustAssemblyInventory } = await import('./storeroomBomDeduction.js');
+      await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
+      await recomputeWarehouseLocationStockServer(sb, outputLocationId);
+    }
+  }
+  if (!catalogManufacture) {
     const now = new Date().toISOString();
     const finalElapsed = computeElapsedMs(job);
     runId = newUuid();
@@ -404,17 +413,7 @@ export async function finishCarpentryProductionJob(sb, {
 
   let floor1Credited = false;
   let deliveryQueued = false;
-
-  let pendingFloor1 = null;
-  if (productId && dest === 'floor1') {
-    const { buildPendingFloor1Credit } = await import('./floor1CreditApproval.js');
-    pendingFloor1 = buildPendingFloor1Credit({
-      assemblyId: productId,
-      qty,
-      requestedBy: userId,
-      source: 'carpentry_job',
-    });
-  }
+  let sentToPainting = false;
 
   const updated = await saveJobPatch(sb, job.id, {
     status: 'completed',
@@ -427,13 +426,15 @@ export async function finishCarpentryProductionJob(sb, {
       production_run_id: runId || null,
       finish_destination: dest,
       floor1_credited: floor1Credited,
+      floor2_wip_credited: dest === 'floor2' || catalogManufacture,
+      catalog_manufacture: catalogManufacture || meta.catalog_manufacture === true,
       production_locked: true,
-      floor1_awaiting_hassan: dest === 'floor1',
-      pending_floor1_credit: pendingFloor1,
+      floor1_awaiting_hassan: false,
+      pending_floor1_credit: null,
     },
   });
 
-  if ((dest === 'floor1' || dest === 'delivery') && linkedQuoteId && !meta.catalog_manufacture) {
+  if (dest === 'delivery' && linkedQuoteId && !meta.catalog_manufacture) {
     try {
       const { printQuoteOrderLabelsForQuote } = await import('./quoteProductionRouting.js');
       await printQuoteOrderLabelsForQuote(sb, {
@@ -466,7 +467,26 @@ export async function finishCarpentryProductionJob(sb, {
     }
   }
 
-  if (productId && dest === 'delivery') {
+  if (dest === 'painting' && !catalogManufacture) {
+    if (linkedQuoteId) {
+      const { sendCarpentryQuoteToPaintingDepartment } = await import('./paintingProductionJobs.js');
+      await sendCarpentryQuoteToPaintingDepartment(sb, {
+        quoteId: linkedQuoteId,
+        productQty: qty,
+        userId,
+        skipClientEnrichment: true,
+      });
+      sentToPainting = true;
+    } else if (productId) {
+      const { sendAssemblyToPaintingDepartment } = await import('./paintingProductionJobs.js');
+      await sendAssemblyToPaintingDepartment(sb, {
+        assemblyId: productId,
+        productQty: qty,
+        userId,
+      });
+      sentToPainting = true;
+    }
+  } else if (productId && dest === 'delivery' && !catalogManufacture) {
     const { registerProductionJobAwaitingDriver } = await import('./warehouseDeliveryAdminQueue.js');
     await registerProductionJobAwaitingDriver(sb, {
       jobsTable: JOBS,
@@ -510,6 +530,7 @@ export async function finishCarpentryProductionJob(sb, {
     assembly_id: productId,
     finish_destination: dest,
     floor1_credited: floor1Credited,
+    sent_to_painting: sentToPainting,
     delivery_admin_awaiting_driver: deliveryQueued,
     ...(manufactureResult ? { product_qty: manufactureResult.product_qty } : {}),
   };

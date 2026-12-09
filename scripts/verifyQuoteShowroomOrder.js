@@ -41,7 +41,19 @@ assert(
   && read('src/utils/quoteSendOrderValidate.js').includes('quoteLineIsValidShowroomOrderLine'),
   'showroom send must allow new product lines without Floor 2 id',
 );
-assert(!read('server/lib/showroomQuoteOrder.js').includes('Insufficient Floor 2 stock for'), 'Showroom create must allow Floor 2 qty 0 at order time');
+assert(
+  read('server/lib/showroomQuoteOrder.js').includes('debitFloor2ForShowroomOrderCreate'),
+  'Showroom Floor 2 create must debit Floor 2 stock',
+);
+assert(
+  read('server/lib/quoteProductionFloor2LineDeduct.js').includes('debitFloor2ForShowroomOrderCreate')
+  && read('server/lib/quoteProductionFloor2LineDeduct.js').includes('already_debited'),
+  'Floor 2 showroom debit must be idempotent on line ready',
+);
+assert(
+  read('server/lib/quoteProductionRouting.js').includes('floor2_debited_at_order'),
+  'workshop start must not require Floor 2 on-hand after showroom create debit',
+);
 assert(read('src/components/HassanShowroomOrderForm.js').includes('carpentryProducts'), 'Showroom Floor 2 picker must include carpentry catalog at stock 0');
 assert(read('src/utils/carpentryFinishingView.js').includes('inUpholstery'), 'Floor 2 WIP list must include upholstery catalog at stock 0');
 assert(read('server/lib/showroomQuoteOrder.js').includes('assertFloor2StockForQuoteItems'), 'Floor 2 stock gate required before workshop start');

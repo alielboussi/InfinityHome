@@ -183,6 +183,10 @@ const UI_STRINGS = {
   },
   quoteOrderCompleteDone: { en: 'Production ended.', ar: 'انتهى الإنتاج.' },
   quoteOrderMaterials: { en: 'Materials', ar: 'المواد' },
+  quoteOrderMaterialsFloor1Hint: {
+    en: 'Scan a finished Floor 1 product to send this Hassan order from stock. Floor 1 is deducted on save; the order still goes to Delivery with the customer details (unlike Floor 1 direct delivery).',
+    ar: 'امسح منتجاً جاهزاً من الطابق 1 لإرسال طلب حسن من المخزون. يُخصم من الطابق 1 عند الحفظ، ويبقى الطلب في التوصيل مع بيانات الزبون (بخلاف التسليم المباشر من الطابق 1).',
+  },
   materialsSearch: { en: 'Search material', ar: 'ابحث عن مادة' },
   materialsStoreroomOnHand: {
     en: 'In this storeroom: {qty}',

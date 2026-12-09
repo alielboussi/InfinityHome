@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ProductionKioskTopBar from '../components/ProductionKioskTopBar';
 import { kiosk } from '../components/kioskStyles';
@@ -301,9 +301,14 @@ export default function DeliveryUnifiedQueueScreen({ navigation }) {
                 ) : null}
                 {!isRepair ? (
                   (productLines.length ? productLines : [{ name: '', quantity: item.quantity }]).map((line, idx) => (
-                    <Text key={`${line.name || 'product'}-${idx}`} style={[styles.productLine, { textAlign }]}>
-                      {textForDisplay(line.name, '—')} × {Math.max(1, Number(line.quantity) || 1)}
-                    </Text>
+                    <View key={`${line.name || 'product'}-${idx}`} style={styles.productRow}>
+                      {String(line.line_image_url || '').trim() ? (
+                        <Image source={{ uri: String(line.line_image_url).trim() }} style={styles.lineThumb} />
+                      ) : null}
+                      <Text style={[styles.productLine, { textAlign, flex: 1 }]}>
+                        {textForDisplay(line.name, '—')} × {Math.max(1, Number(line.quantity) || 1)}
+                      </Text>
+                    </View>
                   ))
                 ) : null}
                 <DetailLine label={tUi('cardSource', locale)} value={sourceLabel(item, locale)} textAlign={textAlign} color={theme.fg} />
@@ -380,7 +385,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.2,
   },
   hero: { fontSize: 20, fontWeight: '800', color: appTheme.text, marginBottom: 4 },
-  productLine: { fontSize: 16, fontWeight: '700', color: appTheme.text, marginBottom: 6 },
+  productRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
+  lineThumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: appTheme.surfaceElevated || '#1e293b' },
+  productLine: { fontSize: 16, fontWeight: '700', color: appTheme.text },
   detailLine: { fontSize: 14, fontWeight: '600', lineHeight: 20 },
   deliverBtn: {
     marginTop: 12,

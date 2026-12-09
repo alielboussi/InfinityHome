@@ -713,8 +713,10 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
   await assertHassanShowroomMaterialsBeforeStart(sb, routingRow);
 
   if (isFloor2Card) {
-    const { assertFloor2CardCanStartTimer } = await import('./quoteProductionFloor2LineDeduct.js');
-    await assertFloor2CardCanStartTimer(sb, scopedLines);
+    if (meta.floor2_debited_at_order !== true) {
+      const { assertFloor2CardCanStartTimer } = await import('./quoteProductionFloor2LineDeduct.js');
+      await assertFloor2CardCanStartTimer(sb, scopedLines);
+    }
   } else if (!split && meta.showroom_order !== true) {
     const { assertFloor2StockForQuoteItems } = await import('./showroomQuoteOrder.js');
     await assertFloor2StockForQuoteItems(sb, items);
@@ -847,7 +849,10 @@ export async function completeQuoteProductionOrder(sb, {
   const dest = normalizeQuoteFinishDestination(destination);
   const { data: routingForDest } = await sb.from(ROUTING).select('route').eq('quote_id', qid).maybeSingle();
   assertCarpentryQuoteFinishDestination(routingForDest?.route, dest);
-  const skipDeliveryQueue = Boolean(deferDeliveryQueue) || dest === 'floor1' || dest === 'labels';
+  const skipDeliveryQueue = Boolean(deferDeliveryQueue)
+    || dest === 'floor1'
+    || dest === 'labels'
+    || dest === 'painting';
   const { assertQuoteReadyForFullComplete } = await import('./quoteProductionPartialComplete.js');
   await assertQuoteReadyForFullComplete(sb, qid, { productionLineSet: lineSet });
   const run = await findActiveQuoteRun(sb, qid, lineSet);

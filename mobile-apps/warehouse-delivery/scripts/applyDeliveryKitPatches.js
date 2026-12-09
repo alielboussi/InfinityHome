@@ -488,6 +488,7 @@ function patchDeliveryHubI18n(filePath) {
     ["deliveryFarmDone", "  deliveryFarmDone: { en: 'Done', ar: 'تم' },"],
     ["deliveryQtyShort", "  deliveryQtyShort: { en: 'Qty {n}', ar: 'الكمية {n}' },"],
     ["deliveryAccessDenied", "  deliveryAccessDenied: { en: 'You do not have access to Delivery.', ar: 'ليست لديك صلاحية تطبيق التسليم.' },"],
+    ["deliveryAccessVerifyFailed", "  deliveryAccessVerifyFailed: { en: 'Could not verify Delivery access. Check the network and try again.', ar: 'تعذر التحقق من صلاحية التسليم. تحقق من الشبكة ثم أعد المحاولة.' },"],
     ["deliveryBoxesOnTruck", "  deliveryBoxesOnTruck: { en: 'Boxes on truck', ar: 'الصناديق على الشاحنة' },"],
     ["deliveryPrintBrowserDialog", "  deliveryPrintBrowserDialog: { en: 'Print (browser dialog)', ar: 'طباعة (نافذة المتصفح)' },"],
     ["deliveryPrintWebHint", "  deliveryPrintWebHint: { en: 'Use the browser print dialog.', ar: 'استخدم نافذة طباعة المتصفح.' },"],

@@ -228,7 +228,12 @@ export default function HassanShowroomOrderForm({ onDonePath = '/orders', source
   };
 
   const updateQty = (id, qty) => {
-    patchLine(id, { quantity: Math.max(1, Math.floor(Number(qty) || 1)) });
+    const line = cart.find((l) => l.id === id);
+    const n = Math.max(1, Math.floor(Number(qty) || 1));
+    const cap = line?.assembly_id != null && line?.stockQty != null
+      ? Math.max(1, Math.floor(Number(line.stockQty) || 0) || 1)
+      : n;
+    patchLine(id, { quantity: Math.min(n, cap) });
   };
 
   const removeLine = (id) => setCart((prev) => prev.filter((l) => l.id !== id));
@@ -259,6 +264,11 @@ export default function HassanShowroomOrderForm({ onDonePath = '/orders', source
       return;
     }
     if (!cart.length || busy) return;
+    const overStock = cart.find((l) => l.assembly_id && Number(l.quantity) > Number(l.stockQty || 0));
+    if (overStock) {
+      setError(`Floor 2 stock for "${overStock.name}" is ${overStock.stockQty || 0}. Reduce qty before sending.`);
+      return;
+    }
     setBusy(true);
     setError('');
     try {

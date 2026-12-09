@@ -262,6 +262,7 @@ function quoteRoutingLineItems(meta) {
       ...line,
       name,
       quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+      line_image_url: line.line_image_url || line.image_url || line.photo_url || null,
     };
   }).filter(Boolean);
 }
@@ -480,6 +481,8 @@ function jobListedOnDeliveryQueue(job, meta, admin) {
   ) {
     return false;
   }
+  if (meta?.catalog_manufacture === true) return false;
+  if (!quoteIdFromJobFields(job, meta)) return false;
   const dest = jobFinishDestination(meta, admin);
   if (dest !== 'delivery') return false;
   const awaiting = rowAwaitingDriver(admin) || meta?.ready_for_delivery_app === true;
@@ -570,9 +573,11 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       showroom_order,
       customer_order,
       department: admin.department || department,
-      lines: assembly_name
-        ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }]
-        : (namedLines.length ? namedLines : undefined),
+      lines: namedLines.length
+        ? namedLines
+        : (assembly_name
+          ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }]
+          : undefined),
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
       queued_by_alias: readDeliveryQueuedByAlias(meta, job)
         || aliasByUid.get(String(admin.queued_by_user_id || meta.sent_by_user_id || job.accepted_by || job.completed_by || '').trim())
@@ -661,6 +666,8 @@ async function listQuoteOrdersAwaitingDriver(sb) {
     const admin = meta.delivery_admin;
     if (!rowAwaitingDriver(admin)) continue;
     if (routingAlreadyLeftDriverQueue(meta)) continue;
+    const finishDest = jobFinishDestination(meta, admin);
+    if (finishDest && finishDest !== 'delivery') continue;
     const lines = quoteRoutingLineItems(meta);
     const qid = String(row.quote_id || admin.quote_id || '').trim();
     const asmId = String(
@@ -764,25 +771,99 @@ export async function assertAdminQueueDeliveryHold(sb, {
   throw new Error('Delivery admin hold not found for this product.');
 }
 
+function quoteMergeKey(row) {
+  const qid = String(row?.quote_id || '').trim();
+  if (qid) return `id:${qid}`;
+  const num = String(row?.quote_number || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^qt[#\s-]*/i, '')
+    .replace(/[^a-z0-9]/g, '');
+  if (num) return `num:${num}`;
+  return '';
+}
+
+function stripQtySuffixFromLineName(name) {
+  return String(name || '')
+    .replace(/\s*[×x]\s*\d+(?:\s*\+\s*\d+)*\s*$/i, '')
+    .replace(/\s*\(partial\s+\d+\s+of\s+\d+\)\s*$/i, '')
+    .trim();
+}
+
+function mergeDeliveryLineLists(a, b) {
+  const out = [];
+  const indexByKey = new Map();
+  const push = (line) => {
+    const name = stripQtySuffixFromLineName(line?.name);
+    if (!name) return;
+    const qty = Math.max(1, Math.floor(Number(line.quantity) || 1));
+    const key = name.toLowerCase();
+    const prevIdx = indexByKey.get(key);
+    if (prevIdx == null) {
+      indexByKey.set(key, out.length);
+      out.push({
+        ...line,
+        name,
+        quantity: qty,
+        line_image_url: line.line_image_url || line.image_url || null,
+      });
+      return;
+    }
+    const prev = out[prevIdx];
+    out[prevIdx] = {
+      ...prev,
+      ...line,
+      name: prev.name || name,
+      quantity: Math.max(prev.quantity, qty),
+      line_image_url: prev.line_image_url || line.line_image_url || line.image_url || null,
+    };
+  };
+  (Array.isArray(a) ? a : []).forEach(push);
+  (Array.isArray(b) ? b : []).forEach(push);
+  return out;
+}
+
 function mergeDuplicateOrderRows(rows) {
-  const byQuoteAsm = new Map();
+  const completeByQuote = new Map();
+  const partialByQuote = new Map();
   const leftover = [];
   for (const row of rows || []) {
-    const qid = String(row.quote_id || '').trim();
-    const aid = String(row.assembly_id || '').trim();
-    if (!qid || !aid || row.partial_quote_hold_id) {
+    const qid = quoteMergeKey(row);
+    if (row.partial_quote_hold_id) {
+      if (!qid) {
+        leftover.push(row);
+        continue;
+      }
+      const prev = partialByQuote.get(qid);
+      if (!prev) {
+        partialByQuote.set(qid, { ...row, partial: true });
+        continue;
+      }
+      const lines = mergeDeliveryLineLists(prev.lines, row.lines);
+      partialByQuote.set(qid, {
+        ...prev,
+        ...row,
+        partial: true,
+        lines,
+        quantity: quoteLinesTotalQty(lines, Number(prev.quantity || 0) + Number(row.quantity || 0)),
+        assembly_name: quoteLinesDisplayName(lines, row.assembly_name || prev.assembly_name),
+        queued_by_alias: row.queued_by_alias || prev.queued_by_alias,
+      });
+      continue;
+    }
+    if (!qid) {
       leftover.push(row);
       continue;
     }
-    const key = `${qid}:${aid}`;
-    const prev = byQuoteAsm.get(key);
+    const prev = completeByQuote.get(qid);
     if (!prev) {
-      byQuoteAsm.set(key, row);
+      completeByQuote.set(qid, { ...row });
       continue;
     }
     const preferJob = row.production_job_id && !prev.production_job_id ? row : prev;
     const other = preferJob === row ? prev : row;
-    byQuoteAsm.set(key, {
+    const lines = mergeDeliveryLineLists(other.lines, preferJob.lines);
+    completeByQuote.set(qid, {
       ...other,
       ...preferJob,
       quote_number: preferJob.quote_number || other.quote_number || null,
@@ -792,13 +873,81 @@ function mergeDuplicateOrderRows(rows) {
       handoff_trail: (preferJob.handoff_trail && preferJob.handoff_trail.length)
         ? preferJob.handoff_trail
         : (other.handoff_trail || []),
-      lines: (preferJob.lines && preferJob.lines.length) ? preferJob.lines : other.lines,
+      lines,
+      quantity: quoteLinesTotalQty(lines, Number(preferJob.quantity || 0) + Number(other.quantity || 0)),
+      assembly_name: quoteLinesDisplayName(lines, preferJob.assembly_name || other.assembly_name),
     });
   }
-  return [...byQuoteAsm.values(), ...leftover];
+  const partials = [...partialByQuote.values()].filter((row) => {
+    const qid = quoteMergeKey(row);
+    return !qid || !completeByQuote.has(qid);
+  });
+  return [...completeByQuote.values(), ...partials, ...leftover];
+}
+
+async function reclaimMisqueuedCarpentryManufactureJobs(sb) {
+  const { data, error } = await sb
+    .from(CARPENTRY_JOBS)
+    .select('*')
+    .eq('status', 'completed')
+    .limit(1500);
+  if (error || !data?.length) return;
+  let floor2Id = null;
+  try {
+    const { requireWarehouseFloor2Location } = await import('./productionFloor1StockPolicy.js');
+    const { data: locRows } = await sb.from('locations').select('id, name');
+    floor2Id = requireWarehouseFloor2Location(locRows || []);
+  } catch {
+    return;
+  }
+  const { adjustAssemblyInventory } = await import('./storeroomBomDeduction.js');
+  const { recomputeWarehouseLocationStockServer } = await import('./warehouseLocationStockRecompute.js');
+  const now = nowIso();
+  for (const job of data) {
+    const meta = parseRowMetadata(job.metadata);
+    const qid = quoteIdFromJobFields(job, meta);
+    const isManufacture = meta.catalog_manufacture === true || !qid;
+    if (!isManufacture) continue;
+    const admin = meta.delivery_admin && typeof meta.delivery_admin === 'object'
+      ? meta.delivery_admin
+      : {};
+    const dest = jobFinishDestination(meta, admin);
+    const queued = rowAwaitingDriver(admin) || dest === 'delivery';
+    if (!queued) continue;
+    const alreadyOnFloor2 = meta.floor2_wip_credited === true
+      || meta.catalog_manufacture === true
+      || dest === 'floor2';
+    const productId = String(job.assembly_id || admin.assembly_id || '').trim();
+    const qty = Math.max(1, Math.floor(Number(admin.quantity || job.product_qty) || 1));
+    if (!alreadyOnFloor2 && productId && floor2Id) {
+      try {
+        await adjustAssemblyInventory(sb, productId, floor2Id, qty);
+        await recomputeWarehouseLocationStockServer(sb, floor2Id);
+      } catch (err) {
+        console.warn('[reclaimMisqueuedCarpentryManufactureJobs]', err?.message || err);
+      }
+    }
+    await sb.from(CARPENTRY_JOBS).update({
+      metadata: {
+        ...meta,
+        catalog_manufacture: true,
+        finish_destination: 'floor2',
+        floor2_wip_credited: true,
+        ready_for_delivery_app: false,
+        delivery_admin: {
+          ...admin,
+          stage: 'cancelled',
+          cancelled_at: now,
+          cancelled_reason: 'carpentry_manufacture_floor2_only',
+        },
+      },
+      updated_at: now,
+    }).eq('id', job.id);
+  }
 }
 
 export async function listOrderDeliveriesForMobile(sb) {
+  await reclaimMisqueuedCarpentryManufactureJobs(sb);
   const [carpentry, upholstery, painting, quoteOrders, partials] = await Promise.all([
     listCompletedJobsAwaitingDriver(sb, CARPENTRY_JOBS, 'carpentry'),
     listCompletedJobsAwaitingDriver(sb, UPHOLSTERY_JOBS, 'upholstery'),
@@ -806,22 +955,25 @@ export async function listOrderDeliveriesForMobile(sb) {
     listQuoteOrdersAwaitingDriver(sb),
     listPartialQuoteDeliveryHolds(sb),
   ]);
-  const merged = mergeDuplicateOrderRows([
+  const hydrated = await hydrateQuoteCustomerAndNumber(sb, [
     ...carpentry,
     ...upholstery,
     ...painting,
     ...quoteOrders,
     ...partials,
   ]);
+  const merged = mergeDuplicateOrderRows(hydrated);
   const seen = new Set();
   const unique = merged.filter((row) => {
-    const key = `${row.assembly_id}:${row.production_job_id || ''}:${row.quote_id || ''}:${row.partial_quote_hold_id || ''}`;
+    const qk = quoteMergeKey(row);
+    const key = row.partial_quote_hold_id
+      ? `partial:${qk || row.partial_quote_hold_id}`
+      : (qk || `${row.assembly_id}:${row.production_job_id || ''}`);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  const hydrated = await hydrateQuoteCustomerAndNumber(sb, unique);
-  return hydrated.filter((row) => {
+  return unique.filter((row) => {
     if (row.showroom_order === true) return true;
     if (row.production_job_id) return true;
     if (row.partial_quote_hold_id) return true;

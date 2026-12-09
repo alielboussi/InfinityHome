@@ -85,6 +85,14 @@ export default function DashboardScreen({
       onPress: () => navigation.navigate('Manufacture'),
     },
     {
+      key: 'painting',
+      screenId: 'carpentry_painting',
+      icon: 'spray',
+      title: tUi('dashPainting', locale),
+      hintKey: 'dashTileHint_painting',
+      onPress: () => navigation.navigate('Painting'),
+    },
+    {
       key: 'orders',
       screenId: 'carpentry_orders',
       hubScreenIds: CARPENTRY_ORDERS_HUB_SCREEN_IDS,

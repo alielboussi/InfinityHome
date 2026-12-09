@@ -116,7 +116,6 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
   }
 
   const workshopRoute = assertSingleShowroomRoute(routes);
-  // Floor 2 on-hand may be 0 at create; workshop start still uses assertFloor2StockForQuoteItems.
   const qtyMap = await loadFloor2QtyMap(sb, assemblyIds);
 
   const nowIso = new Date().toISOString();
@@ -164,6 +163,7 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
         line_image_urls: images.length ? images : undefined,
         production_route: line.route,
         floor2_stock_at_order: isCustom ? null : (qtyMap.get(line.assembly_id) ?? 0),
+        floor2_wip_line: !isCustom,
       },
     };
   });
@@ -199,15 +199,64 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
     if (rtErr) throw new Error(rtErr.message || 'Failed to save routing');
   }
 
-  const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
-  return {
-    ...sendResult,
-    quote_id: quoteId,
-    quote_number,
-    route: workshopRoute,
-    showroom_order: true,
-    factory_location: WAREHOUSE_FACTORY_LOCATION_ID,
-  };
+  let floor2Debit = null;
+  try {
+    if (hasFloor2) {
+      const { debitFloor2ForShowroomOrderCreate } = await import('./quoteProductionFloor2LineDeduct.js');
+      floor2Debit = await debitFloor2ForShowroomOrderCreate(
+        sb,
+        normalizedLines.filter((l) => l.kind === 'floor2'),
+      );
+      const debitNow = new Date().toISOString();
+      for (const it of itemRows) {
+        const aid = String(it.metadata?.floor2_assembly_id || '').trim();
+        if (!aid) continue;
+        const qty = Math.max(1, Math.floor(Number(it.quantity) || 0));
+        const nextMeta = {
+          ...it.metadata,
+          floor2_debited_qty: qty,
+          floor2_debited_at: debitNow,
+          floor2_debited_at_order: true,
+        };
+        it.metadata = nextMeta;
+        const { error: debitMetaErr } = await sb.from('quotation_items').update({
+          metadata: nextMeta,
+        }).eq('id', it.id);
+        if (debitMetaErr) throw new Error(debitMetaErr.message || 'Failed to stamp Floor 2 debit');
+      }
+      routeRow.metadata = {
+        ...routeRow.metadata,
+        floor2_debited_at_order: true,
+        lines: itemRows.map((it) => buildProductionLineSummaryRow(it)),
+      };
+      const { error: routeDebitErr } = await sb.from(ROUTING).update({
+        metadata: routeRow.metadata,
+        updated_at: debitNow,
+      }).eq('quote_id', quoteId);
+      if (routeDebitErr) throw new Error(routeDebitErr.message || 'Failed to stamp Floor 2 debit on routing');
+    }
+
+    const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
+    return {
+      ...sendResult,
+      quote_id: quoteId,
+      quote_number,
+      route: workshopRoute,
+      showroom_order: true,
+      factory_location: WAREHOUSE_FACTORY_LOCATION_ID,
+      floor2_debited: Boolean(floor2Debit?.debited?.length),
+    };
+  } catch (err) {
+    if (floor2Debit?.debited?.length) {
+      try {
+        const { restoreFloor2ShowroomOrderDebit } = await import('./quoteProductionFloor2LineDeduct.js');
+        await restoreFloor2ShowroomOrderDebit(sb, floor2Debit.debited);
+      } catch (restoreErr) {
+        console.warn('[createShowroomQuoteAndSend] Floor 2 restore failed:', restoreErr?.message || restoreErr);
+      }
+    }
+    throw err;
+  }
 }
 
 function collectFloor2NeedsFromItems(items = []) {
