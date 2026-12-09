@@ -26,6 +26,7 @@ function copyDir(srcDir, destDir) {
 function main() {
   if (!fs.existsSync(templateRoot)) {
     console.warn('[materializeSharedStandalone] skip — template missing');
+    require('./vendorPaintingSrcUtils').main();
     return;
   }
   if (fs.existsSync(appShared)) {
@@ -35,6 +36,7 @@ function main() {
   copyDir(templateRoot, appShared);
   fs.writeFileSync(path.join(appShared, '.standalone-shared'), 'painting-workshop\n');
   ensureCriticalSharedFiles(appShared, templateRoot);
+  require('./vendorPaintingSrcUtils').main();
   console.log('[materializeSharedStandalone] ok');
 }
 

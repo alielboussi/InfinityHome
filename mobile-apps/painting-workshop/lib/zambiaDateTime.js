@@ -1,1 +1,1 @@
-export { formatZambiaDate, formatZambiaTime } from '../../../src/utils/zambiaDateTime.js';
+export { formatZambiaDate, formatZambiaTime } from './_repoUtils/zambiaDateTime.js';

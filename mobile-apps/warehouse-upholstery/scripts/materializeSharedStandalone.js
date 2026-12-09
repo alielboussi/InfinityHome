@@ -73,9 +73,11 @@ function main() {
     const marker = path.join(appShared, '.standalone-shared');
     if (fs.existsSync(marker)) {
       console.log('[materializeSharedStandalone] skip — template missing on cloud builder; using uploaded shared/');
+      require('./vendorUpholsterySrcUtils').main();
       return;
     }
     console.warn('[materializeSharedStandalone] skip — missing template', templateRoot);
+    require('./vendorUpholsterySrcUtils').main();
     return;
   }
 
@@ -99,6 +101,7 @@ function main() {
   );
 
   ensureCriticalSharedFiles(appShared, templateRoot);
+  require('./vendorUpholsterySrcUtils').main();
   console.log('[materializeSharedStandalone] ok');
 }
 

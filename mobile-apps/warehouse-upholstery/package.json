@@ -4,7 +4,7 @@
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "materialize": "node scripts/materializeSharedStandalone.js",
-    "postinstall": "node scripts/materializeSharedStandalone.js && node scripts/assertSharedStandalone.js",
+    "postinstall": "node scripts/materializeSharedStandalone.js && node scripts/vendorUpholsterySrcUtils.js && node scripts/assertSharedStandalone.js",
     "icons": "node ../../scripts/warehouseProductionIconFrame.js \"Upholstery Production.png\"",
     "start": "expo start --go",
     "start:offline": "expo start --offline --go",

@@ -91,6 +91,7 @@ fs.mkdirSync(sharedPath, { recursive: true });
 cpSyncWithRetry(sharedSource, sharedPath);
 restoreProductionOnlyShared(prodOnlyBackup);
 
+require('./vendorUpholsterySrcUtils').main();
 console.log('[materializeSharedForEas] merged', sharedSource, '->', sharedPath);
 if (prodOnlyBackup.size) {
   console.log(
