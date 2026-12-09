@@ -30,6 +30,10 @@ export async function resumePaintingProductionJob(jobId) {
   return warehouseMobileRequest('painting-job-resume', { job_id: jobId });
 }
 
+export async function setPaintingProductionJobPhase(jobId, phase) {
+  return warehouseMobileRequest('painting-job-set-phase', { job_id: jobId, phase });
+}
+
 export async function setPaintingProductionJobUnitsCompleted(jobId, completedCount) {
   return warehouseMobileRequest('painting-job-check-unit', {
     job_id: jobId,

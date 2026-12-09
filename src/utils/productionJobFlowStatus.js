@@ -30,7 +30,12 @@ export function computeProductionFlowStatus(department, job) {
 
   if (dept === 'painting') {
     if (status === 'cancelled') return 'Cancelled';
-    if (ACTIVE_STATUSES.has(status)) return 'In Painting';
+    if (ACTIVE_STATUSES.has(status)) {
+      const phase = String(meta.painting_phase || job.painting_phase || '').trim().toLowerCase();
+      if (phase === 'finishing') return 'In Painting — Finishing';
+      if (phase === 'foundation') return 'In Painting — Foundation';
+      return 'In Painting';
+    }
     if (status === 'completed') {
       const dest = String(meta.finish_destination || job.finish_destination || '').toLowerCase();
       const stage = deliveryAdminStage(meta);

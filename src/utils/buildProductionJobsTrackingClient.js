@@ -58,6 +58,7 @@ export function jobToTrackingRow(department, job) {
     showroom_order: showroom,
     customer_order: customer,
     catalog_manufacture: meta.catalog_manufacture === true || job.catalog_manufacture === true,
+    painting_phase: String(job.painting_phase || meta.painting_phase || '').trim() || null,
     sent_by_alias: String(job.sent_by_alias || meta.sent_by_name || '').trim() || null,
     queued_by_alias: String(
       meta.delivery_admin?.queued_by_alias || meta.delivery_queued_by_alias || '',

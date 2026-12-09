@@ -17,9 +17,11 @@ function resolveAssemblyFromScanCandidates(candidates, assemblies) {
     const assembly = (Array.isArray(assemblies) ? assemblies : [])
       .filter((a) => a && typeof a === 'object')
       .find((a) => {
+        const metaSku = String(a?.metadata?.family_sku || a?.metadata?.floor1_temp_family_sku || '').trim();
         const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(a.family_sku));
+        const extra = metaSku ? expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(metaSku)) : new Set();
         for (const key of productKeys) {
-          if (key && stored.has(key)) return true;
+          if (key && (stored.has(key) || extra.has(key))) return true;
         }
         return false;
       });
@@ -77,6 +79,21 @@ export function resolveDeliveryCatalogScan(scan, { assemblies, packets, assembly
     if (assembly) {
       const pktList = packetRowsForAssembly(assembly.id, assemblyPackets, packets);
       return classifyAssemblyScan(assembly, pktList);
+    }
+  }
+
+  const qtDigits = String(value || '').trim().replace(/^qt[#\s-]*/i, '').replace(/\D/g, '');
+  if (qtDigits) {
+    const quoteLabel = `QT#${qtDigits}`.toUpperCase();
+    const quoteAssembly = (Array.isArray(assemblies) ? assemblies : []).find((a) => {
+      const m = a?.metadata;
+      if (!m || (m.customer_order_temp_floor1 !== true && m.delete_after_floor1_delivery !== true)) return false;
+      return String(m.quote_number || '').trim().toUpperCase() === quoteLabel
+        || expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(a.family_sku)).has(value);
+    });
+    if (quoteAssembly) {
+      const pktList = packetRowsForAssembly(quoteAssembly.id, assemblyPackets, packets);
+      return classifyAssemblyScan(quoteAssembly, pktList);
     }
   }
 

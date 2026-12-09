@@ -483,6 +483,18 @@ const UI_STRINGS = {
     en: 'Play · Pause · Stop (Delivery queue or Floor 1)',
     ar: 'تشغيل · إيقاف مؤقت · Stop (قائمة التسليم أو الطابق 1)',
   },
+  paintingPhaseFoundation: {
+    en: 'Phase 1 — Foundation Stage',
+    ar: '١/ مرحلة الأساس',
+  },
+  paintingPhaseFinishing: {
+    en: 'Phase 2 — Finishing Stage',
+    ar: '٢/ مرحلة التشطيب',
+  },
+  paintingPhaseSwitchFinishing: {
+    en: 'Switch to finishing',
+    ar: 'الانتقال إلى مرحلة التشطيب',
+  },
   manufactureUpholsteryConfirmBody: {
     en: 'Finish 1 × {name}? Deducts raw from Warehouse Floor 2; {finished} credits Warehouse Floor 1.',
     ar: 'إنهاء 1 × {name}؟ يُخصم الخام من Floor 2 ويُضاف {finished} إلى Floor 1.',

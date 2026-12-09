@@ -24,6 +24,7 @@ import {
   fetchPaintingReturnOrders,
   finishPaintingProductionJob,
   resumePaintingProductionJob,
+  setPaintingProductionJobPhase,
   setPaintingProductionJobUnitsCompleted,
 } from '../services/paintingApi';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -73,6 +74,7 @@ function JobCard({
   onFinish,
   onMaterials,
   onSetUnitsCompleted,
+  onSetPhase,
 }) {
   const canPlay = job.status === 'ready' || job.status === 'paused';
   const isCompleted = job.status === 'completed';
@@ -157,6 +159,30 @@ function JobCard({
           ? tUi('upholsteryJobStatus_completedAwaitingDelivery', locale)
           : tUi(`upholsteryJobStatus_${job.status}`, locale)}
       </Text>
+      {!isCompleted ? (
+        <View style={styles.phaseRow}>
+          <Pressable
+            disabled={busy || job.painting_phase === 'foundation'}
+            onPress={() => onSetPhase?.(job, 'foundation')}
+            style={[
+              styles.phaseChip,
+              job.painting_phase !== 'finishing' ? styles.phaseChipOn : null,
+            ]}
+          >
+            <Text style={styles.phaseChipText}>{tUi('paintingPhaseFoundation', locale)}</Text>
+          </Pressable>
+          <Pressable
+            disabled={busy}
+            onPress={() => onSetPhase?.(job, 'finishing')}
+            style={[
+              styles.phaseChip,
+              job.painting_phase === 'finishing' ? styles.phaseChipOn : null,
+            ]}
+          >
+            <Text style={styles.phaseChipText}>{tUi('paintingPhaseFinishing', locale)}</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {!isCompleted ? (
         <JobCompletedUnitsRow
@@ -334,6 +360,25 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
   const onPlay = (jobId) => {
     void startPaintingJob(jobId);
   };
+
+  const onSetPhase = useCallback(async (job, phase) => {
+    const id = String(job?.job_id || job?.id || '').trim();
+    if (!id) return;
+    setBusyId(`job:${id}`);
+    try {
+      const result = await setPaintingProductionJobPhase(id, phase);
+      const serverPatch = serverJobPatchFromResponse(result);
+      if (serverPatch) {
+        setJobs((prev) => mergeJobInList(prev, id, { ...serverPatch, painting_phase: phase }));
+      } else {
+        setJobs((prev) => mergeJobInList(prev, id, { painting_phase: phase }));
+      }
+    } catch (e) {
+      Alert.alert(tUi('manufactureFailed', locale), e?.message || '');
+    } finally {
+      setBusyId('');
+    }
+  }, [locale]);
 
   const onSetUnitsCompleted = useCallback(async (jobId, completedCount) => {
     const id = String(jobId || '').trim();
@@ -514,6 +559,7 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
               onFinish={onFinish}
               onMaterials={(job) => setMaterialsJob(job)}
               onSetUnitsCompleted={onSetUnitsCompleted}
+              onSetPhase={onSetPhase}
             />
           );
         }}
@@ -611,6 +657,26 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   productRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  phaseRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  phaseChip: {
+    flexGrow: 1,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.45)',
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+  },
+  phaseChipOn: {
+    borderColor: theme.primary,
+    backgroundColor: 'rgba(59,130,246,0.22)',
+  },
+  phaseChipText: {
+    color: '#e2e8f0',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
   thumbInline: { width: 56, height: 56, borderRadius: 8, backgroundColor: '#ffffff' },
   iconCaption: { color: '#e2e8f0', fontSize: 11, fontWeight: '700', marginTop: 2, textAlign: 'center', maxWidth: 88 },
   jobThumb: { width: '100%', height: 160, borderRadius: 10, marginBottom: 8, backgroundColor: '#ffffff' },

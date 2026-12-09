@@ -2226,6 +2226,19 @@ async function opPaintingJobResume(body, user) {
   return resumePaintingProductionJob(sb, { jobId, userId: user?.id || user?.uid });
 }
 
+async function opPaintingJobSetPhase(body, user) {
+  await assertPaintingWorkshopUser(user);
+  const jobId = String(body.job_id || body.jobId || '').trim();
+  if (!jobId) throw new Error('job_id required');
+  const sb = createFirestoreServerClient();
+  const { setPaintingProductionJobPhase } = await import('../lib/paintingProductionJobs.js');
+  return setPaintingProductionJobPhase(sb, {
+    jobId,
+    userId: user?.id || user?.uid,
+    phase: body.phase || body.painting_phase,
+  });
+}
+
 async function opPaintingJobCheckUnit(body, user) {
   await assertPaintingWorkshopUser(user);
   const jobId = String(body.job_id || body.jobId || '').trim();
@@ -6288,6 +6301,9 @@ export default async function handler(req, res) {
         break;
       case 'painting-job-resume':
         result = await opPaintingJobResume(body, user);
+        break;
+      case 'painting-job-set-phase':
+        result = await opPaintingJobSetPhase(body, user);
         break;
       case 'painting-job-check-unit':
         result = await opPaintingJobCheckUnit(body, user);

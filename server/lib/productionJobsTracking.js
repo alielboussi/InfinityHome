@@ -135,6 +135,7 @@ function toTrackingRow(department, row, aliasByUid = new Map()) {
     showroom_order: flags.showroom_order,
     customer_order: flags.customer_order,
     catalog_manufacture: flags.catalog_manufacture,
+    painting_phase: String(meta.painting_phase || '').trim() || null,
     queued_by_alias: queuedByAlias,
     sent_by_alias: sentByAlias || null,
     accepted_by_alias: acceptedAlias || null,

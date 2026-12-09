@@ -552,9 +552,8 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     const namedLines = (quoteDisplay?.lines || []).filter((line) => String(line?.name || '').trim());
     const quoteTitle = String(quoteDisplay?.title || '').trim();
     const jobProductName = String(job.product_name || admin.assembly_name || '').trim();
-    const assembly_name = quote_id
-      ? (quoteTitle || namedLines.map((line) => line.name).join(' · ') || jobProductName)
-      : jobProductName;
+    const assembly_name = jobProductName
+      || (quote_id ? (quoteTitle || namedLines.map((line) => line.name).join(' · ')) : '');
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,
@@ -571,9 +570,9 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
       showroom_order,
       customer_order,
       department: admin.department || department,
-      lines: namedLines.length
-        ? namedLines
-        : (assembly_name ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }] : undefined),
+      lines: assembly_name
+        ? [{ name: assembly_name, quantity: Math.max(1, Number(admin.quantity || job.product_qty) || 1) }]
+        : (namedLines.length ? namedLines : undefined),
       delivery_admin_stage: DELIVERY_ADMIN_STAGE.AWAITING_DRIVER,
       queued_by_alias: readDeliveryQueuedByAlias(meta, job)
         || aliasByUid.get(String(admin.queued_by_user_id || meta.sent_by_user_id || job.accepted_by || job.completed_by || '').trim())

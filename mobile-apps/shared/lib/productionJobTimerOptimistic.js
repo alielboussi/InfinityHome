@@ -31,6 +31,7 @@ export function optimisticResumeJobPatch(nowMs = Date.now()) {
     status: 'running',
     timer_started_at: nowIso,
     paused_at: null,
+    painting_phase: 'foundation',
   };
 }
 

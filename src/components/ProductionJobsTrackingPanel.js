@@ -139,6 +139,15 @@ function ProductionTrackingCard({ row, onApproveFloor1, approveBusyId }) {
       <ProductionTrackingHandoffInlay row={row} />
 
       <div className="production-tracking-card__lines">
+        {String(row.department || '').toLowerCase() === 'painting' && row.painting_phase ? (
+          <TrackingDetailLine
+            label="Paint phase"
+            value={String(row.painting_phase).toLowerCase() === 'finishing'
+              ? 'Phase 2 — Finishing Stage'
+              : 'Phase 1 — Foundation Stage'}
+            always
+          />
+        ) : null}
         {refLine ? <TrackingDetailLine label="Reference" value={refLine} always /> : null}
         {productLine ? <TrackingDetailLine label="Product" value={productLine} always /> : null}
         {row.customer_name ? <TrackingDetailLine label="Customer" value={row.customer_name} /> : null}
