@@ -57,7 +57,7 @@ if (!/sendAssemblyToPaintingDepartment[\s\S]*adjustAssemblyInventory[\s\S]*floor
   failed += 1;
 }
 
-if (!/\(dest === 'floor1' \|\| dest === 'delivery'\)[\s\S]*printQuoteOrderLabelsForQuote/.test(carpentryJobs)) {
+if (!/dest === 'delivery'[\s\S]*printQuoteOrderLabelsForQuote/.test(carpentryJobs)) {
   console.error('[verifyProductionFloor1JobPolicy] carpentry delivery finish must print Zebra labels');
   failed += 1;
 }

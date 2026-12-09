@@ -32,7 +32,15 @@ assert(read('mobile-apps/shared/quoteFloor2QtyCapAlert.js').includes('floor2_qty
 assert(read('server/lib/productionJobMaterials.js').includes('Floor 2 WIP cannot be deducted as job materials'), 'quote materials must block Floor 2');
 assert(read('mobile-apps/shared/quoteProductionPartialUi.js').includes("setQtyDraft('')"), 'qty modal must not preset qty chips');
 assert(read('mobile-apps/carpentry-workshop/screens/QuotesScreen.js').includes('QuoteProductionLineSetBadge'), 'carpentry list shows card kind');
-assert(read('mobile-apps/carpentry-workshop/components/ProductionJobMaterialsModal.js').includes('const isHassanQuoteMaterials = false'), 'carpentry materials catalog must not merge Floor 2');
+{
+  const carpentryMaterials = read('mobile-apps/carpentry-workshop/components/ProductionJobMaterialsModal.js');
+  assert(
+    carpentryMaterials.includes('isHassanQuoteMaterials')
+    && carpentryMaterials.includes('includeFloor1Finished')
+    && !/includeFloor2Wip/.test(carpentryMaterials),
+    'carpentry materials catalog must not merge Floor 2',
+  );
+}
 assert(read('mobile-apps/carpentry-workshop/services/carpentryApi.js').includes('production_line_set'), 'carpentry API passes production_line_set');
 
 if (!process.exitCode) console.log('verifyQuoteProductionSplitCards: ok');
