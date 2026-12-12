@@ -14,26 +14,25 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import ProductionKioskTopBar from '../productionKiosk/components/ProductionKioskTopBar';
-import ProductionQrScanModal from '../productionKiosk/components/ProductionQrScanModal';
-import { kiosk } from '../productionKiosk/components/kioskStyles';
-import { kioskScreenEdgesSafe } from '../productionKiosk/lib/kioskLayout';
-import { useProductionKioskLocale } from '../productionKiosk/hooks/useProductionKioskLocale';
-import { tUi } from '../productionKiosk/lib/productionKioskI18n';
+import ProductionKioskTopBar from '../components/ProductionKioskTopBar';
+import ProductionQrScanModal from '../components/ProductionQrScanModal';
+import { kiosk } from '../components/kioskStyles';
+import { kioskScreenEdgesSafe } from '../lib/kioskLayout';
+import { useProductionKioskLocale } from '../hooks/useProductionKioskLocale';
+import { tUi } from '../lib/productionKioskI18n';
 import {
   fetchCarpentryManufactureProducts,
   runCarpentryManufacture,
   sendCarpentryProductToPainting,
 } from '../services/carpentryApi';
-import { emitProductionRefresh } from '../productionKiosk/lib/productionRefreshBus';
+import { emitProductionRefresh } from '../lib/productionRefreshBus';
 import ManufactureProductGridCard from '../shared/components/ManufactureProductGridCard';
 import { theme } from '../shared/theme';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { pickManufactureFloor2ImageUrl } from '../shared/manufactureFloor2Image';
 import { formatAssemblyDimensions } from '../shared/utils/warehouseAssemblySpecs';
 import {
-  expandWarehouseSkuMatchKeys,
-  normalizeWarehouseProductSku,
+  matchWarehouseCatalogRowByScan,
   sanitizeWarehouseScannerInput,
 } from '../shared/warehouseScanResolver';
 
@@ -63,27 +62,12 @@ function extractPhotoQrSku(raw) {
 }
 
 function findMatchingFloor2ProductByScan(products, rawScan) {
-  const cleaned = sanitizeWarehouseScannerInput(rawScan);
-  if (!cleaned) return null;
-  const photoSku = extractPhotoQrSku(cleaned);
-  const probe = photoSku || cleaned;
-  const probeKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(probe));
-  const probeLower = probe.toLowerCase();
-
-  for (const item of products || []) {
-    const sku = String(item?.family_sku || item?.raw_sku || '').trim();
-    if (sku) {
-      if (sku.toLowerCase() === probeLower) return item;
-      const storedKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(sku));
-      for (const k of probeKeys) {
-        if (k && storedKeys.has(k)) return item;
-      }
-    }
-    const name = String(item?.name || item?.raw_name || '').trim();
-    if (name && name.toLowerCase() === probeLower) return item;
-    if (name && name.toLowerCase().includes(probeLower)) return item;
-  }
-  return null;
+  const rows = (products || []).map((item) => ({
+    ...item,
+    family_sku: item?.family_sku || item?.raw_sku || '',
+    sku: item?.sku || item?.raw_sku || '',
+  }));
+  return matchWarehouseCatalogRowByScan(rows, rawScan);
 }
 
 export default function ManufactureScreen({

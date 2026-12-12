@@ -161,6 +161,8 @@ export function mergeCatalogByFamilySku(rows) {
       continue;
     }
     prev.quantity = (Number(prev.quantity) || 0) + (Number(row.quantity) || 0);
+    const packetSkus = new Set([...(prev.packet_skus || []), ...(row.packet_skus || [])].filter(Boolean));
+    prev.packet_skus = [...packetSkus];
     const locById = new Map((prev.locations || []).map((loc) => [String(loc.location_id), { ...loc }]));
     for (const loc of row.locations || []) {
       const id = String(loc.location_id);

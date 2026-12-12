@@ -32,8 +32,7 @@ import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { pickManufactureFloor2ImageUrl } from '../shared/manufactureFloor2Image';
 import { formatAssemblyDimensions } from '../shared/utils/warehouseAssemblySpecs';
 import {
-  expandWarehouseSkuMatchKeys,
-  normalizeWarehouseProductSku,
+  matchWarehouseCatalogRowByScan,
   sanitizeWarehouseScannerInput,
 } from '../shared/warehouseScanResolver';
 
@@ -63,27 +62,12 @@ function extractPhotoQrSku(raw) {
 }
 
 function findMatchingFloor2ProductByScan(products, rawScan) {
-  const cleaned = sanitizeWarehouseScannerInput(rawScan);
-  if (!cleaned) return null;
-  const photoSku = extractPhotoQrSku(cleaned);
-  const probe = photoSku || cleaned;
-  const probeKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(probe));
-  const probeLower = probe.toLowerCase();
-
-  for (const item of products || []) {
-    const sku = String(item?.family_sku || item?.raw_sku || '').trim();
-    if (sku) {
-      if (sku.toLowerCase() === probeLower) return item;
-      const storedKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(sku));
-      for (const k of probeKeys) {
-        if (k && storedKeys.has(k)) return item;
-      }
-    }
-    const name = String(item?.name || item?.raw_name || '').trim();
-    if (name && name.toLowerCase() === probeLower) return item;
-    if (name && name.toLowerCase().includes(probeLower)) return item;
-  }
-  return null;
+  const rows = (products || []).map((item) => ({
+    ...item,
+    family_sku: item?.family_sku || item?.raw_sku || '',
+    sku: item?.sku || item?.raw_sku || '',
+  }));
+  return matchWarehouseCatalogRowByScan(rows, rawScan);
 }
 
 export default function ManufactureScreen({

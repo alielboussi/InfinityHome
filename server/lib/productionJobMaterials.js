@@ -19,7 +19,7 @@ import {
 } from '../../src/utils/materialUomMutations.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
 import {
-  expandWarehouseSkuMatchKeys,
+  matchWarehouseCatalogRowByScan,
   normalizeWarehouseProductSku,
 } from '../../src/utils/warehouseScanResolver.js';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
@@ -163,6 +163,8 @@ function mergeMaterialsByFamilySku(rows) {
       else locById.set(id, { ...loc });
     }
     prev.locations = [...locById.values()];
+    const packetSkus = new Set([...(prev.packet_skus || []), ...(row.packet_skus || [])].filter(Boolean));
+    prev.packet_skus = [...packetSkus];
     if ((Number(row.quantity) || 0) > (Number(prev._canonicalQty) || 0)) {
       prev.assembly_id = row.assembly_id;
       prev.id = row.id;
@@ -318,10 +320,14 @@ export async function listProductionStoreroomMaterials(sb, { includeFloor1Finish
 
   const floor1Id = String(WAREHOUSE_FACTORY_LOCATION_ID);
   const locIds = storeroomLocs.map((l) => String(l.id));
-  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, uomRows] = await Promise.all([
+  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, uomRows, { data: packets }] = await Promise.all([
     sb.from(ASSEMBLIES).select('id, name, family_sku, metadata'),
     sb.from(ASSEMBLY_INVENTORY).select('assembly_id, location_id, quantity').in('location_id', locIds),
     listMaterialUoms(sb).catch(() => []),
+    sb.from('warehouse_packets').select('assembly_id, sku').then(
+      (r) => (r && !r.error ? r : { data: [] }),
+      () => ({ data: [] }),
+    ),
   ]);
   const uomLabelByCode = new Map((uomRows || []).map((r) => [String(r.code), String(r.label || r.code)]));
   if (aErr) throw new Error(aErr.message || 'Failed to load materials');
@@ -332,6 +338,16 @@ export async function listProductionStoreroomMaterials(sb, { includeFloor1Finish
     const key = `${String(r.assembly_id)}:${String(r.location_id)}`;
     qtyByAidLoc.set(key, Math.max(0, Number(r.quantity) || 0));
   });
+
+  const packetSkusByAid = new Map();
+  for (const pkt of packets || []) {
+    const aid = String(pkt?.assembly_id || '').trim();
+    const sku = String(pkt?.sku || '').trim();
+    if (!aid || !sku) continue;
+    const list = packetSkusByAid.get(aid) || [];
+    if (!list.includes(sku)) list.push(sku);
+    packetSkusByAid.set(aid, list);
+  }
 
   const byAid = new Map();
   for (const asm of assemblies || []) {
@@ -354,6 +370,7 @@ export async function listProductionStoreroomMaterials(sb, { includeFloor1Finish
       assembly_id: aid,
       name: String(asm.name || aid).trim(),
       family_sku: String(asm.family_sku || '').trim(),
+      packet_skus: packetSkusByAid.get(aid) || [],
       uom: uomCode,
       uom_label: displayStoreroomMaterialUomLabel(uomCode, uomLabelByCode),
       quantity: totalQty,
@@ -426,24 +443,33 @@ export async function listProductionStoreroomMaterials(sb, { includeFloor1Finish
 export async function resolveStoreroomMaterialFromScan(sb, scan) {
   const cleaned = String(scan || '').trim();
   if (!cleaned) throw new Error('Scan value required');
-  const keys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(cleaned));
-  const probeLower = cleaned.toLowerCase();
   const { data: assemblies, error } = await sb
     .from(ASSEMBLIES)
     .select('id, name, family_sku, metadata');
   if (error) throw new Error(error.message || 'Failed to load catalog');
-
-  for (const row of assemblies || []) {
-    if (!row?.id) continue;
-    const sku = String(row.family_sku || '');
-    if (sku && sku.toLowerCase() === probeLower) return String(row.id);
-    const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(sku));
-    for (const k of keys) {
-      if (k && stored.has(k)) return String(row.id);
-    }
-    const name = String(row.name || '').toLowerCase();
-    if (name.includes(probeLower)) return String(row.id);
+  const { data: packets } = await sb.from('warehouse_packets').select('assembly_id, sku').then(
+    (r) => (r && !r.error ? r : { data: [] }),
+    () => ({ data: [] }),
+  );
+  const packetSkusByAid = new Map();
+  for (const pkt of packets || []) {
+    const aid = String(pkt?.assembly_id || '').trim();
+    const sku = String(pkt?.sku || '').trim();
+    if (!aid || !sku) continue;
+    const list = packetSkusByAid.get(aid) || [];
+    if (!list.includes(sku)) list.push(sku);
+    packetSkusByAid.set(aid, list);
   }
+  const catalog = (assemblies || [])
+    .filter((row) => row?.id && isStoreroomMaterialAssembly(row))
+    .map((row) => ({
+      id: String(row.id),
+      name: String(row.name || ''),
+      family_sku: String(row.family_sku || ''),
+      packet_skus: packetSkusByAid.get(String(row.id)) || [],
+    }));
+  const matched = matchWarehouseCatalogRowByScan(catalog, cleaned);
+  if (matched?.id) return String(matched.id);
   throw new Error('No storeroom material matches this scan');
 }
 

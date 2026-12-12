@@ -48,9 +48,8 @@ import {
   warehouseNameToStoreroomLabel,
 } from '../shared/lib/storeroomDeductionFlow';
 import {
-  expandWarehouseSkuMatchKeys,
-  normalizeWarehouseProductSku,
-  sanitizeWarehouseScannerInput,
+  matchWarehouseCatalogRowByScan,
+  warehouseCatalogRowScanKeys,
 } from '../shared/warehouseScanResolver';
 
 function materialKey(row) {
@@ -58,20 +57,7 @@ function materialKey(row) {
 }
 
 function matchMaterialByScan(catalog, raw) {
-  const cleaned = sanitizeWarehouseScannerInput(raw);
-  if (!cleaned) return null;
-  const keys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(cleaned));
-  const q = cleaned.toLowerCase();
-  for (const row of catalog || []) {
-    const sku = String(row.family_sku || '');
-    if (sku && sku.toLowerCase() === q) return row;
-    const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(sku));
-    for (const k of keys) {
-      if (k && stored.has(k)) return row;
-    }
-    if (String(row.name || '').toLowerCase().includes(q)) return row;
-  }
-  return null;
+  return matchWarehouseCatalogRowByScan(catalog, raw);
 }
 
 export default function ProductionJobMaterialsModal({
@@ -275,14 +261,14 @@ export default function ProductionJobMaterialsModal({
   const filteredSearch = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
-    const keys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(search));
+    const keys = warehouseCatalogRowScanKeys({ family_sku: search, packet_skus: [search] });
     return catalog.filter((row) => {
       if (!isStoreroomMaterialSelectable(row)) return false;
       if (String(row.name || '').toLowerCase().includes(q)) return true;
       if (String(row.family_sku || '').toLowerCase().includes(q)) return true;
-      const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(row.family_sku));
+      const stored = warehouseCatalogRowScanKeys(row);
       for (const k of keys) {
-        if (k && stored.has(k)) return true;
+        if (k && k.length >= 3 && stored.has(k)) return true;
       }
       return false;
     }).slice(0, 12);

@@ -219,3 +219,69 @@ export function resolvePacketFromScan(scan, packets) {
   }
   return null;
 }
+
+function addWarehouseScanSkuKeys(keys, sku) {
+  const s = sanitizeWarehouseScannerInput(sku);
+  if (!s) return;
+  keys.add(s.toLowerCase());
+  expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehouseCatalogSearchQuery(s)).forEach((k) => keys.add(k));
+}
+
+function skuFromProductPhotoQr(raw) {
+  const trimmed = String(raw || '').trim();
+  const m = trimmed.match(/[?&]sku=([^&\s#]+)/i);
+  if (!m) return '';
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return String(m[1] || '').trim();
+  }
+}
+
+/** Keys to match a warehouse / storeroom barcode or QR against catalog SKUs. */
+export function collectWarehouseScanMatchKeys(raw) {
+  const keys = new Set();
+  addWarehouseScanSkuKeys(keys, raw);
+  const photoSku = skuFromProductPhotoQr(raw);
+  if (photoSku) addWarehouseScanSkuKeys(keys, photoSku);
+  return keys;
+}
+
+export function warehouseCatalogRowScanKeys(row) {
+  const keys = new Set();
+  addWarehouseScanSkuKeys(keys, row?.family_sku);
+  addWarehouseScanSkuKeys(keys, row?.sku);
+  (row?.packet_skus || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  (row?.sku_aliases || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  return keys;
+}
+
+export function matchWarehouseCatalogRowByScan(rows, raw) {
+  const scanKeys = [...collectWarehouseScanMatchKeys(raw)].filter((k) => k && k.length >= 3);
+  if (!scanKeys.length) return null;
+  const q = sanitizeWarehouseScannerInput(raw).toLowerCase();
+  let nameHit = null;
+  let containsHit = null;
+  for (const row of rows || []) {
+    const stored = warehouseCatalogRowScanKeys(row);
+    for (const k of scanKeys) {
+      if (stored.has(k)) return row;
+    }
+    if (!containsHit) {
+      const storedList = [...stored].filter((s) => s && s.length >= 6);
+      outer: for (const k of scanKeys) {
+        for (const s of storedList) {
+          if (k.includes(s) || (k.length >= 6 && s.includes(k))) {
+            containsHit = row;
+            break outer;
+          }
+        }
+      }
+    }
+    const name = String(row?.name || row?.raw_name || '').toLowerCase();
+    if (!nameHit && q.length >= 2 && name.includes(q)) nameHit = row;
+  }
+  return containsHit || nameHit;
+}
