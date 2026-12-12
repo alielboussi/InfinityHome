@@ -47,7 +47,8 @@ import {
 import JobCompletedUnitsRow from '../shared/components/JobCompletedUnitsRow';
 import { alertProductionFinishDisposition } from '../shared/lib/productionFinishDispositionAlert';
 import ConfirmTypeOkModal from '../shared/components/ConfirmTypeOkModal';
-import { QuoteProductionOrderBadges } from '../shared/quoteProductionOrderUi';
+import { QuoteProductionLineExtras, QuoteProductionOrderBadges } from '../shared/quoteProductionOrderUi';
+import { formatQuoteLineQtyLabel } from '../shared/quoteArabicTranslate';
 import { WorkshopJobInboxBadges } from '../shared/components/WorkshopInboxKindBadges';
 import ProductionProductImagePreviewModal from '../shared/components/ProductionProductImagePreviewModal';
 
@@ -78,14 +79,28 @@ function JobCard({
 }) {
   const canPlay = job.status === 'ready' || job.status === 'paused';
   const isCompleted = job.status === 'completed';
+  const startedOnce = job.status === 'running' || job.status === 'paused'
+    || Boolean(job.painting_accepted_by_alias)
+    || Boolean(job.metadata?.painting_accepted_by_alias);
+  const paintPhase = startedOnce && job.painting_phase === 'finishing' ? 'finishing' : 'foundation';
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
+  const orderedQty = Math.max(0, Math.floor(Number(job.ordered_qty) || 0));
+  const qtyLead = locale === 'ar'
+    ? (formatQuoteLineQtyLabel(qty, '', locale) || String(qty))
+    : String(qty);
   const savedCount = useMemo(() => {
     const raw = job.checked_unit_indexes || [];
     const arr = (Array.isArray(raw) ? raw : []).map((n) => Math.floor(Number(n))).filter((n) => n >= 1);
     return arr.length;
   }, [job.checked_unit_indexes]);
   const jobId = String(job.job_id || job.id);
-  const fromQuote = Boolean(String(job.carpentry_quote_id || job.metadata?.carpentry_quote_id || '').trim());
+  const fromQuote = Boolean(String(
+    job.carpentry_quote_id
+    || job.quote_id
+    || job.metadata?.carpentry_quote_id
+    || job.metadata?.quote_id
+    || '',
+  ).trim());
   const invSource = String(job.inventory_source || '').trim().toLowerCase();
   let sourceKey = 'paintingQueueBadgeFloor2';
   if (fromQuote) {
@@ -129,13 +144,26 @@ function JobCard({
       ) : null}
       <View style={styles.productRow}>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.jobTitle, { textAlign }]}>{textForDisplay(job.product_name, '—')}</Text>
-          <Text style={[styles.jobMeta, { textAlign }]}>
-            {[
-              textForDisplay(job.product_sku || '', ''),
-              qty > 1 ? `×${qty}` : '',
-            ].filter(Boolean).join(' · ')}
+          <Text style={[styles.jobTitle, { textAlign }]}>
+            {`${qtyLead} × ${textForDisplay(job.product_name, '—')}`}
           </Text>
+          {job.product_sku ? (
+            <Text style={[styles.jobMeta, { textAlign }]}>{textForDisplay(job.product_sku, '')}</Text>
+          ) : null}
+          {fromQuote && orderedQty > 0 && orderedQty !== qty ? (
+            <Text style={[styles.jobMeta, { textAlign }]}>
+              {`${tUi('paintingOrderQty', locale)}: ${orderedQty}`}
+            </Text>
+          ) : null}
+          {fromQuote ? (
+            <QuoteProductionLineExtras
+              line={job.quote_line || job}
+              route="carpentry"
+              textAlign={textAlign}
+              tUi={tUi}
+              locale={locale}
+            />
+          ) : null}
         </View>
         {showJobPhoto ? (
           <Pressable onPress={() => setPreviewOpen(true)} accessibilityRole="imagebutton" accessibilityLabel="Enlarge photo">
@@ -162,21 +190,21 @@ function JobCard({
       {!isCompleted ? (
         <View style={styles.phaseRow}>
           <Pressable
-            disabled={busy || job.painting_phase === 'foundation'}
+            disabled={busy || paintPhase === 'foundation'}
             onPress={() => onSetPhase?.(job, 'foundation')}
             style={[
               styles.phaseChip,
-              job.painting_phase !== 'finishing' ? styles.phaseChipOn : null,
+              paintPhase === 'foundation' ? styles.phaseChipOn : null,
             ]}
           >
             <Text style={styles.phaseChipText}>{tUi('paintingPhaseFoundation', locale)}</Text>
           </Pressable>
           <Pressable
-            disabled={busy}
+            disabled={busy || !startedOnce || paintPhase === 'finishing'}
             onPress={() => onSetPhase?.(job, 'finishing')}
             style={[
               styles.phaseChip,
-              job.painting_phase === 'finishing' ? styles.phaseChipOn : null,
+              paintPhase === 'finishing' ? styles.phaseChipOn : null,
             ]}
           >
             <Text style={styles.phaseChipText}>{tUi('paintingPhaseFinishing', locale)}</Text>
@@ -223,6 +251,7 @@ function JobCard({
             <MaterialCommunityIcons name="wrench" size={48} color={KIOSK_ICON_BLUE_ON_DARK} />
           </ProductionPressableHint>
         ) : null}
+        {startedOnce && !isCompleted ? (
         <ProductionPressableHint
           hintKey="hintJobFinish"
           locale={locale}
@@ -234,6 +263,7 @@ function JobCard({
             <MaterialCommunityIcons name="stop-circle" size={52} color={theme.danger} />
             <Text style={styles.iconCaption}>{tUi('quoteOrderEnd', locale)}</Text>
         </ProductionPressableHint>
+        ) : null}
       </View>
       <Text style={[kiosk.hint, { textAlign }]}>{tUi('paintingJobControlsHint', locale)}</Text>
       <JobMaterialsInlineList
@@ -364,6 +394,9 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
   const onSetPhase = useCallback(async (job, phase) => {
     const id = String(job?.job_id || job?.id || '').trim();
     if (!id) return;
+    const started = job.status === 'running' || job.status === 'paused'
+      || Boolean(job.painting_accepted_by_alias);
+    if (phase === 'finishing' && !started) return;
     setBusyId(`job:${id}`);
     try {
       const result = await setPaintingProductionJobPhase(id, phase);

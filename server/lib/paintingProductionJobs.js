@@ -13,7 +13,12 @@ import {
 } from './productionJobMaterials.js';
 import { readWarehouseFloor2WipImageUrl } from '../../src/utils/warehouseFloor2WipImage.js';
 import { resolveWarehouseMobileDisplayName } from '../../src/utils/warehouseMobileDisplayName.js';
-import { quoteItemLineImageUrl, quoteLineOrderDisplayName } from '../../src/utils/quoteProductionItemFields.js';
+import {
+  buildProductionLineSummaryRow,
+  quoteItemLineImageUrl,
+  quoteLineOrderDisplayName,
+} from '../../src/utils/quoteProductionItemFields.js';
+import { quoteLineOrderedQty } from '../../src/utils/quoteProductionLineProgress.js';
 import { formatQuoteOrderLinesTitle, mapQuoteItemsToOrderDisplayLines } from './quoteOrderDisplayName.js';
 import { getLoginAccessRecord } from './loginAccess.js';
 import { HANDOFF_EVENT, appendHandoffTrail } from '../../src/utils/jobHandoffTrail.js';
@@ -104,10 +109,12 @@ async function loadCarpentryQuoteDisplayBundle(sb, quoteId) {
       customer_phone = customer_phone || String(qc?.phone || '').trim();
     }
   }
+  const summaryLines = list.map((it) => buildProductionLineSummaryRow(it, routingMeta));
   return {
     quote_number: quote.quote_number || null,
     product_title: formatCarpentryQuoteProductTitle(list, { quoteNumber: quote.quote_number }),
     line_image_url: firstQuoteLineImageUrl(list),
+    lines: summaryLines,
     customer_name,
     customer_phone,
     showroom_order: showroom,
@@ -180,15 +187,26 @@ async function enrichPaintingJobsFromCarpentryQuotes(sb, jobs) {
     const bundle = bundles.get(qid);
     if (!bundle) return job;
     const storedTitle = String(job.product_name || '').trim();
+    const lineId = String(job.quote_line_id || job.metadata?.quote_line_id || '').trim();
+    const lines = Array.isArray(bundle.lines) ? bundle.lines : [];
+    const quoteLine = (lineId && lines.find((ln) => String(ln.id) === lineId))
+      || (lines.length === 1 ? lines[0] : null)
+      || null;
+    const orderedQty = quoteLine ? quoteLineOrderedQty(quoteLine) : Math.max(0, Number(job.ordered_qty) || 0);
     const quoteImg = String(
-      job.quote_line_image_url || job.metadata?.quote_line_image_url || bundle.line_image_url || '',
+      job.quote_line_image_url
+      || job.metadata?.quote_line_image_url
+      || quoteLine?.line_image_url
+      || bundle.line_image_url
+      || '',
     ).trim();
-    const photo = quoteImg || job.image_url || job.floor2_image_url || '';
     return {
       ...job,
-      product_name: storedTitle || bundle.product_title || '',
+      product_name: storedTitle || quoteLine?.name || bundle.product_title || '',
       quote_number: bundle.quote_number || job.quote_number || null,
       quote_line_image_url: quoteImg || null,
+      quote_line: quoteLine || job.quote_line || null,
+      ordered_qty: orderedQty || null,
       image_url: quoteImg ? quoteImg : job.image_url,
       floor2_image_url: quoteImg ? quoteImg : job.floor2_image_url,
       customer_name: job.customer_name || bundle.customer_name || '',
@@ -393,6 +411,8 @@ function serializeJob(job) {
     quote_number: String(job.metadata?.quote_number || '').trim() || null,
     quote_line_image_url: String(job.metadata?.quote_line_image_url || '').trim() || null,
     quote_line_id: String(job.metadata?.quote_line_id || job.metadata?.quotation_item_id || '').trim() || null,
+    quote_line: job.quote_line || job.metadata?.quote_line || null,
+    ordered_qty: Math.max(0, Math.floor(Number(job.ordered_qty ?? job.metadata?.ordered_qty) || 0)) || null,
     painting_phase: normalizePaintingPhase(job.metadata?.painting_phase) || PAINTING_PHASE.FOUNDATION,
     painting_accepted_by_alias: String(job.metadata?.painting_accepted_by_alias || '').trim() || null,
     inventory_source: job.metadata?.inventory_source || null,
@@ -645,6 +665,7 @@ export async function sendCarpentryQuoteToPaintingDepartment(sb, {
         quote_number: quoteDisplay?.quote_number || null,
         quote_line_id: iid || null,
         quote_line_image_url: quoteItemLineImageUrl(item) || quoteDisplay?.line_image_url || null,
+        ordered_qty: lineQty,
         showroom_new_product: item.showroom_new_product === true || item.metadata?.showroom_new_product === true,
         ...quoteCustomerMeta(quoteDisplay),
         inventory_source,
@@ -805,6 +826,7 @@ export async function sendPartialCarpentryQuoteLineToPainting(sb, {
       quote_number: quoteDisplay?.quote_number || null,
       quote_line_id: iid,
       partial_quote_line: true,
+      ordered_qty: Math.max(qty, Math.max(0, Number(progress.ordered_qty) || 0)),
       ...quoteCustomerMeta(quoteDisplay),
       inventory_source,
       floor2_deducted_qty: inventory_source === 'floor2' ? qty : 0,

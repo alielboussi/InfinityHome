@@ -455,6 +455,7 @@ const UI_STRINGS = {
     en: 'Done — in the Delivery app queue (virtual hold, not on floor stock).',
     ar: 'تم — في قائمة تطبيق التسليم (حجز افتراضي، ليس على مخزون الطوابق).',
   },
+  paintingOrderQty: { en: 'Order qty', ar: 'كمية الطلب' },
   upholsteryCompletedItemsLabel: {
     en: 'Completed items',
     ar: 'البنود المكتملة',
