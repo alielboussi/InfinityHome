@@ -649,7 +649,7 @@ export async function handoffUpholsteryQuoteLine(
   itemId,
   handoff,
   qty,
-  { confirm_text: confirmText = 'OK' } = {},
+  { confirm_text: confirmText = 'OK', productionLineSet = null } = {},
 ) {
   return productionOp('production-quote-line-handoff', {
     route: UPHOLSTERY_ROUTE,
@@ -658,6 +658,7 @@ export async function handoffUpholsteryQuoteLine(
     handoff,
     qty,
     confirm_text: String(confirmText || 'OK').trim(),
+    ...quoteCardPayload(productionLineSet),
   });
 }
 

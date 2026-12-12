@@ -118,7 +118,9 @@ export async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
     return { deducted: 0, ready_qty: want, already_debited: true };
   }
   const aid = quoteLineFloor2AssemblyId(rawItem);
-  if (!aid) throw new Error('Floor 2 product is missing assembly id on this line.');
+  if (!aid) {
+    return { deducted: 0, ready_qty: want };
+  }
   const floor2Id = await resolveWarehouseFloor2LocationId(sb);
   if (!floor2Id) {
     throw new Error('Warehouse Floor 2 location is not configured — stock cannot be checked.');
@@ -150,7 +152,7 @@ export async function floor2AvailableForQuoteLine(sb, rawItem) {
 export async function creditFloor2ForQuoteLineHandoff(sb, assemblyId, qty) {
   const aid = String(assemblyId || '').trim();
   const n = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error('assembly_id required for Floor 2 credit.');
+  if (!aid) return { assembly_id: '', credited: 0, remaining: 0, skipped: true };
   const floor2Id = await resolveWarehouseFloor2LocationId(sb);
   if (!floor2Id) throw new Error('Warehouse Floor 2 location is not configured.');
   await adjustAssemblyInventory(sb, aid, floor2Id, n);

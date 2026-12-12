@@ -393,7 +393,8 @@ function serializeJob(job) {
     quote_number: String(job.metadata?.quote_number || '').trim() || null,
     quote_line_image_url: String(job.metadata?.quote_line_image_url || '').trim() || null,
     quote_line_id: String(job.metadata?.quote_line_id || job.metadata?.quotation_item_id || '').trim() || null,
-    painting_phase: normalizePaintingPhase(job.metadata?.painting_phase),
+    painting_phase: normalizePaintingPhase(job.metadata?.painting_phase) || PAINTING_PHASE.FOUNDATION,
+    painting_accepted_by_alias: String(job.metadata?.painting_accepted_by_alias || '').trim() || null,
     inventory_source: job.metadata?.inventory_source || null,
     floor2_image_url: String(job.floor2_image_url || '').trim(),
     image_url: String(job.image_url || job.floor2_image_url || '').trim(),
@@ -711,6 +712,7 @@ export async function sendPartialCarpentryQuoteLineToPainting(sb, {
   itemId,
   productQty = null,
   userId = null,
+  productionLineSet = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
   const iid = String(itemId || '').trim();
@@ -733,57 +735,60 @@ export async function sendPartialCarpentryQuoteLineToPainting(sb, {
     ? Math.max(1, Math.floor(Number(productQty)))
     : Math.max(1, Number(progress.slices?.[progress.slices.length - 1]?.qty) || 0);
 
-  const { data: runs } = await sb
-    .from(RUNS)
-    .select('*')
-    .eq('quote_id', qid)
-    .eq('source', 'quote_order')
-    .is('completed_at', null)
-    .order('created_at', { ascending: false })
-    .limit(1);
-  const run = (runs || [])[0];
-  if (!run?.assembly_id) throw new Error('No active production run for this quote');
+  const { ensureActiveQuoteRun } = await import('./quoteProductionRouting.js');
+  const { readQuoteItemFloor2AssemblyId } = await import('../../src/utils/quoteShowroomOrder.js');
+  const run = await ensureActiveQuoteRun(sb, {
+    quoteId: qid,
+    route: 'carpentry',
+    userId,
+    productionLineSet,
+  });
 
-  const { data: lineRow } = await sb.from('quotation_items').select('name_override, name, quote_product_id').eq('id', iid).maybeSingle();
-  let lineName = '';
-  if (lineRow?.quote_product_id) {
+  const { data: lineRow } = await sb.from('quotation_items').select('*').eq('id', iid).maybeSingle();
+  let lineName = quoteLineOrderDisplayName(lineRow) || String(lineRow?.name_override || lineRow?.name || '').trim();
+  if (!lineName && lineRow?.quote_product_id) {
     const { data: qp } = await sb
       .from('quotation_products')
       .select('name')
       .eq('id', lineRow.quote_product_id)
       .maybeSingle();
-    lineName = String(lineRow?.name_override || lineRow?.name || qp?.name || '').trim();
-  } else {
-    lineName = String(lineRow?.name_override || lineRow?.name || '').trim();
+    lineName = String(qp?.name || '').trim();
   }
 
-  const assemblyId = String(run.assembly_id);
+  const assemblyId = String(
+    readQuoteItemFloor2AssemblyId(lineRow)
+    || run?.assembly_id
+    || routing.metadata?.primary_assembly_id
+    || '',
+  ).trim();
   const qty = sliceQty;
   const { floor2LocationId, floor1LocationId } = await resolveFloor2AndFactoryIds(sb);
 
   let inventory_source = 'virtual_hold';
-  const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
-  if (floor2Have >= qty) {
-    inventory_source = 'floor2';
-    await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
-    await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
-  } else {
-    const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
-    if (floor1Have >= qty) {
-      inventory_source = 'floor1';
-      await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
-      await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+  let ctx = { productId: assemblyId || null, assembly: { family_sku: '', name: '' } };
+  if (assemblyId) {
+    const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
+    if (floor2Have >= qty) {
+      inventory_source = 'floor2';
+      await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
+      await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
+    } else {
+      const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
+      if (floor1Have >= qty) {
+        inventory_source = 'floor1';
+        await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
+        await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+      }
     }
+    ctx = await loadPaintingProductContext(sb, assemblyId);
   }
-
-  const ctx = await loadPaintingProductContext(sb, assemblyId);
   const quoteDisplay = await loadCarpentryQuoteDisplayBundle(sb, qid);
   const now = new Date().toISOString();
   const sentByName = await paintingSenderNameForUserId(userId);
   const jobId = newUuid();
   const row = stripUndefinedDeep({
     id: jobId,
-    assembly_id: ctx.productId,
+    assembly_id: ctx.productId || undefined,
     product_name: lineName || String(ctx.assembly.name || '').trim(),
     product_sku: String(ctx.assembly.family_sku || '').trim(),
     product_qty: qty,
@@ -996,6 +1001,9 @@ export async function setPaintingProductionJobPhase(sb, { jobId, userId, phase }
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
   const next = normalizePaintingPhase(phase);
   if (!next) throw new Error('painting_phase must be foundation or finishing');
+  if (next === PAINTING_PHASE.FINISHING && normalizeJobStatus(job.status) === 'ready') {
+    throw new Error('Start the paint job (Phase 1 — Foundation) before switching to finishing.');
+  }
   const updated = await saveJobPatch(sb, job.id, {
     metadata: {
       ...(job.metadata || {}),

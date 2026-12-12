@@ -45,7 +45,7 @@ function warehouseMobileUserMessage(op, rawError, { tooLarge, timedOut }) {
   if (/import statement outside a module/i.test(base) || /cannot use import/i.test(base)) {
     return `${opLabel ? `[${opLabel}] ` : ''}Server API module load failed (${base}). Deploy the latest backend — not a phone app import bug.`;
   }
-  return opLabel ? `[${opLabel}] ${base}` : base;
+  return base;
 }
 
 const OFFLINE_RETRY_OPS = new Set([

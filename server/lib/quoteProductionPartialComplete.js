@@ -18,6 +18,7 @@ import {
   DELIVERY_ADMIN_STAGE,
 } from '../../src/utils/warehouseDeliveryAdminQueue.js';
 import { getQuoteProductionRouting } from './quoteProductionRouting.js';
+import { shouldCreditCustomerTempStock } from './customerOrderFloor1Temp.js';
 
 const ROUTING = 'quote_production_routing';
 const RUNS = 'carpentry_production_runs';
@@ -61,8 +62,13 @@ export async function markQuoteLinePartialReady(sb, {
   if (routing.route !== normalizedRoute) throw new Error('Quote route mismatch');
   if (routing.completed_at) throw new Error('Quote production already completed');
 
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error('No active production run for this quote');
+  const { ensureActiveQuoteRun } = await import('./quoteProductionRouting.js');
+  await ensureActiveQuoteRun(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+    productionLineSet,
+  });
 
   const items = await loadQuoteItems(sb, qid);
   const raw = findQuoteLine(items, itemId);
@@ -177,8 +183,13 @@ export async function setQuoteLineCompletedCount(sb, {
   if (routing.route !== normalizedRoute) throw new Error('Quote route mismatch');
   if (routing.completed_at) throw new Error('Quote production already completed');
 
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error('No active production run for this quote');
+  const { ensureActiveQuoteRun } = await import('./quoteProductionRouting.js');
+  await ensureActiveQuoteRun(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+    productionLineSet,
+  });
 
   const items = await loadQuoteItems(sb, qid);
   const raw = findQuoteLine(items, itemId);
@@ -290,7 +301,16 @@ async function completeQuoteOrderIfAllLinesDone(sb, {
   if (!allQuoteLinesFullyCompleted(lines, metadata)) {
     return null;
   }
-  const { completeQuoteProductionOrder } = await import('./quoteProductionRouting.js');
+  const routing = await getQuoteProductionRouting(sb, quoteId);
+  if (routing?.completed_at) {
+    return { already_completed: true, quote_id: quoteId };
+  }
+  const { ensureActiveQuoteRun, completeQuoteProductionOrder } = await import('./quoteProductionRouting.js');
+  await ensureActiveQuoteRun(sb, {
+    quoteId,
+    route: routing?.route,
+    userId,
+  });
   return completeQuoteProductionOrder(sb, {
     quoteId,
     userId,
@@ -339,6 +359,13 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
     ? Math.max(1, Math.floor(Number(qty)))
     : Math.max(1, Number(entry.slices?.[entry.slices.length - 1]?.qty) || 0);
 
+  const { ensureActiveQuoteRun } = await import('./quoteProductionRouting.js');
+  const floor1Run = await ensureActiveQuoteRun(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+  });
+
   let nextMeta = tagLastLineSliceDisposition(meta, itemId, 'floor1');
   const now = new Date().toISOString();
 
@@ -368,7 +395,8 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
   const slice = entry.slices?.[entry.slices.length - 1];
   const sliceKey = slice?.completed_at || now;
   const dept = String(route || routing.route || 'upholstery').toLowerCase();
-  const isCustomerOrder = meta.customer_order === true;
+  const linkedAssembly = floor1Run?.assembly_id || meta.primary_assembly_id || null;
+  const isCustomerOrder = shouldCreditCustomerTempStock(meta, linkedAssembly);
 
   if (isCustomerOrder) {
     const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
@@ -450,9 +478,26 @@ export async function handoffQuoteLinePartialToFloor1(sb, {
     console.warn('[handoffQuoteLinePartialToFloor1] label print failed:', labelErr?.message || labelErr);
   }
 
-  const run = await findActiveQuoteRun(sb, qid);
-  const assemblyId = run?.assembly_id || meta.primary_assembly_id || null;
-  if (!assemblyId) throw new Error('No assembly linked for Floor 1 stock');
+  let assemblyId = floor1Run?.assembly_id || meta.primary_assembly_id || null;
+  if (!assemblyId) {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const { data: quoteRow } = await sb.from('quotations').select('quote_number').eq('id', qid).maybeSingle();
+    const temp = await creditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: lineName || meta.quote_number || 'Customer order',
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: 'Floor 1 stock',
+      originDepartment: dept,
+      idempotencyKey: `temp_floor1:partial_fallback:${qid}:${itemId}:${sliceKey}:${sliceQty}`,
+      routingMetadata: nextMeta,
+    });
+    assemblyId = temp.assembly_id;
+  }
 
   nextMeta = {
     ...labelLedgerMeta,
@@ -541,10 +586,15 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
     };
   }
 
-  const run = await findActiveQuoteRun(sb, qid);
+  const { ensureActiveQuoteRun } = await import('./quoteProductionRouting.js');
+  const run = await ensureActiveQuoteRun(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+  });
   let assemblyId = run?.assembly_id || meta.primary_assembly_id || meta.floor1_temp_assembly_id || null;
   let tempSku = String(meta.floor1_temp_family_sku || '').trim();
-  if (meta.customer_order === true) {
+  if (shouldCreditCustomerTempStock(meta, assemblyId)) {
     const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
     const temp = await creditCustomerOrderTempFloor1(sb, {
       quoteId: qid,
@@ -578,7 +628,26 @@ export async function handoffQuoteLinePartialToDelivery(sb, {
       });
     }
   }
-  if (!assemblyId) throw new Error('No assembly linked for delivery handoff');
+  if (!assemblyId) {
+    const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
+    const temp = await creditCustomerOrderTempFloor1(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: name || meta.quote_number || 'Customer order',
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: 'Delivery queue',
+      originDepartment: String(route || routing.route || 'upholstery').toLowerCase(),
+      idempotencyKey: `temp_floor1:partial_delivery_fallback:${qid}:${itemId}:${sliceQty}`,
+      routingMetadata: nextMetaTagged,
+      printLabels: false,
+    });
+    assemblyId = temp.assembly_id;
+    tempSku = String(temp.family_sku || '').trim();
+  }
 
   const holdId = newUuid();
   const orderedQty = quoteLineOrderedQty(summary);
@@ -661,6 +730,7 @@ export async function handoffQuoteLinePartialToPainting(sb, {
   itemId,
   qty = null,
   userId = null,
+  productionLineSet = null,
 } = {}) {
   const qid = String(quoteId || '').trim();
   const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
@@ -682,6 +752,7 @@ export async function handoffQuoteLinePartialToPainting(sb, {
     itemId,
     productQty: sliceQty,
     userId,
+    productionLineSet,
   });
 
   const { error } = await sb.from(ROUTING).update({

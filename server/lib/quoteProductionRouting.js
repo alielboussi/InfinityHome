@@ -631,6 +631,16 @@ export async function findActiveQuoteRun(sb, quoteId, productionLineSet = null) 
   return runs.find((row) => runMatchesProductionLineSet(row, lineSet)) || null;
 }
 
+/** Start the workshop timer if Hassan already sent the quote but nobody pressed Play. */
+export async function ensureActiveQuoteRun(sb, { quoteId, route, userId = null, productionLineSet = null } = {}) {
+  const existing = await findActiveQuoteRun(sb, quoteId, productionLineSet);
+  if (existing && !existing.completed_at) return existing;
+  await acceptQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet });
+  const started = await findActiveQuoteRun(sb, quoteId, productionLineSet);
+  if (!started || started.completed_at) throw new Error('No active production run for this quote');
+  return started;
+}
+
 /** Latest quote_order run whether or not it is still open (for reopen after mistaken complete). */
 export async function findLatestQuoteOrderRun(sb, quoteId, productionLineSet = null) {
   const lineSet = normalizeProductionLineSet(productionLineSet);
@@ -775,12 +785,9 @@ export async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, p
 }
 
 export async function pauseQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet = null } = {}) {
-  void userId;
-  void route;
   const qid = String(quoteId || '').trim();
   if (!qid) throw new Error('quote_id required');
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error('No active production run for this quote');
+  const run = await ensureActiveQuoteRun(sb, { quoteId: qid, route, userId, productionLineSet });
   const meta = { ...quoteRunMeta(run) };
   if (String(meta.timer_status || '').toLowerCase() === 'paused') {
     return { run_id: run.id, already_paused: true, accumulated_ms: computeQuoteRunElapsedMs(run) };
@@ -800,12 +807,9 @@ export async function pauseQuoteProductionOrder(sb, { quoteId, route, userId, pr
 }
 
 export async function resumeQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet = null } = {}) {
-  void userId;
-  void route;
   const qid = String(quoteId || '').trim();
   if (!qid) throw new Error('quote_id required');
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error('No active production run for this quote');
+  const run = await ensureActiveQuoteRun(sb, { quoteId: qid, route, userId, productionLineSet });
   const meta = { ...quoteRunMeta(run) };
   if (String(meta.timer_status || '').toLowerCase() !== 'paused') {
     return { run_id: run.id, already_running: true };
@@ -829,7 +833,7 @@ export async function resumeQuoteProductionOrder(sb, { quoteId, route, userId, p
 export async function creditQuoteAssemblyUnitsToFloor1(sb, { assemblyId, qty } = {}) {
   const aid = String(assemblyId || '').trim();
   const n = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error('assembly_id required for Floor 1 stock');
+  if (!aid) return { assembly_id: '', qty: 0, skipped: true };
   await adjustAssemblyInventory(sb, aid, WAREHOUSE_FACTORY_LOCATION_ID, n);
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
   return { assembly_id: aid, qty: n, floor1_location_id: WAREHOUSE_FACTORY_LOCATION_ID };
@@ -855,7 +859,20 @@ export async function completeQuoteProductionOrder(sb, {
     || dest === 'painting';
   const { assertQuoteReadyForFullComplete } = await import('./quoteProductionPartialComplete.js');
   await assertQuoteReadyForFullComplete(sb, qid, { productionLineSet: lineSet });
-  const run = await findActiveQuoteRun(sb, qid, lineSet);
+  let run = await findActiveQuoteRun(sb, qid, lineSet);
+  if (!run) {
+    const latest = await findLatestQuoteOrderRun(sb, qid, lineSet);
+    if (latest?.completed_at) {
+      run = latest;
+    } else {
+      run = await ensureActiveQuoteRun(sb, {
+        quoteId: qid,
+        route: routingForDest?.route,
+        userId,
+        productionLineSet: lineSet,
+      });
+    }
+  }
   if (!run) throw new Error('No active production run for this quote');
   if (run.completed_at) {
     if (!skipDeliveryQueue) {
@@ -912,8 +929,10 @@ export async function completeQuoteProductionOrder(sb, {
   let floor1PendingApproval = false;
   const finishQty = Math.max(1, Number(run.product_qty) || 1);
   const isCustomerOrder = routeMeta.customer_order === true;
+  const { shouldCreditCustomerTempStock } = await import('./customerOrderFloor1Temp.js');
+  const needsTempStock = shouldCreditCustomerTempStock(routeMeta, run.assembly_id);
   let floor1TempPrinted = false;
-  if (dest === 'floor1' && isCustomerOrder) {
+  if (dest === 'floor1' && (isCustomerOrder || needsTempStock)) {
     const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
     const lineName = String(
       summaryLines.find((l) => String(l?.name || '').trim())?.name
@@ -977,11 +996,7 @@ export async function completeQuoteProductionOrder(sb, {
       updated_at: now,
     }).eq('quote_id', qid);
     floor1PendingApproval = true;
-  } else if (dest === 'floor1') {
-    throw new Error(
-      'This order has no warehouse product to credit on Floor 1. Send it to Delivery or Painting instead.',
-    );
-  } else if (dest === 'delivery' && isCustomerOrder) {
+  } else if (dest === 'delivery' && (isCustomerOrder || needsTempStock)) {
     const { creditCustomerOrderTempFloor1 } = await import('./customerOrderFloor1Temp.js');
     const lineName = String(
       summaryLines.find((l) => String(l?.name || '').trim())?.name

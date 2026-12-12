@@ -239,7 +239,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
         tUi={tUi}
         locale={locale}
         arabicMap={arabicMap}
-        orderOpen={accepted && !completed}
+        orderOpen={Boolean(quote.sent_to_production_at || quote.sent_to_production) && !completed}
         allowFloor1Handoff
         allowDeliveryHandoff
         requireHandoffChoice
@@ -293,7 +293,7 @@ export default function UpholsteryQuoteDetailScreen({ route, navigation }) {
               line.id,
               target,
               qty,
-              { confirm_text: extra.confirm_text || 'OK' },
+              { confirm_text: extra.confirm_text || 'OK', productionLineSet },
             );
             const warn = String(result?.label_print_warning || '').trim();
             if (warn) Alert.alert(tUi('productionLabelPrintTitle', locale), warn);

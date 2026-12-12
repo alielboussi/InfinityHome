@@ -197,7 +197,10 @@ export async function setCarpentryQuoteLineCompletedCount(quoteId, itemId, compl
   });
 }
 
-export async function handoffCarpentryQuoteLine(quoteId, itemId, handoff, qty, { confirm_text: confirmText = 'OK' } = {}) {
+export async function handoffCarpentryQuoteLine(quoteId, itemId, handoff, qty, {
+  confirm_text: confirmText = 'OK',
+  productionLineSet = null,
+} = {}) {
   return warehouseMobileRequest('production-quote-line-handoff', {
     route: CARPENTRY_ROUTE,
     quote_id: quoteId,
@@ -205,6 +208,7 @@ export async function handoffCarpentryQuoteLine(quoteId, itemId, handoff, qty, {
     handoff,
     qty,
     confirm_text: String(confirmText || 'OK').trim(),
+    ...quoteCardPayload(productionLineSet),
   });
 }
 

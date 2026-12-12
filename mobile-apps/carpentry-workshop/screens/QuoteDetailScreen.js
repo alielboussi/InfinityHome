@@ -251,7 +251,7 @@ export default function QuoteDetailScreen({ route, navigation }) {
           tUi={tUi}
           locale={locale}
           arabicMap={arabicMap}
-          orderOpen={accepted && !completed}
+          orderOpen={Boolean(quote.sent_to_production_at || quote.sent_to_production) && !completed}
           allowPaintingHandoff
           allowFloor1Handoff={false}
           allowDeliveryHandoff
@@ -279,7 +279,10 @@ export default function QuoteDetailScreen({ route, navigation }) {
           }}
           onHandoffWillStart={markOrderCompleteIfLinesDone}
           onHandoff={async (line, target, qty, extra = {}) => {
-            const result = await handoffCarpentryQuoteLine(quoteId, line.id, target, qty, extra);
+            const result = await handoffCarpentryQuoteLine(quoteId, line.id, target, qty, {
+              ...extra,
+              productionLineSet,
+            });
             if (result?.order_completed) {
               navigation.goBack();
               return;

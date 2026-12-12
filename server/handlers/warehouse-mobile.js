@@ -2578,6 +2578,7 @@ async function opProductionQuoteLineHandoff(body, user) {
   const itemId = String(body.item_id || body.itemId || '').trim();
   const target = String(body.handoff || body.target || '').trim().toLowerCase();
   const qty = body.qty ?? body.quantity ?? null;
+  const productionLineSet = body.production_line_set ?? body.productionLineSet ?? null;
   if (!quoteId || !itemId) throw new Error('quote_id and item_id required');
   const { assertProductionHandoffTargetAllowed } = await import('../../src/utils/productionFinishDestination.js');
   const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
@@ -2604,6 +2605,7 @@ async function opProductionQuoteLineHandoff(body, user) {
       itemId,
       qty,
       userId: user?.id || user?.uid,
+      productionLineSet,
     });
   }
   return handoffQuoteLinePartialToDelivery(sb, {

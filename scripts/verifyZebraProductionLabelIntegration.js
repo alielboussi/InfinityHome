@@ -27,7 +27,13 @@ assert(read('server/lib/customerOrderFloor1Temp.js').includes('creditCustomerOrd
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('TEMP_CUSTOMER_FLOOR1'), 'temp labels use persisted SKU template');
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('warehouse_packet_inventory'), 'temp Floor 1 credits packet stock before recompute');
 assert(read('server/lib/paintingProductionJobs.js').includes('carpentry_painting:'), 'carpentry partial → painting auto label');
+assert(read('server/lib/paintingProductionJobs.js').includes('ensureActiveQuoteRun'), 'carpentry painting starts quote run if needed');
+assert(read('server/lib/paintingProductionJobs.js').includes('ctx.productId || null'), 'catalog quote painting may omit assembly_id');
 assert(read('server/lib/quoteProductionPartialComplete.js').includes('creditCustomerOrderTempFloor1'), 'partial customer Floor 1 temp stock');
+assert(read('server/lib/customerOrderFloor1Temp.js').includes('shouldCreditCustomerTempStock'), 'catalog quotes credit temp stock without assembly');
+assert(!read('server/lib/quoteProductionPartialComplete.js').includes('No assembly linked'), 'quote handoff must not throw assembly-linked errors');
+assert(!read('server/lib/quoteProductionRouting.js').includes('no warehouse product to credit'), 'quote complete must mint temp SKU instead of throwing');
+assert(read('server/lib/quoteProductionRouting.js').includes('ensureActiveQuoteRun'), 'qty/handoff starts missing quote run');
 assert(read('server/lib/quoteProductionPartialComplete.js').includes("destination: 'delivery'"), 'partial delivery destination labels');
 assert(read('server/lib/quoteProductionRouting.js').includes('idempotencyKeyPrefix'), 'quote complete labels idempotent');
 assert(read('server/lib/zebraProductionLabelZpl.js').includes('destinationBanner'), 'warehouse ZPL destination banner');
@@ -38,6 +44,6 @@ assert(read('server/lib/productionLabelPrint.js').includes('const labelSku = Str
 assert(read('server/lib/productionCompletionLabelPrint.js').includes('line?.family_sku'), 'quote line labels encode family_sku');
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('printLabels'), 'delivery can credit temp SKU without a second warehouse label');
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('ASSEMBLIES).delete'), 'empty temp Floor 1 product is deleted after delivery');
-assert(read('server/lib/quoteProductionRouting.js').includes("dest === 'delivery' && isCustomerOrder"), 'delivery queue credits temp Floor 1 SKU');
+assert(read('server/lib/quoteProductionRouting.js').includes("dest === 'delivery' && (isCustomerOrder || needsTempStock)"), 'delivery queue credits temp Floor 1 SKU');
 
 console.log('[verifyZebraProductionLabelIntegration] ok');

@@ -51,7 +51,7 @@ export function assertSecondApprover(pending, user) {
 export async function applyApprovedFloor1Credit(sb, pending) {
   const aid = String(pending?.assembly_id || '').trim();
   const qty = Math.max(1, Math.floor(Number(pending?.qty) || 1));
-  if (!aid) throw new Error('pending Floor 1 credit is missing assembly_id');
+  if (!aid) return { skipped: true, assembly_id: '', qty: 0 };
   const { creditQuoteAssemblyUnitsToFloor1 } = await import('./quoteProductionRouting.js');
   return creditQuoteAssemblyUnitsToFloor1(sb, { assemblyId: aid, qty });
 }

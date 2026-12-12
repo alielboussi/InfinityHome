@@ -36,7 +36,14 @@ export async function stageProductionOrderOnFloor2(sb, {
 }) {
   const aid = String(assemblyId || '').trim();
   const amount = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error('assembly_id required to stage order delivery.');
+  if (!aid) {
+    return {
+      assembly_id: '',
+      quantity: amount,
+      skipped: true,
+      staged_at: now,
+    };
+  }
 
   const floor2Id = await resolveWarehouseFloor2LocationId(sb);
   if (!floor2Id) throw new Error('Warehouse Floor 2 location is not configured.');

@@ -42,6 +42,13 @@ export function isCustomerOrderTempFloor1Meta(meta) {
   return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
 }
 
+/** Catalog / Hassan customer lines have no warehouse_assemblies row until we mint a temp SKU. */
+export function shouldCreditCustomerTempStock(meta, assemblyId) {
+  if (meta?.customer_order === true) return true;
+  if (meta?.showroom_order === true && String(assemblyId || '').trim()) return false;
+  return !String(assemblyId || '').trim();
+}
+
 function quoteSkuToken(quoteNumber, quoteId) {
   const digits = String(quoteNumber || '')
     .replace(/^qt[#\s-]*/i, '')

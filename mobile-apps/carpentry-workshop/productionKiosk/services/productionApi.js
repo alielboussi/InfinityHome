@@ -602,7 +602,7 @@ export async function completeUpholsteryQuote(
   return productionOp('production-quote-complete', {
     route: UPHOLSTERY_ROUTE,
     quote_id: quoteId,
-    destination: 'floor1',
+    destination: destination === 'delivery' ? 'delivery' : 'floor1',
     confirm_text: String(confirmText || 'OK').trim(),
     ...quoteCardPayload(productionLineSet),
   });
@@ -634,20 +634,31 @@ export async function markUpholsteryQuoteLineReady(quoteId, itemId, readyQty, { 
   });
 }
 
+export async function setUpholsteryQuoteLineCompletedCount(quoteId, itemId, completedQty, { productionLineSet = null } = {}) {
+  return productionOp('production-quote-line-set-completed', {
+    route: UPHOLSTERY_ROUTE,
+    quote_id: quoteId,
+    item_id: itemId,
+    completed_qty: completedQty,
+    ...quoteCardPayload(productionLineSet),
+  });
+}
+
 export async function handoffUpholsteryQuoteLine(
   quoteId,
   itemId,
   handoff,
   qty,
-  { confirm_text: confirmText = 'OK' } = {},
+  { confirm_text: confirmText = 'OK', productionLineSet = null } = {},
 ) {
   return productionOp('production-quote-line-handoff', {
     route: UPHOLSTERY_ROUTE,
     quote_id: quoteId,
     item_id: itemId,
-    handoff: 'floor1',
+    handoff,
     qty,
     confirm_text: String(confirmText || 'OK').trim(),
+    ...quoteCardPayload(productionLineSet),
   });
 }
 

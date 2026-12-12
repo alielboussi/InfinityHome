@@ -117,7 +117,7 @@ function QuoteOrderJobCard({
   const accepted = Boolean(quote?.accepted_at);
   const canPlay = !accepted;
   const showroom = String(quote?.showroom_order) === 'true' || quote?.showroom_order === true;
-  const orderOpen = accepted && !quote?.completed_at;
+  const orderOpen = canMaterials;
   return (
     <View style={[kiosk.card, styles.jobCard]}>
         <Text style={styles.quoteBadgeRight}>
@@ -190,7 +190,10 @@ function QuoteOrderJobCard({
             { productionLineSet: quote.production_line_set },
           )}
           onHandoff={async (line, target, qty, extra = {}) => {
-            const result = await handoffCarpentryQuoteLine(quote.quote_id, line.id, target, qty, extra);
+            const result = await handoffCarpentryQuoteLine(quote.quote_id, line.id, target, qty, {
+              ...extra,
+              productionLineSet: quote.production_line_set,
+            });
             const warn = String(result?.label_print_warning || '').trim();
             if (warn) {
               Alert.alert(tUi('productionLabelPrintTitle', locale), warn);
