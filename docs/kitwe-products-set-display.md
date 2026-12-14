@@ -2,7 +2,7 @@
 
 ## Behaviour (`/kitwe-products`)
 
-- **Set rows:** one line per Kitwe set with **expand/inlay** to show components, Edit set, set qty.
+- **Set rows:** one line per Kitwe set with **expand/inlay** to show components (name + SKU), Edit set, set qty.
 - Saving **set qty** on `/kitwe-products` writes the set **and** each Kitwe component to `set qty × qty per set` (increase and decrease). Example: set qty 6 with 1×2-seater, 2×single, 1×3-seater → 6, 12, 6 at Kitwe.
 - **Product rows:** individual Kitwe products only; **never** show components that belong to a Kitwe set recipe unless `metadata.kitwe_catalog_loose === true` (POS restock / explicit loose sale).
 

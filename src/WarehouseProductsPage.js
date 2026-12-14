@@ -1377,9 +1377,10 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
                             </div>
                           ) : null}
-                          {(floor2QtyById.get(String(assembly.id)) ?? 0) > 0
-                            || (floorFilter === 'floor2'
-                              && warehouseProductListedOnFloor2AtZero(assembly, assemblies)) ? (
+                          {floorFilter === 'floor2'
+                            || (floor2QtyById.get(String(assembly.id)) ?? 0) > 0
+                            || warehouseProductListedOnFloor2AtZero(assembly, assemblies)
+                            || assemblyListsOnFloorsWhenZero(assembly) ? (
                             <div className={`farm-warehouse-qty-line${
                               (floor2QtyById.get(String(assembly.id)) ?? 0) > 0 ? ' is-positive' : ' is-zero'
                             }`}

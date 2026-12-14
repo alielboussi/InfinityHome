@@ -98,6 +98,18 @@ assert(
   'farm Floor 2 mirror keeps set components when a farm catalog row shares the SKU',
 );
 assert(
+  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('farmCatalogPhotoUrl(farmAsm)'),
+  'farm Floor 2 mirror copies farm photo onto Floor 2 WIP',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('dim_length: farmAsm.dim_length'),
+  'farm Floor 2 mirror copies farm dimensions onto the warehouse SKU',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes("floorFilter === 'floor2'"),
+  'Floor 2 tab shows qty including 0',
+);
+assert(
   !fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes("floorFilter === 'floor1') return false"),
   'Floor 1 must list on-hand set components (same as Upholstery Floor 1)',
 );
@@ -151,6 +163,9 @@ assert(
 assert(farmDel.includes('debitMatchingSkuAtLocation'), 'farm send must debit all warehouses sharing the SKU');
 assert(farmDel.includes('creditMatchingSkuAtLocation'), 'farm send must credit the matching SKU at the destination warehouse');
 assert(farmDel.includes('farm_to_factory'), 'farm warehouse option credits Factory location');
+assert(farmDel.includes('enqueueFarmSendWarehouseLabels'), 'farm send must print warehouse labels');
+assert(farmDel.includes('farm_to_floor2'), 'farm send to Floor 2 must print Floor 2 labels');
+assert(farmDel.includes('toWarehouse || toFloor1 || toFloor2'), 'farm send prints labels for Factory, Floor 1, and Floor 2');
 assert(farmDel.includes('findOrCreateKitweProductsAssemblyFromFarm'), 'farm send to Kitwe must match /kitwe-products SKU');
 assert(farmDel.includes('kitwe-products'), 'farm send to Kitwe must credit /kitwe-products');
 assert(farmDel.includes('farmDeliveryCreditPortal'), 'farm send records credit portal for Factory / Floor 2 / Kitwe');
@@ -184,6 +199,7 @@ assert(hub.includes('warehouseKey'), 'Farm create must pass selected warehouse c
 assert(hub.includes('productOnly'), 'Farm create is Product only (no set/packet)');
 const farmPage = fs.readFileSync(path.join(root, 'src/FarmWarehouse1Page.js'), 'utf8');
 const skuFamily = fs.readFileSync(path.join(root, 'src/utils/warehouseSkuFamilyIdentity.js'), 'utf8');
+assert(skuFamily.includes('isFarmCatalogAssembly(row)'), 'SKU family identity prefers farm details when SKU is on farm');
 assert(skuFamily.includes('syncWarehouseSkuFamilyIdentityRows'), 'SKU family identity sync helper');
 assert(skuFamily.includes('warehouseSkuFamilyFloor2ImageUrl'), 'warehouse UIs use Floor 2 image from SKU family');
 assert(
@@ -291,12 +307,17 @@ const farmSendUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-delive
 assert(farmSendUi.includes('formatWarehouseBoxAndUnitStock'), 'farm delivery shows boxes · pieces');
 
 const {
+  overlaySkuFamilyIdentity,
+  pickSkuFamilyIdentitySource,
+} = await import('../src/utils/warehouseSkuFamilyIdentity.js');
+const {
   assembliesWithMatchingSku,
   buildFarmWarehouseCandidates,
   copyFloor2IdentityForFarmProduct,
   farmImageUrl,
   findAssemblyBySkuInScope,
   readWarehouseFloor2FarmMirror,
+  resolveWarehouseFloor1PortalImageUrl,
   resolveWarehouseFloor2PortalImageUrl,
   isFarmCatalogAssembly,
   isFarmProductListedAtWarehouse,
@@ -385,6 +406,31 @@ const farmPeerP = {
 assert(
   resolveWarehouseFloor2PortalImageUrl(mirroredWarehouse, [floor2Wip, farmPeerP]) === 'https://example.com/wip.jpg',
   'mirrored Floor 2 uses same WIP as farm SKU family',
+);
+const farmPeerWithPhoto = {
+  ...farmPeerP,
+  id: 'f-photo',
+  image_url: 'https://example.com/farm.jpg',
+  dim_length: 141,
+  dim_width: 85,
+  dim_height: 80,
+  name: 'Farm Rosalina',
+};
+assert(
+  pickSkuFamilyIdentitySource([floor1Photo, farmPeerWithPhoto])?.id === 'f-photo',
+  'shared SKU identity prefers farm details',
+);
+assert(
+  overlaySkuFamilyIdentity(floor1Photo, [floor1Photo, farmPeerWithPhoto]).dim_length === 141,
+  'warehouse/Kitwe SKU overlays farm dimensions',
+);
+assert(
+  resolveWarehouseFloor2PortalImageUrl(floor1Photo, [floor1Photo, farmPeerWithPhoto]) === 'https://example.com/farm.jpg',
+  'Floor 2 uses farm photo, not Floor 1 catalog image',
+);
+assert(
+  resolveWarehouseFloor1PortalImageUrl(floor1Photo, [floor1Photo, farmPeerWithPhoto]) === 'https://example.com/floor1.jpg',
+  'Kitwe / Floor 1 keeps Floor 1 catalog image when farm shares the SKU',
 );
 assert(readWarehouseFloor2FarmMirror(mirroredWarehouse), 'mirror flag readable');
 assert(assembliesWithMatchingSku([floor2, farmOnly], 'SKU-1').length === 2, 'same SKU must match farm and Floor 2 products');

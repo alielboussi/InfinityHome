@@ -21,32 +21,42 @@ export function assembliesWithMatchingSkuFromList(assemblies, sku) {
   );
 }
 
-/** Prefer warehouse/floor row over farm_catalog clone for shared identity. */
+/** Prefer farm catalog row for name / dims / category when the SKU exists on farm. */
 export function pickSkuFamilyIdentitySource(peers) {
   const list = (peers || []).filter((row) => row?.id);
   if (!list.length) return null;
+  const farmPeers = list.filter((row) => isFarmCatalogAssembly(row));
+  if (farmPeers.length) return farmPeers[0];
   const warehousePeers = list.filter((row) => !isFarmCatalogAssembly(row));
   const pool = warehousePeers.length ? warehousePeers : list;
   const withWip = pool.find((row) => warehouseAssemblyFloor2WipImageUrl(row));
   return withWip || pool[0] || list[0];
 }
 
-/** Floor / warehouse assembly used for WIP photo on farm-group warehouse UIs. */
+/** Floor 2 / farm photo source — farm photo first, never Floor 1 catalog image_url. */
 export function resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies) {
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
   if (!peers.length) return assembly || null;
+  const farmPeers = peers.filter((row) => isFarmCatalogAssembly(row));
+  const farmWithPhoto = farmPeers.find((row) => (
+    warehouseAssemblyFloor2WipImageUrl(row) || String(row.image_url || '').trim()
+  ));
+  if (farmWithPhoto) return farmWithPhoto;
   const warehousePeers = peers.filter((row) => !isFarmCatalogAssembly(row));
-  if (warehousePeers.length) {
-    return pickSkuFamilyIdentitySource(warehousePeers) || warehousePeers[0];
-  }
-  return pickSkuFamilyIdentitySource(peers) || assembly;
+  const withWip = warehousePeers.find((row) => warehouseAssemblyFloor2WipImageUrl(row));
+  if (withWip) return withWip;
+  if (farmPeers.length) return farmPeers[0];
+  return warehousePeers[0] || assembly;
 }
 
 export function warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies) {
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
   const source = resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies || peers);
   if (!source) return '';
-  return warehouseAssemblyFloor2WipImageUrl(source);
+  const wip = warehouseAssemblyFloor2WipImageUrl(source);
+  if (wip) return wip;
+  if (isFarmCatalogAssembly(source)) return String(source.image_url || '').trim();
+  return '';
 }
 
 /** Overlay shared identity from SKU family for list display (keeps row id / farm metadata). */

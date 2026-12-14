@@ -1,7 +1,7 @@
-import { normalizeCarpentryUom } from '../_repoConstants/carpentryUom.js';
-import { WAREHOUSE_FACTORY_LOCATION_ID } from '../_repoConstants/warehouseShowroomLocations.js';
-import { resolveWarehouseFloor2Location } from '../_repoConstants/warehouseFloorLocations.js';
-import { resolveFarmGroupStockLocation } from '../_repoConstants/farmWarehouseLocations.js';
+import { normalizeCarpentryUom } from '../constants/carpentryUom.js';
+import { WAREHOUSE_FACTORY_LOCATION_ID } from '../constants/warehouseShowroomLocations.js';
+import { resolveWarehouseFloor2Location } from '../constants/warehouseFloorLocations.js';
+import { resolveFarmGroupStockLocation } from '../constants/farmWarehouseLocations.js';
 import { loadMaterialUomAllowedSet } from './materialUomMutations.js';
 import { isWarehouseSetAssembly } from './warehouseSetMath.js';
 import { isStoreroomMaterialAssembly } from './warehouseCatalogProductCompleteness.js';
@@ -11,11 +11,12 @@ import { newUuid } from './uuid.js';
 import { normalizeWarehouseProductSku } from './warehouseScanResolver.js';
 import {
   WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY,
+  farmCatalogPhotoUrl,
   findAssemblyBySkuInScope,
   readWarehouseFloor2FarmMirror,
 } from './farmWarehouseCatalogView.js';
 import { collectFactorySetComponentAssemblyIds } from './warehouseSetItems.js';
-import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
+import { mergeWarehouseFloor2WipImageMetadata } from './warehouseFloor2WipImage.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
@@ -341,13 +342,15 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
   const { data: peerRows, error: peerErr } = peerRes;
   if (peerErr) throw new Error(peerErr.message || 'Failed to load catalog products');
 
+  const { data: farmAsm, error: farmErr } = await sb.from(ASSEMBLIES).select('*').eq('id', farmId).maybeSingle();
+  if (farmErr) throw new Error(farmErr.message || 'Failed to load farm product');
+  if (!farmAsm?.id) throw new Error('Farm product not found');
+
   let warehouseAsm = findAssemblyBySkuInScope(peerRows || [], sku, { farmCatalog: false });
   if (!warehouseAsm?.id) {
-    const { data: farmAsm, error: farmErr } = await sb.from(ASSEMBLIES).select('*').eq('id', farmId).maybeSingle();
-    if (farmErr) throw new Error(farmErr.message || 'Failed to load farm product');
-    if (!farmAsm?.id) throw new Error('Farm product not found');
     const now = new Date().toISOString();
     const newWarehouseId = newUuid();
+    const farmPhoto = farmCatalogPhotoUrl(farmAsm);
     const { error: insErr } = await sb.from(ASSEMBLIES).insert({
       id: newWarehouseId,
       name: farmAsm.name,
@@ -357,13 +360,18 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
       inventory_mode: 'finished',
       packet_count: null,
       image_url: null,
+      turkish_name: farmAsm.turkish_name || null,
       dim_length: farmAsm.dim_length ?? null,
       dim_width: farmAsm.dim_width ?? null,
       dim_height: farmAsm.dim_height ?? null,
       units_per_carton: Math.max(1, Math.floor(Number(farmAsm.units_per_carton) || 1)),
-      metadata: {
-        carpentry: { ...parseCarpentryMeta(farmAsm), selected: true },
-      },
+      metadata: farmPhoto
+        ? mergeWarehouseFloor2WipImageMetadata({
+          carpentry: { ...parseCarpentryMeta(farmAsm), selected: true },
+        }, farmPhoto)
+        : {
+          carpentry: { ...parseCarpentryMeta(farmAsm), selected: true },
+        },
       created_at: now,
       updated_at: now,
     });
@@ -417,23 +425,26 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
     }, { onConflict: 'assembly_id,location_id' });
   }
 
-  const [{ data: whRow }, { data: farmAsmFull }] = await Promise.all([
-    sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle(),
-    sb.from(ASSEMBLIES).select('id, metadata').eq('id', farmId).maybeSingle(),
-  ]);
+  const { data: whRow } = await sb.from(ASSEMBLIES).select('id, metadata, image_url').eq('id', warehouseId).maybeSingle();
   const prev = parseCarpentryMeta(whRow);
   const baseMeta = whRow?.metadata && typeof whRow.metadata === 'object' ? { ...whRow.metadata } : {};
-  const farmMeta = farmAsmFull?.metadata && typeof farmAsmFull.metadata === 'object' ? farmAsmFull.metadata : {};
   let nextMeta = {
     ...baseMeta,
     [WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY]: true,
     carpentry: { ...prev, selected: true },
   };
-  const farmWip = String(farmMeta.floor2_wip_image_url || '').trim();
-  if (farmWip && !readWarehouseFloor2WipImageUrl({ metadata: nextMeta })) {
-    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmWip);
+  const farmPhoto = farmCatalogPhotoUrl(farmAsm);
+  if (farmPhoto) {
+    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmPhoto);
   }
   await sb.from(ASSEMBLIES).update({
+    name: farmAsm.name,
+    category_id: farmAsm.category_id || null,
+    turkish_name: farmAsm.turkish_name || null,
+    dim_length: farmAsm.dim_length ?? null,
+    dim_width: farmAsm.dim_width ?? null,
+    dim_height: farmAsm.dim_height ?? null,
+    units_per_carton: Math.max(1, Math.floor(Number(farmAsm.units_per_carton) || 1)),
     metadata: nextMeta,
     updated_at: new Date().toISOString(),
   }).eq('id', warehouseId);

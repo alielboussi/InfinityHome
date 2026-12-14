@@ -873,6 +873,9 @@ export default function KitweProductsPage() {
                       >
                         {c.name}
                       </button>
+                      <code className="kitwe-set-panel__sku" title={c.sku || undefined}>
+                        {c.sku || '—'}
+                      </code>
                       <span className="kitwe-set-panel__stock">
                         ({c.kitwe_qty ?? 0} at Kitwe → {projected} after save)
                       </span>

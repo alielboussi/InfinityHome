@@ -2,8 +2,20 @@
  * Verify locked layby column totals (Ruth Kasanda case).
  * Run: node scripts/verifyLaybyColumnTotals.js
  */
+import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
 import { assertLaybyColumnTotalsRuthKasandaCase, buildLaybyCurrencyBucket } from '../src/utils/laybyColumnTotals.js';
 import { computePooledLaybyTotalsByCurrency } from '../src/utils/laybyRollup.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const notifySrc = readFileSync(join(root, 'api/notify.js'), 'utf8');
+if (!notifySrc.includes('computePooledLaybyTotalsByCurrency')) {
+  throw new Error('WhatsApp layby notify must use computePooledLaybyTotalsByCurrency');
+}
+if (!notifySrc.includes('loadCustomerLaybyNotifyStatement')) {
+  throw new Error('WhatsApp statement caption must load the full customer layby statement');
+}
 
 assertLaybyColumnTotalsRuthKasandaCase();
 console.log('Ruth Kasanda case: OK (due = 85,000)');

@@ -107,14 +107,28 @@ export function farmCatalogMetadata(existing = {}, { farmHomeWarehouseId, farmHo
   return meta;
 }
 
+/** Farm product photo for Floor 2 / farm lists (WIP, or farm image_url — not Floor 1 catalog). */
+export function farmCatalogPhotoUrl(assembly) {
+  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
+  if (wip) return wip;
+  if (!isFarmCatalogAssembly(assembly)) return '';
+  return String(assembly?.image_url || '').trim();
+}
+
 export function farmImageUrl(assembly, allAssemblies = null) {
   if (allAssemblies?.length) {
     const fromFamily = warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies);
     if (fromFamily) return fromFamily;
+    const key = normalizeWarehouseSkuKey(assembly?.family_sku);
+    if (key) {
+      const farmPeer = allAssemblies.find((row) => (
+        isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key
+      ));
+      const fromFarm = farmCatalogPhotoUrl(farmPeer);
+      if (fromFarm) return fromFarm;
+    }
   }
-  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
-  if (wip) return wip;
-  return '';
+  return farmCatalogPhotoUrl(assembly);
 }
 
 /** Floor 1 / catalog thumbnails — SKU-family lookup (never Floor 2 WIP metadata on Floor 2 tab). */
@@ -127,19 +141,16 @@ export function resolveWarehouseFloor1PortalImageUrl(assembly, allAssemblies = n
  */
 export function resolveWarehouseFloor2PortalImageUrl(assembly, allAssemblies = null) {
   if (!assembly?.id) return '';
+  const peers = allAssemblies || [];
+  const fromFarm = farmImageUrl(assembly, peers);
+  if (fromFarm) return fromFarm;
   const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
   if (wip) return wip;
-  const peers = allAssemblies || [];
-  if (warehouseProductListedOnFloor2AtZero(assembly, peers)) {
-    const fromFarm = farmImageUrl(assembly, peers);
-    if (fromFarm) return fromFarm;
-    const key = normalizeWarehouseSkuKey(assembly.family_sku);
-    if (key) {
-      const farmPeer = peers.find((row) => (
-        isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key
-      ));
-      if (farmPeer) return farmImageUrl(farmPeer, peers) || '';
-    }
+  if (
+    warehouseProductListedOnFloor2AtZero(assembly, peers)
+    || warehouseSkuHasFarmCatalogPeer(assembly, peers)
+    || readWarehouseFloor2FarmMirror(assembly)
+  ) {
     return '';
   }
   return String(assembly?.image_url || assembly?.thumbnail_url || '').trim();

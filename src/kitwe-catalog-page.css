@@ -683,6 +683,16 @@ body.enterprise-theme .kitwe-catalog-page button.kitwe-set-component-link:hover 
   min-width: 1rem;
 }
 
+.kitwe-set-panel__sku {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
 .kitwe-set-panel__stock {
   font-size: 0.85em;
   color: var(--kitwe-muted, #64748b);
@@ -1823,16 +1833,16 @@ body.enterprise-theme button.farm-delivery-route-chip {
   min-width: 48px !important;
   max-width: none !important;
   flex: 0 0 auto !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  padding: 0 8px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 10px !important;
   margin: 0 !important;
   border: 1px solid #cbd5e1 !important;
-  background: #f8fafc !important;
+  background: #ffffff !important;
   background-image: none !important;
-  color: #475569 !important;
+  color: #334155 !important;
   border-radius: 999px !important;
-  font-size: 10px !important;
+  font-size: 11px !important;
   font-weight: 700 !important;
   line-height: 1 !important;
   box-shadow: none !important;
@@ -1843,8 +1853,8 @@ body.enterprise-theme button.farm-delivery-route-chip {
 .farm-delivery-route-chip.is-on,
 body.enterprise-theme .kitwe-catalog-page button.farm-delivery-route-chip.is-on,
 body.enterprise-theme button.farm-delivery-route-chip.is-on {
-  background: #0f172a !important;
-  border-color: #0f172a !important;
+  background: var(--brand-primary, #1e3a5f) !important;
+  border-color: var(--brand-primary, #1e3a5f) !important;
   color: #fff !important;
 }
 

@@ -7,6 +7,7 @@ import { deleteWarehouseAssembly } from './services/warehouseCatalog';
 import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './utils/warehouseFloor2WipImage';
 import { parseCarpentryMeta } from './utils/carpentryCatalogView';
 import { warehouseProductListedOnFloor2AtZero } from './utils/farmWarehouseCatalogView';
+import { overlaySkuFamilyIdentity } from './utils/warehouseSkuFamilyIdentity';
 import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import {
@@ -526,7 +527,10 @@ export default function WarehouseFloor2Page({
               const row = (group.rows || [])[0];
               if (!row) return null;
               const aid = String(row.assembly_id);
-              const asm = assemblyById.get(aid);
+              const asm = overlaySkuFamilyIdentity(
+                assemblyById.get(aid),
+                [...assemblyById.values()],
+              );
               const sku = asm?.family_sku || '—';
               const dimensionsText = asm ? formatAssemblyDimensions(asm) : '';
               const stockQty = Math.max(0, Number(row.quantity) || 0);

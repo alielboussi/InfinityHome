@@ -99,6 +99,7 @@ export function listKitweWarehouseSets(assemblies, setItems, assemblyInventory) 
           return {
             component_assembly_id: row.component_assembly_id,
             name: comp?.name || row.component_assembly_id,
+            sku: String(comp?.family_sku || '').trim(),
             per_set: Math.max(1, Number(row.quantity) || 1),
             kitwe_qty: qtyByAssembly.get(String(row.component_assembly_id)) ?? 0,
           };

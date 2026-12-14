@@ -7,6 +7,10 @@ import {
   BASYOUNI_CASH_BOOK_GROUP_ID,
 } from '../src/utils/whatsappCustomerRules.js';
 import { getStartingDueBalance } from '../src/utils/startingDueBalance.js';
+import {
+  computePooledLaybyTotalsByCurrency,
+  foldLaybyTotalsByCurrency,
+} from '../src/utils/laybyRollup.js';
 
 const WHATSAPP_TEXT_LIMIT = 4096;
 const WHAPI_TIMEOUT_MS = Number(process.env.WHAPI_TIMEOUT_MS || 20000);
@@ -971,6 +975,66 @@ async function loadLaybySalesForNotify(db, layby, focusSaleId) {
   return sales;
 }
 
+function mapNotifySalesForPooledTotals(sales) {
+  return (sales || []).map((sale) => ({
+    ...sale,
+    sale_id: sale?.sale_id ?? sale?.id,
+    total_due: sale?.total_due ?? sale?.total_amount,
+    discount_amount: sale?.discount_amount ?? sale?.discount,
+  }));
+}
+
+function pickPooledWhatsAppTotals(totalsByCurrency, preferredCurrency, { foldUsd = false } = {}) {
+  const display = foldUsd
+    ? { USD: foldLaybyTotalsByCurrency(totalsByCurrency || {}) }
+    : (totalsByCurrency || {});
+  const preferred = (preferredCurrency === '$' || preferredCurrency === 'USD') ? 'USD' : String(preferredCurrency || '').trim();
+  if (preferred && display[preferred] && Number(display[preferred].total) > 0) {
+    return { currency: preferred, ...display[preferred] };
+  }
+  if (display.USD && Number(display.USD.total) > 0) return { currency: 'USD', ...display.USD };
+  if (display.K) return { currency: 'K', ...display.K };
+  const [code, bucket] = Object.entries(display)[0] || ['K', { total: 0, paid: 0, due: 0, discount: 0 }];
+  return { currency: code || 'K', ...(bucket || { total: 0, paid: 0, due: 0, discount: 0 }) };
+}
+
+async function loadCustomerLaybyNotifyStatement(db, customerId) {
+  const cid = String(customerId || '').trim();
+  if (!cid) return { sales: [], items: [], payments: [] };
+
+  const [{ data: laybyRows }, { data: salesRows }] = await Promise.all([
+    db.from('laybys').select('id, sale_id').eq('customer_id', cid),
+    db.from('sales').select(`${LAYBY_SALE_SELECT}, layby_id, customer_id, status`).eq('customer_id', cid),
+  ]);
+  const laybyIds = new Set((laybyRows || []).map((row) => String(row.id || '')).filter(Boolean));
+  const laybySaleIds = new Set((laybyRows || []).map((row) => String(row.sale_id || '')).filter(Boolean));
+  const sales = (salesRows || []).filter((sale) => {
+    const status = String(sale.status || '').trim().toLowerCase();
+    return status === 'layby'
+      || laybyIds.has(String(sale.layby_id || ''))
+      || laybySaleIds.has(String(sale.id));
+  });
+  const saleIds = sales.map((sale) => sale.id).filter((value) => value != null);
+  if (!saleIds.length) return { sales, items: [], payments: [] };
+
+  const [{ data: itemRows }, { data: payRows }, { data: laybyPayRows }] = await Promise.all([
+    db.from('sales_items')
+      .select('sale_id, display_name, product_id, quantity, unit_price, color')
+      .in('sale_id', saleIds),
+    db.from('sales_payments')
+      .select('sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency')
+      .in('sale_id', saleIds),
+    db.from('layby_payments')
+      .select('sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency')
+      .in('sale_id', saleIds),
+  ]);
+  return {
+    sales,
+    items: itemRows || [],
+    payments: dedupeLaybyPaymentRows([...(payRows || []), ...(laybyPayRows || [])]),
+  };
+}
+
 function pickFocusSale(sales, focusSaleId) {
 
   const rows = Array.isArray(sales) ? sales.filter(Boolean) : [];
@@ -1515,6 +1579,8 @@ function buildLaybyMessage({
 
   summaryTotal,
 
+  depositTotal,
+
   payments,
 
   balanceDue,
@@ -1652,7 +1718,7 @@ function buildLaybyMessage({
 
 
   const paidLine = eventType === 'statement'
-    ? ''
+    ? (Number(depositTotal || 0) > 0 ? `💵 Total Deposit: ${formatAmount(depositTotal, currency)}` : '')
     : (eventType === 'sale' ? buildSalePaidLines(payments, currency) : buildPaidLine(payments, currency));
 
   if (paidLine) lines.push(paidLine);
@@ -3233,6 +3299,27 @@ async function handleWhatsAppLayby(body) {
 
 
 
+  let statementSales = sales;
+  let statementItems = items;
+  let statementPayments = payments;
+  if (eventType === 'statement' && layby.customer_id) {
+    const pooledStmt = await loadCustomerLaybyNotifyStatement(db, layby.customer_id);
+    if ((pooledStmt.sales || []).length) {
+      statementSales = pooledStmt.sales;
+      statementItems = pooledStmt.items;
+      statementPayments = pooledStmt.payments;
+    }
+  }
+
+  const pooledTotals = computePooledLaybyTotalsByCurrency({
+    sales: mapNotifySalesForPooledTotals(statementSales),
+    items: statementItems,
+    payments: statementPayments,
+  });
+  const pooledBucket = pickPooledWhatsAppTotals(pooledTotals, currency, {
+    foldUsd: isFahmeCustomer(layby.customer_id),
+  });
+
   const laybyTotal = Number(layby.total_amount || 0) > 0
 
     ? Number(layby.total_amount || 0)
@@ -3240,7 +3327,7 @@ async function handleWhatsAppLayby(body) {
     : sales.reduce((sum, sale) => sum + Number(sale.total_amount || 0), 0);
 
   const summaryTotal = eventType === 'statement'
-    ? laybyTotal
+    ? Number(pooledBucket.total || 0)
     : (Number(focusSale?.total_amount || 0) > 0 ? Number(focusSale.total_amount) : laybyTotal);
 
   const discountAmount = Number(focusSale?.discount || 0);
@@ -3269,7 +3356,9 @@ async function handleWhatsAppLayby(body) {
 
   let previousDueBalance = null;
 
-  let balanceDue = Math.max(0, laybyTotal - totalPaid - totalDiscount);
+  let balanceDue = eventType === 'statement'
+    ? Number(pooledBucket.due || 0)
+    : Math.max(0, laybyTotal - totalPaid - totalDiscount);
 
   if (eventType === 'layby_addition' && focusSale) {
 
@@ -3411,11 +3500,13 @@ async function handleWhatsAppLayby(body) {
 
       summaryTotal,
 
+      depositTotal: eventType === 'statement' ? Number(pooledBucket.paid || 0) : undefined,
+
       payments: eventPayments,
 
       balanceDue,
 
-      currency,
+      currency: eventType === 'statement' && pooledBucket.currency ? pooledBucket.currency : currency,
 
       laybyClosed: effectiveLaybyClosed,
 

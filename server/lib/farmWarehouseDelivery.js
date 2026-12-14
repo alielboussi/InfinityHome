@@ -1266,6 +1266,54 @@ function stripUndefinedDeep(value) {
   return value;
 }
 
+async function enqueueFarmSendWarehouseLabels(sb, {
+  destKey,
+  lines,
+  skuAssemblies,
+  dispatchedBy,
+  now,
+}) {
+  const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
+  const banner = destKey === 'floor2' ? 'FLOOR 2' : destKey === 'floor1' ? 'FLOOR 1' : 'FACTORY';
+  const source = destKey === 'floor2'
+    ? 'farm_to_floor2'
+    : destKey === 'floor1'
+      ? 'farm_to_floor1'
+      : 'farm_to_factory';
+  const photoFloor = destKey === 'floor2' ? 'floor2' : 'floor1';
+  const jobIds = [];
+  for (const line of lines) {
+    const asm = (skuAssemblies || []).find((row) => String(row.id) === String(line.assembly_id));
+    const sku = String(line.sku || asm?.family_sku || '').trim();
+    const name = String(line.name || asm?.name || sku).trim();
+    if (!sku || !name) continue;
+    const split = farmDeliveryBoxesAndPieces(asm || line, line.quantity, skuAssemblies);
+    const copies = split.unitsPerCarton > 1
+      ? Math.max(1, Math.floor(Number(split.boxes) || 0))
+      : Math.max(1, Math.floor(Number(split.pieces) || 0));
+    try {
+      const id = await enqueueWarehouseProductionLabelJob(sb, {
+        name,
+        sku,
+        qty: copies,
+        printedBy: dispatchedBy || 'Farm delivery',
+        source,
+        printedAt: now,
+        destinationBanner: banner,
+        photoFloor,
+        boxUnitsPerCarton: split.unitsPerCarton > 1 ? split.unitsPerCarton : undefined,
+        dimLength: asm?.dim_length,
+        dimWidth: asm?.dim_width,
+        dimHeight: asm?.dim_height,
+      });
+      if (id) jobIds.push(id);
+    } catch (labelErr) {
+      console.warn('[farmWarehouseDelivery] warehouse label failed:', destKey, labelErr?.message || labelErr);
+    }
+  }
+  return jobIds;
+}
+
 function farmFirestoreMetadata(meta, { kitweCredit = false } = {}) {
   const next = stripUndefinedDeep(meta && typeof meta === 'object' ? { ...meta } : {}) || {};
   delete next.kitwe_products_credit;
@@ -1575,28 +1623,16 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     throw new Error(farmReturnSubmitUserMessage(err));
   }
 
-  let labelJobIds = [];
-  if (toWarehouse) {
-    const { enqueueWarehouseProductionLabelJob } = await import('./productionLabelPrint.js');
-    for (const line of lines) {
-      const sku = String(line.sku || '').trim();
-      const name = String(line.name || sku).trim();
-      if (!sku || !name) continue;
-      try {
-        const id = await enqueueWarehouseProductionLabelJob(sb, {
-          name,
-          sku,
-          qty: line.quantity,
-          printedBy: dispatchedBy || 'Farm delivery',
-          source: 'farm_to_factory',
-          printedAt: now,
-        });
-        if (id) labelJobIds.push(id);
-      } catch (labelErr) {
-        console.warn('[farmWarehouseDelivery] Factory label failed:', labelErr?.message || labelErr);
-      }
-    }
-  }
+  const printWarehouseLabels = toWarehouse || toFloor1 || toFloor2;
+  const labelJobIds = printWarehouseLabels
+    ? await enqueueFarmSendWarehouseLabels(sb, {
+      destKey,
+      lines,
+      skuAssemblies,
+      dispatchedBy,
+      now,
+    })
+    : [];
 
   return {
     session_id: sessionId,
@@ -1611,7 +1647,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     document_kind: 'farm_return',
     credit_destination: destKey,
     label_job_ids: labelJobIds,
-    labels_printed: toWarehouse,
+    labels_printed: printWarehouseLabels,
   };
 }
 
