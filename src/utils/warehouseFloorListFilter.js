@@ -5,6 +5,11 @@
  * listOnFloor1WhenZero: farm products with a Floor 1 route stay on Floor 1 at qty 0.
  * listOnFloor2WhenZero: warehouse rows mirrored from farm create stay on Floor 2 at qty 0.
  */
+export function assemblyListsOnFloorsWhenZero(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return meta.list_on_floors_when_zero === true || meta.kitwe_portal_listed === true;
+}
+
 export function isWarehouseFloorProductListed(floor1Qty, floor2Qty, floorFilter, {
   qtyZero = false,
   listOnFloor1WhenZero = false,

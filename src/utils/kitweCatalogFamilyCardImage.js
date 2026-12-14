@@ -37,7 +37,7 @@ export function buildKitweCrossPortalImageLookup(carpentryProducts = [], upholst
   return { byId, bySku };
 }
 
-/** Cover for one catalog product card — Floor 1 catalog only; SKU fallback when linked rows share SKU. */
+/** Cover for one catalog product card — own Floor 1 image first; SKU fallback (warehouse catalog photos share with /kitwe-products). Floor 2 WIP never used. */
 export function pickKitweCatalogProductImageUrl(row, lookup = null) {
   const fromRow = kitweCatalogRowImageUrl(row);
   if (fromRow) return rewriteCatalogImageUrl(fromRow);

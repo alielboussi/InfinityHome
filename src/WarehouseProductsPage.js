@@ -59,10 +59,11 @@ import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import { farmProductHasFloor1Route } from './utils/farmDeliveryRoutes';
 import {
   readWarehouseFloor2FarmMirror,
+  resolveWarehouseFloor1PortalImageUrl,
   resolveWarehouseFloor2PortalImageUrl,
   warehouseProductListedOnFloor2AtZero,
 } from './utils/farmWarehouseCatalogView';
-import { isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
+import { assemblyListsOnFloorsWhenZero, isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
 import {
@@ -621,8 +622,10 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         {
           qtyZero: qtyZeroActive,
           listOnFloor1WhenZero: farmProductHasFloor1Route(a)
+            || assemblyListsOnFloorsWhenZero(a)
             || (isWarehouseSetAssembly(a) && floorFilter === 'floor1'),
-          listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies),
+          listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies)
+            || assemblyListsOnFloorsWhenZero(a),
         },
       );
     };
@@ -967,9 +970,18 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   };
 
   const handleAssemblyImageUpdated = useCallback((assemblyId, imageUrl) => {
-    setAssemblies((prev) => prev.map((row) => (
-      String(row.id) === String(assemblyId) ? { ...row, image_url: imageUrl } : row
-    )));
+    setAssemblies((prev) => {
+      const origin = prev.find((row) => String(row.id) === String(assemblyId));
+      const peerIds = new Set(
+        assembliesWithMatchingSkuFromList(prev, origin?.family_sku).map((row) => String(row.id)),
+      );
+      if (!peerIds.size) peerIds.add(String(assemblyId));
+      return prev.map((row) => {
+        if (!peerIds.has(String(row.id))) return row;
+        if (isFarmCatalogAssembly(row) && String(row.id) !== String(assemblyId)) return row;
+        return { ...row, image_url: imageUrl };
+      });
+    });
   }, []);
 
   const handleAssemblyFieldsUpdated = useCallback((assemblyId, patch) => {
@@ -1016,6 +1028,15 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
               canManage={canManage}
               canAddProduct={canAddProduct}
               hidden={isSalesStorageView}
+              createPortal={
+                floorFilter === 'floor2'
+                  ? 'warehouse-floor-2'
+                  : (floorFilter === 'floor1' ? 'warehouse-floor-1' : 'warehouse-products')
+              }
+              returnTo={embedInHub
+                ? `/warehouse-floors?floor=${floorFilter === 'floor2' ? '2' : (floorFilter === 'floor1' ? '1' : 'floors')}`
+                : '/warehouse-products'}
+              floor={floorFilter === 'floor2' ? '2' : (floorFilter === 'floor1' ? '1' : '')}
             />
           </div>
         </div>
@@ -1232,7 +1253,14 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                   ...displayAsm,
                   image_url: resolveWarehouseFloor2PortalImageUrl(assembly, assemblies) || '',
                 }
-                : displayAsm;
+                : floorFilter === 'floor1'
+                  ? displayAsm
+                  : {
+                    ...displayAsm,
+                    image_url: resolveWarehouseFloor1PortalImageUrl(assembly, assemblies)
+                      || displayAsm.image_url
+                      || '',
+                  };
               const factorySetLines = isSetRow
                 ? (factorySetLinesBySetId.get(String(assembly.id)) || [])
                 : [];

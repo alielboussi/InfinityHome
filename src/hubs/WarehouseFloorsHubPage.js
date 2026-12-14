@@ -104,7 +104,9 @@ export default function WarehouseFloorsHubPage() {
             canAddProduct={canAddProduct}
             hidden={isSalesStorageView}
             compact
-            floor="1"
+            createPortal={String(floor) === '2' ? 'warehouse-floor-2' : 'warehouse-floor-1'}
+            returnTo={`/warehouse-floors?floor=${encodeURIComponent(floor)}`}
+            floor={String(floor) === '2' ? '2' : '1'}
           />
         </PortalHubBar>
       </div>

@@ -352,6 +352,156 @@ body.enterprise-theme .pos-container .payments-actions-row .checkout-btn:not(:di
   white-space: nowrap;
 }
 
+/* POS product search cards — scoped; overrides enterprise navy button fill. */
+.pos-container .pos-products,
+body.enterprise-theme .pos-container .pos-products {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  margin: 12px 0 16px;
+  min-height: 0;
+  overflow: visible;
+}
+
+body.enterprise-theme .pos-container .pos-products[style] {
+  gap: 10px !important;
+}
+
+.pos-container .pos-product-btn,
+body.enterprise-theme .pos-container .pos-product-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  text-align: left;
+  white-space: normal !important;
+  width: auto;
+  min-width: 240px;
+  max-width: 320px;
+  flex: 1 1 240px !important;
+  margin: 0;
+  padding: 8px 10px !important;
+  min-height: 88px !important;
+  height: auto !important;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  font-family: inherit !important;
+  line-height: 1.35;
+  overflow: hidden;
+  gap: 10px;
+}
+
+.pos-container .pos-product-btn:hover,
+body.enterprise-theme .pos-container .pos-product-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  color: #0f172a;
+  border-color: #94a3b8;
+  box-shadow: none;
+}
+
+.pos-container .pos-product-btn:disabled,
+body.enterprise-theme .pos-container .pos-product-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pos-container .pos-product-thumb-wrap {
+  position: relative;
+  flex: 0 0 72px;
+  width: 72px;
+  margin: 0;
+  align-self: center;
+}
+
+.pos-container .pos-product-thumb {
+  display: block;
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.pos-container .pos-product-thumb--placeholder {
+  box-sizing: border-box;
+  background: #f1f5f9;
+  border-style: dashed;
+  border-color: #cbd5e1;
+}
+
+.pos-container .pos-product-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.pos-container .pos-product-name {
+  font-weight: 600;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pos-container .pos-product-sku,
+.pos-container .pos-product-category {
+  font-size: 0.85em;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.pos-container .pos-product-stock {
+  font-weight: 500;
+  color: #334155;
+}
+
+.pos-container .pos-product-price,
+body.enterprise-theme .pos-container .pos-product-price,
+.pos-container .pos-product-btn b.pos-product-price {
+  display: block;
+  margin-top: 2px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-container .pos-product-badge {
+  margin-top: 4px;
+  font-size: 0.75em;
+  color: #fff;
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.pos-container .pos-product-badge--reserved {
+  background: #d97706;
+}
+
+.pos-container .pos-product-badge--oos {
+  background: #dc2626;
+}
+
+.pos-container .pos-product-btn b,
+.pos-container .pos-product-btn span {
+  color: inherit;
+}
+
 @media (max-width: 720px) {
   .pos-kitwe-set-component-row {
     grid-template-columns: 1fr;

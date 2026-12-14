@@ -14,6 +14,7 @@ import {
   setWarehouseAssemblyQuantity,
   setWarehousePacketQuantity,
   uploadWarehouseFloor2WipImage,
+  uploadWarehouseAssemblyImage,
   WAREHOUSE_INVENTORY_MODE,
 } from './services/warehouseCatalog';
 import {
@@ -121,15 +122,21 @@ export default function WarehouseProductEditPage() {
   const portalParam = String(searchParams.get('portal') || '').trim();
   const createPortal = portalParam === 'warehouse-floor-2'
     ? 'warehouse-floor-2'
-    : (portalParam === 'warehouse-farm-1' ? 'warehouse-farm-1' : 'warehouse-products');
+    : (portalParam === 'warehouse-floor-1'
+      ? 'warehouse-floor-1'
+      : (portalParam === 'warehouse-farm-1' ? 'warehouse-farm-1' : 'warehouse-products'));
   const isFarmPortal = createPortal === 'warehouse-farm-1';
+  const isFloor1Portal = createPortal === 'warehouse-floor-1';
+  const isFloor2Portal = createPortal === 'warehouse-floor-2';
   const farmWarehouseKey = isFarmPortal ? farmWarehouseKeyFromSearchParams(searchParams) : '';
   const returnPath = searchParams.get('return')
-    || (createPortal === 'warehouse-floor-2'
+    || (isFloor2Portal
       ? '/warehouse-floors?floor=2'
-      : (isFarmPortal
-        ? `/warehouse-floors?floor=${encodeURIComponent(farmWarehouseKey || 'farm')}`
-        : '/warehouse-products'));
+      : (isFloor1Portal
+        ? '/warehouse-floors?floor=1'
+        : (isFarmPortal
+          ? `/warehouse-floors?floor=${encodeURIComponent(farmWarehouseKey || 'farm')}`
+          : '/warehouse-products')));
   const allowSetCreate = warehouseCatalogAllowsSetCreate(createPortal);
   const newKind = allowSetCreate && searchParams.get('kind') === 'set' ? 'set' : 'product';
   const canManage = useMemo(() => canManageCatalog(getCurrentUser()), []);
@@ -202,6 +209,10 @@ export default function WarehouseProductEditPage() {
     try {
       const data = await fetchWarehouseCatalog();
       applyCatalogSnapshot(data);
+      if (isNew && isFloor1Portal) {
+        setWarehouseLocationId(WAREHOUSE_FACTORY_LOCATION_ID);
+        setWarehouseLocationName('Warehouse Floor 1');
+      }
       if (isNew && createPortal === 'warehouse-floor-2') {
         const { data: locRows, error: locErr } = await db.from('locations').select('id, name');
         if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -698,7 +709,12 @@ export default function WarehouseProductEditPage() {
         excludeAssemblyId: isNew ? '' : productId,
         farmCatalog: isFarmPortal,
       });
-      if (nameCheck?.taken) {
+      const skuPeer = (assemblies || []).find((row) => (
+        !isFarmCatalogAssembly(row)
+        && String(row.family_sku || '').trim()
+        && String(row.family_sku).trim().toUpperCase() === normalizedSku
+      ));
+      if (nameCheck?.taken && !(isNew && skuPeer?.id)) {
         setError(formatProductionNameClashMessage(nameCheck));
         setSaving(false);
         saveInFlightRef.current = false;
@@ -779,6 +795,17 @@ export default function WarehouseProductEditPage() {
         setPendingFarmWipFile(null);
         setPendingFarmWipPreview('');
       }
+      if (!isFarmPortal && !savingSet && pendingFarmWipFile && assemblyId) {
+        const squareFile = await fileToSquareCatalogImage(pendingFarmWipFile, undefined, { fit: 'contain' });
+        if (isFloor2Portal) {
+          await uploadWarehouseFloor2WipImage(assemblyId, squareFile);
+        } else {
+          await uploadWarehouseAssemblyImage(assemblyId, squareFile);
+        }
+        if (pendingFarmWipPreview) URL.revokeObjectURL(pendingFarmWipPreview);
+        setPendingFarmWipFile(null);
+        setPendingFarmWipPreview('');
+      }
       const assemblyLike = {
         inventory_mode: saved?.inventory_mode ?? productPayload.inventory_mode,
         units_per_carton: saved?.units_per_carton ?? productPayload.units_per_carton,
@@ -792,11 +819,16 @@ export default function WarehouseProductEditPage() {
         && createPortal === 'warehouse-floor-2'
         && !savingSet
         && String(productPayload.floor2_wip_qty ?? '').trim() !== '';
+      const floor1QtyCaptured = isNew
+        && (isFloor1Portal || createPortal === 'warehouse-products')
+        && !savingSet
+        && String(productPayload.floor1_qty ?? '').trim() !== '';
       const farmQtyCaptured = isFarmPortal && !savingSet;
       const showBoxModal = !savingSet
         && warehouseLocationId
         && assemblyId
         && !floor2QtyCaptured
+        && !floor1QtyCaptured
         && !farmQtyCaptured
         && shouldPromptWarehouseBoxQtyOnProductSave(assemblyLike);
       if (showBoxModal) {
@@ -1274,6 +1306,46 @@ export default function WarehouseProductEditPage() {
               />
               <p className="warehouse-field-hint">
                 Floor 2 WIP photo — shown on Farm, PEP, Lubambe, Factory, and Exterior Room lists.
+              </p>
+            </div>
+          ) : null}
+          {isNew && (isFloor1Portal || createPortal === 'warehouse-products') && !isSetForm ? (
+            <div className="warehouse-field">
+              <label htmlFor="wh-floor1-qty">{isFloor1Portal ? 'Floor 1 quantity' : 'Location quantity'}</label>
+              <input
+                id="wh-floor1-qty"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="On-hand units"
+                value={productForm.floor1_qty}
+                onChange={(e) => setProductForm((f) => ({ ...f, floor1_qty: e.target.value }))}
+              />
+              <p className="warehouse-field-hint">
+                {isFloor1Portal
+                  ? 'Saved as Floor 1 stock. Floor 2 is created at 0 unless you add it later.'
+                  : 'Saved at this catalog location. Floor 1 and Floor 2 rows are created at 0 when empty.'}
+              </p>
+            </div>
+          ) : null}
+          {isNew && !isFarmPortal && !isSetForm ? (
+            <div className="warehouse-field warehouse-field--span-full">
+              <label htmlFor="wh-create-photo">Product photo (optional)</label>
+              <input
+                id="wh-create-photo"
+                type="file"
+                accept="image/*"
+                onChange={onPendingFarmWipPhoto}
+              />
+              {pendingFarmWipPreview ? (
+                <div className="warehouse-assembly-thumb-wrap has-image" style={{ width: 96, height: 96, marginTop: 8 }}>
+                  <img src={pendingFarmWipPreview} alt="Selected product" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+                </div>
+              ) : null}
+              <p className="warehouse-field-hint">
+                {isFloor2Portal
+                  ? 'Uploads after save as the Floor 2 WIP photo.'
+                  : 'Uploads after save as the catalog photo. Same-SKU Kitwe and warehouse rows can share it.'}
               </p>
             </div>
           ) : null}

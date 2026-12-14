@@ -25,6 +25,16 @@
     background: var(--navy-active) !important;
     border-right-color: var(--navy-hover) !important;
     color: var(--navy-sidebar-text);
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  body.enterprise-theme .ent-drawer::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
   }
 
   body.enterprise-theme .ent-drawer-brand,

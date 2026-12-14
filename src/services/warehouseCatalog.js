@@ -82,6 +82,44 @@ export const WAREHOUSE_ITEM_KIND = Object.freeze({
   SET: 'set',
 });
 
+/** Floor 1 + Floor 2 inventory rows at qty 0 when missing (does not reduce existing stock). */
+export async function ensureWarehouseFloorInventoryZeros(assemblyId) {
+  const id = String(assemblyId || '').trim();
+  if (!id) return;
+  const { data: locRows } = await db.from('locations').select('id, name');
+  const floor2Id = resolveWarehouseFloor2Location(locRows || [])?.id;
+  const locIds = [WAREHOUSE_FACTORY_LOCATION_ID, floor2Id].map((v) => String(v || '').trim()).filter(Boolean);
+  const unique = [...new Set(locIds)];
+  const now = new Date().toISOString();
+  for (const locationId of unique) {
+    const { data: inv } = await db
+      .from(ASSEMBLY_INVENTORY)
+      .select('quantity')
+      .eq('assembly_id', id)
+      .eq('location_id', locationId)
+      .maybeSingle();
+    if (inv) continue;
+    await db.from(ASSEMBLY_INVENTORY).upsert({
+      assembly_id: id,
+      location_id: locationId,
+      quantity: 0,
+      updated_at: now,
+    }, { onConflict: 'assembly_id,location_id' });
+  }
+}
+
+async function markAssemblyListedOnFloorsWhenZero(assemblyId) {
+  const id = String(assemblyId || '').trim();
+  if (!id) return;
+  const { data: row } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+  const prev = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  if (prev.list_on_floors_when_zero === true) return;
+  await db.from(ASSEMBLIES).update({
+    metadata: { ...prev, list_on_floors_when_zero: true },
+    updated_at: new Date().toISOString(),
+  }).eq('id', id);
+}
+
 export { resolveWarehouseLocation };
 
 export function showroomLocations(locations, warehouseLocationId) {
@@ -916,20 +954,20 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     }
   }
 
-  if (!id && !isSet && createPortal === 'warehouse-products') {
+  if (!id && !isSet && (
+    createPortal === 'warehouse-products'
+    || createPortal === 'kitwe-products'
+    || createPortal === 'warehouse-floor-1'
+  )) {
     try {
-      const { addFloor1ProductToFloor2Local } = await import('../utils/carpentryCatalogMutations');
-      const seedQty = Math.max(
-        1,
-        Math.floor(Number(payload?.floor2_wip_qty ?? payload?.floor2_product_qty) || 1),
-      );
-      await addFloor1ProductToFloor2Local(db, {
-        assemblyId,
-        productQty: seedQty,
-        userId: null,
-      });
-    } catch (floor2Err) {
-      console.warn('[saveWarehouseAssembly] Floor 2 WIP seed failed:', floor2Err?.message || floor2Err);
+      await ensureWarehouseFloorInventoryZeros(assemblyId);
+      await markAssemblyListedOnFloorsWhenZero(assemblyId);
+      const floor1Qty = Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
+      if (floor1Qty > 0) {
+        await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, floor1Qty);
+      }
+    } catch (floorSeedErr) {
+      console.warn('[saveWarehouseAssembly] Floor inventory seed failed:', floorSeedErr?.message || floorSeedErr);
     }
   }
 

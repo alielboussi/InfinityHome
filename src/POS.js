@@ -40,6 +40,7 @@ import {
 } from './services/locationPricing';
 import { applySaleInventoryDeductionViaApi } from './utils/inventoryApi';
 import { fetchKitweWarehousePosCatalog, isKitwePosCatalogRow, mergePosCatalogProducts } from './utils/posKitweCatalog';
+import { saveKitweAssemblyLocationPrice } from './utils/kitweAssemblyRetailPricing';
 import { filterProductsListCatalogProducts } from './utils/productsListKitweExclusion';
 import {
   buildKitweSetSaleMoves,
@@ -72,13 +73,30 @@ const mapComboWithImage = (combo) => ({
 });
 
 function PosCardImage({ imageUrl, alt }) {
-  if (!imageUrl) return null;
+  const [failed, setFailed] = useState(false);
+  const src = String(imageUrl || '').trim();
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  const showImage = Boolean(src) && !failed;
   return (
     <div className="pos-product-thumb-wrap">
-      <img src={imageUrl} alt={alt || ''} className="pos-product-thumb" loading="lazy" />
-      <div className="pos-product-thumb-zoom" aria-hidden="true">
-        <img src={imageUrl} alt="" className="pos-product-thumb-zoom__img" />
-      </div>
+      {showImage ? (
+        <>
+          <img
+            src={src}
+            alt={alt || ''}
+            className="pos-product-thumb"
+            loading="lazy"
+            onError={() => setFailed(true)}
+          />
+          <div className="pos-product-thumb-zoom" aria-hidden="true">
+            <img src={src} alt="" className="pos-product-thumb-zoom__img" />
+          </div>
+        </>
+      ) : (
+        <div className="pos-product-thumb pos-product-thumb--placeholder" aria-hidden="true" />
+      )}
     </div>
   );
 }
@@ -956,8 +974,19 @@ export default function POS({ isMobile = false }) {
     setShowProductPriceModal(true);
   };
 
+  const kitweAssemblyIdFromPosProduct = (product) => (
+    String(product?.warehouseAssemblyId || '').trim()
+    || String(product?.id || '').replace(/^kitwe-(wh|set)-/, '').trim()
+  );
+
   const handleEditProductFromPos = (product) => {
     if (!product?.id) return;
+    if (isKitwePosCatalogRow(product)) {
+      const assemblyId = kitweAssemblyIdFromPosProduct(product);
+      if (!assemblyId) return;
+      navigate(`/warehouse-products/${encodeURIComponent(assemblyId)}/edit?return=${encodeURIComponent('/all-sales')}`);
+      return;
+    }
     navigate(`/products?edit=${encodeURIComponent(product.id)}&return=${encodeURIComponent('/all-sales')}`);
   };
 
@@ -982,20 +1011,35 @@ export default function POS({ isMobile = false }) {
     setProductPriceError('');
     try {
       const nowIso = new Date().toISOString();
-      const { error: updateError } = await db.from('products').update({
-        price,
-        promotional_price,
-        updated_at: nowIso,
-      }).eq('id', productPriceTarget.id);
-      if (updateError) throw updateError;
-
-      if (selectedLocation && isUuid(selectedLocation)) {
-        await upsertProductLocationPrices(db, [buildProductLocationPriceUpsert({
-          productId: productPriceTarget.id,
-          locationId: selectedLocation,
+      if (isKitwePosCatalogRow(productPriceTarget)) {
+        const assemblyId = kitweAssemblyIdFromPosProduct(productPriceTarget);
+        if (!assemblyId) throw new Error('Warehouse product not found.');
+        await saveKitweAssemblyLocationPrice(
+          {
+            id: assemblyId,
+            name: productPriceTarget.name,
+            family_sku: productPriceTarget.sku,
+            category_id: productPriceTarget.category_id,
+            retail_product_id: productPriceTarget.retail_product_id,
+          },
+          { price, promotionalPrice: promotional_price },
+        );
+      } else {
+        const { error: updateError } = await db.from('products').update({
           price,
-          promotionalPrice: promotional_price,
-        })]);
+          promotional_price,
+          updated_at: nowIso,
+        }).eq('id', productPriceTarget.id);
+        if (updateError) throw updateError;
+
+        if (selectedLocation && isUuid(selectedLocation)) {
+          await upsertProductLocationPrices(db, [buildProductLocationPriceUpsert({
+            productId: productPriceTarget.id,
+            locationId: selectedLocation,
+            price,
+            promotionalPrice: promotional_price,
+          })]);
+        }
       }
 
       setProducts((prev) => prev.map((p) => (
@@ -2542,33 +2586,39 @@ export default function POS({ isMobile = false }) {
         </div>
       )}
       {/* Product/set cards above the table */}
-      <div className="pos-products" style={{ gap: 0 }}>
+      <div className="pos-products">
         {/* Always show all matching products/sets, no limit applied */}
         {[
           ...filteredProducts.map(product => {
             const displayStock = product.stock ?? 0;
             const isUnavailable = Number(displayStock || 0) <= 0;
             const badgeLabel = product.stockState === 'reserved' ? 'Reserved by sets' : 'Out of stock';
-            const badgeColor = product.stockState === 'reserved' ? '#ffa726' : '#ff6b6b';
+            const badgeClass = product.stockState === 'reserved'
+              ? 'pos-product-badge pos-product-badge--reserved'
+              : 'pos-product-badge pos-product-badge--oos';
             return (
             <button
               key={product.id}
+              type="button"
               className="pos-product-btn"
               onClick={() => handleProductClick(product)}
               onContextMenu={(e) => openProductContextMenu(e, product)}
               disabled={isUnavailable}
-              style={isUnavailable ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
             >
               <PosCardImage imageUrl={product.imageUrl} alt={product.name} />
               <div className="pos-product-body">
-                {product.name} ({product.sku})
-                {product.category_name ? <><br /><span style={{ fontSize: '0.85em', color: '#94a3b8' }}>{product.category_name}</span></> : null}
-                <br />Stock: {Math.max(0, displayStock)} {product.stockState === 'reserved' && '(reserved)'}<br />
-                <b className="pos-product-price">Price: {formatPosPrice(getBestPrice(product), product.currency || currency)}</b>
+                <span className="pos-product-name">{product.name}</span>
+                <span className="pos-product-sku">{product.sku}</span>
+                {product.category_name ? (
+                  <span className="pos-product-category">{product.category_name}</span>
+                ) : null}
+                <span className="pos-product-stock">
+                  Stock: {Math.max(0, displayStock)}
+                  {product.stockState === 'reserved' ? ' (reserved)' : ''}
+                </span>
+                <b className="pos-product-price">{formatPosPrice(getBestPrice(product), product.currency || currency)}</b>
                 {isUnavailable && (
-                  <div style={{ marginTop: 6, fontSize: '0.8em', color: '#fff', background: badgeColor, display: 'inline-block', padding: '2px 6px', borderRadius: 4, fontWeight: 600 }}>
-                    {badgeLabel}
-                  </div>
+                  <span className={badgeClass}>{badgeLabel}</span>
                 )}
               </div>
             </button>
@@ -2577,16 +2627,19 @@ export default function POS({ isMobile = false }) {
           ...filteredSets.map(set => (
             <button
               key={"set-" + set.id}
+              type="button"
               className="pos-product-btn"
               onClick={() => addToCart(set)}
             >
               <PosCardImage imageUrl={set.imageUrl} alt={set.combo_name || set.name} />
               <div className="pos-product-body">
-                {set.combo_name || set.name} (Set) ({set.sku})
-                {set.category_name ? <><br /><span style={{ fontSize: '0.85em', color: '#94a3b8' }}>{set.category_name}</span></> : null}
-                <br />
-                <span className="pos-product-stock">Stock: {set.stock}</span><br />
-                <b className="pos-product-price">Price: {formatPosPrice(getBestPrice(set), set.currency || currency)}</b>
+                <span className="pos-product-name">{set.combo_name || set.name} (Set)</span>
+                <span className="pos-product-sku">{set.sku}</span>
+                {set.category_name ? (
+                  <span className="pos-product-category">{set.category_name}</span>
+                ) : null}
+                <span className="pos-product-stock">Stock: {set.stock}</span>
+                <b className="pos-product-price">{formatPosPrice(getBestPrice(set), set.currency || currency)}</b>
               </div>
             </button>
           ))

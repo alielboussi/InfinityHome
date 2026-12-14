@@ -21,7 +21,11 @@ export default function WarehouseCatalogCreateActions({
 
   const newProductUrl = (kind) => {
     const params = new URLSearchParams();
-    if (createPortal && createPortal !== 'warehouse-products') {
+    if (createPortal === 'warehouse-floor-2' || String(floor) === '2') {
+      params.set('portal', 'warehouse-floor-2');
+    } else if (createPortal === 'warehouse-floor-1' || String(floor) === '1') {
+      params.set('portal', 'warehouse-floor-1');
+    } else if (createPortal && createPortal !== 'warehouse-products') {
       params.set('portal', createPortal);
     }
     if (returnTo) params.set('return', returnTo);

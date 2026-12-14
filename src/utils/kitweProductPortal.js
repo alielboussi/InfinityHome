@@ -7,11 +7,17 @@ import { isWarehouseSetAssembly } from './warehouseSetMath';
 import { kitweQtyByAssembly } from './kitweSetStock';
 import {
   deleteWarehouseAssembly,
+  ensureWarehouseFloorInventoryZeros,
   saveWarehouseAssembly,
   setWarehouseAssemblyQuantity,
   setWarehouseSetQuantityFromRecipe,
   WAREHOUSE_INVENTORY_MODE,
 } from '../services/warehouseCatalog';
+import { isFarmCatalogAssembly } from './farmWarehouseCatalogView';
+import {
+  pickSkuFamilyFloor1CatalogImageSource,
+  readWarehouseFloor1DisplayImageUrl,
+} from './warehouseFloor1CatalogImage';
 import { ensureRetailProductForKitweAssembly } from './kitweAssemblyRetailPricing';
 import { upsertInventoryQuantity } from './inventoryApi';
 
@@ -41,8 +47,57 @@ export async function findWarehouseAssemblyByFamilySku(familySku) {
   const { data, error } = await db.from('warehouse_assemblies').select('*');
   if (error) throw new Error(error.message || 'Failed to look up warehouse SKU');
   return (data || []).find(
-    (row) => normalizeWarehouseSkuKey(row.family_sku) === key,
+    (row) => !isFarmCatalogAssembly(row)
+      && !isWarehouseSetAssembly(row)
+      && normalizeWarehouseSkuKey(row.family_sku) === key,
   ) || null;
+}
+
+function namesEqual(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
+async function findWarehouseAssemblyByExactName(name) {
+  const needle = String(name || '').trim();
+  if (!needle) return null;
+  const { data, error } = await db.from('warehouse_assemblies').select('*');
+  if (error) throw new Error(error.message || 'Failed to look up warehouse name');
+  return (data || []).find(
+    (row) => !isFarmCatalogAssembly(row)
+      && !isWarehouseSetAssembly(row)
+      && namesEqual(row.name, needle),
+  ) || null;
+}
+
+async function copyFloor1CatalogImageIfMissing(assembly) {
+  if (!assembly?.id) return assembly;
+  if (readWarehouseFloor1DisplayImageUrl(assembly)) return assembly;
+  const { data: peers, error } = await db.from('warehouse_assemblies').select(
+    'id, family_sku, image_url, thumbnail_url, metadata',
+  );
+  if (error) return assembly;
+  const pick = pickSkuFamilyFloor1CatalogImageSource(
+    (peers || []).filter(
+      (row) => normalizeWarehouseSkuKey(row.family_sku) === normalizeWarehouseSkuKey(assembly.family_sku),
+    ),
+  );
+  if (!pick?.url) return assembly;
+  const now = new Date().toISOString();
+  await db.from('warehouse_assemblies').update({
+    image_url: pick.url,
+    updated_at: now,
+  }).eq('id', assembly.id);
+  return { ...assembly, image_url: pick.url };
+}
+
+async function attachKitweWarehouseProduct(assembly) {
+  await db.from('warehouse_assembly_locations').upsert({
+    assembly_id: assembly.id,
+    location_id: KITWE_LOCATION_ID,
+  }, { onConflict: 'assembly_id,location_id' });
+  await ensureWarehouseFloorInventoryZeros(assembly.id);
+  const withImage = await copyFloor1CatalogImageIfMissing(assembly);
+  return withImage;
 }
 
 /**
@@ -58,13 +113,11 @@ export async function ensureFactoryWarehouseAssemblyForKitweSku({
   if (!sku) throw new Error('Product SKU is required.');
   if (!warehouseLocationId) throw new Error('Warehouse location is not configured.');
 
-  const existing = await findWarehouseAssemblyByFamilySku(sku);
+  const existing = await findWarehouseAssemblyByFamilySku(sku)
+    || await findWarehouseAssemblyByExactName(name);
   if (existing) {
-    await db.from('warehouse_assembly_locations').upsert({
-      assembly_id: existing.id,
-      location_id: KITWE_LOCATION_ID,
-    }, { onConflict: 'assembly_id,location_id' });
-    return { assembly: existing, createdInWarehouse: false };
+    const attached = await attachKitweWarehouseProduct(existing);
+    return { assembly: attached, createdInWarehouse: false };
   }
 
   const saved = await saveWarehouseAssembly({
@@ -78,9 +131,10 @@ export async function ensureFactoryWarehouseAssemblyForKitweSku({
   });
 
   await setWarehouseAssemblyQuantity(saved.id, warehouseLocationId, 0);
+  const attached = await attachKitweWarehouseProduct(saved);
 
   const { data: fresh } = await db.from('warehouse_assemblies').select('*').eq('id', saved.id).maybeSingle();
-  return { assembly: fresh || { ...saved, id: saved.id }, createdInWarehouse: true };
+  return { assembly: fresh || attached || { ...saved, id: saved.id }, createdInWarehouse: true };
 }
 
 export async function setKitwePortalProductStock(assembly, quantity) {
