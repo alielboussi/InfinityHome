@@ -46,6 +46,7 @@ import {
   WarehouseReturnsTrackage,
   WarehouseStorage,
   WarehouseDeliveriesAdmin,
+  SentDeliveriesPage,
   FulfillmentFloor1DeliveryPage,
   WarehouseRepairsAdmin,
   WarehouseSalesStorageAdmin,
@@ -93,6 +94,7 @@ const DASHBOARD_THEME_PATHS = new Set([
       '/ledger-mobile',
       '/all-transfers',
       '/warehouse-deliveries-admin',
+      '/warehouse-sent-deliveries',
       '/fulfillment-floor1-delivery',
       '/warehouse-repairs-admin',
       '/warehouse-products/sales-storage',
@@ -473,6 +475,14 @@ function App() {
           <Route path="/warehouse-returns-trackage" element={<WarehouseReturnsTrackage />} />
           <Route path="/warehouse-storage" element={<WarehouseStorage />} />
           <Route path="/warehouse-deliveries-admin" element={<WarehouseDeliveriesAdmin />} />
+          <Route
+            path="/warehouse-sent-deliveries"
+            element={(
+              <RequireAdminPage check={canManageCatalog}>
+                <SentDeliveriesPage />
+              </RequireAdminPage>
+            )}
+          />
           <Route
             path="/fulfillment-floor1-delivery"
             element={(

@@ -585,6 +585,9 @@ export function isPathAllowed(user, path) {
   if (p === '/warehouse-deliveries-admin' || p.startsWith('/warehouse-deliveries-admin/')) {
     return canManageCatalog(user);
   }
+  if (p === '/warehouse-sent-deliveries' || p.startsWith('/warehouse-sent-deliveries/')) {
+    return canManageCatalog(user);
+  }
   if (p === '/fulfillment-floor1-delivery' || p.startsWith('/fulfillment-floor1-delivery/')) {
     return canManageCatalog(user);
   }

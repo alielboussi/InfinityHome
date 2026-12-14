@@ -8,6 +8,7 @@ export default function WarehouseCatalogListChrome({
   onSelectAll,
   selectedCount,
   onBulkPrintClick,
+  onClearSelection,
   bulkBusy,
   disabled,
   showFunnel = true,
@@ -24,7 +25,11 @@ export default function WarehouseCatalogListChrome({
               if (el) el.indeterminate = Boolean(selectAllIndeterminate);
             }}
             disabled={disabled || bulkBusy}
-            onChange={(e) => onSelectAll(e.target.checked)}
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectAll(!selectAllChecked);
+            }}
+            onChange={() => {}}
             aria-label="Select all products across all pages"
           />
         </label>
@@ -41,7 +46,17 @@ export default function WarehouseCatalogListChrome({
       </div>
       {showFunnel ? <WarehouseCatalogFunnelFilter className="warehouse-catalog-list-chrome__funnel" /> : null}
       {selectedCount > 0 ? (
-        <span className="warehouse-catalog-list-chrome__meta">{selectedCount} selected</span>
+        <span className="warehouse-catalog-list-chrome__meta">
+          {selectedCount} selected
+          <button
+            type="button"
+            className="warehouse-catalog-list-chrome__clear"
+            disabled={disabled || bulkBusy}
+            onClick={onClearSelection}
+          >
+            Clear
+          </button>
+        </span>
       ) : null}
     </div>
   );

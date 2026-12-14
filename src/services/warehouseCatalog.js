@@ -657,6 +657,13 @@ async function applySeaterSetCoverImageForAssembly(setAssemblyId, componentIds) 
   if (updErr) throw new Error(updErr.message || 'Failed to set cover image on set');
 }
 
+export function parseFarmStockQtyFromPayload(payload) {
+  const raw = payload?.farm_qty ?? payload?.stock_qty ?? payload?.quantity;
+  const parsed = Math.floor(Number(raw));
+  if (String(raw ?? '').trim() === '' || !Number.isFinite(parsed)) return 0;
+  return Math.max(0, parsed);
+}
+
 export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
   const name = titleCaseWords(String(payload?.name || '').trim());
   const familySku = normalizeWarehouseProductSku(payload?.family_sku);
@@ -814,6 +821,9 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     row.dim_width = dimWidth;
     row.dim_height = dimHeight;
   }
+  const farmDimFieldProvided = (field) => (
+    String(payload?.[field] ?? '').trim() !== ''
+  );
   if (isFarmPortal && !id && farmFloor2Match) {
     const copied = copyFloor2IdentityForFarmProduct(farmFloor2Match, {
       name: row.name,
@@ -826,9 +836,9 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     row.name = copied.name || row.name;
     row.category_id = copied.category_id || row.category_id;
     if (copied.image_url) row.image_url = copied.image_url;
-    row.dim_length = copied.dim_length ?? row.dim_length;
-    row.dim_width = copied.dim_width ?? row.dim_width;
-    row.dim_height = copied.dim_height ?? row.dim_height;
+    row.dim_length = farmDimFieldProvided('dim_length') ? dimLength : (copied.dim_length ?? dimLength);
+    row.dim_width = farmDimFieldProvided('dim_width') ? dimWidth : (copied.dim_width ?? dimWidth);
+    row.dim_height = farmDimFieldProvided('dim_height') ? dimHeight : (copied.dim_height ?? dimHeight);
     if (copied.units_per_carton != null) row.units_per_carton = copied.units_per_carton;
   }
   if (isFarmPortal && id && !isSet) {
@@ -945,15 +955,16 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     const shouldWriteFarmQty = !id
       || Object.prototype.hasOwnProperty.call(payload || {}, 'farm_qty');
     if (shouldWriteFarmQty) {
-      const farmQtyRaw = payload?.farm_qty;
-      const farmQtyParsed = Math.floor(Number(farmQtyRaw));
-      const farmQty = String(farmQtyRaw ?? '').trim() === '' || !Number.isFinite(farmQtyParsed)
-        ? (!id ? 1 : 0)
-        : Math.max(0, farmQtyParsed);
-      if (!farmLocationId) {
+      const farmQtyWritten = parseFarmStockQtyFromPayload(payload);
+      const stockLocId = String(
+        payload?.farm_stock_location_id
+        || farmLocationId
+        || '',
+      ).trim();
+      if (!stockLocId) {
         throw new Error('Farm group warehouse location is missing — stock was not stored. Run node scripts/ensureFarmWarehouseLocation.js');
       }
-      await setWarehouseAssemblyQuantity(assemblyId, farmLocationId, farmQty);
+      await setWarehouseAssemblyQuantity(assemblyId, stockLocId, farmQtyWritten);
     }
     if (!id) {
       try {
@@ -972,6 +983,17 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
           '[saveWarehouseAssembly] Floor 2 mirror after farm create failed:',
           floor2MirrorErr?.message || floor2MirrorErr,
         );
+      }
+    }
+    if (shouldWriteFarmQty) {
+      const stockLocId = String(
+        payload?.farm_stock_location_id
+        || farmLocationId
+        || '',
+      ).trim();
+      if (stockLocId) {
+        const farmQtyAgain = parseFarmStockQtyFromPayload(payload);
+        await setWarehouseAssemblyQuantity(assemblyId, stockLocId, farmQtyAgain);
       }
     }
   }

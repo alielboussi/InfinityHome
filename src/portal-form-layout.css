@@ -3,7 +3,7 @@
  * Keeps inputs, selects, and inline buttons on one baseline and prevents row overflow.
  */
 body.enterprise-theme {
-  --portal-control-height: var(--brand-btn-height, 40px);
+  --portal-control-height: var(--brand-btn-height, 36px);
 }
 
 body.enterprise-theme .app-route-shell {

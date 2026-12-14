@@ -16,7 +16,7 @@ export const FINISH_DESTINATION = Object.freeze({
 });
 
 const CARPENTRY_ALLOWED = new Set([FINISH_DESTINATION.PAINTING, FINISH_DESTINATION.DELIVERY, FINISH_DESTINATION.LABELS]);
-const UPHOLSTERY_ALLOWED = new Set([FINISH_DESTINATION.FLOOR1]);
+const UPHOLSTERY_ALLOWED = new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
 const PAINTING_ALLOWED = new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
 
 export function normalizeProductionFinishDestination(raw, { sendToPainting = false } = {}) {
@@ -82,8 +82,8 @@ export function assertProductionHandoffTargetAllowed(route, target) {
     throw new Error('Carpentry completions may only go to Painting or Delivery Queue.');
   }
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) {
-    if (t === FINISH_DESTINATION.FLOOR1) return t;
-    throw new Error('Upholstery completions may only credit Warehouse Floor 1.');
+    if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;
+    throw new Error('Upholstery completions may only go to Floor 1 storage or Delivery Queue.');
   }
   if (r === PRODUCTION_ROUTE.PAINTING) {
     if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;

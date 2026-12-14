@@ -195,7 +195,7 @@ export default function UserAccessManagement() {
   return (
     <div className="report-page user-access-page">
       <div className="page-header-row">
-        <h2 style={{ margin: 0 }}>User Login Access</h2>
+        <h2 style={{ margin: 0 }}>User Control</h2>
       </div>
       <p className="user-access-intro">
         New mobile users are added when they sign in with <strong>Google</strong> on a warehouse mobile app. They appear

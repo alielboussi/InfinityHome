@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { paginateList } from './WarehouseCatalogListPager';
 
-const DIALOG_PAGE_SIZE = 100;
+const DIALOG_PAGE_SIZE = 500;
 
 export default function WarehouseCatalogBulkLabelDialog({
   open,
@@ -48,6 +48,7 @@ export default function WarehouseCatalogBulkLabelDialog({
       .map((row) => {
         const copies = Math.max(0, Math.floor(Number(qtyById[String(row.assemblyId)]) || 0));
         if (copies < 1) return null;
+        if (!String(row.sku || '').trim()) return null;
         return {
           name: row.name,
           sku: row.sku,

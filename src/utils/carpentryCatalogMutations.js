@@ -15,6 +15,7 @@ import {
   readWarehouseFloor2FarmMirror,
 } from './farmWarehouseCatalogView.js';
 import { collectFactorySetComponentAssemblyIds } from './warehouseSetItems.js';
+import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
@@ -378,7 +379,10 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
   }
 
   const warehouseId = String(warehouseAsm.id);
-  if (setComponentIds.has(warehouseId)) {
+  const hasFarmCatalogPeer = Boolean(
+    findAssemblyBySkuInScope(peerRows || [], sku, { farmCatalog: true })?.id,
+  );
+  if (setComponentIds.has(warehouseId) && !hasFarmCatalogPeer) {
     const { data: whRow } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle();
     if (whRow?.id && readWarehouseFloor2FarmMirror(whRow)) {
       await sb.from(ASSEMBLIES).update({
@@ -413,14 +417,22 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
     }, { onConflict: 'assembly_id,location_id' });
   }
 
-  const { data: whRow } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle();
+  const [{ data: whRow }, { data: farmAsmFull }] = await Promise.all([
+    sb.from(ASSEMBLIES).select('id, metadata').eq('id', warehouseId).maybeSingle(),
+    sb.from(ASSEMBLIES).select('id, metadata').eq('id', farmId).maybeSingle(),
+  ]);
   const prev = parseCarpentryMeta(whRow);
-  const baseMeta = whRow?.metadata && typeof whRow.metadata === 'object' ? whRow.metadata : {};
-  const nextMeta = {
+  const baseMeta = whRow?.metadata && typeof whRow.metadata === 'object' ? { ...whRow.metadata } : {};
+  const farmMeta = farmAsmFull?.metadata && typeof farmAsmFull.metadata === 'object' ? farmAsmFull.metadata : {};
+  let nextMeta = {
     ...baseMeta,
     [WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY]: true,
     carpentry: { ...prev, selected: true },
   };
+  const farmWip = String(farmMeta.floor2_wip_image_url || '').trim();
+  if (farmWip && !readWarehouseFloor2WipImageUrl({ metadata: nextMeta })) {
+    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmWip);
+  }
   await sb.from(ASSEMBLIES).update({
     metadata: nextMeta,
     updated_at: new Date().toISOString(),

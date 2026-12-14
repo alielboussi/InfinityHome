@@ -358,7 +358,7 @@ export default function UserActivityLog() {
         <section className="user-activity-panel user-activity-panel--header">
           <div className="user-activity-header-row">
             <div>
-              <h1 className="user-activity-title">User Activity Log</h1>
+              <h1 className="user-activity-title">Log</h1>
               <p className="user-activity-subtitle">
                 Latest actions first. Default view shows 5 rows; search filters the full loaded log.
               </p>

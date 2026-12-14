@@ -289,6 +289,7 @@ function parseWasenderKinds() {
     return [
       'sale', 'layby', 'transfer', 'warehouseDelivery', 'labels', 'ledger',
       'production', 'productionCarpentry', 'productionAluminum', 'factoryNew',
+      'storeroomLowStock',
     ];
   }
   if (raw) {
@@ -3894,6 +3895,39 @@ async function handleWhatsAppWarehouseDelivery(body) {
 
 }
 
+/** Personal WhatsApp number for storeroom min-qty alerts (never a group JID). Set later in Vercel. */
+export function readStoreroomLowStockRecipient() {
+  const to = String(process.env.WHATSAPP_STOREROOM_LOW_STOCK_TO || '').trim();
+  if (!to) return '';
+  if (/@g\.us$/i.test(to)) return '';
+  return to;
+}
+
+export async function deliverStoreroomLowStockMessage(body) {
+  return handleWhatsAppStoreroomLowStock(body);
+}
+
+async function handleWhatsAppStoreroomLowStock(body) {
+  const rawMessage = String(body?.message || '').trim();
+  if (!rawMessage) {
+    const err = new Error('Missing message');
+    err.status = 400;
+    throw err;
+  }
+  const to = readStoreroomLowStockRecipient();
+  if (!to) {
+    return { ok: true, skipped: true, reason: 'recipient_unset' };
+  }
+  const provider = getConfiguredProviderForKind('storeroomLowStock');
+  const message = rawMessage.slice(0, WHATSAPP_TEXT_LIMIT);
+  const deliveries = await deliverText([to], message, 'dm', provider);
+  return {
+    ok: true,
+    deliveries,
+    truncated: rawMessage.length > WHATSAPP_TEXT_LIMIT,
+  };
+}
+
 /** Server-side delivery submit — same routing as POST /api/whatsapp-warehouse-delivery. */
 export async function deliverWarehouseDeliveryGroupMessage(body) {
   return handleWhatsAppWarehouseDelivery(body);
@@ -4593,6 +4627,18 @@ export default async function handler(req, res) {
     if (action === 'whatsapp-production' || action === 'production') {
 
       const payload = await handleWhatsAppProduction(body);
+
+      res.status(200).json(payload);
+
+      return;
+
+    }
+
+
+
+    if (action === 'whatsapp-storeroom-low-stock' || action === 'storeroom-low-stock') {
+
+      const payload = await handleWhatsAppStoreroomLowStock(body);
 
       res.status(200).json(payload);
 

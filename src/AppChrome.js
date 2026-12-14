@@ -44,7 +44,7 @@ const NAV_GROUPS = [
     title: 'Fulfillment',
     items: [
       { label: 'Deliveries', route: '/warehouse-deliveries-admin', catalogOnly: true },
-      { label: 'Floor 1 → Kitwe (temp)', route: '/fulfillment-floor1-delivery', catalogOnly: true },
+      { label: 'Sent Deliveries', route: '/warehouse-sent-deliveries', catalogOnly: true },
       { label: 'Repairs', route: '/warehouse-repairs-admin', catalogOnly: true },
       { label: 'Transfers', route: '/transfers' },
     ],
@@ -91,8 +91,8 @@ const NAV_GROUPS = [
       { label: 'Reports', route: '/reports?report=sales' },
       { label: 'Drivers', route: '/warehouse-delivery-drivers', catalogOnly: true },
       { label: 'Presets', route: '/warehouse-production-presets', catalogOnly: true },
-      { label: 'User activity', route: '/user-activity' },
-      { label: 'User access', route: '/user-access' },
+      { label: 'Log', route: '/user-activity' },
+      { label: 'User Control', route: '/user-access' },
     ],
   },
 ];
@@ -183,14 +183,15 @@ const TITLE_MAP = {
   '/warehouse-delivery-drivers': 'Drivers',
   '/warehouse-production-presets': 'Presets',
   '/warehouse-deliveries-admin': 'Deliveries',
+  '/warehouse-sent-deliveries': 'Sent Deliveries',
   '/fulfillment-floor1-delivery': 'Floor 1 → Kitwe (temp)',
   '/warehouse-repairs-admin': 'Repairs',
   '/warehouse-products/sales-storage': 'Sales Storage',
   '/transfers': 'Transfers',
   '/lusaka-transfers': 'Transfers',
   '/company-settings': 'Company Settings',
-  '/user-activity': 'User Activity',
-  '/user-access': 'User Login Access',
+  '/user-activity': 'Log',
+  '/user-access': 'User Control',
 };
 
 function titleForPath(path, user, search = '') {

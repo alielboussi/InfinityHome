@@ -38,7 +38,8 @@ export function buildCarpentryFinishingCandidates(assemblies, inventoryRows, flo
     // Floor 1 packet-BOM catalog products are searchable on Floor 1; do not list them on Floor 2
     // just because they were seeded with a 0-qty Floor 2 inventory row.
     if (assemblyUsesPacketBom(row) && !floor2Wip) continue;
-    if (qty <= 0 && !inCarpentry && !inUpholstery && !linkedUpholstery && !hasFloor2WipPhoto && !hasFloor2InventoryRow) continue;
+    if (qty <= 0 && !inCarpentry && !inUpholstery && !linkedUpholstery && !hasFloor2WipPhoto
+      && !hasFloor2InventoryRow && !farmMirror) continue;
     const wipImage = readWarehouseFloor2WipImageUrl(row);
     results.push({
       id: aid,

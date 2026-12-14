@@ -44,6 +44,7 @@ export const WarehouseReturns = lazyRoute(() => import('./WarehouseReturns'));
 export const WarehouseReturnsTrackage = lazyRoute(() => import('./WarehouseReturnsTrackage'));
 export const WarehouseStorage = lazyRoute(() => import('./WarehouseStorage'));
 export const WarehouseDeliveriesAdmin = lazyRoute(() => import('./WarehouseDeliveriesAdmin'));
+export const SentDeliveriesPage = lazyRoute(() => import('./SentDeliveriesPage'));
 export const FulfillmentFloor1DeliveryPage = lazyRoute(() => import('./FulfillmentFloor1DeliveryPage'));
 export const WarehouseRepairsAdmin = lazyRoute(() => import('./WarehouseRepairsAdmin'));
 export const WarehouseSalesStorageAdmin = lazyRoute(() => import('./WarehouseSalesStorageAdmin'));
@@ -151,6 +152,7 @@ export const routePreloadByPath = {
   '/warehouse-delivery-drivers': () => WarehouseDeliveryDriversPage.preload(),
   '/warehouse-production-presets': () => WarehouseProductionPresetsPage.preload(),
   '/warehouse-deliveries-admin': () => WarehouseDeliveriesAdmin.preload(),
+  '/warehouse-sent-deliveries': () => SentDeliveriesPage.preload(),
   '/warehouse-repairs-admin': () => WarehouseRepairsAdmin.preload(),
   '/warehouse-products/sales-storage': () => WarehouseProductsPage.preload(),
   '/warehouse-products/sets': () => WarehouseProductsPage.preload(),

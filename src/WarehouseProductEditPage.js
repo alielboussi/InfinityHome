@@ -50,11 +50,12 @@ import {
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import { resolveFarmGroupWarehouseByKey } from './constants/farmWarehouseLocations';
 import { findAssemblyBySkuInScope, isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
+import { postSetFarmProductStock } from './services/carpentryCatalogApi';
+import db from './dataClient';
 import { resolveSkuFamilyFloor2ImageAssembly } from './utils/warehouseSkuFamilyIdentity';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import { fileToSquareCatalogImage } from './utils/squareCatalogImage';
 import { readFarmCatalogNumber } from './utils/farmBoardCatalogNumber';
-import db from './dataClient';
 import {
   expandWarehouseSetItemsRows,
   setItemsAssemblyLocationKey,
@@ -83,7 +84,7 @@ const emptyProductForm = {
   accessory_subcategory_ids: [],
   floor2_wip_qty: '',
   floor1_qty: '',
-  farm_qty: '1',
+  farm_qty: '0',
   dim_length: '',
   dim_width: '',
   dim_height: '',
@@ -705,6 +706,18 @@ export default function WarehouseProductEditPage() {
       }
       const finishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
       const turkishName = String(productForm.turkish_name || '').trim();
+      let farmStockLocationId = warehouseLocationId;
+      let farmStockQty = null;
+      if (isFarmPortal && !savingSet) {
+        const { data: locRows, error: locErr } = await db.from('locations').select('id, name, metadata');
+        if (locErr) throw new Error(locErr.message || 'Failed to load farm warehouse locations');
+        const farmLoc = resolveFarmGroupWarehouseByKey(locRows || [], farmWarehouseKey);
+        if (!farmLoc?.id) {
+          throw new Error('Farm warehouse location is not configured — run node scripts/ensureFarmWarehouseLocation.js');
+        }
+        farmStockLocationId = farmLoc.id;
+        farmStockQty = Math.max(0, Math.floor(Number(productForm.farm_qty) || 0));
+      }
       const productPayload = {
         ...productForm,
         category_id: resolvedCategoryId || productForm.category_id,
@@ -712,6 +725,10 @@ export default function WarehouseProductEditPage() {
         turkish_name: turkishName || null,
         units_per_carton: finishedOnly ? productForm.units_per_carton : '1',
         family_sku: normalizedSku,
+        dim_length: productForm.dim_length,
+        dim_width: productForm.dim_width,
+        dim_height: productForm.dim_height,
+        farm_qty: farmStockQty != null ? farmStockQty : productForm.farm_qty,
         accessory_subcategory_ids: productForm.accessory_subcategory_ids || [],
         set_location_id: savingSet ? warehouseSetRecipeLocationId : undefined,
         set_components: savingSet
@@ -724,7 +741,8 @@ export default function WarehouseProductEditPage() {
           ...productPayload,
           create_portal: createPortal,
           location_ids: savingSet ? (productPayload.location_ids || []) : [],
-          warehouse_location_id: warehouseLocationId,
+          warehouse_location_id: farmStockLocationId || warehouseLocationId,
+          ...(farmStockLocationId ? { farm_stock_location_id: farmStockLocationId } : {}),
         },
         { id: editingProductId },
       );
@@ -736,6 +754,9 @@ export default function WarehouseProductEditPage() {
         });
       }
       const assemblyId = saved?.id;
+      if (isFarmPortal && !savingSet && assemblyId && farmStockLocationId && farmStockQty != null) {
+        await postSetFarmProductStock(assemblyId, farmStockQty, farmStockLocationId);
+      }
       if (isFarmPortal && !savingSet && pendingFarmWipFile && assemblyId) {
         let uploadPeers = assemblies;
         if (!saved?.warehouse_floor2_assembly_id) {
@@ -1136,46 +1157,54 @@ export default function WarehouseProductEditPage() {
           {isFarmPortal && !isSetForm ? (
             <div className="warehouse-field">
               <span className="warehouse-inline-spec__label" id="wh-farm-dims-label">Dimensions (cm)</span>
-              <span className="warehouse-inline-spec__dims" role="group" aria-labelledby="wh-farm-dims-label">
-                <input
-                  id="wh-farm-dim-l"
-                  type="number"
-                  min="0"
-                  step="any"
-                  className="warehouse-inline-spec__input"
-                  placeholder="L"
-                  aria-label="Length cm"
-                  value={productForm.dim_length}
-                  onChange={(e) => setProductForm((f) => ({ ...f, dim_length: e.target.value }))}
-                />
+              <span className="warehouse-inline-spec__dims warehouse-inline-spec__dims--labeled" role="group" aria-labelledby="wh-farm-dims-label">
+                <span className="warehouse-inline-spec__dim-cell">
+                  <span className="warehouse-inline-spec__dim-tag">L</span>
+                  <input
+                    id="wh-farm-dim-l"
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="warehouse-inline-spec__input warehouse-inline-spec__input--dim"
+                    placeholder="Length"
+                    aria-label="Length cm"
+                    value={productForm.dim_length}
+                    onChange={(e) => setProductForm((f) => ({ ...f, dim_length: e.target.value }))}
+                  />
+                </span>
                 <span className="warehouse-inline-spec__sep" aria-hidden>×</span>
-                <input
-                  id="wh-farm-dim-w"
-                  type="number"
-                  min="0"
-                  step="any"
-                  className="warehouse-inline-spec__input"
-                  placeholder="W"
-                  aria-label="Width cm"
-                  value={productForm.dim_width}
-                  onChange={(e) => setProductForm((f) => ({ ...f, dim_width: e.target.value }))}
-                />
+                <span className="warehouse-inline-spec__dim-cell">
+                  <span className="warehouse-inline-spec__dim-tag">W</span>
+                  <input
+                    id="wh-farm-dim-w"
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="warehouse-inline-spec__input warehouse-inline-spec__input--dim"
+                    placeholder="Width"
+                    aria-label="Width cm"
+                    value={productForm.dim_width}
+                    onChange={(e) => setProductForm((f) => ({ ...f, dim_width: e.target.value }))}
+                  />
+                </span>
                 <span className="warehouse-inline-spec__sep" aria-hidden>×</span>
-                <input
-                  id="wh-farm-dim-h"
-                  type="number"
-                  min="0"
-                  step="any"
-                  className="warehouse-inline-spec__input"
-                  placeholder="H"
-                  aria-label="Height cm"
-                  value={productForm.dim_height}
-                  onChange={(e) => setProductForm((f) => ({ ...f, dim_height: e.target.value }))}
-                />
-                <span className="warehouse-inline-spec__unit">cm</span>
+                <span className="warehouse-inline-spec__dim-cell">
+                  <span className="warehouse-inline-spec__dim-tag">H</span>
+                  <input
+                    id="wh-farm-dim-h"
+                    type="number"
+                    min="0"
+                    step="any"
+                    className="warehouse-inline-spec__input warehouse-inline-spec__input--dim"
+                    placeholder="Height"
+                    aria-label="Height cm"
+                    value={productForm.dim_height}
+                    onChange={(e) => setProductForm((f) => ({ ...f, dim_height: e.target.value }))}
+                  />
+                </span>
               </span>
               <p className="warehouse-field-hint">
-                Optional. Saved on the farm catalog product (Farm, PEP, Lubambe, Factory, Exterior Room). Total m³ on the list uses these × qty in stock.
+                Saved when you create or save the product. List total m³ = L × W × H × stock on hand.
               </p>
             </div>
           ) : null}

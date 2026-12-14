@@ -1400,6 +1400,7 @@ export default function FarmWarehouse1Page({
                       stockQty={volumeQty}
                       volumeQtyUnit={boxed ? 'boxes' : 'in stock'}
                       canEdit={canIncreaseFarmStock}
+                      showDimFieldLabels
                       onUpdated={handleAssemblyDimsUpdated}
                       onError={(msg) => setError(msg || 'Failed to save dimensions')}
                     />

@@ -204,7 +204,7 @@ export default function ProductionAdminPage() {
           <Link to="/production-report" className="report-link production-admin-report-link">
             Production Report
           </Link>
-          <button type="button" className="report-link" onClick={load} disabled={loading}>
+          <button type="button" className="report-link production-admin-refresh-btn" onClick={load} disabled={loading}>
             Refresh
           </button>
         </div>

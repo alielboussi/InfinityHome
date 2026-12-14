@@ -57,6 +57,7 @@ export default function CarpentryWarehouseStockPage({
   const [materialName, setMaterialName] = useState('');
   const [materialSku, setMaterialSku] = useState(() => generateRandomWarehouseSku16());
   const [createQty, setCreateQty] = useState('1');
+  const [createMinQty, setCreateMinQty] = useState('');
   const [createUom, setCreateUom] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [qtyDrafts, setQtyDrafts] = useState({});
@@ -124,6 +125,7 @@ export default function CarpentryWarehouseStockPage({
           sku: asm.family_sku || '—',
           name: asm.name || aid,
           default_uom: parseStoreroomMaterialMeta(asm).default_uom,
+          min_qty: parseStoreroomMaterialMeta(asm).min_qty || 0,
           dim_length: asm.dim_length,
           dim_width: asm.dim_width,
           dim_height: asm.dim_height,
@@ -217,6 +219,7 @@ export default function CarpentryWarehouseStockPage({
       name: String(row.name || ''),
       uom: String(row.default_uom || defaultUom || ''),
       qty: String(qtyDrafts[id] ?? row.quantity ?? ''),
+      minQty: row.min_qty ? String(row.min_qty) : '',
     });
   };
 
@@ -239,6 +242,7 @@ export default function CarpentryWarehouseStockPage({
         family_sku: editDraft.sku.trim().toUpperCase(),
         default_uom: editDraft.uom,
         quantity: editDraft.qty,
+        min_qty: editDraft.minQty,
         apply_to_same_sku: true,
       });
       const count = result?.updated_assembly_ids?.length || 1;
@@ -351,6 +355,7 @@ export default function CarpentryWarehouseStockPage({
         location_id: locationId,
         quantity: createQty,
         default_uom: createUom,
+        min_qty: createMinQty,
         ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
       });
       if (result?.linked_existing_storeroom_material) {
@@ -359,6 +364,7 @@ export default function CarpentryWarehouseStockPage({
       setMaterialName('');
       setMaterialSku(generateRandomWarehouseSku16());
       setCreateQty('1');
+      setCreateMinQty('');
       setCreateUom(defaultUom || '');
       setSkuLinkHint('');
       await load();
@@ -449,7 +455,7 @@ export default function CarpentryWarehouseStockPage({
       {!embedInHub ? <BackToDashboard /> : null}
       {!embedInHub ? <h1 style={{ marginTop: 16 }}>{pageTitle}</h1> : null}
       <p style={{ color: 'var(--kitwe-muted, #64748b)', marginBottom: 16, maxWidth: 720 }}>
-        Create raw materials here (name, SKU, qty, UOM). The same SKU on another storeroom links to the
+        Create raw materials here (name, SKU, qty, min qty, UOM). The same SKU on another storeroom links to the
         existing material and sets stock there (one material record, qty per storeroom). Define UOMs first under
         {' '}
         <strong>Materials → Units of measure</strong>
@@ -556,6 +562,16 @@ export default function CarpentryWarehouseStockPage({
               onChange={(e) => setCreateQty(e.target.value)}
               placeholder="Opening qty at this storeroom"
               required
+            />
+            <input
+              type="number"
+              min={0}
+              step="1"
+              className="kitwe-form-control kitwe-form-control--qty"
+              value={createMinQty}
+              onChange={(e) => setCreateMinQty(e.target.value)}
+              placeholder="Min qty (alert)"
+              title="When total on-hand reaches this qty, WhatsApp a personal number (set later)"
             />
             <select
               className="kitwe-form-control"
@@ -665,6 +681,7 @@ export default function CarpentryWarehouseStockPage({
             <col className="kitwe-col-product" />
             <col className="kitwe-col-uom" />
             <col className="kitwe-col-qty" />
+            <col className="kitwe-col-min-qty" />
             <col className="kitwe-col-actions" />
           </colgroup>
           <thead>
@@ -673,6 +690,7 @@ export default function CarpentryWarehouseStockPage({
               <th className="col-product col-material">Material</th>
               <th className="col-uom">UOM</th>
               <th className="col-qty">Qty on hand</th>
+              <th className="col-min-qty">Min qty</th>
               <th className="col-actions" aria-label="Actions" />
             </tr>
           </thead>
@@ -737,7 +755,7 @@ export default function CarpentryWarehouseStockPage({
                   </td>
                   <td className="col-qty">
                     {isAllRooms ? (
-                      <div className="farm-warehouse-qty-lines">
+                      <div className={`farm-warehouse-qty-lines${row.min_qty > 0 && row.quantity <= row.min_qty ? ' is-low-stock' : ''}`}>
                         {storerooms.map((room) => {
                           const qty = Math.max(0, Number(row.qty_by_location?.[room.id]) || 0);
                           if (qty <= 0) return null;
@@ -765,11 +783,26 @@ export default function CarpentryWarehouseStockPage({
                         type="number"
                         min={0}
                         step="any"
-                        className="kitwe-form-control kitwe-form-control--qty"
+                        className={`kitwe-form-control kitwe-form-control--qty${row.min_qty > 0 && row.quantity <= row.min_qty ? ' is-low-stock' : ''}`}
                         value={qtyDrafts[id] ?? String(row.quantity)}
                         onChange={(e) => setQtyDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
                         disabled={Boolean(editingId)}
                       />
+                    )}
+                  </td>
+                  <td className="col-min-qty">
+                    {isEditing ? (
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        className="kitwe-form-control kitwe-form-control--qty"
+                        value={editDraft.minQty}
+                        onChange={(e) => setEditDraft((d) => ({ ...d, minQty: e.target.value }))}
+                        title="Alert when total on-hand reaches this qty"
+                      />
+                    ) : (
+                      row.min_qty > 0 ? row.min_qty : '—'
                     )}
                   </td>
                   <td className="col-actions">
@@ -827,7 +860,7 @@ export default function CarpentryWarehouseStockPage({
               );
             }) : (
               <tr>
-                <td colSpan={5} className="kitwe-empty-hint">
+                <td colSpan={6} className="kitwe-empty-hint">
                   {loading ? '…' : 'No materials yet — create one above or set stock for an existing material.'}
                 </td>
               </tr>
