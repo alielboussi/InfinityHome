@@ -68,6 +68,7 @@ import {
 import {
   FARM_DELIVERY_ROUTE_KEYS,
   FARM_DELIVERY_ROUTE_LABELS,
+  farmProductHasNoDeliveryRoutes,
   normalizeFarmDeliveryRoutes,
   readFarmDeliveryRoutes,
 } from './utils/farmDeliveryRoutes';
@@ -150,6 +151,7 @@ export default function FarmWarehouse1Page({
   const [assemblyById, setAssemblyById] = useState(() => buildAssemblyMapFromCatalog(initialCatalog));
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [unroutedFilter, setUnroutedFilter] = useState(false);
   const [categories, setCategories] = useState(() => initialCatalog?.categories || []);
   const [stockEditById, setStockEditById] = useState({});
   const [catalogEditById, setCatalogEditById] = useState({});
@@ -346,6 +348,13 @@ export default function FarmWarehouse1Page({
         || sku.includes(q)
         || cat.includes(q);
       if (!matchesSearch) return false;
+      if (unroutedFilter) {
+        const draft = routeEditById[aid];
+        const noRoutes = Array.isArray(draft)
+          ? normalizeFarmDeliveryRoutes(draft).length === 0
+          : farmProductHasNoDeliveryRoutes({ ...asm, ...source });
+        if (!noRoutes) return false;
+      }
       if (listed) return true;
       return Boolean(q) && !qtyZeroActive;
     });
@@ -356,6 +365,8 @@ export default function FarmWarehouse1Page({
     categoryFilter,
     categoryName,
     rows,
+    routeEditById,
+    unroutedFilter,
     activeWarehouse.id,
     isAllWarehouses,
     farmLocationId,
@@ -1204,13 +1215,13 @@ export default function FarmWarehouse1Page({
 
       {loading ? <p>Loading…</p> : null}
 
-      {!loading && (search.trim() || categoryFilter) && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
+      {!loading && (search.trim() || categoryFilter || unroutedFilter) && filteredStockFamilyGroups.length === 0 && stockFamilyGroups.length > 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
-          No farm products match your search or category.
+          No farm products match your search, category, or routes filter.
         </p>
       ) : null}
 
-      {!loading && !search.trim() && !categoryFilter && stockFamilyGroups.length === 0 ? (
+      {!loading && !search.trim() && !categoryFilter && !unroutedFilter && stockFamilyGroups.length === 0 ? (
         <p className="kitwe-empty-hint" style={{ marginTop: 8 }}>
           {readOnly
             ? 'No farm products yet.'
@@ -1275,8 +1286,9 @@ export default function FarmWarehouse1Page({
             <div
               className={`kitwe-catalog-product-rows__header kitwe-catalog-product-rows__header--floor2 kitwe-catalog-product-rows__header--farm-cat${
                 showFarmActions ? '' : ' kitwe-catalog-product-rows__header--floor2-readonly'
-              }${canPrintLabels ? ' kitwe-catalog-product-rows__header--farm-bulk' : ''}`}
-              aria-hidden
+              }${canPrintLabels ? ' kitwe-catalog-product-rows__header--farm-bulk' : ''}${
+                unroutedFilter ? ' kitwe-catalog-product-rows__header--unrouted' : ''
+              }`}
             >
               {canPrintLabels ? <span className="kitwe-catalog-product-rows__header-bulk" /> : null}
               <span>Photo</span>
@@ -1284,7 +1296,15 @@ export default function FarmWarehouse1Page({
               <span>Product</span>
               <span>Category</span>
               <span>Color #</span>
-              <span>Routes</span>
+              <button
+                type="button"
+                className={`kitwe-catalog-header-filter${unroutedFilter ? ' is-on' : ''}`}
+                aria-pressed={unroutedFilter}
+                title={unroutedFilter ? 'Show all products' : 'Show products with no routes selected'}
+                onClick={() => setUnroutedFilter((on) => !on)}
+              >
+                Routes
+              </button>
               <span>Stock on hand</span>
               {showFarmActions ? <span>Actions</span> : null}
             </div>

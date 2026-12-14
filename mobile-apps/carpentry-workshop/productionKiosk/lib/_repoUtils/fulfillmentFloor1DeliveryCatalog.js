@@ -79,7 +79,7 @@ export function filterFulfillmentFloor1DeliveryProducts(catalog) {
 
     if (isCompleteCatalogProduct(assembly, pktList)) return true;
     if (assemblyUsesPacketBom(assembly) && pktList.length > 0) return true;
-    return false;
+    return true;
   }).map((assembly) => mapDeliveryRow(
     assembly,
     packetsByAssembly,

@@ -243,6 +243,7 @@ assert(farmSave.includes('row.dim_length = dimLength'), 'farm product save persi
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
 assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 1/Floor 2 routes');
+assert(farmPage.includes('unroutedFilter'), 'clicking Routes header filters products with no routes selected');
 const farmRoutesSrc = fs.readFileSync(path.join(root, 'src/utils/farmDeliveryRoutes.js'), 'utf8');
 assert(farmRoutesSrc.includes("'floor1'"), 'farm routes include Floor 1');
 assert(farmRoutesSrc.includes('farmProductHasFloor1Route'), 'farm Floor 1 route helper for warehouse list');

@@ -153,6 +153,15 @@ export default function Floor1ProductsScreen({ navigation }) {
       rows = rows.filter((a) => {
         if (String(a.name || '').toLowerCase().includes(qLower)) return true;
         if (String(a.family_sku || '').toLowerCase().includes(qLower)) return true;
+        const colorBlob = [
+          ...(Array.isArray(catalog?.assemblyColors) ? catalog.assemblyColors : []),
+        ].filter((row) => String(row.assembly_id) === String(a.id))
+          .map((row) => {
+            const color = (catalog?.colors || []).find((c) => String(c.id) === String(row.color_id));
+            return String(color?.name || '').toLowerCase();
+          })
+          .join(' ');
+        if (colorBlob.includes(qLower)) return true;
         const cat = categoryName(a.category_id, a);
         if (cat.toLowerCase().includes(qLower)) return true;
         const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(a.family_sku));
@@ -160,7 +169,7 @@ export default function Floor1ProductsScreen({ navigation }) {
       });
     }
     return [...rows].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
-  }, [products, selectedCategoryIds, categoryIndex, search, categoryName]);
+  }, [products, selectedCategoryIds, categoryIndex, search, categoryName, catalog]);
 
   const toggleCategoryFilterId = (id) => {
     setSelectedCategoryIds((prev) => {

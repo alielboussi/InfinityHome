@@ -34,6 +34,10 @@ import {
 } from '../lib/deliveryWarehouseCatalog';
 import { resolveDeliveryCatalogScan } from '../lib/deliveryScanResolve';
 import {
+  createWarehouseDeliveryNameFormatter,
+  warehouseDeliveryColorContextFromCatalog,
+} from '../lib/_repoUtils/warehouseDeliveryDisplayName';
+import {
   hasIncompletePacketCartonBom,
   isFinishedProductWithoutPacketBom,
   isSetAssembly as isWarehouseSetAssembly,
@@ -117,11 +121,31 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   groupsRef.current = groups;
 
   const allAssemblies = catalog?.assemblies || [];
+  const deliveryNameFormatter = useMemo(
+    () => createWarehouseDeliveryNameFormatter(warehouseDeliveryColorContextFromCatalog(catalog) || {}),
+    [catalog],
+  );
   const deliveryAssemblies = useMemo(
-    () => (isFarmFlow
-      ? filterAssembliesForDeliveryFloor2Farm(catalog)
-      : filterAssembliesForDeliveryFloor1Only(catalog)),
-    [catalog, isFarmFlow],
+    () => {
+      const list = isFarmFlow
+        ? filterAssembliesForDeliveryFloor2Farm(catalog)
+        : filterAssembliesForDeliveryFloor1Only(catalog);
+      const colorCatalogById = new Map((catalog?.colors || []).map((c) => [String(c.id), c]));
+      const colorsByAssembly = new Map();
+      (catalog?.assemblyColors || []).forEach((row) => {
+        const color = colorCatalogById.get(String(row.color_id));
+        if (!color) return;
+        const key = String(row.assembly_id);
+        if (!colorsByAssembly.has(key)) colorsByAssembly.set(key, []);
+        colorsByAssembly.get(key).push(String(color.name || '').trim());
+      });
+      return list.map((a) => ({
+        ...a,
+        _displayName: deliveryNameFormatter.displayName(a.name, a.id),
+        _colorNames: colorsByAssembly.get(String(a.id)) || [],
+      }));
+    },
+    [catalog, isFarmFlow, deliveryNameFormatter],
   );
   const deliveryAssemblyIds = useMemo(
     () => new Set(deliveryAssemblies.map((a) => String(a.id))),
@@ -137,11 +161,9 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   );
 
   const filtered = useMemo(() => {
-    const limit = isFarmFlow ? 80 : 25;
+    const limit = isFarmFlow ? 80 : 80;
     const q = String(search || '').trim();
-    if (isFarmFlow && !q) {
-      return deliveryAssemblies.slice(0, limit);
-    }
+    if (!q) return deliveryAssemblies.slice(0, limit);
     return filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
   }, [deliveryAssemblies, search, isFarmFlow]);
 
@@ -1122,20 +1144,34 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
           </Pressable>
         </View>
 
-        {!draftAssemblyId && !draftSetId && !isFarmFlow && search.trim().length > 0 && filtered.length > 0 ? (
+        {!draftAssemblyId && !draftSetId && !isFarmFlow && filtered.length > 0 ? (
           <View style={kiosk.listGroup}>
-            {filtered.map((a, index) => (
+            {filtered.map((a, index) => {
+              const title = String(a?._displayName || a?.name || '').trim() || '—';
+              const sku = String(a?.family_sku || a?.metadata?.family_sku || '').trim();
+              const colors = (Array.isArray(a?._colorNames) ? a._colorNames : [])
+                .map((c) => String(c || '').trim())
+                .filter(Boolean)
+                .join(', ');
+              const metaBits = [sku, colors].filter(Boolean);
+              return (
               <Pressable
                 key={a.id}
                 style={[kiosk.listItem, index === filtered.length - 1 && kiosk.listItemLast]}
                 onPress={() => selectAssemblyForDraft(a)}
               >
                 <Text style={[kiosk.listItemText, { textAlign }]}>
-                  {String(a?.name || '').trim() || '—'}
+                  {title}
                   {isWarehouseSetAssembly(a) ? ' (Set)' : ''}
                 </Text>
+                {metaBits.length ? (
+                  <Text style={[kiosk.metaLine, { textAlign, marginTop: 4, marginBottom: 0 }]}>
+                    {metaBits.join(' · ')}
+                  </Text>
+                ) : null}
               </Pressable>
-            ))}
+              );
+            })}
           </View>
         ) : null}
           </>

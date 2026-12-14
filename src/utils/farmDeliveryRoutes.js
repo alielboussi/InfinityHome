@@ -38,6 +38,11 @@ export function normalizeFarmDeliveryRoutes(raw) {
   return out;
 }
 
+/** True when no Kitwe/Factory/Floor chips are checked (legacy “all destinations”). */
+export function farmProductHasNoDeliveryRoutes(row) {
+  return readFarmDeliveryRoutes(row).length === 0;
+}
+
 export function readFarmDeliveryRoutes(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   const nested = row?.assembly && typeof row.assembly === 'object' ? row.assembly : null;

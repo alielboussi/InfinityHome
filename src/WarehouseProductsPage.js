@@ -434,6 +434,13 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
 
     if (String(assembly.name || '').toLowerCase().includes(qLower)) return true;
     if (cat.includes(qLower)) return true;
+    const colorIds = (assemblyColors || [])
+      .filter((row) => String(row.assembly_id) === String(assembly.id))
+      .map((row) => String(row.color_id));
+    if ((variantColors || []).some((c) => (
+      colorIds.includes(String(c.id))
+      && String(c.name || '').toLowerCase().includes(qLower)
+    ))) return true;
     if (String(assembly.family_sku || '').toLowerCase().includes(qLower)) return true;
     if (keysOverlap(assembly.family_sku, qProductKeys, normalizeWarehouseProductSku)) return true;
     return pktList.some(
@@ -441,7 +448,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         || String(p.sku || '').toLowerCase().includes(qLower)
         || keysOverlap(p.sku, qPacketKeys, normalizeWarehousePacketScan),
     );
-  }, [packetsByAssembly, categoryName]);
+  }, [packetsByAssembly, categoryName, assemblyColors, variantColors]);
 
   const warehouseCatalogProducts = useMemo(() => {
     if (isSetsView) {

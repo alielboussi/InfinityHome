@@ -38,7 +38,6 @@ function warehouseProductsCatalogContext(catalog) {
 function floor1OnHandQty(assembly, ctx, catalog) {
   const id = String(assembly?.id || '');
   const mapped = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
-  if (mapped > 0) return mapped;
   const locId = String(catalog?.warehouseLocationId || FACTORY_LOCATION_ID).trim();
   let fromInv = 0;
   (catalog?.assemblyInventory || []).forEach((row) => {
@@ -46,7 +45,7 @@ function floor1OnHandQty(assembly, ctx, catalog) {
     if (locId && String(row.location_id) !== locId) return;
     fromInv = Math.max(fromInv, Math.floor(Number(row.quantity) || 0));
   });
-  return fromInv;
+  return Math.max(mapped, fromInv);
 }
 
 function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
@@ -62,9 +61,8 @@ function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
     }
   }
 
-  if (isSetAssembly(assembly)) return false;
-
   const floor1Qty = floor1OnHandQty(assembly, ctx, catalog);
+  if (isSetAssembly(assembly)) return floor1Qty > 0;
   if (floor1Qty <= 0) return false;
 
   // Any Floor 1 on-hand product SKU (including factory set components / incomplete carton BOM).

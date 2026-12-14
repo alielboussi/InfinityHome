@@ -3,6 +3,7 @@ import {
   isWarehousePacketCartonSku,
   normalizeWarehouseProductSku,
   resolvePacketFromScan,
+  warehouseSkuScanMatchesStored,
 } from '../shared/warehouseScanResolver';
 import { isFinishedProductWithoutPacketBom } from '../shared/warehouseCatalogProductCompleteness';
 import {
@@ -18,6 +19,10 @@ function resolveAssemblyFromScanCandidates(candidates, assemblies) {
       .filter((a) => a && typeof a === 'object')
       .find((a) => {
         const metaSku = String(a?.metadata?.family_sku || a?.metadata?.floor1_temp_family_sku || '').trim();
+        if (warehouseSkuScanMatchesStored(candidate, a.family_sku)
+          || (metaSku && warehouseSkuScanMatchesStored(candidate, metaSku))) {
+          return true;
+        }
         const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(a.family_sku));
         const extra = metaSku ? expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(metaSku)) : new Set();
         for (const key of productKeys) {

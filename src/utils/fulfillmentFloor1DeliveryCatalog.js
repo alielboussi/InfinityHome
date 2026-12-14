@@ -77,9 +77,10 @@ export function filterFulfillmentFloor1DeliveryProducts(catalog) {
     const onHand = Math.max(0, Number(assemblyWarehouseQty[id] ?? 0));
     if (onHand <= 0) return false;
 
+    // On-hand Floor 1 SKUs are deliverable (set leftovers / incomplete carton BOM do not hide them).
     if (isCompleteCatalogProduct(assembly, pktList)) return true;
     if (assemblyUsesPacketBom(assembly) && pktList.length > 0) return true;
-    return false;
+    return true;
   }).map((assembly) => mapDeliveryRow(
     assembly,
     packetsByAssembly,
@@ -94,8 +95,15 @@ export function filterFulfillmentFloor1DeliveryProducts(catalog) {
 export function searchFulfillmentDeliveryProducts(productRows, rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();
   if (!q) return productRows.slice(0, 40);
-  return productRows.filter(({ assembly }) => (
-    String(assembly.name || '').toLowerCase().includes(q)
-      || String(assembly.family_sku || '').toLowerCase().includes(q)
-  )).slice(0, 40);
+  return productRows.filter(({ assembly }) => {
+    const hay = [
+      assembly.name,
+      assembly._displayName,
+      assembly.family_sku,
+      assembly.category_name,
+      ...(Array.isArray(assembly._colorNames) ? assembly._colorNames : []),
+    ].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q)
+      || String(assembly.family_sku || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(q.replace(/[^a-z0-9]/g, ''));
+  }).slice(0, 40);
 }

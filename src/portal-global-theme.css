@@ -8,7 +8,7 @@
  */
 
 /* —— Typography: Arial 12 bold on every portal action —— */
-body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit),
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit),
 body.enterprise-theme input[type="button"],
 body.enterprise-theme input[type="submit"],
 body.enterprise-theme input[type="reset"],
@@ -31,7 +31,7 @@ body.enterprise-theme .label-refresh-btn,
 body.enterprise-theme .label-category-bulk-btn,
 body.enterprise-theme .product-form-btn,
 body.enterprise-theme .warehouse-catalog-page button[type="button"]:not(.warehouse-assembly-thumb):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.warehouse-assembly-card__expand),
-body.enterprise-theme .kitwe-catalog-page button[type="button"]:not(.farm-delivery-route-chip):not(.warehouse-assembly-thumb):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link),
+body.enterprise-theme .kitwe-catalog-page button[type="button"]:not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link),
 body.enterprise-theme .allsales-edit-btn,
 body.enterprise-theme .allsales-cancel-btn,
 body.enterprise-theme .allsales-pdf-btn,
@@ -50,7 +50,7 @@ body.enterprise-theme .layby-modal-actions .pos-modal-btn-secondary {
 }
 
 /* —— Default button chrome (matches POS “+ Customer”) —— */
-body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
   background: var(--brand-primary) !important;
   background-image: none !important;
   border: 1px solid var(--brand-primary-hover) !important;
@@ -63,14 +63,14 @@ body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit):hover {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit):hover {
   background: var(--brand-primary-hover) !important;
   border-color: var(--brand-primary-dark) !important;
   color: var(--brand-on-primary) !important;
   transform: none !important;
 }
 
-body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit):disabled {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit):disabled {
   opacity: 0.55 !important;
   cursor: not-allowed !important;
 }

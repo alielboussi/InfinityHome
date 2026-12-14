@@ -49,9 +49,29 @@ const printModalSrc = fs.readFileSync(printModalPath, 'utf8');
 
 assert(filterSrc.includes('filterAssembliesForDeliveryWarehouse'), 'filter export missing');
 assert(filterSrc.includes('isCompleteCatalogProduct'), 'must use complete catalog rule');
-assert(filterSrc.includes('if (isSetAssembly(assembly)) return false'), 'delivery must scan product SKUs, not sets');
+assert(filterSrc.includes('if (isSetAssembly(assembly)) return floor1Qty > 0'), 'Floor 1 delivery search must list on-hand sets with SKU/color');
+assert(
+  kitweSrc.includes('family_sku') && kitweSrc.includes('_colorNames'),
+  'Floor 1 send search cards must show SKU and color',
+);
 assert(!filterSrc.includes('leftoverById'), 'delivery must not hide Floor 1 SKUs as set leftovers');
 assert(filterSrc.includes('floor1OnHandQty'), 'delivery must use Floor 1 on-hand (not leftover) qty');
+assert(
+  kitweSrc.includes('!draftAssemblyId && !draftSetId && !isFarmFlow && filtered.length > 0'),
+  'Floor 1 send must list on-hand products without requiring a search first',
+);
+assert(
+  kitweSrc.includes('_displayName'),
+  'Floor 1 send must show product color in the name',
+);
+const searchPath = firstExistingPath([
+  'mobile-apps/warehouse-delivery/deliveryKit/lib/deliveryCatalogSearch.js',
+  'mobile-apps/warehouse-upholstery/lib/deliveryCatalogSearch.js',
+]);
+assert(searchPath, 'deliveryCatalogSearch.js missing');
+const searchSrc = fs.readFileSync(searchPath, 'utf8');
+assert(searchSrc.includes('_colorNames'), 'delivery search must include product colors');
+assert(searchSrc.includes('warehouseSkuScanMatchesStored'), 'delivery search must match Code 128 family SKUs');
 assert(filterSrc.includes('assemblyInventory'), 'delivery must fall back to assembly inventory on-hand');
 
 const floor1ScreenPath = path.join(root, 'mobile-apps/warehouse-upholstery/screens/Floor1ProductsScreen.js');
