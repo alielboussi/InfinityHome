@@ -112,8 +112,8 @@
     border: 1px solid #bbf7d0 !important;
   }
 
-  body.enterprise-theme button:disabled,
-  body.enterprise-theme button[disabled] {
+  body.enterprise-theme button:disabled:not(.pos-product-btn),
+  body.enterprise-theme button[disabled]:not(.pos-product-btn) {
     background: var(--navy-disabled-bg) !important;
     color: var(--navy-disabled-text) !important;
     border-color: var(--navy-border) !important;

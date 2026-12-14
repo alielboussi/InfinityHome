@@ -51,6 +51,16 @@ assert(filterSrc.includes('filterAssembliesForDeliveryWarehouse'), 'filter expor
 assert(filterSrc.includes('isCompleteCatalogProduct'), 'must use complete catalog rule');
 assert(filterSrc.includes('if (isSetAssembly(assembly)) return false'), 'delivery must scan product SKUs, not sets');
 assert(!filterSrc.includes('leftoverById'), 'delivery must not hide Floor 1 SKUs as set leftovers');
+assert(filterSrc.includes('floor1OnHandQty'), 'delivery must use Floor 1 on-hand (not leftover) qty');
+assert(filterSrc.includes('assemblyInventory'), 'delivery must fall back to assembly inventory on-hand');
+
+const floor1ScreenPath = path.join(root, 'mobile-apps/warehouse-upholstery/screens/Floor1ProductsScreen.js');
+assert(fs.existsSync(floor1ScreenPath), 'upholstery Floor1ProductsScreen required');
+const floor1Src = fs.readFileSync(floor1ScreenPath, 'utf8');
+assert(
+  floor1Src.includes('floorQty(assemblyWarehouseQty, id) > 0'),
+  'upholstery Floor 1 must list products with Floor 1 on-hand even if carton BOM is incomplete',
+);
 assert(filterSrc.includes('assemblyUsesPacketBom'), 'must allow warehouse packet BOM products');
 assert(filterSrc.includes('factory-warehouse-flow'), 'must reference flow doc');
 assert(filterSrc.includes('FACTORY_LOCATION_ID'), 'delivery filter must pin Floor 1 factory location');
@@ -89,6 +99,11 @@ assert(
 assert(
   mobileCatalogSrc.includes('floor2LocationId'),
   'catalog-list must expose floor2LocationId for delivery Floor 2 rejection',
+);
+const stockSrc = fs.readFileSync(path.join(root, 'src/utils/warehouseCatalogStock.js'), 'utf8');
+assert(
+  !stockSrc.includes('assemblyWarehouseQty[id] = 0'),
+  'catalog-list must not zero Floor 1 on-hand for incomplete carton BOMs',
 );
 
 assert(printSrc.includes('DELIVERY_PRINT_TIMEOUT_MS = 90_000'), 'print must wait for Epson Email Print');

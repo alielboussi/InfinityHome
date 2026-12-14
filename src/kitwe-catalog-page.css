@@ -736,6 +736,36 @@ body.enterprise-theme .kitwe-catalog-page button.kitwe-set-component-link:hover 
   flex: 0 1 180px;
 }
 
+.kitwe-form-field--price {
+  flex: 0 1 140px;
+}
+
+.kitwe-form-field--image {
+  flex: 1 1 220px;
+}
+
+.kitwe-form-control--file {
+  padding: 8px 10px;
+}
+
+.kitwe-create-image-preview {
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--kitwe-border, #cbd5e1);
+  background: #fff;
+  flex: 0 0 72px;
+  align-self: flex-end;
+}
+
+.kitwe-create-image-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .kitwe-create-panel .kitwe-form-control {
   width: 100%;
   margin: 0;

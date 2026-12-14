@@ -16,6 +16,8 @@ import {
   resolveRetailProductForAssembly,
 } from './kitweAssemblyRetailPricing';
 import { buildProductLocationPriceMap } from './locationPricing';
+import { normalizeCatalogNameForLabel } from './priceLabelFormatters';
+import { normalizeWarehouseProductSku } from './warehouseScanResolver';
 
 /**
  * Warehouse assemblies with Kitwe assembly_inventory — same eligibility as /kitwe-products (not Floor 1/2 catalog).
@@ -52,7 +54,14 @@ export async function fetchKitweWarehousePosCatalog(locationId, options = {}) {
   const assemblyById = new Map((assemblies || []).map((a) => [String(a.id), a]));
 
   const eligibleProducts = filterKitweCatalogProducts(assemblies, inv, setItems);
+  const kitweSetAssemblies = listKitweWarehouseSets(assemblies, setItems, inv);
+  const setAssemblyIds = new Set(kitweSetAssemblies.map((a) => String(a.id)));
+  const setSkus = new Set(
+    kitweSetAssemblies.map((a) => posCatalogSkuKey({ sku: a.family_sku })).filter(Boolean),
+  );
   eligibleProducts.forEach((a) => {
+    if (setAssemblyIds.has(String(a.id))) return;
+    if (setSkus.has(posCatalogSkuKey({ sku: a.family_sku }))) return;
     const stock = qtyByAssembly.get(String(a.id)) || 0;
     if (stock <= 0) return;
     products.push(applyKitweAssemblyPosPricing({
@@ -66,7 +75,7 @@ export async function fetchKitweWarehousePosCatalog(locationId, options = {}) {
     }));
   });
 
-  listKitweWarehouseSets(assemblies, setItems, inv).forEach((setAsm) => {
+  kitweSetAssemblies.forEach((setAsm) => {
     const buildable = computeKitweSetBuildableQty(setAsm.id, setItems, qtyByAssembly);
     if (buildable <= 0) return;
     const kitweComponents = expandWarehouseSetItemsRows(setItems || [])
@@ -127,8 +136,21 @@ export function mergePosCatalogProducts(legacyProducts, kitweWarehouseProducts) 
       .map((p) => String(p.retail_product_id || '').trim())
       .filter(Boolean),
   );
+  const kitweSkus = new Set(
+    (kitweWarehouseProducts || []).map(posCatalogSkuKey).filter(Boolean),
+  );
+  const kitweNames = new Set(
+    (kitweWarehouseProducts || []).map(posCatalogNameKey).filter(Boolean),
+  );
   const legacy = (legacyProducts || [])
     .filter((p) => !kitweRetailIds.has(String(p.id)))
+    .filter((p) => {
+      const sku = posCatalogSkuKey(p);
+      const name = posCatalogNameKey(p);
+      if (sku && kitweSkus.has(sku)) return false;
+      if (name && kitweNames.has(name)) return false;
+      return true;
+    })
     .map((p) => ({
       ...p,
       posCatalogSource: p.posCatalogSource || 'products_list',
@@ -138,6 +160,57 @@ export function mergePosCatalogProducts(legacyProducts, kitweWarehouseProducts) 
     posCatalogSource: p.posCatalogSource || 'kitwe_warehouse',
   }));
   return [...legacy, ...kitwe];
+}
+
+function posCatalogSkuKey(item) {
+  return String(
+    normalizeWarehouseProductSku(item?.sku || item?.family_sku || '') || '',
+  ).trim().toLowerCase();
+}
+
+function posCatalogNameKey(item) {
+  return normalizeCatalogNameForLabel(item?.combo_name || item?.name || '');
+}
+
+/**
+ * One POS card per SKU / set name: warehouse set wins over a product or Products List combo.
+ */
+export function dedupeKitwePosGrid(products, sets) {
+  const list = Array.isArray(sets) ? sets : [];
+  const kitweSets = list.filter(
+    (s) => s?.kitweWarehouseSet === true || s?.posCatalogSource === 'kitwe_warehouse',
+  );
+  const comboSets = list.filter((s) => !kitweSets.includes(s));
+
+  const occupiedSku = new Set(kitweSets.map(posCatalogSkuKey).filter(Boolean));
+  const occupiedName = new Set(kitweSets.map(posCatalogNameKey).filter(Boolean));
+
+  const productsOut = [];
+  const kitweFirst = [
+    ...(products || []).filter((p) => p?.posCatalogSource === 'kitwe_warehouse'),
+    ...(products || []).filter((p) => p?.posCatalogSource !== 'kitwe_warehouse'),
+  ];
+  for (const p of kitweFirst) {
+    const sku = posCatalogSkuKey(p);
+    const name = posCatalogNameKey(p);
+    if (sku && occupiedSku.has(sku)) continue;
+    if (name && occupiedName.has(name)) continue;
+    if (sku) occupiedSku.add(sku);
+    if (name) occupiedName.add(name);
+    productsOut.push(p);
+  }
+
+  const setsOut = [...kitweSets];
+  for (const s of comboSets) {
+    const sku = posCatalogSkuKey(s);
+    const name = posCatalogNameKey(s);
+    if (sku && occupiedSku.has(sku)) continue;
+    if (name && occupiedName.has(name)) continue;
+    if (sku) occupiedSku.add(sku);
+    if (name) occupiedName.add(name);
+    setsOut.push(s);
+  }
+  return { products: productsOut, sets: setsOut };
 }
 
 export async function fetchKitweSetComponentLines(setAssemblyId) {

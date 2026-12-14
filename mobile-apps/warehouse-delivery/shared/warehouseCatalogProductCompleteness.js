@@ -53,6 +53,7 @@ export function analyzeAssemblyPacketBom(packetCount, packets) {
 
 /** Finished qty from packet on-hand when BOM complete (not single-box finished receiving). */
 export function assemblyDerivesWarehouseStockFromPackets(assembly, pktList) {
+  if (assemblyUsesFinishedInventory(assembly)) return false;
   const bom = analyzeAssemblyPacketBom(assembly?.packet_count, pktList);
   if (!bom.isComplete || !(pktList || []).length) return false;
   if (assemblyUsesFinishedBoxReceiving(assembly, pktList)) return false;

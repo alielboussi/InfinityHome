@@ -39,7 +39,7 @@ import {
   upsertProductLocationPrices,
 } from './services/locationPricing';
 import { applySaleInventoryDeductionViaApi } from './utils/inventoryApi';
-import { fetchKitweWarehousePosCatalog, isKitwePosCatalogRow, mergePosCatalogProducts } from './utils/posKitweCatalog';
+import { dedupeKitwePosGrid, fetchKitweWarehousePosCatalog, isKitwePosCatalogRow, mergePosCatalogProducts } from './utils/posKitweCatalog';
 import { saveKitweAssemblyLocationPrice } from './utils/kitweAssemblyRetailPricing';
 import { filterProductsListCatalogProducts } from './utils/productsListKitweExclusion';
 import {
@@ -95,7 +95,7 @@ function PosCardImage({ imageUrl, alt }) {
           </div>
         </>
       ) : (
-        <div className="pos-product-thumb pos-product-thumb--placeholder" aria-hidden="true" />
+        <div className="pos-product-thumb pos-product-thumb--placeholder" aria-hidden="true">No image</div>
       )}
     </div>
   );
@@ -575,7 +575,7 @@ export default function POS({ isMobile = false }) {
     async function fetchProductsAndSets() {
       // Serve cached per-location snapshot instantly
       try {
-        const key = `pos:catalog:v2:${locationIdForFetch}`;
+        const key = `pos:catalog:v3:${locationIdForFetch}`;
         const snap = cacheGet(key);
         if (!cancelled && snap && snap.products && snap.sets) {
           setProducts((snap.products || []).filter((p) => isUuid(p?.id) || isKitwePosCatalogRow(p)));
@@ -763,8 +763,9 @@ export default function POS({ isMobile = false }) {
       const allSets = [...filteredSets, ...extraKitweSets].map((set) => (
         set.kitweWarehouseSet ? set : mapComboWithImage(set)
       ));
-      setSets(allSets);
-      setProducts(mergedProducts.map((p) => (
+      const deduped = dedupeKitwePosGrid(mergedProducts, allSets);
+      setSets(deduped.sets);
+      setProducts(deduped.products.map((p) => (
         isKitwePosCatalogRow(p) ? p : mapProductWithImage(p)
       )));
       // Build quick lookup of combo items enriched with names/SKUs for UI transparency
@@ -785,8 +786,8 @@ export default function POS({ isMobile = false }) {
       // Cache snapshot for this location to make next entry instant
       try {
         cacheSet(
-          `pos:catalog:v2:${locationIdForFetch}`,
-          { products: mergedProducts, sets: [...filteredSets, ...extraKitweSets] },
+          `pos:catalog:v3:${locationIdForFetch}`,
+          { products: deduped.products, sets: deduped.sets },
           2 * 60 * 1000,
         );
       } catch {}
@@ -2600,7 +2601,7 @@ export default function POS({ isMobile = false }) {
             <button
               key={product.id}
               type="button"
-              className="pos-product-btn"
+              className={`pos-product-btn${isUnavailable ? ' pos-product-btn--oos' : ''}`}
               onClick={() => handleProductClick(product)}
               onContextMenu={(e) => openProductContextMenu(e, product)}
               disabled={isUnavailable}
@@ -2692,24 +2693,24 @@ export default function POS({ isMobile = false }) {
               <td className="action-col pos-cart-action-col" style={{ padding: 4 }}>
                 <div className="pos-cart-action-grid">
                   <button
+                    type="button"
+                    className="pos-cart-action-btn pos-cart-action-btn--remove"
                     onClick={() => removeCartItem(idx)}
-                    style={{ fontSize: '0.95rem', padding: '6px 10px', height: 32, borderRadius: 6, fontWeight: 600, width: '50mm', maxWidth: '100%' }}
                   >
                     Remove
                   </button>
                   <button
                     type="button"
+                    className="pos-cart-action-btn pos-cart-action-btn--price"
                     onClick={() => openCustomPriceModal(idx, item.price)}
-                    style={{ fontSize: '0.95rem', padding: '6px 10px', height: 32, borderRadius: 6, fontWeight: 600, background: '#00b4d8', color: '#fff', border: 'none', width: '50mm', maxWidth: '100%' }}
                   >
                     Set Custom Price
                   </button>
                   {item.isSet && (
                     <button
                       type="button"
-                      className={item.kitweWarehouseSet ? 'pos-kitwe-components-btn' : ''}
+                      className={`pos-cart-action-btn${item.kitweWarehouseSet ? ' pos-kitwe-components-btn' : ''}`}
                       onClick={() => updateCartItem(idx, { showComponents: !item.showComponents })}
-                      style={{ fontSize: '0.95rem', padding: '6px 10px', height: 32, borderRadius: 6, fontWeight: 600 }}
                     >
                       {item.kitweWarehouseSet
                         ? (item.showComponents ? 'Hide components' : 'Set components')

@@ -96,6 +96,7 @@ export function analyzeAssemblyPacketBom(packetCount, packets) {
  * (e.g. 14/14), except single-box finished receiving (one packet × qty per box).
  */
 export function assemblyDerivesWarehouseStockFromPackets(assembly, pktList) {
+  if (String(assembly?.inventory_mode || '').toLowerCase() === 'finished') return false;
   const bom = analyzeAssemblyPacketBom(assembly?.packet_count, pktList);
   if (!bom.isComplete || !(pktList || []).length) return false;
   if (assemblyUsesFinishedBoxReceiving(assembly, pktList)) return false;

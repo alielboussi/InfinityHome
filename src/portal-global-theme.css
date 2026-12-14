@@ -8,7 +8,7 @@
  */
 
 /* —— Typography: Arial 12 bold on every portal action —— */
-body.enterprise-theme button,
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn),
 body.enterprise-theme input[type="button"],
 body.enterprise-theme input[type="submit"],
 body.enterprise-theme input[type="reset"],
@@ -50,7 +50,7 @@ body.enterprise-theme .layby-modal-actions .pos-modal-btn-secondary {
 }
 
 /* —— Default button chrome (matches POS “+ Customer”) —— */
-body.enterprise-theme button {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn) {
   background: var(--brand-primary) !important;
   background-image: none !important;
   border: 1px solid var(--brand-primary-hover) !important;
@@ -63,14 +63,14 @@ body.enterprise-theme button {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-body.enterprise-theme button:hover {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):hover {
   background: var(--brand-primary-hover) !important;
   border-color: var(--brand-primary-dark) !important;
   color: var(--brand-on-primary) !important;
   transform: none !important;
 }
 
-body.enterprise-theme button:disabled {
+body.enterprise-theme button:not(.pos-product-btn):not(.pos-cart-action-btn):disabled {
   opacity: 0.55 !important;
   cursor: not-allowed !important;
 }

@@ -9,6 +9,7 @@ import {
   saveWarehouseAssembly,
   WAREHOUSE_INVENTORY_MODE,
 } from './services/warehouseCatalog';
+import { fileToSquareCatalogImage } from './utils/squareCatalogImage';
 import { useWarehouseCatalogQuery, WAREHOUSE_CATALOG_QUERY_KEY } from './hooks/useWarehouseCatalogQuery';
 import { useQueryClient } from '@tanstack/react-query';
 import { KITWE_LOCATION_ID } from './constants/warehouseShowroomLocations';
@@ -93,6 +94,10 @@ export default function KitweProductsPage() {
   const [productSku, setProductSku] = useState('');
   const [productCategoryId, setProductCategoryId] = useState('');
   const [productKitweQty, setProductKitweQty] = useState('0');
+  const [productPrice, setProductPrice] = useState('');
+  const [productPromoPrice, setProductPromoPrice] = useState('');
+  const [productImageFile, setProductImageFile] = useState(null);
+  const [productImagePreview, setProductImagePreview] = useState('');
   const [productSaving, setProductSaving] = useState(false);
   const [stockDraft, setStockDraft] = useState({});
   const [nameDraft, setNameDraft] = useState({});
@@ -478,17 +483,28 @@ export default function KitweProductsPage() {
     setProductSaving(true);
     setError('');
     try {
+      let imageFile = productImageFile;
+      if (imageFile) {
+        imageFile = await fileToSquareCatalogImage(imageFile, undefined, { fit: 'contain' });
+      }
       await createKitwePortalProduct({
         name: productName,
         familySku: productSku,
         categoryId: productCategoryId,
         kitweQty: productKitweQty,
         warehouseLocationId,
+        price: productPrice,
+        promotionalPrice: productPromoPrice,
+        imageFile,
       });
       setProductName('');
       setProductSku(generateRandomWarehouseSku16());
       setProductCategoryId('');
       setProductKitweQty('0');
+      setProductPrice('');
+      setProductPromoPrice('');
+      setProductImageFile(null);
+      setProductImagePreview('');
       setShowCreateProduct(false);
       await refreshKitweCatalog();
     } catch (err) {
@@ -982,8 +998,55 @@ export default function KitweProductsPage() {
                 />
               </label>
             </div>
+            <div className="kitwe-create-form-row">
+              <label className="kitwe-form-field kitwe-form-field--price">
+                <span>Std price</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className="kitwe-form-control"
+                  value={productPrice}
+                  onChange={(e) => setProductPrice(e.target.value)}
+                  placeholder="0.00"
+                />
+              </label>
+              <label className="kitwe-form-field kitwe-form-field--price">
+                <span>Promo price</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  className="kitwe-form-control"
+                  value={productPromoPrice}
+                  onChange={(e) => setProductPromoPrice(e.target.value)}
+                  placeholder="optional"
+                />
+              </label>
+              <label className="kitwe-form-field kitwe-form-field--image">
+                <span>Product image</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="kitwe-form-control kitwe-form-control--file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setProductImageFile(file);
+                    setProductImagePreview((prev) => {
+                      if (prev) URL.revokeObjectURL(prev);
+                      return file ? URL.createObjectURL(file) : '';
+                    });
+                  }}
+                />
+              </label>
+              {productImagePreview ? (
+                <div className="kitwe-create-image-preview">
+                  <img src={productImagePreview} alt="Product preview" />
+                </div>
+              ) : null}
+            </div>
             <p style={{ fontSize: '0.9rem', color: 'var(--kitwe-muted, #94a3b8)', margin: '8px 0 12px' }}>
-              If this SKU already exists in Warehouse, it will not be duplicated — only Kitwe stock is set here.
+              If this SKU already exists in Warehouse, it will not be duplicated — Kitwe stock, prices, and photo are saved here.
             </p>
             <div className="kitwe-create-form-actions">
               <button type="submit" className="kitwe-btn-create-set" disabled={productSaving}>

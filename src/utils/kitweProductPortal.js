@@ -11,6 +11,7 @@ import {
   ensureWarehouseFloorInventoryZeros,
   saveWarehouseAssembly,
   setWarehouseAssemblyQuantity,
+  uploadWarehouseAssemblyImage,
   WAREHOUSE_INVENTORY_MODE,
 } from '../services/warehouseCatalog';
 import { isFarmCatalogAssembly } from './farmWarehouseCatalogView';
@@ -18,7 +19,7 @@ import {
   pickSkuFamilyFloor1CatalogImageSource,
   readWarehouseFloor1DisplayImageUrl,
 } from './warehouseFloor1CatalogImage';
-import { ensureRetailProductForKitweAssembly } from './kitweAssemblyRetailPricing';
+import { ensureRetailProductForKitweAssembly, saveKitweAssemblyLocationPrice } from './kitweAssemblyRetailPricing';
 import { upsertInventoryQuantity } from './inventoryApi';
 
 export function assemblyEnabledAtKitwe(assemblyId, assemblyLocations) {
@@ -235,6 +236,9 @@ export async function createKitwePortalProduct({
   categoryId,
   kitweQty,
   warehouseLocationId,
+  price,
+  promotionalPrice,
+  imageFile,
 }) {
   const trimmedName = String(name || '').trim();
   if (!trimmedName) throw new Error('Product name is required.');
@@ -249,6 +253,20 @@ export async function createKitwePortalProduct({
   const qty = Math.max(0, Math.floor(Number(kitweQty) || 0));
   await setKitwePortalProductStock(assembly, qty);
   await markAssemblyKitwePortalListed(assembly.id);
+
+  const hasPrice = !(price === '' || price == null)
+    || !(promotionalPrice === '' || promotionalPrice == null);
+  if (hasPrice) {
+    await saveKitweAssemblyLocationPrice(assembly, {
+      price,
+      promotionalPrice,
+    });
+  }
+
+  if (imageFile) {
+    await uploadWarehouseAssemblyImage(assembly.id, imageFile);
+  }
+
   const { data: fresh } = await db.from('warehouse_assemblies').select('*').eq('id', assembly.id).maybeSingle();
   return fresh || assembly;
 }

@@ -35,6 +35,20 @@ function warehouseProductsCatalogContext(catalog) {
   return { assemblyWarehouseQty };
 }
 
+function floor1OnHandQty(assembly, ctx, catalog) {
+  const id = String(assembly?.id || '');
+  const mapped = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
+  if (mapped > 0) return mapped;
+  const locId = String(catalog?.warehouseLocationId || FACTORY_LOCATION_ID).trim();
+  let fromInv = 0;
+  (catalog?.assemblyInventory || []).forEach((row) => {
+    if (String(row.assembly_id) !== id) return;
+    if (locId && String(row.location_id) !== locId) return;
+    fromInv = Math.max(fromInv, Math.floor(Number(row.quantity) || 0));
+  });
+  return fromInv;
+}
+
 function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
   if (!assembly?.id) return false;
   if (isStoreroomMaterial(assembly)) return false;
@@ -48,21 +62,17 @@ function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
     }
   }
 
-  const id = String(assembly.id);
-  const floor1Qty = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
-
   if (isSetAssembly(assembly)) return false;
+
+  const floor1Qty = floor1OnHandQty(assembly, ctx, catalog);
   if (floor1Qty <= 0) return false;
 
-  if (isCompleteCatalogProduct(assembly, pktList)) {
-    return true;
-  }
-
+  // Any Floor 1 on-hand product SKU (including factory set components / incomplete carton BOM).
+  if (isCompleteCatalogProduct(assembly, pktList)) return true;
   if (isWarehouseProductKind(assembly) && assemblyUsesPacketBom(assembly) && (pktList || []).length > 0) {
     return true;
   }
-
-  return false;
+  return true;
 }
 
 /**

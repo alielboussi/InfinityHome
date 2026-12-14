@@ -35,6 +35,20 @@ function warehouseProductsCatalogContext(catalog) {
   return { assemblyWarehouseQty };
 }
 
+function floor1OnHandQty(assembly, ctx, catalog) {
+  const id = String(assembly?.id || '');
+  const mapped = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
+  if (mapped > 0) return mapped;
+  const locId = String(catalog?.warehouseLocationId || FACTORY_LOCATION_ID).trim();
+  let fromInv = 0;
+  (catalog?.assemblyInventory || []).forEach((row) => {
+    if (String(row.assembly_id) !== id) return;
+    if (locId && String(row.location_id) !== locId) return;
+    fromInv = Math.max(fromInv, Math.floor(Number(row.quantity) || 0));
+  });
+  return fromInv;
+}
+
 function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
   if (!assembly?.id) return false;
   if (isStoreroomMaterial(assembly)) return false;
@@ -48,21 +62,17 @@ function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
     }
   }
 
-  const id = String(assembly.id);
-  const floor1Qty = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
-
   if (isSetAssembly(assembly)) return false;
+
+  const floor1Qty = floor1OnHandQty(assembly, ctx, catalog);
   if (floor1Qty <= 0) return false;
 
-  if (isCompleteCatalogProduct(assembly, pktList)) {
-    return true;
-  }
-
+  // Any Floor 1 on-hand product SKU (including factory set components / incomplete carton BOM).
+  if (isCompleteCatalogProduct(assembly, pktList)) return true;
   if (isWarehouseProductKind(assembly) && assemblyUsesPacketBom(assembly) && (pktList || []).length > 0) {
     return true;
   }
-
-  return false;
+  return true;
 }
 
 /**
@@ -94,4 +104,38 @@ export function deliveryWarehouseAssemblyIdSet(catalog) {
 export function filterAssembliesToDeliveryWarehouse(catalog, assemblies) {
   const allowed = deliveryWarehouseAssemblyIdSet(catalog);
   return (assemblies || []).filter((a) => a?.id && allowed.has(String(a.id)));
+}
+
+/** Floor 1 stock only — name used by Kitwe Send hub screen. */
+export function filterAssembliesForDeliveryFloor1Only(catalog) {
+  return filterAssembliesForDeliveryWarehouse(catalog);
+}
+
+/** Floor 2 WIP with on-hand qty — Farm Deliveries send (Floor 2 → farm). */
+export function filterAssembliesForDeliveryFloor2Farm(catalog) {
+  const list = catalog?.assemblies;
+  if (!Array.isArray(list) || !list.length) return [];
+  const { assemblyWarehouseQty } = catalogStockMaps(catalog);
+  return list.filter((assembly) => {
+    if (!assembly?.id) return false;
+    if (isStoreroomMaterial(assembly)) return false;
+    const farmMeta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+    if (farmMeta.farm_catalog === true || farmMeta.farm_warehouse_product === true) return false;
+    const id = String(assembly.id);
+    const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+    return Number.isFinite(qty) && Math.trunc(qty) !== 0;
+  });
+}
+
+export function farmSendFloor2Qty(catalog, assembly) {
+  const id = String(assembly?.id || '').trim();
+  if (!id) return 0;
+  const { assemblyWarehouseQty } = catalogStockMaps(catalog || {});
+  const qty = Number(assemblyWarehouseQty?.[id] ?? catalog?.assemblyWarehouseQty?.[id] ?? 0);
+  if (!Number.isFinite(qty)) return 0;
+  return Math.trunc(qty);
+}
+
+export function farmSendFloor2DebitDisabled(catalog, assembly) {
+  return farmSendFloor2Qty(catalog, assembly) < 0;
 }

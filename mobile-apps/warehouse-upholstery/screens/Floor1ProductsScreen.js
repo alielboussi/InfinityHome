@@ -111,10 +111,12 @@ export default function Floor1ProductsScreen({ navigation }) {
   const products = useMemo(() => (
     (catalog?.assemblies || []).filter((a) => {
       if (isSetAssembly(a) || isStoreroomMaterialAssembly(a)) return false;
-      const pktList = packetsByAssembly.get(String(a.id)) || [];
+      const id = String(a.id);
+      const pktList = packetsByAssembly.get(id) || [];
+      if (floorQty(assemblyWarehouseQty, id) > 0) return true;
       return isCompleteCatalogProduct(a, pktList);
     })
-  ), [catalog?.assemblies, packetsByAssembly]);
+  ), [catalog?.assemblies, packetsByAssembly, assemblyWarehouseQty]);
 
   const warehouseCategoryOptions = useMemo(() => {
     const counts = new Map();
