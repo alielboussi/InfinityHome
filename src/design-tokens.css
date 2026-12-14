@@ -4,46 +4,89 @@
  * Portal buttons: portal-global-theme.css; WhatsApp: portal-whatsapp-theme.css; PDF: portal-pdf-theme.css; delete: portal-delete-theme.css (via index.js).
  */
 :root {
-  /* Buttons — bright silver (pairs with chrome header #1f2937) */
-  --brand-primary: #c9ced6;
-  --brand-primary-hover: #b5bbc5;
-  --brand-primary-dark: #9fa6b2;
-  --brand-primary-soft: #eef0f3;
-  --brand-on-primary: #1f2937;
-  /* Titles, links, focus rings (not button fill) */
-  --brand-accent: #475569;
-  --brand-accent-hover: #334155;
+  /* Corporate Navy — web portal design system */
+  --navy-primary: #1E3A5F;
+  --navy-hover: #152C49;
+  --navy-active: #0F2238;
+  --navy-light: #E8EFF7;
+  --navy-accent: #2563EB;
+  --navy-accent-hover: #1D4ED8;
+  --navy-accent-light: #DBEAFE;
+  --navy-app-bg: #F1F5F9;
+  --navy-card: #FFFFFF;
+  --navy-section: #F8FAFC;
+  --navy-text: #0F172A;
+  --navy-muted: #64748B;
+  --navy-heading: #1E3A5F;
+  --navy-invert: #FFFFFF;
+  --navy-sidebar-text: #E2E8F0;
+  --navy-sidebar-muted: #94A3B8;
+  --navy-border: #CBD5E1;
+  --navy-border-subtle: #E2E8F0;
+  --navy-focus-ring: #BFDBFE;
+  --navy-disabled-bg: #E2E8F0;
+  --navy-disabled-text: #94A3B8;
+  --navy-success: #15803D;
+  --navy-success-bg: #DCFCE7;
+  --navy-success-hover: #166534;
+  --navy-warning: #B45309;
+  --navy-warning-bg: #FEF3C7;
+  --navy-warning-hover: #92400E;
+  --navy-danger: #B91C1C;
+  --navy-danger-bg: #FEE2E2;
+  --navy-danger-hover: #991B1B;
+  --navy-info: #1D4ED8;
+  --navy-info-bg: #DBEAFE;
+  --navy-overlay: rgba(15, 23, 42, 0.50);
+  --navy-chart-1: #1E3A5F;
+  --navy-chart-2: #2563EB;
+  --navy-chart-3: #0F766E;
+  --navy-chart-4: #64748B;
+  --navy-chart-5: #7C3AED;
+  --navy-chart-6: #D97706;
+  --navy-chart-7: #15803D;
+  --navy-chart-8: #B91C1C;
 
-  /* Top chrome (banner / optional accents) */
-  --ent-chrome-bg: #1f2937;
-  --ent-chrome-fg: #f9fafb;
+  /* Buttons — primary navy */
+  --brand-primary: var(--navy-primary);
+  --brand-primary-hover: var(--navy-hover);
+  --brand-primary-dark: var(--navy-active);
+  --brand-primary-soft: var(--navy-light);
+  --brand-on-primary: var(--navy-invert);
+  /* Titles, links, focus rings */
+  --brand-accent: var(--navy-accent);
+  --brand-accent-hover: var(--navy-accent-hover);
 
-  /* Dark chrome (dashboard, legacy full-screen pages) */
-  --brand-bg: #0f172a;
-  --brand-surface: #1e293b;
-  --brand-surface-2: #243044;
-  --brand-border: rgba(148, 163, 184, 0.22);
-  --brand-border-strong: #cbd5e1;
-  --brand-text: #f8fafc;
-  --brand-muted: #94a3b8;
+  /* Top chrome (banner) */
+  --ent-chrome-bg: var(--navy-primary);
+  --ent-chrome-fg: var(--navy-invert);
+
+  /* Dark chrome (legacy full-screen pages) */
+  --brand-bg: var(--navy-active);
+  --brand-surface: var(--navy-primary);
+  --brand-surface-2: var(--navy-hover);
+  --brand-border: var(--navy-border-subtle);
+  --brand-border-strong: var(--navy-border);
+  --brand-text: var(--navy-invert);
+  --brand-muted: var(--navy-sidebar-muted);
   --brand-wood: #ca8a04;
-  --brand-success: #16a34a;
-  --brand-success-dark: #15803d;
-  --brand-danger: #b91c1c;
-  --brand-danger-dark: #991b1b;
+  --brand-success: var(--navy-success);
+  --brand-success-dark: var(--navy-success-hover);
+  --brand-danger: var(--navy-danger);
+  --brand-danger-dark: var(--navy-danger-hover);
   --brand-radius: 8px;
-  --brand-btn-height: 40px;
-  --brand-font: 'Source Sans 3', 'Segoe UI', system-ui, sans-serif;
-  --brand-display-font: 'Playfair Display', Georgia, serif;
+  --brand-btn-height: 36px;
+  --brand-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --brand-display-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 
-  /* Enterprise / POS light shell (values used inside body.enterprise-theme) */
-  --ent-blue: var(--brand-accent);
-  --ent-blue-dark: var(--brand-accent-hover);
-  --ent-blue-soft: var(--brand-primary-soft);
-  --ent-green: var(--brand-primary);
-  --ent-green-dark: var(--brand-primary-hover);
-  --ent-red: var(--brand-danger);
-  --ent-red-dark: var(--brand-danger-dark);
+  /* Enterprise / POS light shell */
+  --ent-blue: var(--navy-accent);
+  --ent-blue-dark: var(--navy-accent-hover);
+  --ent-blue-soft: var(--navy-light);
+  --ent-green: var(--navy-success);
+  --ent-green-dark: var(--navy-success-hover);
+  --ent-red: var(--navy-danger);
+  --ent-red-dark: var(--navy-danger-hover);
 
   /* Legacy aliases — dark app chrome */
   --br-bg: var(--brand-bg);
@@ -69,31 +112,37 @@
 
 /* Light enterprise content (tables / long shifts) */
 body.enterprise-theme {
-  /* Admin + Hassan Awad portal UI — Calibri (regular weight) */
-  --portal-ui-font-family: Calibri, "Segoe UI", Arial, sans-serif;
+  --portal-ui-font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --portal-ui-font-weight: 400;
   --brand-font: var(--portal-ui-font-family);
   --brand-display-font: var(--portal-ui-font-family);
-  /* Icons inside action buttons (text + icon, or icon-only) */
   --portal-btn-font-family: var(--portal-ui-font-family);
-  --portal-btn-font-size: 12px;
-  --portal-btn-font-weight: var(--portal-ui-font-weight);
+  --portal-btn-font-size: 13px;
+  --portal-btn-font-weight: 600;
   --portal-btn-icon-size: 1.25rem;
   --portal-icon-btn-size: 42px;
   --portal-icon-btn-svg: 22px;
 
-  --ent-content-bg: #f4f6f8;
-  --ent-content-text: #111827;
-  --ent-content-muted: #6b7280;
-  --ent-sidebar-bg: #ffffff;
-  --ent-bg: #ffffff;
-  --ent-surface: #ffffff;
-  --ent-surface-2: #f3f4f6;
-  --ent-border: #e5e7eb;
-  --ent-border-strong: #d1d5db;
-  --ent-text: #111827;
-  --ent-muted: #6b7280;
-  --ent-text-muted: #6b7280;
+  --ent-content-bg: var(--navy-app-bg);
+  --ent-content-text: var(--navy-text);
+  --ent-content-muted: var(--navy-muted);
+  --ent-heading: var(--navy-heading);
+  --ent-sidebar-bg: var(--navy-active);
+  --ent-sidebar-fg: var(--navy-sidebar-text);
+  --ent-sidebar-muted: var(--navy-sidebar-muted);
+  --ent-bg: var(--navy-card);
+  --ent-surface: var(--navy-card);
+  --ent-surface-2: var(--navy-section);
+  --ent-border: var(--navy-border-subtle);
+  --ent-border-strong: var(--navy-border);
+  --ent-text: var(--navy-text);
+  --ent-muted: var(--navy-muted);
+  --ent-text-muted: var(--navy-muted);
+  --ent-table-header-bg: var(--navy-light);
+  --ent-table-alt: var(--navy-section);
+  --ent-table-hover: var(--navy-app-bg);
+  --ent-table-selected: var(--navy-accent-light);
+  --ent-info-panel: var(--navy-light);
 
   --dash-bg: var(--ent-content-bg);
   --dash-surface: #ffffff;
@@ -153,9 +202,9 @@ body.enterprise-theme .pos-due-edit-btn:hover {
 }
 
 .btn-tier-secondary {
-  background: var(--brand-primary) !important;
-  color: var(--brand-on-primary) !important;
-  border: 1px solid var(--brand-primary-hover) !important;
+  background: var(--navy-card, #fff) !important;
+  color: var(--navy-primary, #1E3A5F) !important;
+  border: 1px solid var(--navy-border, #CBD5E1) !important;
   border-radius: var(--brand-radius) !important;
   min-height: var(--brand-btn-height);
   font-weight: var(--portal-btn-font-weight, 700);
@@ -165,14 +214,14 @@ body.enterprise-theme .pos-due-edit-btn:hover {
 }
 
 .btn-tier-secondary:hover {
-  background: var(--brand-primary-hover) !important;
-  border-color: var(--brand-primary-dark) !important;
+  background: var(--navy-light, #E8EFF7) !important;
+  border-color: var(--navy-border, #CBD5E1) !important;
 }
 
 .btn-tier-danger {
-  background: var(--brand-danger) !important;
-  border: 1px solid var(--brand-danger-dark) !important;
-  color: #ffffff !important;
+  background: var(--navy-danger-bg, #FEE2E2) !important;
+  border: 1px solid #fecaca !important;
+  color: var(--navy-danger, #B91C1C) !important;
   border-radius: var(--brand-radius) !important;
   min-height: var(--brand-btn-height);
   font-weight: var(--portal-btn-font-weight, 700);
@@ -180,12 +229,17 @@ body.enterprise-theme .pos-due-edit-btn:hover {
   font-size: var(--portal-btn-font-size, 12px);
 }
 
+.btn-tier-danger:hover {
+  background: #fecaca !important;
+  color: var(--navy-danger-hover, #991B1B) !important;
+}
+
 /* Data tables */
 .data-table-sticky thead th {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--ent-content-bg, #fff);
+  background: var(--ent-table-header-bg, var(--navy-light, #E8EFF7));
 }
 
 .data-table-pro td,

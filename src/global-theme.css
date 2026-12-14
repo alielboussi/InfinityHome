@@ -6673,6 +6673,33 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__title-l
   align-items: center;
   gap: 0.25rem;
 }
+.warehouse-products-page .warehouse-inline-spec__dims--labeled {
+  align-items: flex-end;
+  gap: 0.35rem 0.25rem;
+}
+.warehouse-products-page .warehouse-inline-spec__dim-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+}
+.warehouse-products-page .warehouse-inline-spec__dim-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+  line-height: 1;
+}
+.warehouse-products-page .warehouse-inline-spec__input--dim {
+  width: 4.25rem;
+  min-width: 4.25rem;
+}
+.warehouse-products-page .warehouse-inline-spec__volume-hint {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #64748b;
+}
 .warehouse-products-page .warehouse-inline-spec__input {
   width: 3.25rem;
   padding: 2px 6px;
@@ -6835,8 +6862,23 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__categor
 }
 .warehouse-products-page .warehouse-assembly-card__stock {
   grid-area: stock;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 0.5rem;
   text-align: right;
-  min-width: 108px;
+  min-width: 6.75rem;
+  max-width: 9.5rem;
+}
+.warehouse-products-page .warehouse-assembly-card__stock-change-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.warehouse-products-page .warehouse-assembly-card__stock .floor2-stock-editor {
+  margin-top: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .warehouse-products-page .warehouse-assembly-card__stock-label {
   font-size: 0.72rem;
@@ -6848,6 +6890,7 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__categor
   font-size: 1.35rem;
   color: #334155;
   line-height: 1.2;
+  white-space: nowrap;
 }
 .warehouse-products-page .warehouse-assembly-card__stock-qty--positive {
   color: #15803d;

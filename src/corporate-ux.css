@@ -1,0 +1,96 @@
+/**
+ * Corporate UX — conservative layout + numeric inputs (screen only).
+ * Do not stretch buttons; do not restyle card-as-button components.
+ */
+@media screen {
+  body.enterprise-theme {
+    --portal-space-2: 8px;
+    --portal-space-3: 12px;
+    --portal-space-4: 16px;
+    --portal-control-height-sm: 32px;
+    --portal-control-height: 36px;
+    --portal-control-height-lg: 40px;
+    --brand-btn-height: 36px;
+  }
+
+  body.enterprise-theme input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  body.enterprise-theme input[type="number"]::-webkit-inner-spin-button,
+  body.enterprise-theme input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    appearance: none;
+    margin: 0;
+  }
+
+  /* Content-sized action buttons — never fill the row */
+  body.enterprise-theme button:not(.user-activity-summary-card):not(.warehouse-delivery-card):not(.ent-drawer-link):not(.ent-drawer-toggle):not(.ent-back-btn):not(.pos-date-picker-btn) {
+    width: auto;
+    max-width: 100%;
+    flex: 0 0 auto;
+    min-height: var(--portal-control-height);
+    padding: 0 12px !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    white-space: nowrap;
+    line-height: 1;
+    box-sizing: border-box;
+  }
+
+  body.enterprise-theme input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]):not([type="date"]):not([type="datetime-local"]):not([type="month"]),
+  body.enterprise-theme select {
+    min-height: var(--portal-control-height);
+    box-sizing: border-box;
+    font-variant-numeric: tabular-nums;
+  }
+
+  body.enterprise-theme .ent-banner .ent-banner-logout,
+  body.enterprise-theme .ent-banner .ent-hassan-preview-exit {
+    width: auto !important;
+    min-width: 0 !important;
+    flex: 0 0 auto !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 12px !important;
+  }
+
+  body.enterprise-theme table button,
+  body.enterprise-theme .layby-row-btn,
+  body.enterprise-theme .kitwe-btn-compact {
+    min-height: var(--portal-control-height-sm) !important;
+    height: var(--portal-control-height-sm) !important;
+    padding: 0 10px !important;
+  }
+
+  body.enterprise-theme .form-actions,
+  body.enterprise-theme .product-form-actions-row,
+  body.enterprise-theme .modal-actions,
+  body.enterprise-theme .pos-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--portal-space-2);
+  }
+
+  body.enterprise-theme .page-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--portal-space-3);
+    flex-wrap: wrap;
+  }
+
+  body.enterprise-theme .ent-drawer button,
+  body.enterprise-theme button.ent-drawer-toggle--peek,
+  body.enterprise-theme .ent-banner button.ent-back-btn {
+    min-height: unset;
+    height: auto;
+    white-space: normal;
+    width: auto;
+  }
+}

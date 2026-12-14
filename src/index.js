@@ -8,11 +8,15 @@ import 'font-awesome/css/font-awesome.min.css';
 import './design-tokens.css';
 import './portal-global-theme.css';
 import './global-theme.css';
+import './corporate-navy-theme.css';
+import './corporate-ux.css';
 import './portal-form-layout.css';
+import { installNumberInputWheelGuard } from './utils/preventNumberInputWheel';
 import './portal-whatsapp-theme.css';
 import './portal-pdf-theme.css';
 import './portal-excel-theme.css';
 import './portal-delete-theme.css';
+import './targeted-ui-corrections.css';
 
 // Force a single canonical host so all users (including on other PCs/Macs)
 // hit the same deployment and API behavior without manual cache/cookie clearing.
@@ -111,6 +115,8 @@ const root = ReactDOM.createRoot(document.getElementById('root'));
   window.addEventListener('touchstart', onTouchStart, { passive: true });
   window.addEventListener('touchmove', onTouchMove, { passive: false });
 })();
+
+installNumberInputWheelGuard();
 
 root.render(
   <BrowserRouter>

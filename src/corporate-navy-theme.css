@@ -1,0 +1,228 @@
+/* CORPORATE NAVY — screen-only portal overlay. Do not use on print. */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+
+@media screen {
+  body.enterprise-theme {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    background: var(--navy-app-bg);
+    color: var(--navy-text);
+  }
+
+  body.enterprise-theme h1,
+  body.enterprise-theme h2,
+  body.enterprise-theme h3,
+  body.enterprise-theme .page-title,
+  body.enterprise-theme .ent-banner-title {
+    color: var(--navy-heading);
+  }
+
+  body.enterprise-theme .ent-banner-title {
+    color: var(--navy-invert) !important;
+  }
+
+  /* Sidebar: deep navy, light text */
+  body.enterprise-theme .ent-drawer {
+    background: var(--navy-active) !important;
+    border-right-color: var(--navy-hover) !important;
+    color: var(--navy-sidebar-text);
+  }
+
+  body.enterprise-theme .ent-drawer-brand,
+  body.enterprise-theme .ent-drawer-head {
+    color: var(--navy-invert) !important;
+  }
+
+  body.enterprise-theme .ent-drawer-group-title {
+    color: var(--navy-sidebar-muted) !important;
+    border-top-color: rgba(226, 232, 240, 0.12) !important;
+  }
+
+  body.enterprise-theme .ent-drawer .ent-drawer-link {
+    color: var(--navy-sidebar-text) !important;
+  }
+
+  body.enterprise-theme .ent-drawer .ent-drawer-link:hover {
+    background: rgba(232, 239, 247, 0.08) !important;
+    color: var(--navy-invert) !important;
+  }
+
+  body.enterprise-theme .ent-drawer .ent-drawer-link.active {
+    background: rgba(37, 99, 235, 0.22) !important;
+    color: var(--navy-invert) !important;
+    border-left-color: var(--navy-accent) !important;
+  }
+
+  body.enterprise-theme button.ent-drawer-toggle--peek,
+  body.enterprise-theme .ent-drawer button.ent-drawer-toggle--collapse {
+    background: transparent !important;
+    color: var(--navy-sidebar-text) !important;
+    border-color: rgba(226, 232, 240, 0.2) !important;
+  }
+
+  /* Secondary actions */
+  body.enterprise-theme button.btn-cancel,
+  body.enterprise-theme button.btn-back,
+  body.enterprise-theme button.btn-close,
+  body.enterprise-theme button.btn-secondary,
+  body.enterprise-theme button.btn-tier-secondary,
+  body.enterprise-theme .pos-modal-btn-secondary,
+  body.enterprise-theme button[data-variant="secondary"] {
+    background: var(--navy-card) !important;
+    color: var(--navy-primary) !important;
+    border: 1px solid var(--navy-border) !important;
+  }
+
+  body.enterprise-theme button.btn-cancel:hover,
+  body.enterprise-theme button.btn-back:hover,
+  body.enterprise-theme button.btn-close:hover,
+  body.enterprise-theme button.btn-secondary:hover,
+  body.enterprise-theme button.btn-tier-secondary:hover,
+  body.enterprise-theme .pos-modal-btn-secondary:hover {
+    background: var(--navy-light) !important;
+  }
+
+  body.enterprise-theme button.btn-danger,
+  body.enterprise-theme button.danger,
+  body.enterprise-theme button[class*="btn-delete"],
+  body.enterprise-theme button[class*="void"] {
+    background: var(--navy-danger-bg) !important;
+    color: var(--navy-danger) !important;
+    border: 1px solid #fecaca !important;
+  }
+
+  body.enterprise-theme button.btn-danger:hover,
+  body.enterprise-theme button.danger:hover {
+    background: #fecaca !important;
+    color: var(--navy-danger-hover) !important;
+  }
+
+  body.enterprise-theme button.btn-success {
+    background: var(--navy-success-bg) !important;
+    color: var(--navy-success) !important;
+    border: 1px solid #bbf7d0 !important;
+  }
+
+  body.enterprise-theme button:disabled,
+  body.enterprise-theme button[disabled] {
+    background: var(--navy-disabled-bg) !important;
+    color: var(--navy-disabled-text) !important;
+    border-color: var(--navy-border) !important;
+    cursor: not-allowed;
+  }
+
+  body.enterprise-theme button:focus-visible,
+  body.enterprise-theme a:focus-visible,
+  body.enterprise-theme input:focus-visible,
+  body.enterprise-theme select:focus-visible,
+  body.enterprise-theme textarea:focus-visible {
+    outline: 2px solid var(--navy-accent) !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px var(--navy-focus-ring) !important;
+  }
+
+  /* Inputs */
+  body.enterprise-theme input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  body.enterprise-theme select,
+  body.enterprise-theme textarea {
+    background: var(--navy-card) !important;
+    color: var(--navy-text) !important;
+    border: 1px solid var(--navy-border) !important;
+    border-radius: 6px;
+  }
+
+  body.enterprise-theme input::placeholder,
+  body.enterprise-theme textarea::placeholder {
+    color: var(--navy-muted);
+  }
+
+  body.enterprise-theme input:focus,
+  body.enterprise-theme select:focus,
+  body.enterprise-theme textarea:focus {
+    border-color: var(--navy-accent) !important;
+  }
+
+  /* Cards / panels */
+  body.enterprise-theme .card,
+  body.enterprise-theme .panel,
+  body.enterprise-theme .ent-card,
+  body.enterprise-theme .dash-card,
+  body.enterprise-theme .kpi-card {
+    background: var(--navy-card);
+    border: 1px solid var(--navy-border-subtle);
+    border-radius: 10px;
+  }
+
+  body.enterprise-theme .info-panel,
+  body.enterprise-theme .capacity-panel,
+  body.enterprise-theme .warehouse-info-panel {
+    background: var(--navy-light) !important;
+    color: var(--navy-text);
+  }
+
+  /* Tables */
+  body.enterprise-theme table thead th,
+  body.enterprise-theme .data-table-pro thead th,
+  body.enterprise-theme .products-list-table thead th,
+  body.enterprise-theme .quotes-table thead th {
+    background: var(--navy-light) !important;
+    color: var(--navy-heading) !important;
+    border-bottom: 1px solid var(--navy-border) !important;
+    font-weight: 600;
+  }
+
+  body.enterprise-theme table tbody tr:nth-child(even) {
+    background: var(--navy-section);
+  }
+
+  body.enterprise-theme table tbody tr:hover {
+    background: var(--navy-app-bg);
+  }
+
+  body.enterprise-theme table tbody tr.selected,
+  body.enterprise-theme table tbody tr[aria-selected="true"] {
+    background: var(--navy-accent-light) !important;
+  }
+
+  /* Tabs */
+  body.enterprise-theme .tabs button,
+  body.enterprise-theme [role="tab"],
+  body.enterprise-theme .ent-tab {
+    background: var(--navy-section) !important;
+    color: var(--navy-muted) !important;
+    border: 1px solid var(--navy-border-subtle) !important;
+  }
+
+  body.enterprise-theme .tabs button.active,
+  body.enterprise-theme [role="tab"][aria-selected="true"],
+  body.enterprise-theme .ent-tab.active,
+  body.enterprise-theme .ent-tab[aria-current="page"] {
+    background: var(--navy-light) !important;
+    color: var(--navy-heading) !important;
+    border-color: var(--navy-primary) !important;
+  }
+
+  /* Modals */
+  body.enterprise-theme .modal-overlay,
+  body.enterprise-theme .dialog-overlay {
+    background: var(--navy-overlay);
+  }
+
+  body.enterprise-theme .modal,
+  body.enterprise-theme .modal-content,
+  body.enterprise-theme .dialog,
+  body.enterprise-theme [role="dialog"] {
+    background: var(--navy-card);
+    color: var(--navy-text);
+    border-radius: 12px;
+  }
+
+  body.enterprise-theme a:not(.ent-drawer-link) {
+    color: var(--navy-accent);
+  }
+
+  /* Login */
+  body.enterprise-theme .login-page,
+  body.enterprise-theme .auth-page {
+    background: var(--navy-app-bg);
+  }
+}
