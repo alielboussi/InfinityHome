@@ -31,17 +31,8 @@ export function isDeliveryCatalogBoundToFloor2(catalog) {
 }
 
 function warehouseProductsCatalogContext(catalog) {
-  const { assemblyWarehouseQty, assemblyWarehouseLeftoverQty } = catalogStockMaps(catalog);
-  const setComponentIds = new Set();
-  for (const row of catalog?.setItems || []) {
-    const compId = String(row?.component_assembly_id || '').trim();
-    if (compId) setComponentIds.add(compId);
-  }
-  return {
-    assemblyWarehouseQty,
-    leftoverById: assemblyWarehouseLeftoverQty || {},
-    setComponentIds,
-  };
+  const { assemblyWarehouseQty } = catalogStockMaps(catalog);
+  return { assemblyWarehouseQty };
 }
 
 function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
@@ -60,16 +51,8 @@ function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
   const id = String(assembly.id);
   const floor1Qty = Math.max(0, Number(ctx.assemblyWarehouseQty?.[id] ?? 0) || 0);
 
-  if (isSetAssembly(assembly)) {
-    return floor1Qty > 0;
-  }
-
-  if (ctx.setComponentIds.has(id)) {
-    const leftover = Math.max(0, Number(ctx.leftoverById[id] ?? 0) || 0);
-    if (leftover <= 0) return false;
-  } else if (floor1Qty <= 0) {
-    return false;
-  }
+  if (isSetAssembly(assembly)) return false;
+  if (floor1Qty <= 0) return false;
 
   if (isCompleteCatalogProduct(assembly, pktList)) {
     return true;

@@ -352,7 +352,6 @@ export async function listUpholsteryManufactureCandidates(sb) {
     const rawAsm = assemblyById.get(rawId) || {};
     if (!parseCarpentryMeta(rawAsm).selected) continue;
     const rawQty = floor2QtyByAssembly.get(rawId) || 0;
-    if (rawQty < 1) continue;
     const rawWip = readWarehouseFloor2WipImageUrl(rawAsm);
     const finishedWip = readWarehouseFloor2WipImageUrl(finishedAsm);
     const familyWip = readWarehouseFloor2WipFamilyImageUrl(finishedAsm);

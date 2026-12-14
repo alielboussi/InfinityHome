@@ -1,4 +1,4 @@
-import { sumInventoryAdjustmentsByProduct } from './inventoryVarianceAdjustments';
+import { sumInventoryAdjustmentsByProduct } from './inventoryVarianceAdjustments.js';
 import { sumSales, sumTransfers } from './stocktakeCountSheetRows';
 
 const CHUNK_SIZE = 200;

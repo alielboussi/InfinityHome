@@ -1,4 +1,5 @@
 import {
+  WAREHOUSE_FACTORY_LOCATION_ID,
   WAREHOUSE_KIT_SHOWROOM_LOCATION_IDS,
 } from '../constants/warehouseShowroomLocations.js';
 
@@ -25,6 +26,21 @@ export function setItemsAssemblyLocationKey(assemblyId, locationId) {
 export function collectSetComponentAssemblyIds(setItems) {
   const ids = new Set();
   (setItems || []).forEach((row) => {
+    const cid = String(row?.component_assembly_id || '').trim();
+    if (cid) ids.add(cid);
+  });
+  return ids;
+}
+
+/** Set components in the factory floor recipe (Floors catalog — not Kitwe/Lusaka showroom kits). */
+export function collectFactorySetComponentAssemblyIds(
+  setItems,
+  locationId = WAREHOUSE_FACTORY_LOCATION_ID,
+) {
+  const ids = new Set();
+  const lid = String(locationId || '').trim() || WAREHOUSE_FACTORY_LOCATION_ID;
+  expandWarehouseSetItemsRows(setItems || []).forEach((row) => {
+    if (String(row.location_id || '') !== lid) return;
     const cid = String(row?.component_assembly_id || '').trim();
     if (cid) ids.add(cid);
   });

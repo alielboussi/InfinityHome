@@ -116,6 +116,12 @@ export async function deductStoreroomBomMaterials(sb, materials, productQty, sto
       });
     }
   }
+  try {
+    const { maybeNotifyStoreroomLowStock } = await import('../../src/utils/storeroomLowStockAlert.js');
+    await Promise.all(materialIds.map((mid) => maybeNotifyStoreroomLowStock(sb, mid)));
+  } catch (err) {
+    console.warn('[storeroom-low-stock] after BOM deduct:', err?.message || err);
+  }
   return usageRows;
 }
 

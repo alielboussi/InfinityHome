@@ -10,7 +10,7 @@ import {
 } from '../shared/mobileAccessManifest';
 import { theme } from '../shared/theme';
 
-export default function DashboardScreen({ grant, userEmail, userDisplayName, navigation }) {
+export default function DashboardScreen({ grant, userEmail, userDisplayName, navigation, onOpenScreen }) {
   const insets = useSafeAreaInsets();
   const items = getMobileDashboardNavItems(grant, userEmail);
   const [signingOut, setSigningOut] = useState(false);
@@ -21,7 +21,8 @@ export default function DashboardScreen({ grant, userEmail, userDisplayName, nav
   }, [refreshCatalog]);
 
   const openScreen = (item) => {
-    navigation.navigate(item.routeName);
+    if (typeof onOpenScreen === 'function') onOpenScreen(item.routeName);
+    else navigation.navigate(item.routeName);
   };
 
   const handleSignOut = async () => {

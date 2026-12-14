@@ -447,12 +447,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     if (isSetsView) {
       return (assemblies || []).filter((a) => isWarehouseSetAssembly(a) && !isWarehouseAccessorySubcategory(a));
     }
-    const includeSets = !isIncompleteView && !isUncategorizedView;
     const base = (assemblies || []).filter((a) => {
       if (isWarehouseAccessorySubcategory(a)) return false;
       // Floors hub lists warehouse mirror rows only; farm-catalog rows live under Warehouses (farm) tab.
       if (isFarmCatalogAssembly(a)) return false;
-      if (isWarehouseSetAssembly(a)) return includeSets;
+      // Sets belong on /kitwe-products only — floors/warehouse lists are product SKUs.
+      if (isWarehouseSetAssembly(a)) return false;
       return true;
     });
     return base.filter((a) => {
@@ -606,15 +606,6 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
           { qtyZero: qtyZeroActive, listOnFloor2WhenZero: true },
         );
       }
-      const isComp = warehouseSetStockContext.setComponentIds.has(id);
-      if (isComp && floorFilter !== 'floor2') {
-        if (floorFilter === 'floor1') return false;
-        if (floorFilter === 'all' || !floorFilter) return false;
-        const extra1 = Math.max(0, Math.floor(Number(leftoverByScope.floor1[id]) || 0));
-        const extra2 = Math.max(0, Math.floor(Number(leftoverByScope.floor2[id]) || 0));
-        if (extra1 <= 0 && extra2 <= 0 && !qtyZeroActive) return false;
-        return isWarehouseFloorProductListed(extra1, extra2, floorFilter, { qtyZero: qtyZeroActive });
-      }
       return isWarehouseFloorProductListed(
         warehouseSetStockContext.qtyById.get(id) ?? 0,
         floor2QtyById.get(id) ?? 0,
@@ -622,8 +613,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         {
           qtyZero: qtyZeroActive,
           listOnFloor1WhenZero: farmProductHasFloor1Route(a)
-            || assemblyListsOnFloorsWhenZero(a)
-            || (isWarehouseSetAssembly(a) && floorFilter === 'floor1'),
+            || assemblyListsOnFloorsWhenZero(a),
           listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies)
             || assemblyListsOnFloorsWhenZero(a),
         },
@@ -655,7 +645,6 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     isSalesStorageView,
     warehouseSetStockContext.qtyById,
     warehouseSetStockContext.setComponentIds,
-    leftoverByScope,
     floorFilter,
     qtyZeroActive,
     floor2QtyById,
@@ -1027,6 +1016,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
             <WarehouseCatalogCreateActions
               canManage={canManage}
               canAddProduct={canAddProduct}
+              productOnly
               hidden={isSalesStorageView}
               createPortal={
                 floorFilter === 'floor2'
@@ -1366,27 +1356,23 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       ) : null}
                     </div>
                     <div className="warehouse-assembly-card__stock">
-                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
-                        && floorFilter !== 'floor2' ? (
-                      <div className="warehouse-assembly-card__stock-label">
-                        Extra after sets
-                      </div>
-                      ) : null}
-                      {warehouseSetStockContext.setComponentIds.has(String(assembly.id))
-                        && floorFilter !== 'floor2' ? (
-                        <strong className={`warehouse-assembly-card__stock-qty${leftoverQtyForList(assembly.id) > 0 ? ' warehouse-assembly-card__stock-qty--positive' : ''}`}>
-                          Extra {leftoverQtyForList(assembly.id)}
-                        </strong>
-                      ) : !isIncompleteView && !isUncategorizedView && !isSetsView && !isSetRow ? (
+                      {!isIncompleteView && !isUncategorizedView && !isSetsView && !isSetRow ? (
                         <div className="farm-warehouse-qty-lines">
                           {floorFilter !== 'floor2'
                             && ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
-                              || farmProductHasFloor1Route(assembly)) ? (
-                            <div className={`farm-warehouse-qty-line${
+                              || farmProductHasFloor1Route(assembly)
+                              || floorFilter === 'floor1') ? (
+                            <div
+                              className={`farm-warehouse-qty-line${
                               (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
                                 ? ' is-positive'
                                 : ' is-zero'
                             }`}
+                              title={
+                                warehouseSetStockContext.setComponentIds.has(String(assembly.id))
+                                  ? `Extra after sets: ${leftoverQtyForList(assembly.id)}`
+                                  : undefined
+                              }
                             >
                               Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
                             </div>

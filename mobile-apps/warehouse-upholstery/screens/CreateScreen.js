@@ -26,7 +26,6 @@ import {
   PRODUCTION_CARPENTRY_PRESETS,
   PRODUCTION_SEATER_PRESETS,
 } from '../lib/productionItemName';
-import ProductionDimensionsInput from '../components/ProductionDimensionsInput';
 import ProductionPresetPicker from '../components/ProductionPresetPicker';
 import { kioskFooterBottomPad, kioskScreenEdges } from '../lib/kioskLayout';
 import { presetLabel, prefetchPresetArabicLabels, tUi, textForDisplay } from '../lib/productionKioskI18n';
@@ -72,7 +71,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
   const [baseNameEn, setBaseNameEn] = useState('');
   const [preset, setPreset] = useState('');
   const [productNameEn, setProductNameEn] = useState('');
-  const [qty, setQty] = useState('1');
+  const [qty] = useState('0');
 
   const [nameGenBusy, setNameGenBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -89,9 +88,9 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     carpentryOnly ? PRODUCTION_CARPENTRY_PRESETS : PRODUCTION_SEATER_PRESETS,
   );
   const [presetArLabels, setPresetArLabels] = useState({});
-  const [dimL, setDimL] = useState('');
-  const [dimW, setDimW] = useState('');
-  const [dimH, setDimH] = useState('');
+  const dimL = '';
+  const dimW = '';
+  const dimH = '';
   const scrollRef = useRef(null);
   const pendingSaveRef = useRef(null);
   const pendingPhotoRef = useRef(null);
@@ -290,10 +289,6 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
     setBaseNameEn('');
     setPreset('');
     setProductNameEn('');
-    setQty('1');
-    setDimL('');
-    setDimW('');
-    setDimH('');
   };
 
   const showSaveFailure = (message) => {
@@ -326,20 +321,8 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       setSuccess(tUi('savedWithLabels', locale));
     }
 
-    if (labelCount > 0) {
-      const labelMeta = result.label || {
-        sku: result.packet?.sku || '',
-        name: result.packet?.name || pending.name,
-        print_date: new Date().toLocaleDateString('en-GB'),
-        print_time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      };
-      deferFormResetRef.current = true;
-      setLabelPreview(labelMeta);
-      setLabelPng(result.labelPreviewPngBase64 || '');
-      setLabelCopies(labelCount);
-    } else {
-      resetForm();
-    }
+    resetForm();
+    if (typeof navigation?.navigate === 'function') navigation.navigate('Dashboard');
   };
 
   const finishSaveWithoutPhoto = async () => {
@@ -630,11 +613,7 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
       return;
     }
     const name = englishProductName;
-    const qtyNum = Number(String(qty).trim());
-    if (!Number.isFinite(qtyNum) || qtyNum < 1 || !/^\d+$/.test(String(qty).trim())) {
-      setError(tUi('needQty', locale));
-      return;
-    }
+    const qtyNum = 0;
 
     Keyboard.dismiss();
     const pending = {
@@ -724,91 +703,59 @@ export default function CreateScreen({ navigation, presetGroup = 'upholstery', i
         </View>
 
         <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('baseNameLabel', locale)}</Text>
+          <Text style={[kiosk.label, { textAlign }]}>{tUi('productNameLabel', locale)}</Text>
           <Text style={[kiosk.hint, { textAlign }]}>{tUi('baseNameHint', locale)}</Text>
-          <Pressable
-            style={[kiosk.btn, styles.suggestFullWidth, nameGenBusy && { opacity: 0.6 }]}
-            onPress={onGenerateName}
-            disabled={nameGenBusy || saving}
-          >
-            <Text style={kiosk.btnText}>
-              {nameGenBusy ? '…' : tUi('generateName', locale)}
-            </Text>
-          </Pressable>
-          <TextInput
-            style={[kiosk.input, styles.nameInput, { textAlign: 'left' }]}
-            value={baseNameEn}
-            onChangeText={(v) => applyBaseName(v)}
-            onBlur={() => applyBaseName(baseNameEn, { normalize: true })}
-            editable={!saving}
-            placeholderTextColor="#94a3b8"
-            autoCorrect={false}
-            autoCapitalize="words"
-          />
-          <View style={styles.dropdownColumn}>
-            <Text style={[kiosk.label, styles.groupLabel, { textAlign }]}>
-              {tUi(carpentryOnly ? 'carpentryGroupLabel' : 'seaterGroupLabel', locale)}
-            </Text>
+          <View style={styles.productNameRow}>
+            <TextInput
+              style={[kiosk.input, styles.productNameInput, { textAlign: 'left' }]}
+              value={productNameEn || baseNameEn}
+              onChangeText={(v) => applyBaseName(v)}
+              onBlur={() => applyBaseName(baseNameEn, { normalize: true })}
+              editable={!saving}
+              placeholderTextColor="#94a3b8"
+              autoCorrect={false}
+              autoCapitalize="words"
+            />
             <Pressable
-              style={[
-                kiosk.btn,
-                styles.presetDropdownBtn,
-                selectedPresetValue && kiosk.btnActive,
-                (!baseNameEn.trim() || saving) && { opacity: 0.45 },
-              ]}
-              onPress={() => {
-                if (!baseNameEn.trim()) {
-                  setError(tUi('needBaseName', locale));
-                  return;
-                }
-                setPresetPickerOpen(true);
-              }}
-              disabled={!baseNameEn.trim() || saving}
+              style={[kiosk.btn, styles.suggestInlineBtn, nameGenBusy && { opacity: 0.6 }]}
+              onPress={onGenerateName}
+              disabled={nameGenBusy || saving}
             >
-              <Text
-                style={[kiosk.btnText, selectedPresetValue && kiosk.btnActiveText, styles.presetDropdownText]}
-                numberOfLines={2}
-              >
-                {selectedPresetValue
-                  ? presetLabel(selectedPresetValue, locale, presetArLabels)
-                  : tUi(carpentryOnly ? 'carpentryPickerPlaceholder' : 'seaterPickerPlaceholder', locale)}
+              <Text style={[kiosk.btnText, styles.suggestInlineText]}>
+                {nameGenBusy ? '…' : tUi('generateName', locale)}
               </Text>
             </Pressable>
           </View>
         </View>
-
-        <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('productNameLabel', locale)}</Text>
-          <TextInput
-            style={[kiosk.input, kiosk.inputReadOnly, { textAlign: 'left' }]}
-            value={englishProductName}
-            editable={false}
-          />
-        </View>
-
-        <ProductionDimensionsInput
-          locale={locale}
-          textAlign={textAlign}
-          dimL={dimL}
-          dimW={dimW}
-          dimH={dimH}
-          onChangeL={setDimL}
-          onChangeW={setDimW}
-          onChangeH={setDimH}
-          disabled={saving}
-        />
-
-        <View style={kiosk.field}>
-          <Text style={[kiosk.label, { textAlign }]}>{tUi('qtyLabel', locale)}</Text>
-          <TextInput
-            style={[kiosk.input, { textAlign: 'left' }]}
-            keyboardType="number-pad"
-            value={qty}
-            onChangeText={setQty}
-            onFocus={scrollQtyIntoView}
-            editable={!saving}
-            placeholderTextColor="#94a3b8"
-          />
+        <View style={[kiosk.field, styles.dropdownColumn]}>
+          <Text style={[kiosk.label, styles.groupLabel, { textAlign }]}>
+            {tUi('seaterGroupLabel', locale)}
+          </Text>
+          <Pressable
+            style={[
+              kiosk.btn,
+              styles.presetDropdownBtn,
+              selectedPresetValue && kiosk.btnActive,
+              (!baseNameEn.trim() || saving) && { opacity: 0.45 },
+            ]}
+            onPress={() => {
+              if (!baseNameEn.trim()) {
+                setError(tUi('needBaseName', locale));
+                return;
+              }
+              setPresetPickerOpen(true);
+            }}
+            disabled={!baseNameEn.trim() || saving}
+          >
+            <Text
+              style={[kiosk.btnText, selectedPresetValue && kiosk.btnActiveText, styles.presetDropdownText]}
+              numberOfLines={2}
+            >
+              {selectedPresetValue
+                ? presetLabel(selectedPresetValue, locale, presetArLabels)
+                : tUi('seaterPickerPlaceholder', locale)}
+            </Text>
+          </Pressable>
         </View>
       </View>
     </ScrollView>
@@ -982,6 +929,26 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     marginTop: 0,
+  },
+  productNameRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+  },
+  productNameInput: {
+    flex: 1,
+    marginBottom: 0,
+    minHeight: 50,
+  },
+  suggestInlineBtn: {
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    maxWidth: 128,
+  },
+  suggestInlineText: {
+    fontSize: 13,
+    textAlign: 'center',
   },
   dropdownColumn: {
     marginTop: 12,

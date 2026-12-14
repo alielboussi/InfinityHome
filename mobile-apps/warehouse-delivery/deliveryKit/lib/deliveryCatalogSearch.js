@@ -12,7 +12,7 @@ function deliverySearchAssemblyRows(assemblies) {
   return assemblies.filter((a) => a && typeof a === 'object');
 }
 
-/** Send Delivery product search — name or finished-product family SKU (including temp Floor 1 SKUs). */
+/** Send Delivery product search — name or finished-product family SKU. */
 export function filterAssembliesForDeliverySearch(assemblies, rawQuery, { limit = 25 } = {}) {
   const q = String(rawQuery || '').trim();
   if (!q) return [];

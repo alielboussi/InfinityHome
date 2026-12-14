@@ -38,10 +38,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 4,
-    marginTop: 4,
+    marginTop: 0,
   },
   rowCompact: {
-    marginTop: 4,
+    marginTop: 0,
+    flexWrap: 'nowrap',
   },
   chip: {
     borderWidth: 1,

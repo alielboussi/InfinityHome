@@ -79,6 +79,8 @@ export async function purgeWarehouseAssemblyInventoryAndFloorRuns(sb, assemblyId
     const { data: locRows } = await sb.from(LOCATIONS).select('id, name');
     const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
     floor2Id = floor2Loc?.id ? String(floor2Loc.id) : '';
+    // Web catalog only — never import server/ from this src/ file (CRA).
+    // Server callers must pass skipRecompute: true.
     const { recomputeWarehouseLocationStock } = await import('../services/warehouseTransfer.js');
     await recomputeWarehouseLocationStock(WAREHOUSE_FACTORY_LOCATION_ID);
     if (floor2Id) {

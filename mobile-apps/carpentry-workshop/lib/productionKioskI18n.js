@@ -174,11 +174,6 @@ const UI_STRINGS = {
   quoteOrderScreenTitle: { en: 'Order', ar: 'طلب' },
   quoteOrderTimer: { en: 'Production timer', ar: 'مؤقت الإنتاج' },
   quoteOrderAcceptStart: { en: 'Accept & start', ar: 'قبول وبدء' },
-  showroomPickFloor2Title: { en: 'Select Floor 2 WIP product', ar: 'اختر منتج Floor 2 WIP' },
-  showroomPickFloor2Hint: {
-    en: 'Showroom and new-product lines must use a Floor 2 WIP product before Accept & start.',
-    ar: 'طلبات الصالة والمنتج الجديد تحتاج اختيار منتج Floor 2 WIP قبل القبول والبدء.',
-  },
   quoteOrderPause: { en: 'Pause order', ar: 'إيقاف الطلب' },
   quoteOrderResume: { en: 'Resume order', ar: 'استئناف الطلب' },
   quoteOrderEnd: { en: 'End order', ar: 'إنهاء الطلب' },
@@ -210,6 +205,9 @@ const UI_STRINGS = {
     ar: 'اكتب Ok لتأكيد إنهاء المهمة.',
   },
   quoteOrderCompleteDone: { en: 'Production ended — Delivery app virtual hold.', ar: 'انتهى الإنتاج — حجز افتراضي في تطبيق التسليم.' },
+  productionLabelPrintTitle: { en: 'Label print', ar: 'طباعة الملصق' },
+  quoteFinishConfirmFloor1: { en: 'Credit Floor 1 temp stock and print customer labels?', ar: 'إضافة مخزون مؤقت في الطابق 1 وطباعة ملصقات الزبون؟' },
+  quoteFinishConfirmDelivery: { en: 'Send this completed order to the Delivery queue?', ar: 'إرسال هذا الطلب المكتمل إلى قائمة التسليم؟' },
   quoteOrderMaterials: { en: 'Materials', ar: 'المواد' },
   quoteOrderMaterialsFloor2Hint: {
     en: 'Storeroom materials plus in-stock Floor 2 raw WIP (scan SKU or search).',
@@ -927,7 +925,6 @@ const UI_STRINGS = {
   stockTapAdd: { en: 'Tap to add stock', ar: 'اضغط لإضافة مخزون' },
   back: { en: 'Back', ar: 'رجوع' },
   labelPreviewTitle: { en: 'Label preview', ar: 'معاينة الملصق' },
-  productionLabelPrintTitle: { en: 'Label print', ar: 'طباعة الملصق' },
   labelPreviewSent: { en: 'Sent to printer (preview below).', ar: 'أُرسل إلى الطابعة (معاينة أدناه).' },
   labelPreviewNotPrinted: {
     en: 'Preview only — labels were not printed. Fix Zebra settings on the server, then save again or reprint from the web.',
@@ -1070,7 +1067,6 @@ const UI_STRINGS = {
   deliveryPrintWebHint: { en: 'Use the browser print dialog.', ar: 'استخدم نافذة طباعة المتصفح.' },
   deliveryPrintLanListOptional: { en: 'Or pick from this Wi‑Fi list (optional)', ar: 'أو اختر من قائمة الواي فاي (اختياري)' },
   manufactureJobOpened: { en: 'Job opened. Start it from Orders when ready.', ar: 'فُتحت المهمة. ابدأها من الطلبات عندما تكون جاهزاً.' },
-  quoteFinishConfirmDelivery: { en: 'Send this completed order to the Delivery queue?', ar: 'إرسال هذا الطلب المكتمل إلى قائمة التسليم؟' },
   quoteFinishConfirmPainting: { en: 'Send this completed order to Painting?', ar: 'إرسال هذا الطلب المكتمل إلى الدهان؟' },
   quoteLineCompletedQty: { en: 'Completed', ar: 'مكتمل' },
   quoteLineRemainingQty: { en: 'Remaining', ar: 'المتبقي' },

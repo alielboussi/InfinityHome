@@ -1,4 +1,4 @@
-import { buildComboLocationPriceMap, resolveComboLocationPricing } from './locationPricing';
+import { buildComboLocationPriceMap, resolveComboLocationPricing } from './locationPricing.js';
 
 function activeUnitPrice(product, atDate = new Date()) {
   const promo = Number(product?.promotional_price);

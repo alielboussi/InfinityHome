@@ -1,10 +1,10 @@
 import {
   buildExpectedQty,
   sumInventoryAdjustmentsByProduct,
-} from './inventoryVarianceAdjustments';
-import { buildLiveConsolidatedWithSets } from './stocktakeLiveTotals';
-import { catalogProductIdsFromRows, positiveInventoryByProductAtLocation } from './stocktakeLocationStock';
-import { sumTransfers } from './stocktakeTransferSessions';
+} from './inventoryVarianceAdjustments.js';
+import { buildLiveConsolidatedWithSets } from './stocktakeLiveTotals.js';
+import { catalogProductIdsFromRows, positiveInventoryByProductAtLocation } from './stocktakeLocationStock.js';
+import { sumTransfers } from './stocktakeTransferSessions.js';
 
 export { sumTransfers };
 

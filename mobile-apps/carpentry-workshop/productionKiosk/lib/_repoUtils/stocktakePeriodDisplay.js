@@ -1,5 +1,5 @@
-import { buildLiveConsolidatedWithSets } from './stocktakeLiveTotals';
-import { buildFlattenedAggregationProductRows } from './stocktakeSubmitTotals';
+import { buildLiveConsolidatedWithSets } from './stocktakeLiveTotals.js';
+import { buildFlattenedAggregationProductRows } from './stocktakeSubmitTotals.js';
 
 /** Consistent period timestamps in the UI (date + time with seconds). */
 export function formatStockPeriodDateTime(value) {

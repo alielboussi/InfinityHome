@@ -106,6 +106,13 @@ export function quoteLineIsValidShowroomOrderLine(line) {
   return quoteLineIsValidShowroomNewProduct(line);
 }
 
+/** Workshop start: showroom + new-product lines must pick Floor 2 WIP first. */
+export function quoteShowroomLinesNeedingFloor2Pick(quote) {
+  if (!isProductionQuoteShowroomOrder(quote)) return [];
+  const lines = Array.isArray(quote?.lines) ? quote.lines : [];
+  return lines.filter((line) => !quoteLineHasFloor2Assembly(line));
+}
+
 /** Hassan customer quotes (incl. mixed Floor 2 + catalog lines) always use the customer badge — not showroom. */
 export function buildHassanCustomerQuoteRoutingMetadata(quote, items = []) {
   const hasCustomer = Boolean(String(quote?.customer_id || '').trim());

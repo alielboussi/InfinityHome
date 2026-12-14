@@ -4,13 +4,13 @@ import { normalizeWarehouseSkuKey } from '../utils/warehouseAssemblyMath';
 import { normalizeWarehouseProductSku } from '../utils/warehouseScanResolver';
 import { isWarehouseProductAssembly } from './warehouseCatalogHierarchy';
 import { isWarehouseSetAssembly } from './warehouseSetMath';
-import { kitweQtyByAssembly } from './kitweSetStock';
+import { kitweComponentQtyForSetQty, kitweQtyByAssembly } from './kitweSetStock';
+import { expandWarehouseSetItemsRows } from './warehouseSetItems';
 import {
   deleteWarehouseAssembly,
   ensureWarehouseFloorInventoryZeros,
   saveWarehouseAssembly,
   setWarehouseAssemblyQuantity,
-  setWarehouseSetQuantityFromRecipe,
   WAREHOUSE_INVENTORY_MODE,
 } from '../services/warehouseCatalog';
 import { isFarmCatalogAssembly } from './farmWarehouseCatalogView';
@@ -254,24 +254,44 @@ export async function createKitwePortalProduct({
 }
 
 /**
- * Build or reduce Kitwe set rows per Kitwe recipe (consumes component stock when increasing).
- * Decreasing set qty is not supported — adjust component stock on the portal instead.
+ * /kitwe-products set qty: write the set, then set each Kitwe component to
+ * set qty × qty-per-set (increase and decrease).
  */
 export async function saveKitwePortalSetStock(setAssembly, targetUnits) {
   const target = Math.max(0, Math.floor(Number(targetUnits) || 0));
   if (!setAssembly?.id) throw new Error('Set not found.');
-  await setWarehouseSetQuantityFromRecipe(setAssembly.id, KITWE_LOCATION_ID, target, {
-    incrementOnly: false,
-  });
-  const { data: inv } = await db
-    .from('warehouse_assembly_inventory')
-    .select('quantity')
-    .eq('assembly_id', setAssembly.id)
-    .eq('location_id', KITWE_LOCATION_ID)
-    .maybeSingle();
-  const qty = Math.max(0, Math.floor(Number(inv?.quantity) || 0));
-  await setKitwePortalProductStock(setAssembly, qty);
-  return qty;
+
+  const { data: setItems, error: siErr } = await db
+    .from('warehouse_set_items')
+    .select('*')
+    .eq('set_assembly_id', setAssembly.id)
+    .eq('location_id', KITWE_LOCATION_ID);
+  if (siErr) throw new Error(siErr.message || 'Failed to load set recipe');
+  const recipe = expandWarehouseSetItemsRows(setItems || []);
+  if (!recipe.length) {
+    throw new Error('This set has no recipe at Kitwe — add products to the set first.');
+  }
+
+  const componentIds = [...new Set(
+    recipe.map((line) => String(line.component_assembly_id || '').trim()).filter(Boolean),
+  )];
+  const { data: components, error: cErr } = await db
+    .from('warehouse_assemblies')
+    .select('*')
+    .in('id', componentIds);
+  if (cErr) throw new Error(cErr.message || 'Failed to load set components');
+  const byId = new Map((components || []).map((row) => [String(row.id), row]));
+
+  for (const line of recipe) {
+    const componentId = String(line.component_assembly_id || '').trim();
+    const assembly = byId.get(componentId);
+    if (!assembly) throw new Error('Set recipe references a missing product.');
+    const perSet = Math.max(1, Math.floor(Number(line.quantity) || 1));
+    await setKitwePortalProductStock(assembly, kitweComponentQtyForSetQty(target, perSet));
+  }
+
+  await setKitwePortalProductStock(setAssembly, target);
+  return target;
 }
 
 /** Update per-set component qty on Kitwe recipe (warehouse_set_items at Kitwe). */

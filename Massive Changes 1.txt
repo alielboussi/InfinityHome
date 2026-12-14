@@ -1,0 +1,2266 @@
+# MASTER PRODUCTION WORKFLOW REFACTORING, INVENTORY INTEGRITY AND APPLICATION PERFORMANCE OPTIMISATION
+
+## 1. PRIMARY OBJECTIVE
+
+Perform a comprehensive, coordinated implementation of the production workflow changes described in this document across the existing:
+
+- Carpentry App.
+- Upholstery App.
+- Painting App.
+- Delivery App.
+- Web Portal.
+- Relevant shared components.
+- Relevant backend services.
+- Relevant API endpoints.
+- Relevant database operations.
+- Relevant inventory management systems.
+- Relevant order management systems.
+- English and Arabic translation systems.
+
+This task includes functional changes, workflow restrictions, inventory management improvements, removal of obsolete functionality, performance optimisation and comprehensive verification.
+
+Do not treat these applications as isolated systems.
+
+Understand how orders, order products, production quantities, material consumption, warehouse inventory, delivery queues, delivery records and completion statuses interact before modifying their behaviour.
+
+Preserve the existing Corporate Navy design system and professional UI/UX standards.
+
+Implement the actual changes directly in the existing codebase. Do not return only recommendations, pseudocode or an implementation plan.
+
+## 2. MANDATORY INITIAL CODEBASE AUDIT
+
+Before making any changes, inspect the complete relevant codebase.
+
+Identify:
+
+- All application entry points.
+- All relevant web portal routes.
+- Existing production workflows.
+- Existing order creation workflows.
+- Existing order status definitions.
+- Existing order product status definitions.
+- Existing partial completion logic.
+- Existing full completion logic.
+- Existing material scanning logic.
+- Existing material consumption logic.
+- Existing showroom order identification.
+- Existing customer order identification.
+- Existing Hassan Awad order identification.
+- Existing warehouse stock management.
+- Existing Floor 1 inventory logic.
+- Existing Floor 2 inventory logic.
+- Existing Painting queue logic.
+- Existing Delivery Queue logic.
+- Existing delivery confirmation logic.
+- Existing driver signature logic.
+- Existing temporary product functionality, if present.
+- Existing SKU generation functionality.
+- Existing timer functionality.
+- Existing Arabic and English translation infrastructure.
+- Existing database relationships.
+- Existing API validation.
+- Existing permissions.
+- Existing performance bottlenecks.
+- Existing automated tests.
+
+Trace each relevant workflow from its frontend action through the backend and database to its final destination.
+
+Do not assume the existing architecture, database schema or framework.
+
+Reuse existing components, services, data structures and workflow mechanisms wherever appropriate.
+
+## 3. MANDATORY PERSISTENT IMPLEMENTATION CHECKLIST
+
+Create a persistent file in the project root named:
+
+PRODUCTION_WORKFLOW_REFACTOR_CHECKLIST.md
+
+Use this file to track implementation and verification progress.
+
+Include separate sections for:
+
+- Initial codebase audit.
+- Timer removal.
+- Carpentry workflow.
+- Upholstery workflow.
+- Painting workflow.
+- Hassan Awad showroom order restrictions.
+- Hassan Awad customer order rules.
+- Mandatory OK confirmation.
+- Temporary Floor 1 products.
+- Temporary SKU generation.
+- Inventory integrity.
+- Delivery Queue routing.
+- Painting routing.
+- Driver delivery confirmation.
+- Temporary inventory cleanup.
+- Web portal synchronisation.
+- Arabic and English translations.
+- Application performance.
+- Delivery App scrolling performance.
+- Language-switching performance.
+- Database integrity.
+- API validation.
+- Automated testing.
+- Final regression testing.
+
+Use the following statuses:
+
+- NOT STARTED
+- IN PROGRESS
+- IMPLEMENTED
+- VERIFIED
+- BLOCKED
+
+Update the checklist immediately after each completed implementation phase.
+
+Do not mark a requirement as verified unless its behaviour has actually been tested.
+
+If context limitations are encountered, resume using this persistent checklist rather than repeating completed work.
+
+## 4. COMPLETE REMOVAL OF PRODUCTION TIMER FUNCTIONALITY
+
+Completely remove production timer functionality from:
+
+- Carpentry App.
+- Upholstery App.
+- Corresponding production pages in the Web Portal.
+- Painting App, wherever it uses the same production timer functionality.
+
+Remove all obsolete production timer-related:
+
+- User interface components.
+- Timer displays.
+- Start timer buttons.
+- Pause timer buttons.
+- Resume timer buttons.
+- Stop timer buttons.
+- Countdown displays.
+- Elapsed time displays.
+- Timer-related badges.
+- Timer-specific state variables.
+- Timer-specific hooks.
+- Timer-specific event handlers.
+- Timer-specific intervals.
+- Timer-specific timeouts.
+- Timer-specific background processes.
+- Timer-specific subscriptions.
+- Timer-specific notifications.
+- Timer-specific calculations.
+- Timer-specific API calls.
+- Timer-specific validation requirements.
+- Timer-specific status dependencies.
+- Obsolete timer-specific translation keys.
+
+Remove production workflow dependencies that previously required an active timer before an order could be started, processed or completed.
+
+Do not remove the actual Start Order functionality.
+
+Starting an order and starting a production timer are separate concepts.
+
+Retain the existing order lifecycle and appropriate order statuses, including pending, started, in progress, partially completed and completed, according to the existing architecture.
+
+Preserve legitimate timestamps, including:
+
+- Order creation timestamps.
+- Order start timestamps.
+- Material scanning timestamps.
+- Product completion timestamps.
+- Stock movement timestamps.
+- Delivery timestamps.
+- Audit log timestamps.
+- Driver signature timestamps.
+
+These timestamps are business records and are not production timers.
+
+Do not remove unrelated application timing mechanisms required for:
+
+- API retries.
+- Network requests.
+- Authentication.
+- Search debouncing.
+- Background synchronisation.
+- Notifications.
+- Session management.
+
+Inspect existing historical timer data before making database changes.
+
+Do not permanently delete historical production records or audit information.
+
+If legacy database fields must remain temporarily for backward compatibility, clearly document them and ensure they are no longer used by active production workflows.
+
+Do not perform destructive database migrations merely to remove the timer feature.
+
+Verify that no active production workflow depends on removed timer functionality.
+
+## 5. CENTRAL AUTHORITATIVE PRODUCTION ROUTING RULES
+
+Implement a centralised destination validation mechanism using the existing backend and workflow architecture.
+
+The following destination restrictions are mandatory.
+
+### Carpentry App
+
+Permitted product completion destinations:
+
+- Painting.
+- Delivery Queue.
+
+Prohibited destinations:
+
+- Floor 1.
+- Floor 2.
+- Any other destination not explicitly permitted above.
+
+### Upholstery App
+
+Permitted product completion destination:
+
+- Floor 1 only.
+
+Prohibited destinations:
+
+- Painting.
+- Delivery Queue.
+- Floor 2.
+- Any other destination.
+
+### Painting App
+
+Permitted product completion destinations:
+
+- Floor 1.
+- Delivery Queue.
+
+Prohibited destinations:
+
+- Floor 2.
+- Carpentry.
+- Upholstery.
+- Any other destination not explicitly permitted above.
+
+These restrictions apply specifically to production product completion operations.
+
+Do not unintentionally remove legitimate existing warehouse transfers, administrative corrections or other unrelated inventory workflows.
+
+Enforce destination restrictions at both:
+
+1. Frontend level.
+2. Backend/API level.
+
+Do not rely exclusively on hiding prohibited destination buttons.
+
+The backend must reject invalid completion destinations even if an outdated application, manipulated request or direct API request attempts to use them.
+
+Reuse existing destination identifiers and status definitions.
+
+Do not create duplicate queues or duplicate warehouse locations if they already exist.
+
+## 6. CARPENTRY APP — PARTIAL COMPLETION REFACTORING
+
+Remove the editable quantity entry field currently used for partially completing order products.
+
+Remove all related:
+
+- Manual completion quantity inputs.
+- Numeric spinner controls.
+- Manual partial completion quantity submission controls.
+- Obsolete quantity input validation specific to this removed control.
+
+Replace the partial completion quantity entry mechanism with a single Plus (+) button.
+
+### Mandatory Plus button behaviour
+
+Every successfully confirmed Plus button operation must represent the completion of exactly ONE unit of the selected order product.
+
+Example:
+
+Ordered quantity: 10
+
+Previously completed quantity: 3
+
+Remaining quantity: 7
+
+After one successfully confirmed Plus button operation:
+
+Ordered quantity: 10
+
+Completed quantity: 4
+
+Remaining quantity: 6
+
+The original ordered quantity must remain unchanged.
+
+Do not reduce or overwrite the original order quantity.
+
+Only update the relevant completed and remaining quantities.
+
+The remaining quantity must be derived consistently from the applicable ordered quantity and completed quantity.
+
+### Plus button interaction sequence
+
+When the user presses the Plus button:
+
+1. Identify the selected order and order product.
+2. Verify that the user has permission to perform the operation.
+3. Verify that the order product is eligible for completion.
+4. Verify that at least one unit remains incomplete.
+5. Verify applicable material scanning restrictions.
+6. Open the completion confirmation dialog.
+7. Display the selected product and quantity being completed.
+8. Display a completion quantity of exactly 1.
+9. Require the user to select the destination:
+   - Painting.
+   - Delivery Queue.
+10. Require the user to type OK.
+11. Enable the confirmation action only when all requirements are satisfied.
+12. Submit the validated completion request.
+13. Perform the completion and routing operation atomically.
+14. Update the displayed completed and remaining quantities only after successful confirmation from the backend.
+15. Refresh or invalidate only the relevant application data.
+
+Clicking the Plus button must not immediately complete a product or modify stock before confirmation.
+
+If the user cancels the dialog, closes it or enters an incorrect confirmation value:
+
+- Do not complete the product.
+- Do not modify quantities.
+- Do not create a Painting queue entry.
+- Do not create a Delivery Queue entry.
+- Do not create a stock movement.
+- Do not create a material consumption transaction merely because the dialog was opened.
+
+### Quantity restrictions
+
+Never allow:
+
+- Negative completed quantities.
+- Negative remaining quantities.
+- Completed quantities greater than the authorised order quantity.
+- Completion quantities of zero.
+- Completion quantities greater than one through the partial completion Plus operation.
+- Duplicate completion caused by rapid clicking.
+- Duplicate completion caused by network retries.
+
+Disable the Plus button when:
+
+- No remaining quantity exists.
+- The product is not eligible for completion.
+- The user lacks permission.
+- Mandatory material scanning has not been satisfied.
+- A completion request is already being processed.
+
+When the final remaining unit is completed, update the product completion status according to the existing order lifecycle.
+
+Only mark the entire order as complete when all applicable products and required workflow stages have been completed.
+
+### Existing full completion functionality
+
+If an existing, separate full completion action is present, preserve it unless it conflicts with the new partial completion rules.
+
+Any retained full completion action must:
+
+- Clearly display the exact quantity being completed.
+- Respect the remaining quantity.
+- Require the same mandatory typed OK confirmation.
+- Allow only Painting or Delivery Queue as destinations.
+- Prevent duplicate processing.
+
+Do not reintroduce a manually editable partial completion quantity field through the full completion dialog.
+
+## 7. CARPENTRY APP — PRODUCT ROUTING
+
+Upon successful completion of any Carpentry order product, permit only:
+
+- Send to Painting.
+- Send to Delivery Queue.
+
+When routed to Painting:
+
+- Create or update the relevant existing Painting workflow entry.
+- Preserve the original order reference.
+- Preserve the original order product reference.
+- Preserve the customer or showroom order type.
+- Preserve the originating department.
+- Preserve the exact quantity transferred.
+- Preserve relevant production history.
+- Make the routed quantity available to the Painting App according to its existing workflow.
+- Do not make incomplete quantities available to Painting.
+
+When routed directly to Delivery Queue:
+
+- Create or update the relevant existing Delivery Queue entry.
+- Preserve the original order and order product references.
+- Preserve the exact completed quantity.
+- Preserve customer or showroom information.
+- Preserve the originating department.
+- Ensure only genuinely completed quantities are added.
+
+Do not create a Floor 1 or Floor 2 inventory entry merely because a Carpentry product has been completed.
+
+Do not duplicate the same completed unit across Painting and Delivery Queue.
+
+If separate units of the same order product are routed to different destinations, maintain accurate quantity-level destination tracking.
+
+## 8. UPHOLSTERY APP — PRODUCT COMPLETION
+
+Remove production timer functionality as specified in Section 4.
+
+When any Upholstery order product is completed, the only permitted completion destination is Floor 1.
+
+Do not present a destination selector containing prohibited destinations.
+
+Since Floor 1 is the only valid destination:
+
+- Clearly display Floor 1 in the completion dialog.
+- Automatically assign Floor 1 as the destination.
+- Require the user to type OK.
+- Perform the completion only after successful backend validation.
+
+Do not permit direct Upholstery product completion routing to:
+
+- Delivery Queue.
+- Painting.
+- Floor 2.
+- Any other destination.
+
+Preserve existing valid completion quantity behaviour in the Upholstery App.
+
+Do not automatically impose the Carpentry Plus button requirement on Upholstery unless the same shared mechanism must be adapted without changing Upholstery's existing functional behaviour.
+
+## 9. UPHOLSTERY APP — SHOWROOM ORDER COMPLETION
+
+For showroom orders completed through the Upholstery App:
+
+- Route the completed products to Floor 1.
+- Use the appropriate existing permanent product identity.
+- Use the appropriate existing permanent SKU.
+- Update Floor 1 inventory using the existing stock movement architecture.
+- Increase inventory only by the successfully completed quantity.
+- Preserve the original showroom order reference.
+- Prevent duplicate stock additions.
+
+Do not create temporary customer-specific products for ordinary showroom orders.
+
+Do not change the permanent product catalogue unnecessarily.
+
+If the required permanent product identity is missing, do not silently create an incorrect or unapproved permanent product.
+
+Use the existing validation and product creation workflow.
+
+## 10. UPHOLSTERY APP — CUSTOMER ORDER TEMPORARY PRODUCTS
+
+For customer orders completed through the Upholstery App, create or reuse an appropriate customer-specific temporary product identity with a temporary SKU.
+
+The temporary product must be stored in Floor 1 inventory until the applicable delivery has been completed and signed by the driver through the Delivery App for the Floor 1 to Kitwe route.
+
+### Temporary product identification
+
+Use the existing temporary product and SKU generation functionality if available.
+
+If no suitable mechanism exists, implement a safe temporary product identification mechanism compatible with the existing architecture.
+
+Temporary SKUs must be:
+
+- Unique.
+- Collision-resistant.
+- Clearly identifiable as temporary.
+- Traceable to the original order.
+- Traceable to the original order product.
+- Compatible with existing SKU search and validation.
+- Compatible with existing delivery workflows.
+
+A possible format, if compatible with existing SKU conventions, is:
+
+TEMP-[ORDER-REFERENCE]-[ORDER-PRODUCT-REFERENCE]
+
+Do not use customer names or phone numbers as SKU identifiers.
+
+Do not generate a new unrelated temporary SKU on every retry or repeated completion request.
+
+Reuse the existing temporary identity for the same logical order product where appropriate.
+
+Different customer orders must not accidentally share the same temporary product identity.
+
+### Required traceability
+
+Maintain a reliable relationship between the temporary product and:
+
+- Original order.
+- Original order product.
+- Original product description.
+- Temporary SKU.
+- Completed quantity.
+- Floor 1 stock quantity.
+- Reserved quantity, where applicable.
+- Customer order ownership.
+- Relevant delivery record.
+- Originating production department.
+- Creation timestamp.
+- Completion timestamp.
+- Delivery status.
+
+Reuse existing fields and relationships where possible.
+
+Introduce new database fields only where genuinely required.
+
+### Temporary inventory behaviour
+
+Temporary customer products must:
+
+- Be visible in Floor 1 inventory.
+- Remain identifiable as customer-specific temporary stock.
+- Remain associated with the original customer order.
+- Be eligible for the appropriate existing delivery workflow.
+- Maintain accurate remaining quantities.
+- Not become ordinary permanent showroom inventory.
+- Not accidentally become available for unrelated customer sales.
+- Not be allocated to unrelated orders.
+
+Where compatible with the existing stock architecture, mark or reserve temporary customer stock for its originating customer order.
+
+Do not hide the temporary product from the Floor 1 staff who need to prepare its delivery.
+
+### Partial completions
+
+If a customer order product is completed in multiple authorised quantities:
+
+- Maintain the correct cumulative completed quantity.
+- Add only the newly completed quantity to Floor 1.
+- Reuse the appropriate temporary product identity.
+- Prevent duplicate temporary product records.
+- Prevent duplicate stock additions.
+
+Do not create unnecessary duplicate temporary catalogue entries for the same logical order product.
+
+## 11. TEMPORARY FLOOR 1 PRODUCT DELIVERY AND CLEANUP
+
+The temporary product must remain in Floor 1 inventory until the relevant Floor 1 to Kitwe delivery has successfully satisfied both:
+
+1. The existing delivery workflow confirms that the applicable delivery is complete.
+2. A valid driver signature has been successfully saved through the Delivery App.
+
+Verify the delivery route using existing stable warehouse or location identifiers.
+
+Do not rely exclusively on translated location names or display text.
+
+### Do not remove temporary products when:
+
+- A delivery is merely created.
+- A product is added to a delivery.
+- A delivery is scheduled.
+- A delivery is assigned to a driver.
+- A delivery is dispatched.
+- A delivery is in transit.
+- A signature dialog is opened.
+- A signature has been drawn but not successfully saved.
+- A delivery completion request fails.
+- A delivery is cancelled.
+- A delivery remains unsigned.
+- An unrelated delivery is completed.
+- A different warehouse route is completed.
+
+### Final delivery confirmation
+
+When the applicable Floor 1 to Kitwe delivery is successfully completed and signed:
+
+1. Validate the delivery identity.
+2. Validate the original order relationship.
+3. Validate the original order product relationship.
+4. Validate the temporary product identity.
+5. Validate the delivered quantity.
+6. Validate that the driver signature has been successfully persisted.
+7. Verify that the delivery completion has not already been processed.
+8. Remove or deduct the corresponding delivered temporary quantity from Floor 1 inventory.
+9. Update the relevant delivery and inventory records.
+10. Preserve the original order and delivery history.
+11. Record the inventory movement through the existing audit mechanism.
+
+### Partial deliveries
+
+Example:
+
+Temporary Floor 1 quantity: 5
+
+Successfully delivered and signed quantity: 2
+
+Remaining temporary Floor 1 quantity: 3
+
+The temporary product must remain in Floor 1 until its remaining applicable stock has been successfully delivered and signed.
+
+Do not delete the entire temporary product when only part of its quantity has been delivered.
+
+### Final inventory removal
+
+When the temporary Floor 1 quantity reaches zero and no remaining active production or delivery dependency requires that inventory entry:
+
+- Remove the temporary product from active Floor 1 inventory.
+- Close or archive its temporary inventory identity where appropriate.
+- Preserve historical order references.
+- Preserve historical delivery references.
+- Preserve driver signatures.
+- Preserve audit history.
+- Preserve completed stock movement records.
+
+Do not hard-delete a shared product master record if doing so would break historical references or database relationships.
+
+Use the existing safe deletion, archival or zero-stock removal mechanism as appropriate.
+
+The business objective is that the temporary product no longer remains in active Floor 1 inventory after its successful final delivery.
+
+Avoid deducting inventory twice if the existing delivery workflow already performs a stock movement.
+
+If existing dispatch logic removes temporary stock before final delivery confirmation, reconcile that workflow specifically for temporary customer products so the required Floor 1 visibility and final removal behaviour are achieved without duplicating physical stock.
+
+## 12. PAINTING APP — PRODUCT COMPLETION AND ROUTING
+
+Remove any shared or obsolete production timer functionality used by the Painting App.
+
+Upon completion of any Painting order product, allow only:
+
+- Floor 1.
+- Delivery Queue.
+
+The completion dialog must require the user to select one of these permitted destinations.
+
+The user must type OK before the operation can be confirmed.
+
+### Painting to Floor 1
+
+When a completed product is routed to Floor 1:
+
+- Preserve the original order identity.
+- Preserve the original order product identity.
+- Preserve the completed quantity.
+- Preserve production history.
+- Add only the newly completed quantity to the appropriate Floor 1 inventory.
+- Prevent duplicate stock movements.
+
+Reuse the existing product identity and inventory classification rules.
+
+Do not silently introduce a new temporary product lifecycle for Painting customer orders unless the existing workflow explicitly requires it.
+
+If Painting customer orders routed to Floor 1 require the same temporary inventory mechanism as Upholstery, identify and report this as a workflow decision requiring clarification rather than creating inconsistent customer stock behaviour.
+
+### Painting to Delivery Queue
+
+When a completed product is routed directly to Delivery Queue:
+
+- Create or update the appropriate existing queue entry.
+- Preserve the original order and order product references.
+- Preserve the customer or showroom order type.
+- Preserve the exact completed quantity.
+- Preserve relevant production history.
+- Prevent duplicate queue entries.
+
+### Painting stage quantity integrity
+
+A unit completed in Carpentry and sent to Painting must not be treated as two independently manufactured products when subsequently completed in Painting.
+
+Maintain appropriate stage-level quantity tracking.
+
+Example:
+
+Carpentry completes 3 units and sends them to Painting.
+
+Painting receives 3 units.
+
+Painting completes 2 units.
+
+Painting remaining quantity is 1.
+
+The 2 completed Painting units are routed to the selected permitted destination.
+
+Do not interpret these operations as 5 newly manufactured finished products.
+
+Preserve the distinction between:
+
+- Carpentry stage completion.
+- Painting stage completion.
+- Final inventory or delivery availability.
+
+Prevent final stock duplication across production departments.
+
+## 13. HASSAN AWAD — ORDER SOURCE IDENTIFICATION
+
+Identify orders originating from Hassan Awad through the existing reliable order source or creator relationship.
+
+Prefer stable identifiers, such as:
+
+- Existing user ID.
+- Existing creator ID.
+- Existing order source ID.
+- Existing immutable originating user reference.
+
+Do not determine the originating user exclusively through:
+
+- Display name.
+- Arabic name spelling.
+- English name spelling.
+- Current logged-in production user.
+- Translated labels.
+- Mutable UI text.
+
+The originating user relationship must remain reliable when the order is transferred between production departments.
+
+Preserve the distinction between:
+
+- Order creator.
+- Production worker.
+- Assigned user.
+- Delivery driver.
+- Current logged-in user.
+
+Identify customer and showroom orders using the existing authoritative order type definition.
+
+Do not introduce duplicate order type systems.
+
+## 14. HASSAN AWAD — SHOWROOM ORDER MATERIAL SCANNING REQUIREMENT
+
+For all showroom orders originating from Hassan Awad, enforce mandatory material scanning before users are permitted to start the order.
+
+Apply this restriction throughout the relevant production applications, including:
+
+- Carpentry App.
+- Upholstery App.
+- Painting App, where its existing workflow involves material scanning and starting production orders.
+
+### Before valid material scanning
+
+The Start Order operation must not be permitted.
+
+The application must clearly communicate that the required materials must first be scanned.
+
+Provide translated user-facing feedback in English and Arabic.
+
+### After valid material scanning
+
+Allow the user to start the order only when the existing material scanning requirements have been satisfied.
+
+Validate the material scanning against the relevant order or order product using the existing material consumption architecture.
+
+A valid scan must represent a real, accepted material record associated with the applicable order workflow.
+
+Do not allow the restriction to be bypassed through:
+
+- An empty material entry.
+- A failed scan.
+- An invalid barcode.
+- A scan associated with an unrelated order.
+- A deleted or voided scan.
+- A frontend-only state change.
+- A direct API request.
+- An outdated application client.
+
+If an order has existing required material definitions, validate against those existing requirements.
+
+Do not invent material requirements, minimum quantities or bill-of-material rules that do not exist in the current system.
+
+If no required-material definition exists, preserve the existing meaning of a valid material scan and document the implemented prerequisite.
+
+### Backend enforcement
+
+The material scanning requirement must be enforced by the backend as well as the application interface.
+
+Disabling the Start Order button is not sufficient on its own.
+
+The backend must reject an invalid start request when the mandatory material scanning prerequisite has not been satisfied.
+
+### Department-specific material handling
+
+Respect existing department-specific material responsibilities.
+
+Do not require the same already-consumed material to be deducted again merely because an order product moves into another production department.
+
+Do not duplicate material consumption records during cross-department transfers.
+
+## 15. HASSAN AWAD — CUSTOMER ORDER MATERIAL SCANNING EXCEPTION
+
+For customer orders originating from Hassan Awad:
+
+Allow users to start the order before scanning or adding materials.
+
+Do not require a material scan as a prerequisite for the Start Order operation.
+
+The following sequence must remain valid:
+
+1. Open the customer order.
+2. Start the customer order.
+3. Scan or add applicable materials later through the existing workflow.
+4. Continue production.
+5. Complete order products according to their permitted routing and confirmation requirements.
+
+Do not interpret this exception as permission to remove material tracking entirely.
+
+Preserve all existing:
+
+- Material scanning functionality.
+- Material consumption functionality.
+- Material quantity validation.
+- Material inventory deductions.
+- Material audit history.
+- Material correction functionality.
+- Existing completion-stage material requirements, if applicable.
+
+The exception applies specifically to starting customer orders before materials have been added.
+
+Do not automatically change material requirements at final completion unless explicitly required by existing business logic.
+
+For orders not originating from Hassan Awad, preserve the existing material scanning and order start rules.
+
+## 16. MANDATORY TYPED OK CONFIRMATION FOR EVERY PRODUCT COMPLETION
+
+Implement a consistent, reusable confirmation mechanism for every applicable production order product completion.
+
+This requirement applies to:
+
+- Carpentry partial completion.
+- Carpentry final unit completion.
+- Carpentry full completion, if retained.
+- Upholstery partial completion, where supported.
+- Upholstery full completion.
+- Painting partial completion, where supported.
+- Painting full completion.
+- Equivalent product completion actions exposed through the Web Portal.
+- Any alternative interface that performs the same production product completion operation.
+
+Do not allow alternative UI actions to bypass the mandatory confirmation.
+
+### Confirmation dialog requirements
+
+The dialog must display:
+
+- Order reference.
+- Product name.
+- Quantity being completed.
+- Remaining quantity where appropriate.
+- Destination.
+- Clear explanation of the operation.
+- A confirmation text input.
+- Cancel button.
+- Confirm Completion button.
+
+For Carpentry and Painting, display only the permitted destination choices.
+
+For Upholstery, display Floor 1 as the fixed destination.
+
+### Confirmation text requirements
+
+The user must manually type:
+
+OK
+
+The confirmation field must initially be empty.
+
+Do not automatically populate the confirmation text.
+
+The confirmation button must remain disabled until the required confirmation text is valid and all other conditions are satisfied.
+
+Use an exact uppercase OK match, allowing harmless leading or trailing whitespace to be trimmed.
+
+Do not substitute a simple Yes/No confirmation dialog.
+
+Do not substitute a checkbox.
+
+Do not automatically confirm when the destination is selected.
+
+Do not automatically confirm when the Plus button is pressed.
+
+The confirmation dialog must appear for every individual completion operation.
+
+Previous confirmation of another product must not remove the confirmation requirement for the next product.
+
+### Arabic interface
+
+When the application is displayed in Arabic, translate all explanatory text and button labels.
+
+The required confirmation token must remain the literal English uppercase text:
+
+OK
+
+Ensure the confirmation input supports entering this token in the Arabic interface.
+
+### Backend validation
+
+Ensure the completion request follows the mandatory confirmation contract.
+
+Validate the expected confirmation value together with:
+
+- Order identity.
+- Product identity.
+- Quantity.
+- Destination.
+- Permissions.
+- Current workflow state.
+- Relevant material prerequisites.
+
+The typed OK requirement is an intentional user confirmation safeguard and must not replace authentication, authorisation or server-side business validation.
+
+### Cancellation behaviour
+
+If the confirmation is cancelled or dismissed:
+
+- No product completion occurs.
+- No quantity changes occur.
+- No stock movement occurs.
+- No queue movement occurs.
+- No temporary product is created solely because the dialog was opened.
+
+### Request failure behaviour
+
+If a completion request fails:
+
+- Display an accurate translated error message.
+- Do not falsely display success.
+- Do not permanently increment the completed quantity in the UI.
+- Preserve or reload the authoritative server state.
+- Allow a safe retry.
+- Prevent duplicate completion if the original request was actually committed but its response was lost.
+
+## 17. TRANSACTIONAL INTEGRITY AND DUPLICATE PREVENTION
+
+This section is mandatory because the requested changes affect production quantities, warehouse stock and delivery records.
+
+Review all completion and routing operations for transactional integrity.
+
+Where supported by the existing database and backend architecture, perform related changes within a single atomic transaction.
+
+An operation that:
+
+- Completes an order product.
+- Updates production quantities.
+- Creates a queue entry.
+- Updates Floor 1 inventory.
+- Creates or updates a temporary SKU.
+- Records an inventory movement.
+
+Must not leave the database partially updated if a required step fails.
+
+Use appropriate transactional mechanisms, constraints and conditional updates.
+
+Implement or reuse idempotency protection for production completions and delivery confirmations.
+
+Prevent duplicate operations caused by:
+
+- Rapid button presses.
+- Double-clicking.
+- Network retries.
+- Slow connections.
+- Application reconnects.
+- Duplicate API requests.
+- Multiple users operating on the same order.
+- Browser refreshes.
+- Application restarts.
+- Repeated delivery signature submissions.
+
+Do not rely solely on disabling a frontend button.
+
+Validate the authoritative remaining quantity at the backend immediately before completing the operation.
+
+For example:
+
+Remaining quantity: 1
+
+Two users simultaneously attempt to complete one unit.
+
+Only one completion may succeed.
+
+The second operation must be rejected or safely reconciled using the authoritative updated state.
+
+Never permit over-completion.
+
+Never permit duplicate final stock.
+
+Never permit negative stock caused by repeated processing.
+
+Never permit duplicate temporary SKU records for the same logical completion.
+
+Never deduct temporary inventory twice for the same signed delivery.
+
+## 18. ORDER STATUS AND QUANTITY SYNCHRONISATION
+
+Ensure consistent order and order product statuses across:
+
+- Carpentry App.
+- Upholstery App.
+- Painting App.
+- Delivery App.
+- Web Portal.
+- Relevant production management pages.
+- Relevant warehouse management pages.
+- Relevant order tracking pages.
+
+Preserve accurate visibility of:
+
+- Ordered quantity.
+- Completed quantity.
+- Remaining quantity.
+- Stage-specific completed quantity.
+- Quantity sent to Painting.
+- Quantity sent to Floor 1.
+- Quantity sent to Delivery Queue.
+- Quantity delivered, where applicable.
+
+Do not introduce duplicate or contradictory status definitions.
+
+Do not mark an entire order complete simply because one product has been completed.
+
+Do not mark a product fully complete if outstanding required production quantities remain.
+
+Do not return completed quantities to the remaining production queue through incorrect refresh or synchronisation logic.
+
+A quantity transferred between production stages must remain traceable to its original order.
+
+Preserve the existing business definition of production completion versus delivery completion.
+
+These are separate lifecycle events and must not be unintentionally merged.
+
+Use the backend as the authoritative source of workflow and quantity information.
+
+## 19. WEB PORTAL SYNCHRONISATION
+
+Audit all Web Portal pages and components connected to the affected applications.
+
+Update all relevant:
+
+- Production order pages.
+- Order product pages.
+- Production monitoring pages.
+- Carpentry management pages.
+- Upholstery management pages.
+- Painting management pages.
+- Material consumption pages.
+- Warehouse inventory pages.
+- Floor 1 inventory pages.
+- Delivery Queue pages.
+- Delivery management pages.
+- Order history pages.
+- Production reports.
+- Relevant dashboards.
+- Relevant administrative controls.
+
+Remove obsolete production timer functionality.
+
+Remove obsolete production timer-dependent UI conditions.
+
+Ensure the new destination restrictions are respected wherever equivalent completion operations are available.
+
+Ensure showroom and customer order material scanning requirements remain consistent with the production applications.
+
+Ensure temporary Floor 1 products are correctly displayed.
+
+Ensure temporary customer products are distinguishable from normal permanent inventory.
+
+Ensure completed deliveries remove the applicable temporary quantity from active Floor 1 inventory.
+
+Do not leave the Web Portal displaying outdated quantities or outdated order statuses.
+
+Preserve unrelated existing Web Portal functionality.
+
+Maintain the Corporate Navy design system and existing professional layout standards.
+
+## 20. COMPLETE ENGLISH AND ARABIC INTERNATIONALISATION AUDIT
+
+Perform a comprehensive internationalisation audit across all four applications and relevant affected Web Portal pages.
+
+The objective is zero unresolved i18n errors and complete English and Arabic coverage.
+
+Inspect every user-facing:
+
+- Page.
+- Heading.
+- Tab.
+- Toggle.
+- Switch.
+- Button.
+- Icon tooltip.
+- Menu.
+- Navigation item.
+- Dropdown.
+- Status.
+- Badge.
+- Input label.
+- Placeholder.
+- Confirmation dialog.
+- Error message.
+- Success message.
+- Warning message.
+- Empty state.
+- Loading state.
+- Validation message.
+- Notification.
+- Destination label.
+- Material scanning instruction.
+- Production completion message.
+- Delivery instruction.
+- Temporary product label.
+- Accessibility label.
+
+Use the existing internationalisation framework and translation architecture.
+
+Do not create an unnecessary parallel translation system.
+
+### Mandatory translation coverage
+
+Ensure all newly introduced interface text has both English and Arabic translations.
+
+Include appropriate existing application terminology for:
+
+- Carpentry.
+- Upholstery.
+- Painting.
+- Delivery Queue.
+- Floor 1.
+- Floor 2.
+- Showroom Order.
+- Customer Order.
+- Start Order.
+- Complete Product.
+- Completed Quantity.
+- Remaining Quantity.
+- Select Destination.
+- Confirm Completion.
+- Cancel.
+- Scan Materials First.
+- Temporary Product.
+- Temporary SKU.
+- Driver Signature.
+- Delivery Completed.
+
+Use existing established Arabic terminology where available.
+
+Where new terminology is required, use clear Egyptian Arabic terminology appropriate for factory and warehouse staff.
+
+For example:
+
+- Floor 1: الدور الأول
+- Floor 2: الدور التاني
+- Carpentry: النجارة
+- Upholstery: التنجيد
+- Painting: الدهانات
+- Showroom Order: طلب المعرض
+- Customer Order: طلب عميل
+- Start Order: بدء الطلب
+- Complete Product: إكمال المنتج
+- Completed Quantity: الكمية المكتملة
+- Remaining Quantity: الكمية المتبقية
+- Delivery Queue: قائمة انتظار التسليم
+- Temporary Product: صنف مؤقت
+- Driver Signature: توقيع السائق
+
+Adapt these examples to the existing terminology so identical concepts are translated consistently throughout the system.
+
+### Translation validation
+
+Check for:
+
+- Missing translation keys.
+- Undefined translation values.
+- Invalid translation namespaces.
+- Incorrect namespace references.
+- Incorrect fallback behaviour.
+- Hardcoded English text displayed in Arabic mode.
+- Hardcoded Arabic text displayed in English mode.
+- Duplicate translation keys.
+- Incorrect interpolation variables.
+- Incorrect pluralisation.
+- Invalid translation file syntax.
+- Raw translation keys appearing in the UI.
+- i18n-related runtime errors.
+- i18n-related build errors.
+- i18n-related console warnings.
+
+### Right-to-left support
+
+Verify proper Arabic RTL presentation.
+
+Check:
+
+- Text alignment.
+- Button ordering.
+- Navigation positioning.
+- Dialog positioning.
+- Form labels.
+- Input alignment.
+- Icons.
+- Dropdown positioning.
+- Product cards.
+- Table layouts.
+- Search fields.
+- Status badges.
+- Mixed Arabic and English text.
+
+Preserve correct presentation of:
+
+- SKU identifiers.
+- Order references.
+- Barcode values.
+- Phone numbers.
+- Email addresses.
+- Numeric quantities.
+- Currency values.
+- The literal OK confirmation token.
+
+Do not reverse business identifiers or numeric values incorrectly when switching to Arabic.
+
+Do not translate customer names, product master data or other user-entered data unless an existing translation mechanism explicitly supports it.
+
+## 21. GLOBAL APPLICATION PERFORMANCE OPTIMISATION
+
+Perform a measured performance audit across:
+
+- Carpentry App.
+- Upholstery App.
+- Painting App.
+- Delivery App.
+- Relevant Web Portal pages.
+
+Identify actual performance bottlenecks before implementing optimisations.
+
+Inspect:
+
+- Excessive component re-rendering.
+- Duplicate API requests.
+- Unnecessary data fetching.
+- Redundant database queries.
+- Excessive realtime subscriptions.
+- Duplicate event listeners.
+- Unnecessary global state updates.
+- Heavy synchronous calculations.
+- Large unoptimised lists.
+- Unnecessary full-page refreshes.
+- Inefficient image rendering.
+- Excessive network payloads.
+- Inefficient filtering.
+- Inefficient sorting.
+- Repeated data transformations.
+- Unnecessary language-dependent remounting.
+- Obsolete timer intervals and subscriptions.
+
+Apply framework-appropriate optimisations based on measured or demonstrated bottlenecks.
+
+Potential improvements include:
+
+- Stable component properties.
+- Appropriate memoisation.
+- Targeted cache invalidation.
+- Efficient list rendering.
+- Pagination where supported.
+- Virtualisation where justified.
+- Efficient image loading.
+- Removal of unnecessary subscriptions.
+- Elimination of duplicate requests.
+- Efficient data queries.
+- Appropriate database indexes where justified.
+- Narrowly scoped state updates.
+- Efficient loading of translation resources.
+
+Do not introduce unnecessary dependencies.
+
+Do not apply memoisation indiscriminately.
+
+Do not introduce caching that causes stale inventory quantities or stale order statuses.
+
+Do not compromise business data accuracy for faster UI rendering.
+
+Do not remove required realtime updates simply to improve apparent performance.
+
+Do not introduce arbitrary delays to hide performance issues.
+
+Preserve correct handling of failed requests, slow networks and reconnections.
+
+## 22. DELIVERY APP — ORDER LIST SCROLLING PERFORMANCE
+
+Investigate and correct lag, stuttering, dropped frames and unnecessary rendering during scrolling through the Delivery App order list.
+
+Profile the actual order list implementation.
+
+Inspect:
+
+- List component architecture.
+- Number of rendered items.
+- Item keys.
+- Order card complexity.
+- Image loading.
+- State subscriptions.
+- Expensive calculations inside render functions.
+- Repeated sorting.
+- Repeated filtering.
+- Recreated callbacks.
+- Recreated objects.
+- Repeated translation calls.
+- Layout recalculations.
+- Excessive nested components.
+- Scroll event handlers.
+- Realtime updates during scrolling.
+- Network requests triggered by scrolling.
+- Memory consumption.
+
+Use the existing framework's appropriate optimised list mechanisms.
+
+If the application uses React Native, evaluate the existing FlatList, SectionList or equivalent list architecture.
+
+If the application is web-based, evaluate the existing list rendering and suitable virtualisation mechanisms.
+
+Do not assume the framework before inspecting the codebase.
+
+Implement only improvements that are compatible with the actual architecture.
+
+Ensure:
+
+- Stable unique item keys.
+- Efficient item rendering.
+- Minimal unnecessary item re-renders.
+- Efficient loading of additional orders.
+- Appropriate image handling.
+- Responsive touch interaction.
+- Smooth scrolling.
+- Correct preservation of list position.
+
+Do not remove important order information to achieve better scrolling performance.
+
+Do not break existing:
+
+- Order filtering.
+- Order search.
+- Order selection.
+- Order expansion.
+- Delivery status updates.
+- Driver assignment.
+- Signature functionality.
+- Delivery confirmation.
+- Existing order actions.
+
+Test with representative large order lists using safe test data.
+
+Where practical, test on representative lower-performance mobile devices or appropriate performance profiling environments.
+
+## 23. DELIVERY APP — LANGUAGE SWITCHING PERFORMANCE
+
+Investigate and correct lag when switching between English and Arabic.
+
+Identify the actual causes of language-switching delay.
+
+Inspect:
+
+- Translation resource loading.
+- Repeated translation initialisation.
+- Excessive component remounting.
+- Full application reloads.
+- Navigation tree recreation.
+- Unnecessary API requests.
+- Repeated state initialisation.
+- Duplicate language-change listeners.
+- Unnecessary list reconstruction.
+- Expensive RTL layout recalculations.
+- Repeated data transformations.
+- Unnecessary persistent storage access.
+
+Optimise the language-switching mechanism using the existing internationalisation architecture.
+
+Where appropriate:
+
+- Preload or efficiently cache the English and Arabic translation resources.
+- Avoid repeated initialisation of the translation system.
+- Avoid unnecessary network requests.
+- Preserve loaded order data.
+- Preserve selected orders.
+- Preserve relevant navigation state.
+- Preserve applicable filters.
+- Preserve search values.
+- Preserve unsaved form information.
+- Preserve scroll position where technically appropriate.
+
+Do not reload the entire application merely to translate visible interface text unless the existing framework genuinely requires a controlled restart for a layout-direction change.
+
+If a restart or controlled remount is technically required for RTL switching, minimise its cost and safely preserve necessary application state.
+
+Ensure the language switch updates the interface correctly and consistently.
+
+Do not display a partially translated interface.
+
+Do not introduce language-switching race conditions.
+
+Prevent repeated rapid language switching from producing inconsistent state.
+
+## 24. USER INTERFACE AND CORPORATE DESIGN CONSISTENCY
+
+Preserve the existing Corporate Navy design system.
+
+New and modified components must follow existing shared design tokens.
+
+Ensure:
+
+- Consistent button heights.
+- Consistent button alignment.
+- Professional button positioning.
+- Appropriate content-based button widths.
+- Compact production cards.
+- Readable typography.
+- Consistent spacing.
+- Accessible colour contrast.
+- Clear quantity presentation.
+- Clear destination selection.
+- Professional confirmation dialogs.
+- Clear loading states.
+- Clear disabled states.
+- Appropriate mobile touch targets.
+- Proper English and Arabic alignment.
+
+### Carpentry Plus button
+
+The Plus button must be:
+
+- Clearly associated with the relevant order product.
+- Easy to identify.
+- Easy to operate.
+- Appropriately sized for touchscreen use.
+- Disabled when completion is not permitted.
+- Protected against repeated submissions.
+
+Display the relevant completed and remaining quantities clearly.
+
+Do not introduce another manual completion quantity field.
+
+### Numeric input preservation
+
+Preserve the previously implemented global numeric input improvements.
+
+Ensure applicable numeric fields:
+
+- Do not display unwanted browser spinner arrows.
+- Do not accidentally change values through mouse-wheel scrolling.
+- Retain valid numeric input behaviour.
+- Retain existing numeric validation.
+
+Do not remove intentional external Plus or Minus controls required by business workflows.
+
+## 25. PERMISSIONS, AUTHORISATION AND SECURITY
+
+Preserve the existing authentication and authorisation architecture.
+
+Do not weaken existing access controls.
+
+Ensure only authorised users can:
+
+- Start production orders.
+- Complete production order products.
+- Scan or consume materials.
+- Route completed quantities.
+- Update Floor 1 inventory through authorised workflows.
+- Create temporary customer products through the intended production workflow.
+- Complete deliveries.
+- Submit driver signatures.
+- Trigger temporary inventory removal through valid delivery completion.
+
+Validate sensitive operations at the backend.
+
+Do not rely exclusively on frontend visibility restrictions.
+
+Do not expose new administrative controls to unauthorised users.
+
+Do not allow a manipulated client request to override:
+
+- Order ownership.
+- Order type.
+- Originating order creator.
+- Completion quantity.
+- Permitted destinations.
+- Material scanning requirements.
+- Delivery route.
+- Signature requirements.
+
+Use trusted server-side data to validate critical business conditions.
+
+## 26. EXISTING DATA AND BACKWARD COMPATIBILITY
+
+Inspect existing in-progress orders and historical records before implementing the new rules.
+
+Pay particular attention to:
+
+- Orders currently associated with production timers.
+- Partially completed orders.
+- Existing Painting queue entries.
+- Existing Delivery Queue entries.
+- Existing customer products in Floor 1.
+- Existing unsigned deliveries.
+- Existing in-transit deliveries.
+- Existing temporary SKUs.
+- Existing showroom orders with no scanned materials.
+- Existing customer orders already in progress.
+
+Do not automatically reset existing order progress.
+
+Do not automatically complete existing orders.
+
+Do not automatically move existing stock between locations.
+
+Do not automatically delete existing temporary products.
+
+Do not automatically deduct existing stock.
+
+Do not automatically replay historical completion events.
+
+Do not retroactively block orders that were validly started under previous rules unless an explicit existing business requirement demands it.
+
+Apply the new material scanning prerequisite to new Start Order operations and preserve existing historical state.
+
+Where database changes are necessary:
+
+- Use the existing migration architecture.
+- Prefer backward-compatible and non-destructive changes.
+- Preserve historical records.
+- Preserve relationships.
+- Preserve audit history.
+- Document migration requirements.
+- Document compatibility considerations.
+
+Do not execute destructive migrations against production data.
+
+Ensure older application clients cannot bypass new backend workflow restrictions.
+
+## 27. AUDIT LOGGING AND TRACEABILITY
+
+Reuse the existing audit logging system.
+
+Ensure important operations remain traceable, including:
+
+- Order started.
+- Material scanning prerequisite validated.
+- Product partially completed.
+- Product fully completed.
+- Product sent to Painting.
+- Product sent to Floor 1.
+- Product sent to Delivery Queue.
+- Temporary customer product created.
+- Temporary SKU assigned.
+- Temporary stock added.
+- Delivery signed.
+- Delivery completed.
+- Temporary stock deducted.
+- Temporary inventory removed or archived.
+
+Where appropriate, retain:
+
+- Acting user.
+- Original order creator.
+- Order reference.
+- Order product reference.
+- Quantity.
+- Source.
+- Destination.
+- Timestamp.
+- Operation identifier.
+- Relevant delivery reference.
+
+Avoid logging sensitive data unnecessarily.
+
+Do not store raw driver signature content in ordinary diagnostic logs.
+
+Do not duplicate audit records when an idempotent request is retried.
+
+## 28. MANDATORY ACCEPTANCE TESTS
+
+Implement or extend appropriate tests using the existing testing framework.
+
+Do not introduce an unnecessary new testing framework.
+
+The following scenarios must be verified.
+
+### Timer removal tests
+
+TEST T01:
+
+Production timer controls are absent from the Carpentry App.
+
+TEST T02:
+
+Production timer controls are absent from the Upholstery App.
+
+TEST T03:
+
+Obsolete shared production timer controls are absent from the Painting App.
+
+TEST T04:
+
+Corresponding timer controls are absent from the Web Portal.
+
+TEST T05:
+
+Orders can be started and completed without production timers.
+
+TEST T06:
+
+Legitimate business timestamps and historical records remain intact.
+
+### Carpentry completion tests
+
+TEST C01:
+
+An order product has an ordered quantity of 5 and completed quantity of 0.
+
+Press Plus.
+
+Cancel the confirmation dialog.
+
+Completed quantity remains 0.
+
+Remaining quantity remains 5.
+
+TEST C02:
+
+Press Plus.
+
+Select Painting.
+
+Do not type OK.
+
+Completion is not permitted.
+
+TEST C03:
+
+Press Plus.
+
+Select Painting.
+
+Type OK.
+
+Confirm.
+
+Completed quantity becomes 1.
+
+Remaining quantity becomes 4.
+
+Painting receives exactly 1 unit.
+
+TEST C04:
+
+Complete another unit and select Delivery Queue.
+
+Completed quantity becomes 2.
+
+Remaining quantity becomes 3.
+
+Delivery Queue receives exactly 1 unit.
+
+Painting retains its correctly routed quantity.
+
+TEST C05:
+
+Attempt to route a Carpentry completion to Floor 1.
+
+The backend rejects the operation.
+
+TEST C06:
+
+Attempt to route a Carpentry completion to Floor 2.
+
+The backend rejects the operation.
+
+TEST C07:
+
+Complete the final remaining unit.
+
+Remaining quantity becomes 0.
+
+Further Plus operations are prevented.
+
+TEST C08:
+
+Submit the same completion request twice.
+
+Only one completion and one corresponding routing movement are recorded.
+
+### Upholstery completion tests
+
+TEST U01:
+
+Complete a showroom order product.
+
+Type OK.
+
+The completed quantity is added to Floor 1 using its permanent product identity.
+
+TEST U02:
+
+Attempt to route an Upholstery completion to Delivery Queue.
+
+The backend rejects the operation.
+
+TEST U03:
+
+Attempt to route an Upholstery completion to Painting.
+
+The backend rejects the operation.
+
+TEST U04:
+
+Complete a customer order product.
+
+A valid temporary product and temporary SKU are created or reused.
+
+The completed quantity appears in Floor 1.
+
+TEST U05:
+
+Complete an additional authorised quantity of the same customer order product.
+
+The temporary identity is reused appropriately.
+
+Only the additional completed quantity is added.
+
+TEST U06:
+
+Retry the same successful completion request.
+
+No duplicate temporary product or inventory quantity is created.
+
+### Temporary product delivery tests
+
+TEST D01:
+
+Create a delivery containing the temporary Floor 1 product.
+
+The product remains in Floor 1.
+
+TEST D02:
+
+Dispatch the delivery without final delivery confirmation and saved driver signature.
+
+The product remains in Floor 1.
+
+TEST D03:
+
+Attempt to complete the delivery without a valid saved driver signature.
+
+The temporary quantity is not removed.
+
+TEST D04:
+
+Successfully complete and sign a Floor 1 to Kitwe delivery containing the temporary product.
+
+Only the applicable delivered quantity is removed from Floor 1.
+
+TEST D05:
+
+Temporary quantity is 5.
+
+Successfully deliver and sign for 2 units.
+
+Temporary Floor 1 quantity becomes 3.
+
+The temporary product remains active.
+
+TEST D06:
+
+Successfully deliver and sign for the remaining 3 units.
+
+Temporary Floor 1 quantity becomes 0.
+
+The temporary product is removed from active Floor 1 inventory when safe to do so.
+
+Historical references remain available.
+
+TEST D07:
+
+Repeat the same successful delivery confirmation request.
+
+No additional stock deduction occurs.
+
+TEST D08:
+
+Cancel a delivery before successful completion.
+
+The temporary Floor 1 product is not prematurely deleted.
+
+TEST D09:
+
+Complete an unrelated delivery.
+
+The temporary product remains unaffected.
+
+TEST D10:
+
+A driver signature fails to save.
+
+Temporary inventory is not removed.
+
+### Painting workflow tests
+
+TEST P01:
+
+Complete an eligible Painting order product.
+
+Select Floor 1.
+
+Type OK.
+
+Only the completed quantity is added to the appropriate Floor 1 inventory.
+
+TEST P02:
+
+Complete an eligible Painting order product.
+
+Select Delivery Queue.
+
+Type OK.
+
+Only the completed quantity enters Delivery Queue.
+
+TEST P03:
+
+Attempt to route a Painting completion to Floor 2.
+
+The backend rejects the operation.
+
+TEST P04:
+
+Carpentry sends 3 units to Painting.
+
+Painting completes 2 units.
+
+Painting remaining quantity is 1.
+
+Final inventory or delivery availability is not duplicated.
+
+### Hassan Awad order tests
+
+TEST H01:
+
+Create or use a test showroom order originating from Hassan Awad.
+
+Attempt to start it without valid material scanning.
+
+The operation is rejected.
+
+TEST H02:
+
+Scan the applicable valid materials.
+
+Start the showroom order.
+
+The operation succeeds when its material prerequisites are satisfied.
+
+TEST H03:
+
+Attempt to bypass the showroom material requirement through a direct API request.
+
+The backend rejects the operation.
+
+TEST H04:
+
+Use a customer order originating from Hassan Awad.
+
+Start it before scanning materials.
+
+The operation succeeds.
+
+TEST H05:
+
+Add materials after starting the customer order.
+
+Existing material tracking and consumption work correctly.
+
+TEST H06:
+
+Use an order originating from another user.
+
+The existing material scanning and order start rules remain unchanged.
+
+### Confirmation tests
+
+TEST O01:
+
+Attempt a completion without typing OK.
+
+Completion is not permitted.
+
+TEST O02:
+
+Type an incorrect confirmation value.
+
+Completion is not permitted.
+
+TEST O03:
+
+Type OK and confirm a valid completion.
+
+The operation succeeds.
+
+TEST O04:
+
+Complete one product successfully.
+
+Attempt to complete a second product.
+
+A new confirmation dialog is required.
+
+TEST O05:
+
+Cancel a confirmation.
+
+No stock or order quantity changes occur.
+
+TEST O06:
+
+Simulate a failed backend request.
+
+The frontend does not falsely report successful completion.
+
+### Concurrency tests
+
+TEST R01:
+
+Two users simultaneously attempt to complete the final remaining unit.
+
+Only one successful completion is permitted.
+
+TEST R02:
+
+Simulate repeated API submissions.
+
+No duplicate queue or inventory entries are created.
+
+TEST R03:
+
+Simulate a transaction failure during routing.
+
+No inconsistent partial completion remains.
+
+TEST R04:
+
+Simulate a network interruption after a successful backend transaction.
+
+A safe retry does not duplicate the original operation.
+
+### Internationalisation tests
+
+TEST I01:
+
+Switch every affected application to Arabic.
+
+No missing translation keys appear.
+
+TEST I02:
+
+Switch every affected application to English.
+
+No missing translation keys appear.
+
+TEST I03:
+
+Inspect all affected toggles, buttons, pages, dialogs and validation messages.
+
+Both languages are available.
+
+TEST I04:
+
+Verify RTL and LTR layout behaviour.
+
+TEST I05:
+
+Type OK within an Arabic completion dialog.
+
+The confirmation functions correctly.
+
+TEST I06:
+
+Verify the absence of newly introduced i18n runtime errors and warnings.
+
+### Performance tests
+
+TEST F01:
+
+Measure Delivery App scrolling performance using a representative large order list.
+
+Identify and correct measurable bottlenecks.
+
+TEST F02:
+
+Verify Delivery App order scrolling after optimisation.
+
+Existing order functionality remains intact.
+
+TEST F03:
+
+Measure English-to-Arabic language-switching behaviour.
+
+TEST F04:
+
+Measure Arabic-to-English language-switching behaviour.
+
+TEST F05:
+
+Verify that switching language does not unnecessarily reload order data.
+
+TEST F06:
+
+Verify that relevant unsaved state and selected order information remain intact.
+
+TEST F07:
+
+Compare application responsiveness before and after the changes where measurement is available.
+
+Do not claim performance improvement without supporting measurements or documented verification.
+
+## 29. IMPLEMENTATION PHASES
+
+Execute the implementation in the following controlled sequence.
+
+PHASE 1 — Baseline audit
+
+Inspect architecture, workflows, database relationships, APIs and current application behaviour.
+
+Create the persistent checklist.
+
+Run existing baseline checks where available.
+
+PHASE 2 — Shared workflow validation
+
+Establish central destination restrictions, order source identification and appropriate completion validation.
+
+PHASE 3 — Production timer removal
+
+Remove production timers and obsolete dependencies safely.
+
+PHASE 4 — Mandatory completion confirmation
+
+Implement the reusable typed OK confirmation mechanism.
+
+PHASE 5 — Hassan Awad order rules
+
+Implement showroom material prerequisites and customer order start exceptions.
+
+PHASE 6 — Carpentry App
+
+Implement single-unit Plus completion and permitted destination routing.
+
+PHASE 7 — Upholstery App
+
+Implement Floor 1-only routing and temporary customer product handling.
+
+PHASE 8 — Painting App
+
+Implement Floor 1 or Delivery Queue routing and stage-level quantity integrity.
+
+PHASE 9 — Delivery integration
+
+Implement safe temporary Floor 1 inventory removal after successful signed delivery.
+
+PHASE 10 — Web Portal synchronisation
+
+Update all relevant web management interfaces and shared workflow visibility.
+
+PHASE 11 — Internationalisation audit
+
+Complete English and Arabic translation coverage and RTL/LTR verification.
+
+PHASE 12 — Application performance
+
+Profile and optimise relevant production and web application bottlenecks.
+
+PHASE 13 — Delivery App optimisation
+
+Correct scrolling and language-switching performance.
+
+PHASE 14 — Transaction and concurrency verification
+
+Verify duplicate prevention, stock integrity, retry handling and simultaneous operations.
+
+PHASE 15 — Full regression testing
+
+Run all applicable acceptance tests and existing project checks.
+
+PHASE 16 — Final audit and report
+
+Review all modifications, outstanding issues and implementation decisions.
+
+Update the persistent checklist.
+
+Do not stop after implementing only the frontend.
+
+Do not mark a phase complete until its corresponding backend behaviour and data integrity have been reviewed.
+
+## 30. STRICT FUNCTIONALITY PRESERVATION
+
+Except for the explicitly requested workflow changes, preserve all existing functionality.
+
+Do not unnecessarily modify:
+
+- Authentication.
+- Authorisation.
+- User permissions.
+- Customer records.
+- Permanent product records.
+- Existing SKU conventions.
+- Product pricing.
+- Tax calculations.
+- Discount calculations.
+- Financial calculations.
+- Payment processing.
+- Accounting.
+- Sales functionality.
+- Quotation functionality.
+- Existing warehouse transfer workflows.
+- Unrelated inventory operations.
+- Material tracking.
+- Material stock calculations.
+- Existing barcode scanning.
+- Driver management.
+- Delivery documents.
+- Existing signature storage.
+- Printing.
+- PDF generation.
+- Excel exports.
+- WhatsApp integrations.
+- Existing notification mechanisms.
+- Existing unrelated routes.
+- Existing business reports.
+- Existing historical audit records.
+
+Do not perform destructive Git operations.
+
+Do not overwrite unrelated uncommitted user changes.
+
+Do not introduce unnecessary dependencies.
+
+Do not disable existing tests to make implementation checks pass.
+
+Do not suppress TypeScript errors, linting errors or i18n errors instead of fixing their underlying causes.
+
+Do not silently invent additional business rules.
+
+If a requirement conflicts with existing business behaviour and cannot be resolved safely from the codebase, document the conflict explicitly and preserve unrelated functionality.
+
+## 31. MANDATORY FINAL TECHNICAL VERIFICATION
+
+Run all available relevant project checks, including:
+
+- Application builds.
+- Web Portal build.
+- TypeScript checks.
+- Linting checks.
+- Unit tests.
+- Integration tests.
+- Existing end-to-end tests.
+- Database migration validation, where applicable.
+- Translation file validation.
+- Internationalisation checks.
+- Relevant performance profiling.
+
+Review the final code diff.
+
+Check for:
+
+- Unintended changes.
+- Duplicate implementations.
+- Obsolete timer references.
+- Broken imports.
+- Missing translation keys.
+- Incorrect destination handling.
+- Duplicate stock movements.
+- Duplicate temporary products.
+- Incorrect quantity calculations.
+- Incorrect order status transitions.
+- Inconsistent frontend and backend validation.
+- Unnecessary re-rendering.
+- Unnecessary API requests.
+- Unsafe deletion operations.
+
+Distinguish pre-existing issues from newly introduced issues.
+
+Use safe test data and existing non-production testing environments.
+
+Do not perform test completions, stock deductions or deliveries against live business records.
+
+Do not claim that an application, workflow or device has been tested unless the corresponding verification was actually performed.
+
+## 32. FINAL COMPLETION REPORT
+
+Provide a structured completion report covering:
+
+1. Carpentry App changes.
+2. Upholstery App changes.
+3. Painting App changes.
+4. Delivery App changes.
+5. Web Portal changes.
+6. Backend/API changes.
+7. Database changes, if required.
+8. Production timer functionality removed.
+9. Remaining legacy timer fields, if intentionally retained.
+10. Carpentry Plus completion mechanism.
+11. Destination restrictions implemented.
+12. Hassan Awad showroom material requirements.
+13. Hassan Awad customer order exceptions.
+14. Mandatory typed OK confirmation.
+15. Temporary product creation mechanism.
+16. Temporary SKU generation and uniqueness.
+17. Floor 1 temporary inventory handling.
+18. Signed delivery validation.
+19. Temporary inventory removal mechanism.
+20. Partial delivery handling.
+21. Duplicate completion protection.
+22. Transactional integrity.
+23. Concurrency protection.
+24. Order and quantity synchronisation.
+25. English translation coverage.
+26. Arabic translation coverage.
+27. RTL/LTR verification.
+28. Remaining i18n errors or warnings.
+29. Application performance improvements.
+30. Delivery App scrolling improvements.
+31. Language-switching improvements.
+32. Before-and-after performance measurements, where available.
+33. Build results.
+34. Type-checking results.
+35. Linting results.
+36. Automated test results.
+37. Acceptance test results.
+38. Existing issues not introduced by the implementation.
+39. Outstanding issues or blocked requirements.
+40. Additional recommended improvements.
+41. Required deployment or migration steps.
+
+Update PRODUCTION_WORKFLOW_REFACTOR_CHECKLIST.md with the final status.
+
+Do not provide an inaccurate completion statement.
+
+Clearly identify any requirement that could not be implemented or verified.
+
+## FINAL EXECUTION INSTRUCTIONS
+
+This implementation affects operational factory production, inventory availability and customer delivery workflows.
+
+Prioritise:
+
+1. Business data integrity.
+2. Correct order quantities.
+3. Correct production routing.
+4. Correct material consumption.
+5. Correct temporary inventory handling.
+6. Correct delivery confirmation.
+7. Protection against duplicate operations.
+8. Complete English and Arabic translation coverage.
+9. Application stability.
+10. Measurable performance improvements.
+11. Professional Corporate Navy interface consistency.
+
+Do not prioritise implementation speed over business correctness.
+
+Do not use frontend-only changes to enforce critical business rules.
+
+Do not create duplicate stock movements.
+
+Do not allow over-completion.
+
+Do not prematurely remove temporary customer products.
+
+Do not allow product completion without the mandatory typed OK confirmation.
+
+Do not skip any affected application or relevant Web Portal interface.
+
+Begin by auditing the existing codebase, establishing the implementation checklist and tracing the current workflows.
+
+Proceed with actual implementation in controlled phases.
+
+Complete the mandatory acceptance tests and provide the final verification report.

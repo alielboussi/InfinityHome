@@ -35,6 +35,8 @@ import {
 } from './utils/kitwePriceLabelResolve';
 import {
   filterKitweCatalogProducts,
+  isKitweCatalogSetAssembly,
+  kitweComponentQtyForSetQty,
   kitweProductAssemblyOptions,
   listKitweWarehouseSets,
 } from './utils/kitweSetStock';
@@ -46,7 +48,6 @@ import {
   saveKitwePortalSetStock,
   setKitwePortalProductStock,
 } from './utils/kitweProductPortal';
-import { isKitweCatalogSetAssembly } from './utils/kitweSetStock';
 import { generateRandomWarehouseSku16 } from './utils/warehouseRandomSku';
 import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
 import { recomputeWarehouseLocationStock } from './services/warehouseTransfer';
@@ -754,7 +755,7 @@ export default function KitweProductsPage() {
               value={getStockDraft(row)}
               disabled={savingId === row.id}
               title={isSet
-                ? `Buildable from components at Kitwe: ${row.kitweBuildableQty ?? 0}. Increasing set qty consumes components per recipe.`
+                ? `Saving set qty sets each component at Kitwe to set qty × per set (e.g. 6 sets × 2 = 12).`
                 : undefined}
               onChange={(e) => setStockDraft((d) => ({
                 ...d,
@@ -762,8 +763,8 @@ export default function KitweProductsPage() {
               }))}
             />
             {isSet ? (
-              <span className="kitwe-qty-buildable-hint" title="Max from loose components">
-                max {row.kitweBuildableQty ?? 0}
+              <span className="kitwe-qty-buildable-hint" title="Save writes each component as set qty × per set">
+                qty × per set
               </span>
             ) : null}
           </td>
@@ -823,10 +824,15 @@ export default function KitweProductsPage() {
               <div className="kitwe-set-panel">
                 <div className="kitwe-set-panel__title">Products in this set</div>
                 <p className="kitwe-set-panel__hint">
-                  Edit qty per set, then click Save on the set row.
+                  Edit qty per set, then Save. Component stock at Kitwe becomes set qty × per set.
                 </p>
                 <ul className="kitwe-set-panel__list">
-                  {components.map((c) => (
+                  {components.map((c) => {
+                    const projected = kitweComponentQtyForSetQty(
+                      getStockDraft(row),
+                      getSetComponentQtyDraft(row, c),
+                    );
+                    return (
                     <li key={c.component_assembly_id}>
                       <label className="kitwe-set-panel__qty-field">
                         <span className="kitwe-set-panel__qty-label">Per set</span>
@@ -852,10 +858,11 @@ export default function KitweProductsPage() {
                         {c.name}
                       </button>
                       <span className="kitwe-set-panel__stock">
-                        ({c.kitwe_qty ?? 0} at Kitwe)
+                        ({c.kitwe_qty ?? 0} at Kitwe → {projected} after save)
                       </span>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </div>
             </td>

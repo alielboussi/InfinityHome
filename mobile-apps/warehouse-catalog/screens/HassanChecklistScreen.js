@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import {
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
@@ -14,7 +15,6 @@ export default function HassanChecklistScreen() {
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
     setError('');
     try {
       const res = await warehouseMobileRequest('orders-kitwe-hassan-inbound');
@@ -36,11 +36,12 @@ export default function HassanChecklistScreen() {
         Finished items received from factory for Hassan Awad quotes — held in Kitwe until a future customer delivery release.
       </Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {loading ? <ActivityIndicator color="#38bdf8" style={{ marginVertical: 16 }} /> : (
+      {loading && lines.length === 0 ? <ActivityIndicator color="#38bdf8" style={{ marginVertical: 16 }} /> : (
         <FlatList
           data={lines}
           keyExtractor={(item) => `${item.quote_id}-${item.product_name}`}
           contentContainerStyle={{ paddingBottom: 24 }}
+          {...CATALOG_LIST_PERF}
           ListEmptyComponent={<Text style={styles.body}>No Hassan quote stock in Kitwe yet.</Text>}
           renderItem={({ item }) => (
             <View style={styles.card}>

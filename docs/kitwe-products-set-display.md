@@ -2,7 +2,8 @@
 
 ## Behaviour (`/kitwe-products`)
 
-- **Set rows:** one line per Kitwe set with **expand/inlay** to show components, Edit set, buildable qty.
+- **Set rows:** one line per Kitwe set with **expand/inlay** to show components, Edit set, set qty.
+- Saving **set qty** on `/kitwe-products` writes the set **and** each Kitwe component to `set qty × qty per set` (increase and decrease). Example: set qty 6 with 1×2-seater, 2×single, 1×3-seater → 6, 12, 6 at Kitwe.
 - **Product rows:** individual Kitwe products only; **never** show components that belong to a Kitwe set recipe unless `metadata.kitwe_catalog_loose === true` (POS restock / explicit loose sale).
 
 ## What counts as a Kitwe set
@@ -18,7 +19,8 @@ Factory-only set recipes (Floor 1 only) do **not** appear on `/kitwe-products` u
 
 | Concern | Module |
 |--------|--------|
-| Set vs product rows | `src/utils/kitweSetStock.js` — `listKitweWarehouseSets`, `filterKitweCatalogProducts`, `isKitweCatalogSetAssembly` |
+| Set vs product rows | `src/utils/kitweSetStock.js` — `listKitweWarehouseSets`, `filterKitweCatalogProducts`, `isKitweCatalogSetAssembly`, `kitweComponentQtyForSetQty` |
+| Set qty → component qty | `src/utils/kitweProductPortal.js` — `saveKitwePortalSetStock` |
 | Hide components | `buildKitweCatalogSetComponentIds` + `isKitweCatalogLooseAssembly` |
 | UI expand/inlay | `src/KitweProductsPage.js` — `renderCatalogRow` |
 | POS mirror | `src/utils/posKitweCatalog.js` |

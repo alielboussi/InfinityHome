@@ -152,6 +152,8 @@ export function QuoteProductionWorkshopLineRows({
   onHandoff,
   /** Same completed-qty stepper as manufacture jobs (Upholstery). */
   useCompletedQtyStepper = false,
+  /** Alias used by carpentry Orders (+ one completed unit). */
+  singleUnitPlusComplete = false,
   onSetCompleted,
   requireHandoffChoice = false,
 }) {
@@ -177,8 +179,11 @@ export function QuoteProductionWorkshopLineRows({
     });
   };
 
+  const stepperOpen = Boolean(useCompletedQtyStepper || singleUnitPlusComplete);
+
   const runHandoffPrompt = (line, qty) => {
-    const useModal = Boolean(allowPaintingHandoff);
+    const useModal = Boolean(allowPaintingHandoff)
+      || (allowFloor1Handoff && allowDeliveryHandoff);
     if (useModal) {
       setHandoffPick({ line, qty });
       return;
@@ -251,7 +256,7 @@ export function QuoteProductionWorkshopLineRows({
           0,
           Number(row.production_remaining_qty ?? (ordered - completed)),
         );
-        const displayQty = useCompletedQtyStepper
+        const displayQty = stepperOpen
           ? ordered
           : (remaining > 0 ? remaining : ordered);
         const qtyUnit = String(row.unit_abbr || row.unit || '').trim();
@@ -266,7 +271,7 @@ export function QuoteProductionWorkshopLineRows({
         return (
           <View key={key} style={styles.lineBlock}>
             <View style={styles.lineTitleRow}>
-              {useCompletedQtyStepper ? null : canMark ? (
+              {stepperOpen ? null : canMark ? (
                 <Pressable
                   style={styles.checkBox}
                   onPress={() => {
@@ -286,7 +291,7 @@ export function QuoteProductionWorkshopLineRows({
                 compactRight
               />
             </View>
-            {useCompletedQtyStepper && (orderOpen || remaining > 0) ? (
+            {stepperOpen && (orderOpen || remaining > 0) ? (
               <JobCompletedUnitsRow
                 rowKey={key}
                 productQty={ordered}
@@ -303,7 +308,7 @@ export function QuoteProductionWorkshopLineRows({
                   deferAfterUiIdle(() => runHandoffPrompt(row, qty));
                 }}
               />
-            ) : useCompletedQtyStepper ? null : (
+            ) : stepperOpen ? null : (
               <>
             {completed > 0 ? (
               <Text style={[styles.progress, lineTextIndentStyle(textAlign), { textAlign }]}>

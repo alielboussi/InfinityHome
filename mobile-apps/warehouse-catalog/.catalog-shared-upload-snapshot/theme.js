@@ -50,9 +50,10 @@ export const stackScreenOptions = {
   headerShadowVisible: false,
   contentStyle: { backgroundColor: theme.bg },
   freezeOnBlur: true,
-  animation: 'fade',
-  animationDuration: 120,
+  animation: 'none',
+  animationDuration: 0,
   gestureEnabled: true,
+  detachInactiveScreens: false,
 };
 
 /** Portal silver primary button label */

@@ -29,13 +29,7 @@ import {
   formatAssemblyVolumeLine,
 } from '../shared/warehouseAssemblySpecs';
 import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
-
-const LIST_PERF = {
-  initialNumToRender: 12,
-  maxToRenderPerBatch: 8,
-  windowSize: 7,
-  removeClippedSubviews: true,
-};
+import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 
 export default function WarehouseUnusedPacketsScreen({ navigation }) {
   const {
@@ -200,7 +194,7 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
                 : `No unused cartons at ${warehouseLabel}. All on-hand stock is allocated to complete products.`}
             </Text>
           }
-          {...LIST_PERF}
+          {...CATALOG_LIST_PERF}
         />
       )}
     </View>

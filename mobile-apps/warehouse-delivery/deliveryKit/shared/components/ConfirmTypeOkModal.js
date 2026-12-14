@@ -9,10 +9,10 @@ import {
 } from 'react-native';
 import { theme } from '../theme';
 
-const REQUIRED_OK = 'Ok';
+const REQUIRED_OK = 'OK';
 
 function inputMatchesOk(value) {
-  return String(value || '').trim().toLowerCase() === 'ok';
+  return String(value || '').trim() === 'OK';
 }
 
 export default function ConfirmTypeOkModal({

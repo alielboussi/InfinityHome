@@ -10,8 +10,7 @@ import {
   View,
 } from 'react-native';
 import { CameraView } from 'expo-camera';
-import Ionicons from '@expo/vector-icons/Ionicons';
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { Ionicons } from '@expo/vector-icons';
 import { theme } from './theme';
 import { formButtonStyles } from './formButtonStyles';
 import {
@@ -115,7 +114,7 @@ export default function CatalogProductPhotoCaptureModal({
           </Pressable>
         </View>
         <Text style={styles.hint}>
-          Import a product photo from your gallery when attaching on save (no in-app AI).
+          Frame the product clearly. After save, AI will sharpen it and add a white catalog background.
         </Text>
 
         {permissionLoading ? (
@@ -183,24 +182,17 @@ export default function CatalogProductPhotoCaptureModal({
 
 export function CatalogProductPhotoField({
   photoUri,
-  onOpenImport,
   onOpenCamera,
   onClear,
   disabled,
 }) {
-  const openImport = onOpenImport || onOpenCamera;
   return (
     <View style={fieldStyles.row}>
       <Text style={fieldStyles.label}>Product photo</Text>
       <View style={fieldStyles.actions}>
         {photoUri ? (
           <>
-            <Image
-              source={{ uri: photoUri }}
-              style={fieldStyles.thumb}
-              resizeMode="contain"
-              accessibilityLabel="Product photo preview"
-            />
+            <Image source={{ uri: photoUri }} style={fieldStyles.thumb} accessibilityLabel="Product photo preview" />
             <Pressable
               onPress={onClear}
               disabled={disabled}
@@ -211,57 +203,20 @@ export function CatalogProductPhotoField({
             </Pressable>
           </>
         ) : (
-          <Text style={fieldStyles.placeholder}>Optional — import from gallery after you edit elsewhere.</Text>
+          <Text style={fieldStyles.placeholder}>Optional — AI white background applied when you save.</Text>
         )}
         <Pressable
-          onPress={openImport}
-          disabled={disabled || !openImport}
+          onPress={onOpenCamera}
+          disabled={disabled}
           style={[formButtonStyles.iconCircle, disabled && formButtonStyles.disabled]}
-          accessibilityLabel="Import product photo"
+          accessibilityLabel="Take product photo"
         >
-          <Ionicons name="images-outline" size={18} color={theme.primary} />
+          <Ionicons name="camera-outline" size={18} color={theme.primary} />
         </Pressable>
       </View>
     </View>
   );
 }
-
-export function CatalogProductPhotoIconButton({ onPress, disabled, busy }) {
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled || busy}
-      hitSlop={8}
-      style={[cardIconStyles.iconBtn, (disabled || busy) && cardIconStyles.iconBtnDisabled]}
-      accessibilityLabel="Import product photo"
-      accessibilityRole="button"
-    >
-      {busy ? (
-        <ActivityIndicator size="small" color="#38bdf8" />
-      ) : (
-        <MaterialCommunityIcons
-          name="image-plus"
-          size={20}
-          color={disabled ? '#475569' : '#38bdf8'}
-        />
-      )}
-    </Pressable>
-  );
-}
-
-const cardIconStyles = StyleSheet.create({
-  iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconBtnDisabled: { opacity: 0.4 },
-});
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: theme.bg, padding: 16 },

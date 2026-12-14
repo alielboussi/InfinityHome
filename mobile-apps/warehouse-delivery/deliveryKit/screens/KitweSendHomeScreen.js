@@ -170,7 +170,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
           const farmCat = await warehouseMobileRequest('farm-delivery-catalog', {});
           if (!cancelled) setCatalog(farmCat);
         } else {
-          const fresh = await fetchWarehouseCatalogCached({ fullPackets: true });
+          const fresh = await fetchWarehouseCatalogCached({ force: true, fullPackets: true });
           if (!cancelled) setCatalog(fresh);
         }
       } catch {
@@ -181,6 +181,19 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       cancelled = true;
     };
   }, [isFarmFlow]);
+
+  useFocusEffect(useCallback(() => {
+    if (isFarmFlow) return undefined;
+    let cancelled = false;
+    fetchWarehouseCatalogCached({ force: true, fullPackets: true })
+      .then((fresh) => {
+        if (!cancelled) setCatalog(fresh);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isFarmFlow]));
 
   const syncDeliverySession = useCallback(async ({ alertIfRenewed = false } = {}) => {
     const sid0 = String(sessionIdRef.current || '').trim();
@@ -427,7 +440,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
 
   const handleFarmFlowScan = useCallback((value) => {
     const resolved = resolveDeliveryCatalogScan(value, {
-      assemblies: deliveryAssemblies,
+      assemblies: allAssemblies,
       packets,
       assemblyPackets: links,
     });
@@ -518,7 +531,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     }
 
     const resolved = resolveDeliveryCatalogScan(value, {
-      assemblies: deliveryAssemblies,
+      assemblies: allAssemblies,
       packets,
       assemblyPackets: links,
     });

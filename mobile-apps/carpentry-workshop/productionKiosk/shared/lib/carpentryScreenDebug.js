@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { theme } from '../theme';
 
-const DEBUG_BUILD_TAG = 'carpentry-debug-v1';
+const DEBUG_BUILD_TAG = 'carpentry-debug-v2';
 
 function clip(text, max = 1600) {
   const s = String(text || '').trim();
@@ -19,9 +19,16 @@ export function formatCarpentryDebugError(err, meta = {}) {
     `phase: ${meta.phase || meta.op || '—'}`,
     `message: ${clip(e.message || e, 400)}`,
   ];
+  if (e.op) lines.push(`apiOp: ${e.op}`);
+  if (e.serverMessage) lines.push(`serverMessage: ${clip(e.serverMessage, 400)}`);
+  if (e.bodyPreview) lines.push(`bodyPreview: ${clip(e.bodyPreview, 400)}`);
   if (e.status != null) lines.push(`httpStatus: ${e.status}`);
   if (e.gateway != null) lines.push(`gateway: ${String(e.gateway)}`);
   if (e.code) lines.push(`code: ${String(e.code)}`);
+  const msg = String(e.message || '');
+  if (/Server API module load failed/i.test(msg) || /import statement outside a module/i.test(msg)) {
+    lines.push('source: vercel-server-esm (deploy backend / api/warehouse-mobile.js)');
+  }
   const stack = String(e.stack || '').trim();
   if (stack) lines.push(`stack:\n${clip(stack, 1200)}`);
   return lines.join('\n');

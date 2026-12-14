@@ -505,7 +505,7 @@ class FirestoreInsertQuery {
       };
 
       for (const rawRow of list) {
-        const row = await this.resolveRowId(rawRow);
+        const row = withoutUndefined(await this.resolveRowId(rawRow));
         const id = docIdForRow(this.table, row);
         const ref = this.db.collection(this.table).doc(id);
         batch.set(ref, row, { merge: Boolean(this.opts.onConflict) });

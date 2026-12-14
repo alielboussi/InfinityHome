@@ -94,8 +94,32 @@ assert(
   'farm create must seed Floor 2 warehouse row at qty 0',
 );
 assert(
-  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('factory_set_component'),
-  'farm Floor 2 mirror skips factory set components',
+  fs.readFileSync(path.join(root, 'src/utils/carpentryCatalogMutations.js'), 'utf8').includes('hasFarmCatalogPeer'),
+  'farm Floor 2 mirror keeps set components when a farm catalog row shares the SKU',
+);
+assert(
+  !fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes("floorFilter === 'floor1') return false"),
+  'Floor 1 must list on-hand set components (same as Upholstery Floor 1)',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('farm-catalog rows live under Warehouses'),
+  'Floors hub must not list farm-catalog assembly rows (warehouse Floor 2 mirrors only)',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes("floorFilter === 'floor2' && isWarehouseSetAssembly"),
+  'Floor 2 catalog must not list factory sets',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('Floor 1 Qty'),
+  'Floor 1 product rows must show Floor 1 Qty including set components',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('Sets belong on /kitwe-products only'),
+  'Floor 1 / floors must list product SKUs, not warehouse sets',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('componentSearchHits'),
+  'All floors search must include factory set components',
 );
 assert(
   fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8').includes('farm_home_warehouse_id'),
@@ -103,6 +127,10 @@ assert(
 );
 assert(farmView.includes('warehouse_floor2_farm_mirror'), 'warehouse Floor 2 mirror flag for farm creates');
 assert(farmView.includes('resolveWarehouseFloor2PortalImageUrl'), 'Floor 2 portal must match farm image rules');
+assert(farmView.includes('resolveWarehouseFloor1PortalImageUrl'), 'Floor 1 portal must use catalog image_url only');
+const floor1Img = fs.readFileSync(path.join(root, 'src/utils/warehouseFloor1CatalogImage.js'), 'utf8');
+assert(floor1Img.includes('isFloor2WipStoragePath'), 'Floor 1 must reject WIP paths on catalog image_url');
+assert(floor1Img.includes('warehouse-production-products'), 'Floor 1 must recognize production catalog paths');
 
 const farmDel = fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8');
 assert(farmDel.includes('findOrCreateFloor2AssemblyFromFarm'), 'farm SKU helper remains for warehouse→farm send');
@@ -189,8 +217,12 @@ assert(farmCreatePage.includes('wh-farm-wip-photo'), 'farm create form allows op
 assert(farmCreatePage.includes('wh-farm-qty'), 'farm product form includes stock qty');
 assert(farmCreatePage.includes('uploadWarehouseFloor2WipImage'), 'farm create uploads WIP photo after save');
 assert(farmCreatePage.includes('dim_length'), 'farm create form stores dim_length');
-assert(farmSave.includes('shouldWriteFarmQty'), 'farm save persists stock on create and edit');
 const farmSave = fs.readFileSync(path.join(root, 'src/services/warehouseCatalog.js'), 'utf8');
+assert(farmSave.includes('shouldWriteFarmQty'), 'farm save persists stock on create and edit');
+assert(farmSave.includes('parseFarmStockQtyFromPayload'), 'farm save parses typed stock qty');
+assert(farmSave.includes('farm_stock_location_id'), 'farm save uses explicit stock location');
+assert(farmCreatePage.includes('postSetFarmProductStock'), 'farm create re-applies stock after product save');
+assert(farmCreatePage.includes('resolveFarmGroupWarehouseByKey'), 'farm create resolves warehouse chip at save time');
 assert(farmSave.includes('row.dim_length = dimLength'), 'farm product save persists dimensions');
 assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delete');
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');

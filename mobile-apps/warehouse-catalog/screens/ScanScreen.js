@@ -103,11 +103,7 @@ export default function ScanScreen({ navigation, route }) {
       });
       return;
     }
-    navigation.navigate('PacketForm', {
-      prefill: { sku: packetSku, name: '', packet_number: '' },
-      existing: false,
-      warehouseLocationId,
-    });
+    setMessage('Unknown packet. New packets cannot be added in this app.');
   };
 
   const onScanValue = async (scanValue) => {
@@ -123,15 +119,6 @@ export default function ScanScreen({ navigation, route }) {
         await enqueueOfflineOp('scan-resolve', { scan });
         await refreshQueueCount();
         setMessage(`Offline — queued scan "${scan}". Will resolve when back online.`);
-        navigation.navigate('PacketForm', {
-          prefill: {
-            sku: normalizeWarehousePacketScan(scan),
-            name: '',
-            packet_number: '',
-          },
-          existing: false,
-          warehouseLocationId,
-        });
       } else {
         setMessage(err?.message || 'Lookup failed.');
         keepFocusAfterSubmit();

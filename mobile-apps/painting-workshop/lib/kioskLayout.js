@@ -2,6 +2,13 @@ import { Platform } from 'react-native';
 
 const ANDROID_NAV_MIN = 56;
 
+/** Space reserved for the Android 3-button / Samsung nav bar (often reported as 0). */
+export function kioskAndroidNavReserve(insets) {
+  const reported = Number(insets?.bottom) || 0;
+  if (Platform.OS === 'android') return Math.max(reported, ANDROID_NAV_MIN);
+  return Math.max(reported, 16);
+}
+
 /** Scroll content padding (use with KioskStickyFooter for primary actions). */
 export function kioskScreenEdges(insets, extraBottom = 16) {
   return {
@@ -25,6 +32,11 @@ export function kioskFooterBottomPad(insets) {
     return Math.max(reported, ANDROID_NAV_MIN);
   }
   return Math.max(reported, 16);
+}
+
+/** Full-screen modals sit above the activity — include the nav reserve. */
+export function kioskModalBottomPad(insets) {
+  return kioskAndroidNavReserve(insets) + 12;
 }
 
 export function kioskTextAlign(locale) {

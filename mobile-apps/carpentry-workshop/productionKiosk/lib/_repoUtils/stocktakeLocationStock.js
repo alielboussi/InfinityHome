@@ -1,4 +1,4 @@
-import { dedupeInventoryRows } from './inventoryApi';
+import { dedupeInventoryRows } from './inventoryApi.js';
 
 /** product_id -> positive on-hand qty at location (after deduping inventory rows). */
 export function positiveInventoryByProductAtLocation(inventoryRows, locationId) {

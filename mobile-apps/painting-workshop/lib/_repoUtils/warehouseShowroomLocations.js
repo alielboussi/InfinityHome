@@ -36,6 +36,5 @@ export function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === 'string'
     ? portalOrOptions
     : portalOrOptions?.create_portal || portalOrOptions?.portal;
-  return portal === 'kitwe-products'
-    || portal === 'warehouse-products';
+  return portal === 'kitwe-products';
 }

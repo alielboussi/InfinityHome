@@ -27,7 +27,7 @@ node scripts/seedWarehouseFloor2Location.js
 
 ## Send Delivery catalog (mobile)
 
-- **Allowed:** Warehouse Floor 1 rules (complete products, sets, set-component leftover, packet-BOM products) — aligned with web `/warehouse-products` and packets list.
+- **Allowed:** Warehouse Floor 1 **product SKUs** with on-hand qty (complete products and packet-BOM products). Sets are Kitwe-only (`/kitwe-products`). Scan individual SKUs onto the Kitwe truck.
 - **Not allowed:** Kitwe branch catalog, POS, storerooms, or Floor 2 WIP (until moved to Floor 1).
 
 ## Related docs

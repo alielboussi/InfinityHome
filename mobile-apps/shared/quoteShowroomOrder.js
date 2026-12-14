@@ -13,8 +13,15 @@ export function firstProductionQuoteLineImageUrl(quote) {
   const lines = Array.isArray(quote?.lines) ? quote.lines : [];
   for (const line of lines) {
     const meta = line?.metadata && typeof line.metadata === 'object' ? line.metadata : {};
+    const urls = Array.isArray(line?.line_image_urls)
+      ? line.line_image_urls
+      : (Array.isArray(meta.line_image_urls) ? meta.line_image_urls : []);
     const url = String(
-      line?.line_image_url || meta.line_image_url || meta.floor2_image_url || '',
+      line?.line_image_url
+      || urls[0]
+      || meta.line_image_url
+      || meta.floor2_image_url
+      || '',
     ).trim();
     if (url) return url;
   }

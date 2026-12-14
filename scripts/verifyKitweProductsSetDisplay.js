@@ -21,5 +21,11 @@ assert(page.includes('kitwe-set-panel'), 'Kitwe page must render set component i
 assert(page.includes('KITWE_PRODUCTS_SET_DISPLAY_LOCKED'), 'KitweProductsPage must reference lock marker');
 assert(page.includes('pickKitweCatalogProductImageUrl'), 'Kitwe products must show Floor 1 catalog photos');
 assert(page.includes('No image'), 'Kitwe products must keep a no-image thumbnail');
+assert(stock.includes('kitweComponentQtyForSetQty'), 'set qty must scale Kitwe component stock');
+assert(page.includes('saveKitwePortalSetStock'), 'set row save must write set qty');
+assert(
+  stock.includes('return sets * each'),
+  'kitweComponentQtyForSetQty must multiply set qty by per-set',
+);
 
 console.log('verifyKitweProductsSetDisplay: ok');

@@ -42,8 +42,10 @@ assert(!upholsteryDetail.includes('pauseUpholsteryQuote'), 'upholstery quote det
 assert(upholsteryDetail.includes('confirm_text'), 'upholstery quote complete sends OK');
 
 const upholsteryPartial = read('mobile-apps/warehouse-upholstery/shared/quoteProductionPartialUi.js');
-assert(upholsteryPartial.includes('ConfirmTypeOkModal'), 'upholstery line handoff typed OK');
-assert(upholsteryPartial.includes('floor1OnlyHandoff'), 'upholstery Floor 1-only handoff');
+assert(upholsteryPartial.includes('QuoteProductionDispositionModal'), 'upholstery line handoff destination modal');
+assert(upholsteryPartial.includes("key: 'floor1'"), 'upholstery partial: Floor 1 handoff');
+assert(upholsteryPartial.includes("key: 'delivery'"), 'upholstery partial: delivery handoff');
+assert(upholsteryPartial.includes('singleUnitPlusComplete'), 'upholstery + carpentry qty stepper alias');
 
 const upholsteryJobs = read('mobile-apps/warehouse-upholstery/screens/JobsScreen.js');
 assert(!upholsteryJobs.includes("tUi('quoteOrderTimer'"), 'upholstery jobs hide production timer');

@@ -17,7 +17,12 @@ import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../s
 import {
   isCatalogPageLabelPrintAllowed,
   isWarehouseCatalogPhotoImportAllowed,
+  isWarehouseProductStockQtyEditAllowed,
 } from '../shared/mobileAccessManifest';
+import {
+  formatWarehouseSetDimensionsLabel,
+  formatWarehouseSetTotalVolumeAmount,
+} from '../shared/warehouseSetAssemblySpecs';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { CatalogProductPhotoIconButton } from '../shared/CatalogProductPhotoCapture';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
@@ -107,12 +112,32 @@ function ProductThumbnail({ assembly, imageUri }) {
   return <CatalogUniformThumb uri={uri} />;
 }
 
-function CardSpecLines({ assembly, stockQty, dimHost }) {
+function CardSpecLines({
+  assembly,
+  stockQty,
+  dimHost,
+  setRecipeLines,
+  resolveSetComponent,
+  volumePeers,
+}) {
+  const setDerived = Boolean(setRecipeLines?.length && typeof resolveSetComponent === 'function');
   const spec = dimHost || assembly;
-  const dims = assemblyHasDimensions(spec) ? formatAssemblyDimensions(spec) : '';
-  const vol = dims
-    ? formatAssemblyVolumeLine(spec, warehouseDimensionVolumeQty(spec, stockQty))
-    : '';
+  const dims = setDerived
+    ? (formatWarehouseSetDimensionsLabel(setRecipeLines, resolveSetComponent) || '')
+    : (assemblyHasDimensions(spec) ? formatAssemblyDimensions(spec) : '');
+  const vol = setDerived
+    ? (() => {
+      const amount = formatWarehouseSetTotalVolumeAmount(
+        setRecipeLines,
+        resolveSetComponent,
+        stockQty,
+        volumePeers,
+      );
+      return amount != null ? `${amount} m³` : '';
+    })()
+    : (dims
+      ? formatAssemblyVolumeLine(spec, warehouseDimensionVolumeQty(spec, stockQty))
+      : '');
   const catNo = String(readFarmCatalogNumber(assembly) || '').trim();
   return (
     <>
@@ -140,6 +165,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const userEmail = useSharedMobileAccessUserEmail();
   const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_products', userEmail);
   const canImportPhoto = isWarehouseCatalogPhotoImportAllowed(grant, userEmail);
+  const canEditSetRecipe = isWarehouseProductStockQtyEditAllowed(grant);
   const [search, setSearch] = useState('');
   const searchRef = useRef(null);
   /** '' = all floors. floor1 | floor2 = list only that floor's on-hand (shared SKU). */
@@ -158,6 +184,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [photoBusyAssemblyId, setPhotoBusyAssemblyId] = useState('');
   const [expanded, setExpanded] = useState(() => new Set());
+  const [setRecipeDraft, setSetRecipeDraft] = useState({});
+  const [setRecipeSavingId, setSetRecipeSavingId] = useState('');
   const [inlayAssembly, setInlayAssembly] = useState(null);
   const [hassanInboundLines, setHassanInboundLines] = useState([]);
 
@@ -262,10 +290,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const productAssemblies = useMemo(
     () => (catalog?.assemblies || []).filter((a) => {
       if (isSetAssembly(a)) return false;
-      if (catalogMode === 'complete' && setComponentIds.has(String(a.id))) {
-        const extra = leftoverFloorPair(a.id);
-        if (extra.floor1 <= 0 && extra.floor2 <= 0 && !qtyZeroActive) return false;
-      }
       const pktList = packetsByAssembly.get(String(a.id)) || [];
       if (farmProductHasFloor1Route(a)) return catalogMode === 'complete';
       if (catalogMode === 'incomplete') {
@@ -283,23 +307,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     ],
   );
 
-  const assembliesForCategoryCounts = useMemo(() => {
-    const sets = catalogSetEntries.map((e) => e.setAssembly);
-    return [...productAssemblies, ...sets];
-  }, [productAssemblies, catalogSetEntries]);
+  const assembliesForCategoryCounts = useMemo(() => productAssemblies, [productAssemblies]);
 
   const warehouseCategoryOptions = useMemo(() => {
     const counts = new Map();
     assembliesForCategoryCounts.forEach((a) => {
       const id = String(a.id);
-      const isSetComponent = setComponentIds.has(id);
-      const extra = leftoverFloorPair(id);
-      const floor1 = Number(
-        (isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) ?? 0,
-      );
-      const floor2 = Number(
-        (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
-      );
+      const floor1 = Number(assemblyWarehouseQty[id] ?? 0);
+      const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
       if (!isWarehouseFloorProductListed(floor1, floor2, floorFilter, {
         qtyZero: qtyZeroActive,
         listOnFloor1WhenZero: farmProductHasFloor1Route(a),
@@ -401,11 +416,6 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       return selectedCategoryIds.has(assemblyCategoryKey(a, categoryIndex));
     };
 
-    catalogSetEntries.forEach((entry) => {
-      if (!applyCategory(entry.setAssembly)) return;
-      rows.push({ listKind: 'set', id: String(entry.setAssembly.id), entry });
-    });
-
     productAssemblies.forEach((a) => {
       if (!applyCategory(a)) return;
       rows.push({ listKind: 'product', id: String(a.id), assembly: a });
@@ -415,22 +425,12 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     let base = rows;
     if (catalogMode === 'complete') {
       base = rows.filter((row) => {
-        const id = row.listKind === 'set'
-          ? String(row.entry.setAssembly.id)
-          : String(row.assembly.id);
-        const isSetComponent = row.listKind !== 'set' && setComponentIds.has(id);
-        const extra = leftoverFloorPair(id);
-        const floor1 = Number(
-          (isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) ?? 0,
-        );
-        const floor2 = Number(
-          (isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) ?? 0,
-        );
+        const id = String(row.assembly.id);
+        const floor1 = Number(assemblyWarehouseQty[id] ?? 0);
+        const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
         return isWarehouseFloorProductListed(floor1, floor2, paneFloor, {
           qtyZero: paneQtyZero,
-          listOnFloor1WhenZero: farmProductHasFloor1Route(
-            row.listKind === 'set' ? row.entry.setAssembly : row.assembly,
-          ),
+          listOnFloor1WhenZero: farmProductHasFloor1Route(row.assembly),
         });
       });
     }
@@ -486,13 +486,61 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
   const listedFloorQty = useCallback((assembly, which) => {
     const id = String(assembly?.id || '');
-    const isSetComponent = setComponentIds.has(id);
-    const extra = leftoverFloorPair(id);
+    if (isSetAssembly(assembly)) return 0;
     if (which === 'floor2') {
-      return Math.max(0, Math.floor(Number((isSetComponent ? extra.floor2 : assemblyFloor2Qty[id]) || 0)));
+      return Math.max(0, Math.floor(Number(assemblyFloor2Qty[id]) || 0));
     }
-    return Math.max(0, Math.floor(Number((isSetComponent ? extra.floor1 : assemblyWarehouseQty[id]) || 0)));
-  }, [assemblyFloor2Qty, assemblyWarehouseQty, leftoverFloorPair, setComponentIds]);
+    return Math.max(0, Math.floor(Number(assemblyWarehouseQty[id]) || 0));
+  }, [assemblyFloor2Qty, assemblyWarehouseQty]);
+
+  const resolveCatalogAssembly = useCallback(
+    (assemblyId) => (catalog?.assemblies || []).find((row) => String(row.id) === String(assemblyId || '')) || null,
+    [catalog?.assemblies],
+  );
+
+  const setRecipeKey = (setId, componentId) => `${setId}:${componentId}`;
+
+  const getSetComponentQtyDraft = useCallback((setId, line) => {
+    const cid = String(line?.component_assembly_id || '');
+    const key = setRecipeKey(setId, cid);
+    if (setRecipeDraft[key] !== undefined) return setRecipeDraft[key];
+    return String(Math.max(1, Number(line?.quantity) || 1));
+  }, [setRecipeDraft]);
+
+  const saveSetRecipeQuantities = useCallback(async (setAssembly, componentLines) => {
+    const setId = String(setAssembly?.id || '');
+    if (!setId || !canEditSetRecipe) return;
+    setSetRecipeSavingId(setId);
+    try {
+      const lines = (componentLines || []).map((line) => ({
+        component_assembly_id: line.component_assembly_id,
+        quantity: Math.max(1, Math.floor(Number(getSetComponentQtyDraft(setId, line)) || 1)),
+      }));
+      await warehouseMobileRequest('set-recipe-quantities-save', {
+        set_assembly_id: setId,
+        location_id: catalog?.warehouseLocationId,
+        set_components: lines,
+        portal: 'warehouse-products',
+      });
+      setSetRecipeDraft((prev) => {
+        const next = { ...prev };
+        componentLines.forEach((line) => {
+          delete next[setRecipeKey(setId, line.component_assembly_id)];
+        });
+        return next;
+      });
+      await refresh({ force: true, background: true, fullPackets: false });
+    } catch (err) {
+      Alert.alert('Save failed', String(err?.message || 'Could not save set components.'));
+    } finally {
+      setSetRecipeSavingId('');
+    }
+  }, [
+    canEditSetRecipe,
+    catalog?.warehouseLocationId,
+    getSetComponentQtyDraft,
+    refresh,
+  ]);
 
   const floorFootprintByPane = useMemo(() => {
     if (catalogMode !== 'complete') return { '': null };
@@ -747,7 +795,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </View>
             <Text style={styles.cardTitle} numberOfLines={2}>{setAssembly.name}</Text>
             <Text style={styles.cardSku} numberOfLines={1}>{setAssembly.family_sku}</Text>
-            <CardSpecLines assembly={setAssembly} stockQty={buildableQty} />
+            <CardSpecLines
+              assembly={setAssembly}
+              stockQty={buildableQty}
+              setRecipeLines={componentLines}
+              resolveSetComponent={resolveCatalogAssembly}
+              volumePeers={catalog?.assemblies || []}
+            />
             <View style={styles.colorSlot}>
               <WarehouseCatalogColorChips colors={assemblyColorList(setAssembly)} compact />
             </View>
@@ -767,7 +821,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               >
                 <Text style={[styles.setExpandIcon, productsOpen && styles.expandIconOpen]}>▶</Text>
                 <Text style={styles.setInlayLabel}>
-                  Products ({componentLines.length})
+                  Components ({componentLines.length})
                 </Text>
               </Pressable>
               ) : null}
@@ -795,16 +849,47 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             ) : (
               componentLines.map((line) => {
                 const product = line.component;
+                const cid = String(line.component_assembly_id || product?.id || '');
                 const perSet = Math.max(1, Number(line.quantity) || 1);
                 return (
-                  <View key={String(product.id)} style={styles.setProductLine}>
+                  <View key={cid} style={styles.setProductLine}>
                     <Text style={styles.setProductName} numberOfLines={2}>
-                      {product.name} ×{perSet}
+                      {product?.name || 'Product'}
                     </Text>
+                    {canEditSetRecipe ? (
+                      <View style={styles.setQtyEditRow}>
+                        <Text style={styles.setQtyEditLabel}>×</Text>
+                        <TextInput
+                          style={styles.setQtyInput}
+                          keyboardType="number-pad"
+                          value={getSetComponentQtyDraft(setId, line)}
+                          onChangeText={(text) => {
+                            setSetRecipeDraft((prev) => ({
+                              ...prev,
+                              [setRecipeKey(setId, cid)]: text,
+                            }));
+                          }}
+                        />
+                        <Text style={styles.setQtyEditLabel}>per set</Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.setProductQty}>×{perSet} per set</Text>
+                    )}
                   </View>
                 );
               })
             )}
+            {canEditSetRecipe && componentLines.length > 0 ? (
+              <Pressable
+                style={styles.setRecipeSaveBtn}
+                disabled={setRecipeSavingId === setId}
+                onPress={() => saveSetRecipeQuantities(setAssembly, componentLines)}
+              >
+                <Text style={styles.setRecipeSaveBtnText}>
+                  {setRecipeSavingId === setId ? 'Saving…' : 'Save set components'}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
         {packetsOpen ? (
@@ -833,11 +918,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const isOpen = expanded.has(expandKey);
     const pktList = packetsByAssembly.get(id) || [];
     const finishedQty = assemblyWarehouseQty[id] ?? 0;
-    const isSetComponent = setComponentIds.has(id);
-    const leftoverQty = leftoverQtyForFloor(id, paneFloor);
-    const displayQty = catalogMode === 'incomplete'
-      ? 0
-      : (isSetComponent ? leftoverQty : finishedQty);
+    const displayQty = catalogMode === 'incomplete' ? 0 : finishedQty;
     const bom = analyzeAssemblyPacketBom(assembly.packet_count, pktList);
     const bomHint = catalogMode === 'incomplete'
       ? (pktList.length === 0
@@ -1503,9 +1584,33 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     paddingTop: 4,
   },
-  setProductLine: { paddingVertical: 4 },
+  setProductLine: { paddingVertical: 6, gap: 4 },
   setExpandIcon: { width: 16, fontSize: 11, color: theme.textMuted, marginTop: 2 },
-  setProductName: { flex: 1, color: theme.text, fontSize: 13, fontWeight: '600' },
+  setProductName: { color: theme.text, fontSize: 13, fontWeight: '600' },
+  setProductQty: { color: theme.textMuted, fontSize: 12 },
+  setQtyEditRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  setQtyEditLabel: { color: theme.textMuted, fontSize: 12 },
+  setQtyInput: {
+    minWidth: 44,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    color: theme.text,
+    fontSize: 13,
+    textAlign: 'center',
+    backgroundColor: theme.surfaceElevated,
+  },
+  setRecipeSaveBtn: {
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    backgroundColor: '#0f172a',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  setRecipeSaveBtnText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700' },
   setPacketInlay: { borderTopWidth: 0, paddingTop: 0 },
   setPacketGroup: { marginTop: 6 },
   setPacketProductHint: {

@@ -27,6 +27,13 @@ export function kitweQtyByAssembly(assemblyInventory) {
   return map;
 }
 
+/** Kitwe catalog: component stock at Kitwe = set qty × qty per set (increase and decrease). */
+export function kitweComponentQtyForSetQty(setQty, perSet) {
+  const sets = Math.max(0, Math.floor(Number(setQty) || 0));
+  const each = Math.max(1, Math.floor(Number(perSet) || 1));
+  return sets * each;
+}
+
 export function computeKitweSetBuildableQty(setAssemblyId, setItems, qtyByAssembly) {
   const lines = expandWarehouseSetItemsRows(setItems || []).filter(
     (row) => String(row.set_assembly_id) === String(setAssemblyId)

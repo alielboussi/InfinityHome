@@ -13263,6 +13263,45 @@ var init_quoteCustomerOrder = __esm({
 });
 
 // src/utils/quoteShowroomOrder.js
+var quoteShowroomOrder_exports = {};
+__export(quoteShowroomOrder_exports, {
+  assertSingleShowroomRoute: () => assertSingleShowroomRoute,
+  buildHassanCustomerQuoteRoutingMetadata: () => buildHassanCustomerQuoteRoutingMetadata,
+  inferShowroomWorkshopRoute: () => inferShowroomWorkshopRoute,
+  isDeliveryShowroomOrderSession: () => isDeliveryShowroomOrderSession,
+  isProductionQuoteCustomerOrder: () => isProductionQuoteCustomerOrder,
+  isProductionQuoteShowroomOrder: () => isProductionQuoteShowroomOrder,
+  isQuoteShowroomOrder: () => isQuoteShowroomOrder,
+  isQuoteShowroomOrderFromRouting: () => isQuoteShowroomOrderFromRouting,
+  quoteLineHasFloor2Assembly: () => quoteLineHasFloor2Assembly,
+  quoteLineIsValidShowroomNewProduct: () => quoteLineIsValidShowroomNewProduct,
+  quoteLineIsValidShowroomOrderLine: () => quoteLineIsValidShowroomOrderLine,
+  quoteLineShowroomImageUrls: () => quoteLineShowroomImageUrls,
+  quoteShowroomLinesNeedingFloor2Pick: () => quoteShowroomLinesNeedingFloor2Pick,
+  readQuoteItemFloor2AssemblyId: () => readQuoteItemFloor2AssemblyId,
+  readQuoteItemShowroomNewProduct: () => readQuoteItemShowroomNewProduct
+});
+function isQuoteShowroomOrderFromRouting(routing) {
+  const meta = routing?.metadata || {};
+  return meta.showroom_order === true;
+}
+function isQuoteShowroomOrder(quoteRow, routing) {
+  if (isQuoteShowroomOrderFromRouting(routing)) return true;
+  return quoteRow?.showroom_order === true;
+}
+function isProductionQuoteShowroomOrder(quote) {
+  return quote?.showroom_order === true;
+}
+function isProductionQuoteCustomerOrder(quote) {
+  if (isProductionQuoteShowroomOrder(quote)) return false;
+  return quote?.customer_order === true;
+}
+function isDeliveryShowroomOrderSession(session) {
+  const meta = session?.metadata || {};
+  if (meta.showroom_order === true) return true;
+  const kind = String(meta.document_kind || "").toLowerCase();
+  return kind === "order_delivery" && meta.showroom_order === true;
+}
 function inferShowroomWorkshopRoute(assembly) {
   if (!assembly) return "carpentry";
   if (parseUpholsteryMeta(assembly).selected) return "upholstery";
@@ -13325,6 +13364,20 @@ function quoteLineIsValidShowroomNewProduct(line) {
 function quoteLineIsValidShowroomOrderLine(line) {
   if (quoteLineHasFloor2Assembly(line)) return true;
   return quoteLineIsValidShowroomNewProduct(line);
+}
+function quoteShowroomLinesNeedingFloor2Pick(quote) {
+  if (!isProductionQuoteShowroomOrder(quote)) return [];
+  const lines = Array.isArray(quote?.lines) ? quote.lines : [];
+  return lines.filter((line) => !quoteLineHasFloor2Assembly(line));
+}
+function buildHassanCustomerQuoteRoutingMetadata(quote, items = []) {
+  const hasCustomer = Boolean(String(quote?.customer_id || "").trim());
+  const hasFloor2 = (items || []).some(quoteLineHasFloor2Assembly);
+  return {
+    showroom_order: false,
+    customer_order: hasCustomer,
+    floor2_customer_lines: hasFloor2
+  };
 }
 function assertSingleShowroomRoute(routes) {
   const set = new Set((routes || []).map((r) => String(r || "").toLowerCase()).filter(Boolean));
@@ -13707,6 +13760,20 @@ var init_warehouseDeliverySetPrint = __esm({
 });
 
 // src/utils/quoteProductionLineProgress.js
+var quoteProductionLineProgress_exports = {};
+__export(quoteProductionLineProgress_exports, {
+  allQuoteLineSlicesDispositioned: () => allQuoteLineSlicesDispositioned,
+  allQuoteLinesFullyCompleted: () => allQuoteLinesFullyCompleted,
+  applyPartialLineProgressPatch: () => applyPartialLineProgressPatch,
+  enrichProductionLineWithProgress: () => enrichProductionLineWithProgress,
+  lineCompletedQty: () => lineCompletedQty,
+  lineProgressEntry: () => lineProgressEntry,
+  lineRemainingQty: () => lineRemainingQty,
+  quoteLineAlreadyLabeledQty: () => quoteLineAlreadyLabeledQty,
+  quoteLineHandedOffQty: () => quoteLineHandedOffQty,
+  quoteLineOrderedQty: () => quoteLineOrderedQty,
+  quoteLineUnlabeledQty: () => quoteLineUnlabeledQty
+});
 function trimId(value) {
   return String(value ?? "").trim();
 }
@@ -13773,6 +13840,22 @@ function allQuoteLinesFullyCompleted(lines, routingMeta = null) {
   const list = Array.isArray(lines) ? lines : [];
   if (!list.length) return false;
   return list.every((line) => lineRemainingQty(line, routingMeta) <= 0);
+}
+function allQuoteLineSlicesDispositioned(lines, routingMeta = null) {
+  const list = Array.isArray(lines) ? lines : [];
+  if (!list.length) return false;
+  return list.every((line) => {
+    const ordered = quoteLineOrderedQty(line);
+    const id = trimId(line?.id);
+    const entry = id ? lineProgressEntry(routingMeta, id) : null;
+    const slices = Array.isArray(entry?.slices) ? entry.slices : [];
+    const handed = slices.reduce((n, slice) => {
+      const d = String(slice?.disposition || "").trim().toLowerCase();
+      if (!d) return n;
+      return n + Math.max(0, Math.floor(Number(slice?.qty) || 0));
+    }, 0);
+    return handed >= ordered;
+  });
 }
 function applyPartialLineProgressPatch(meta, itemId, readyQty, { userId = null, at = null } = {}) {
   const id = trimId(itemId);
@@ -20329,7 +20412,8 @@ function mapQuoteItemsToOrderDisplayLines(items, productById = /* @__PURE__ */ n
       metadata: it.metadata && typeof it.metadata === "object" ? it.metadata : {},
       assembly_id: it.assembly_id || it.floor2_assembly_id || null,
       floor2_assembly_id: it.floor2_assembly_id || null,
-      quote_product_id: it.quote_product_id || it.product_id || null
+      quote_product_id: it.quote_product_id || it.product_id || null,
+      line_image_url: quoteItemLineImageUrl(it) || quoteItemLineImageUrl(qp) || null
     };
   }).filter(Boolean);
 }
@@ -20341,7 +20425,8 @@ function quoteDisplayLinesFromRoutingMeta(routingMeta) {
     return {
       ...line,
       name,
-      quantity: Math.max(1, Math.floor(Number(line.quantity) || 1))
+      quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+      line_image_url: line.line_image_url || quoteItemLineImageUrl(line) || null
     };
   }).filter(Boolean);
 }
@@ -25045,6 +25130,162 @@ var init_jobHandoffTrail = __esm({
   }
 });
 
+// server/lib/productionFloor1StockPolicy.js
+var productionFloor1StockPolicy_exports = {};
+__export(productionFloor1StockPolicy_exports, {
+  WAREHOUSE_FLOOR1_LOCATION_ID: () => WAREHOUSE_FACTORY_LOCATION_ID,
+  assertNoFloor1FallbackForWip: () => assertNoFloor1FallbackForWip,
+  requireFarmWarehouse1Location: () => requireFarmWarehouse1Location,
+  requireWarehouseFloor2Location: () => requireWarehouseFloor2Location
+});
+function requireFarmWarehouse1Location(locRows, message) {
+  const farmLoc = resolveFarmWarehouse1Location(locRows || []);
+  const farmId = farmLoc?.id ? String(farmLoc.id) : "";
+  if (!farmId) {
+    throw new Error(message || "Farm Warehouse 1 location not configured \u2014 run scripts/ensureFarmWarehouseLocation.js");
+  }
+  return farmId;
+}
+function requireWarehouseFloor2Location(locRows, message) {
+  const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
+  const floor2Id = floor2Loc?.id ? String(floor2Loc.id) : "";
+  if (!floor2Id) {
+    throw new Error(message || "Warehouse Floor 2 location not configured \u2014 run seedWarehouseFloor2Location.js");
+  }
+  return floor2Id;
+}
+function assertNoFloor1FallbackForWip(outputLocationId) {
+  if (String(outputLocationId) === String(WAREHOUSE_FACTORY_LOCATION_ID)) {
+    throw new Error("WIP stock must use Warehouse Floor 2, not Warehouse Floor 1");
+  }
+}
+var init_productionFloor1StockPolicy = __esm({
+  "server/lib/productionFloor1StockPolicy.js"() {
+    init_warehouseShowroomLocations();
+    init_warehouseFloorLocations();
+    init_farmWarehouseLocations();
+  }
+});
+
+// server/lib/storeroomBomDeduction.js
+var storeroomBomDeduction_exports = {};
+__export(storeroomBomDeduction_exports, {
+  adjustAssemblyInventory: () => adjustAssemblyInventory,
+  deductStoreroomBomMaterials: () => deductStoreroomBomMaterials,
+  loadAssemblyInventoryQty: () => loadAssemblyInventoryQty,
+  resolveCarpentryStoreroomLocations: () => resolveCarpentryStoreroomLocations,
+  warehousePickOrder: () => warehousePickOrder
+});
+async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
+  const { data } = await sb.from(ASSEMBLY_INVENTORY8).select("quantity").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
+  return Number(data?.quantity) || 0;
+}
+async function adjustAssemblyInventory(sb, assemblyId, locationId, delta) {
+  const aid = String(assemblyId || "").trim();
+  const loc = String(locationId || "").trim();
+  const d = Number(delta) || 0;
+  if (!aid || !loc || !d) return;
+  const current = await loadAssemblyInventoryQty(sb, aid, loc);
+  const next = Math.max(0, current + d);
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  await sb.from(ASSEMBLY_INVENTORY8).upsert({
+    assembly_id: aid,
+    location_id: loc,
+    quantity: next,
+    updated_at: now2
+  }, { onConflict: "assembly_id,location_id" });
+}
+async function resolveCarpentryStoreroomLocations(sb) {
+  const { data, error } = await sb.from(LOCATIONS3).select("id, name").order("name");
+  if (error) throw new Error(error.message || "Failed to load locations");
+  const byName = new Map((data || []).map((r) => [String(r.name || "").trim(), r]));
+  return CARPENTRY_WAREHOUSE_NAMES.map((name) => byName.get(name)).filter(Boolean);
+}
+function warehousePickOrder(carpentryLocs, preferredLocationId) {
+  const ids = carpentryLocs.map((l) => String(l.id));
+  const pref = String(preferredLocationId || "").trim();
+  if (pref && ids.includes(pref)) {
+    return [pref];
+  }
+  return ids;
+}
+function allocateAcrossWarehouses(needQty, qtyByLocationId, locationOrder) {
+  const moves = [];
+  let remaining = needQty;
+  for (const locId of locationOrder) {
+    if (remaining <= 0) break;
+    const have = Number(qtyByLocationId.get(locId) ?? 0);
+    if (have <= 0) continue;
+    const take = Math.min(have, remaining);
+    moves.push({ warehouse_location_id: locId, quantity: take });
+    remaining -= take;
+  }
+  if (remaining > 1e-6) {
+    throw new Error(`Insufficient material stock (short ${remaining})`);
+  }
+  return moves;
+}
+async function deductStoreroomBomMaterials(sb, materials, productQty, storeroomLocs, options = {}) {
+  const qty = Math.max(1, Number(productQty) || 1);
+  const lines = materials || [];
+  if (!lines.length) return [];
+  if (!storeroomLocs?.length) {
+    throw new Error("Storerooms not configured \u2014 run seedCarpentryWarehouseLocations.js");
+  }
+  const preferredDefault = String(options.preferredStoreroomLocationId || "").trim() || null;
+  const uomAllowed = await loadMaterialUomAllowedSet(sb);
+  const materialIds = [...new Set(lines.map((m) => String(m.material_assembly_id)))];
+  const qtyMap = /* @__PURE__ */ new Map();
+  await Promise.all(
+    storeroomLocs.flatMap(
+      (loc) => materialIds.map(async (mid) => {
+        const q = await loadAssemblyInventoryQty(sb, mid, loc.id);
+        qtyMap.set(`${mid}:${loc.id}`, q);
+      })
+    )
+  );
+  const usageRows = [];
+  for (const line of lines) {
+    const mid = String(line.material_assembly_id);
+    const need = (Number(line.quantity) || 0) * qty;
+    if (need <= 0) continue;
+    const linePref = String(line.warehouse_location_id || "").trim() || preferredDefault || "";
+    const order = warehousePickOrder(storeroomLocs, linePref);
+    const byLoc = new Map(order.map((locId) => [locId, qtyMap.get(`${mid}:${locId}`) ?? 0]));
+    const moves = allocateAcrossWarehouses(need, byLoc, order);
+    for (const move of moves) {
+      await adjustAssemblyInventory(sb, mid, move.warehouse_location_id, -move.quantity);
+      qtyMap.set(
+        `${mid}:${move.warehouse_location_id}`,
+        Math.max(0, (qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0) - move.quantity)
+      );
+      usageRows.push({
+        material_assembly_id: mid,
+        warehouse_location_id: move.warehouse_location_id,
+        quantity: move.quantity,
+        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0)
+      });
+    }
+  }
+  try {
+    const { maybeNotifyStoreroomLowStock: maybeNotifyStoreroomLowStock2 } = await Promise.resolve().then(() => (init_storeroomLowStockAlert(), storeroomLowStockAlert_exports));
+    await Promise.all(materialIds.map((mid) => maybeNotifyStoreroomLowStock2(sb, mid)));
+  } catch (err) {
+    console.warn("[storeroom-low-stock] after BOM deduct:", err?.message || err);
+  }
+  return usageRows;
+}
+var ASSEMBLY_INVENTORY8, LOCATIONS3;
+var init_storeroomBomDeduction = __esm({
+  "server/lib/storeroomBomDeduction.js"() {
+    init_carpentryWarehouses();
+    init_carpentryUom();
+    init_materialUomMutations();
+    ASSEMBLY_INVENTORY8 = "warehouse_assembly_inventory";
+    LOCATIONS3 = "locations";
+  }
+});
+
 // server/lib/warehouseDeliveryAdminQueue.js
 var warehouseDeliveryAdminQueue_exports = {};
 __export(warehouseDeliveryAdminQueue_exports, {
@@ -25259,7 +25500,8 @@ function quoteRoutingLineItems(meta) {
     return {
       ...line,
       name,
-      quantity: Math.max(1, Math.floor(Number(line.quantity) || 1))
+      quantity: Math.max(1, Math.floor(Number(line.quantity) || 1)),
+      line_image_url: line.line_image_url || line.image_url || line.photo_url || null
     };
   }).filter(Boolean);
 }
@@ -25436,6 +25678,8 @@ function jobListedOnDeliveryQueue(job, meta, admin5) {
   if (adminStage === DELIVERY_ADMIN_STAGE.COLLECTED_BY_DRIVER || adminStage === DELIVERY_ADMIN_STAGE.DELIVERY_COMPLETED) {
     return false;
   }
+  if (meta?.catalog_manufacture === true) return false;
+  if (!quoteIdFromJobFields(job, meta)) return false;
   const dest = jobFinishDestination(meta, admin5);
   if (dest !== "delivery") return false;
   const awaiting = rowAwaitingDriver(admin5) || meta?.ready_for_delivery_app === true;
@@ -25483,7 +25727,7 @@ async function listCompletedJobsAwaitingDriver(sb, table, department) {
     const namedLines = (quoteDisplay?.lines || []).filter((line) => String(line?.name || "").trim());
     const quoteTitle = String(quoteDisplay?.title || "").trim();
     const jobProductName = String(job.product_name || admin5.assembly_name || "").trim();
-    const assembly_name = quote_id ? quoteTitle || namedLines.map((line) => line.name).join(" \xB7 ") || jobProductName : jobProductName;
+    const assembly_name = jobProductName || (quote_id ? quoteTitle || namedLines.map((line) => line.name).join(" \xB7 ") : "");
     return {
       production_job_id: String(job.id),
       assembly_id: asmId,
@@ -25570,6 +25814,8 @@ async function listQuoteOrdersAwaitingDriver(sb) {
     const admin5 = meta.delivery_admin;
     if (!rowAwaitingDriver(admin5)) continue;
     if (routingAlreadyLeftDriverQueue(meta)) continue;
+    const finishDest = jobFinishDestination(meta, admin5);
+    if (finishDest && finishDest !== "delivery") continue;
     const lines = quoteRoutingLineItems(meta);
     const qid = String(row.quote_id || admin5.quote_id || "").trim();
     const asmId = String(
@@ -25662,25 +25908,89 @@ async function assertAdminQueueDeliveryHold(sb, {
   }
   throw new Error("Delivery admin hold not found for this product.");
 }
+function quoteMergeKey(row) {
+  const qid = String(row?.quote_id || "").trim();
+  if (qid) return `id:${qid}`;
+  const num = String(row?.quote_number || "").trim().toLowerCase().replace(/^qt[#\s-]*/i, "").replace(/[^a-z0-9]/g, "");
+  if (num) return `num:${num}`;
+  return "";
+}
+function stripQtySuffixFromLineName(name) {
+  return String(name || "").replace(/\s*[×x]\s*\d+(?:\s*\+\s*\d+)*\s*$/i, "").replace(/\s*\(partial\s+\d+\s+of\s+\d+\)\s*$/i, "").trim();
+}
+function mergeDeliveryLineLists(a, b) {
+  const out = [];
+  const indexByKey = /* @__PURE__ */ new Map();
+  const push = (line) => {
+    const name = stripQtySuffixFromLineName(line?.name);
+    if (!name) return;
+    const qty = Math.max(1, Math.floor(Number(line.quantity) || 1));
+    const key = name.toLowerCase();
+    const prevIdx = indexByKey.get(key);
+    if (prevIdx == null) {
+      indexByKey.set(key, out.length);
+      out.push({
+        ...line,
+        name,
+        quantity: qty,
+        line_image_url: line.line_image_url || line.image_url || null
+      });
+      return;
+    }
+    const prev = out[prevIdx];
+    out[prevIdx] = {
+      ...prev,
+      ...line,
+      name: prev.name || name,
+      quantity: Math.max(prev.quantity, qty),
+      line_image_url: prev.line_image_url || line.line_image_url || line.image_url || null
+    };
+  };
+  (Array.isArray(a) ? a : []).forEach(push);
+  (Array.isArray(b) ? b : []).forEach(push);
+  return out;
+}
 function mergeDuplicateOrderRows(rows) {
-  const byQuoteAsm = /* @__PURE__ */ new Map();
+  const completeByQuote = /* @__PURE__ */ new Map();
+  const partialByQuote = /* @__PURE__ */ new Map();
   const leftover = [];
   for (const row of rows || []) {
-    const qid = String(row.quote_id || "").trim();
-    const aid = String(row.assembly_id || "").trim();
-    if (!qid || !aid || row.partial_quote_hold_id) {
+    const qid = quoteMergeKey(row);
+    if (row.partial_quote_hold_id) {
+      if (!qid) {
+        leftover.push(row);
+        continue;
+      }
+      const prev2 = partialByQuote.get(qid);
+      if (!prev2) {
+        partialByQuote.set(qid, { ...row, partial: true });
+        continue;
+      }
+      const lines2 = mergeDeliveryLineLists(prev2.lines, row.lines);
+      partialByQuote.set(qid, {
+        ...prev2,
+        ...row,
+        partial: true,
+        lines: lines2,
+        quantity: quoteLinesTotalQty(lines2, Number(prev2.quantity || 0) + Number(row.quantity || 0)),
+        assembly_name: quoteLinesDisplayName(lines2, row.assembly_name || prev2.assembly_name),
+        queued_by_alias: row.queued_by_alias || prev2.queued_by_alias
+      });
+      continue;
+    }
+    if (!qid) {
       leftover.push(row);
       continue;
     }
-    const key = `${qid}:${aid}`;
-    const prev = byQuoteAsm.get(key);
+    const prev = completeByQuote.get(qid);
     if (!prev) {
-      byQuoteAsm.set(key, row);
+      completeByQuote.set(qid, { ...row });
       continue;
     }
     const preferJob = row.production_job_id && !prev.production_job_id ? row : prev;
     const other = preferJob === row ? prev : row;
-    byQuoteAsm.set(key, {
+    const lines = mergeDeliveryLineLists(other.lines, preferJob.lines);
+    completeByQuote.set(qid, {
       ...other,
       ...preferJob,
       quote_number: preferJob.quote_number || other.quote_number || null,
@@ -25688,12 +25998,71 @@ function mergeDuplicateOrderRows(rows) {
       customer_phone: preferJob.customer_phone || other.customer_phone || null,
       queued_by_alias: preferJob.queued_by_alias || other.queued_by_alias || null,
       handoff_trail: preferJob.handoff_trail && preferJob.handoff_trail.length ? preferJob.handoff_trail : other.handoff_trail || [],
-      lines: preferJob.lines && preferJob.lines.length ? preferJob.lines : other.lines
+      lines,
+      quantity: quoteLinesTotalQty(lines, Number(preferJob.quantity || 0) + Number(other.quantity || 0)),
+      assembly_name: quoteLinesDisplayName(lines, preferJob.assembly_name || other.assembly_name)
     });
   }
-  return [...byQuoteAsm.values(), ...leftover];
+  const partials = [...partialByQuote.values()].filter((row) => {
+    const qid = quoteMergeKey(row);
+    return !qid || !completeByQuote.has(qid);
+  });
+  return [...completeByQuote.values(), ...partials, ...leftover];
+}
+async function reclaimMisqueuedCarpentryManufactureJobs(sb) {
+  const { data, error } = await sb.from(CARPENTRY_JOBS2).select("*").eq("status", "completed").limit(1500);
+  if (error || !data?.length) return;
+  let floor2Id = null;
+  try {
+    const { requireWarehouseFloor2Location: requireWarehouseFloor2Location2 } = await Promise.resolve().then(() => (init_productionFloor1StockPolicy(), productionFloor1StockPolicy_exports));
+    const { data: locRows } = await sb.from("locations").select("id, name");
+    floor2Id = requireWarehouseFloor2Location2(locRows || []);
+  } catch {
+    return;
+  }
+  const { adjustAssemblyInventory: adjustAssemblyInventory5 } = await Promise.resolve().then(() => (init_storeroomBomDeduction(), storeroomBomDeduction_exports));
+  const { recomputeWarehouseLocationStockServer: recomputeWarehouseLocationStockServer2 } = await Promise.resolve().then(() => (init_warehouseLocationStockRecompute(), warehouseLocationStockRecompute_exports));
+  const now2 = nowIso();
+  for (const job of data) {
+    const meta = parseRowMetadata(job.metadata);
+    const qid = quoteIdFromJobFields(job, meta);
+    const isManufacture = meta.catalog_manufacture === true || !qid;
+    if (!isManufacture) continue;
+    const admin5 = meta.delivery_admin && typeof meta.delivery_admin === "object" ? meta.delivery_admin : {};
+    const dest = jobFinishDestination(meta, admin5);
+    const queued = rowAwaitingDriver(admin5) || dest === "delivery";
+    if (!queued) continue;
+    const alreadyOnFloor2 = meta.floor2_wip_credited === true || meta.catalog_manufacture === true || dest === "floor2";
+    const productId = String(job.assembly_id || admin5.assembly_id || "").trim();
+    const qty = Math.max(1, Math.floor(Number(admin5.quantity || job.product_qty) || 1));
+    if (!alreadyOnFloor2 && productId && floor2Id) {
+      try {
+        await adjustAssemblyInventory5(sb, productId, floor2Id, qty);
+        await recomputeWarehouseLocationStockServer2(sb, floor2Id);
+      } catch (err) {
+        console.warn("[reclaimMisqueuedCarpentryManufactureJobs]", err?.message || err);
+      }
+    }
+    await sb.from(CARPENTRY_JOBS2).update({
+      metadata: {
+        ...meta,
+        catalog_manufacture: true,
+        finish_destination: "floor2",
+        floor2_wip_credited: true,
+        ready_for_delivery_app: false,
+        delivery_admin: {
+          ...admin5,
+          stage: "cancelled",
+          cancelled_at: now2,
+          cancelled_reason: "carpentry_manufacture_floor2_only"
+        }
+      },
+      updated_at: now2
+    }).eq("id", job.id);
+  }
 }
 async function listOrderDeliveriesForMobile(sb) {
+  await reclaimMisqueuedCarpentryManufactureJobs(sb);
   const [carpentry, upholstery, painting, quoteOrders, partials] = await Promise.all([
     listCompletedJobsAwaitingDriver(sb, CARPENTRY_JOBS2, "carpentry"),
     listCompletedJobsAwaitingDriver(sb, UPHOLSTERY_JOBS, "upholstery"),
@@ -25701,22 +26070,23 @@ async function listOrderDeliveriesForMobile(sb) {
     listQuoteOrdersAwaitingDriver(sb),
     listPartialQuoteDeliveryHolds(sb)
   ]);
-  const merged = mergeDuplicateOrderRows([
+  const hydrated = await hydrateQuoteCustomerAndNumber(sb, [
     ...carpentry,
     ...upholstery,
     ...painting,
     ...quoteOrders,
     ...partials
   ]);
+  const merged = mergeDuplicateOrderRows(hydrated);
   const seen = /* @__PURE__ */ new Set();
   const unique = merged.filter((row) => {
-    const key = `${row.assembly_id}:${row.production_job_id || ""}:${row.quote_id || ""}:${row.partial_quote_hold_id || ""}`;
+    const qk = quoteMergeKey(row);
+    const key = row.partial_quote_hold_id ? `partial:${qk || row.partial_quote_hold_id}` : qk || `${row.assembly_id}:${row.production_job_id || ""}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-  const hydrated = await hydrateQuoteCustomerAndNumber(sb, unique);
-  return hydrated.filter((row) => {
+  return unique.filter((row) => {
     if (row.showroom_order === true) return true;
     if (row.production_job_id) return true;
     if (row.partial_quote_hold_id) return true;
@@ -27878,162 +28248,6 @@ var init_sendWarehouseProductionWhatsApp = __esm({
   }
 });
 
-// server/lib/productionFloor1StockPolicy.js
-var productionFloor1StockPolicy_exports = {};
-__export(productionFloor1StockPolicy_exports, {
-  WAREHOUSE_FLOOR1_LOCATION_ID: () => WAREHOUSE_FACTORY_LOCATION_ID,
-  assertNoFloor1FallbackForWip: () => assertNoFloor1FallbackForWip,
-  requireFarmWarehouse1Location: () => requireFarmWarehouse1Location,
-  requireWarehouseFloor2Location: () => requireWarehouseFloor2Location
-});
-function requireFarmWarehouse1Location(locRows, message) {
-  const farmLoc = resolveFarmWarehouse1Location(locRows || []);
-  const farmId = farmLoc?.id ? String(farmLoc.id) : "";
-  if (!farmId) {
-    throw new Error(message || "Farm Warehouse 1 location not configured \u2014 run scripts/ensureFarmWarehouseLocation.js");
-  }
-  return farmId;
-}
-function requireWarehouseFloor2Location(locRows, message) {
-  const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
-  const floor2Id = floor2Loc?.id ? String(floor2Loc.id) : "";
-  if (!floor2Id) {
-    throw new Error(message || "Warehouse Floor 2 location not configured \u2014 run seedWarehouseFloor2Location.js");
-  }
-  return floor2Id;
-}
-function assertNoFloor1FallbackForWip(outputLocationId) {
-  if (String(outputLocationId) === String(WAREHOUSE_FACTORY_LOCATION_ID)) {
-    throw new Error("WIP stock must use Warehouse Floor 2, not Warehouse Floor 1");
-  }
-}
-var init_productionFloor1StockPolicy = __esm({
-  "server/lib/productionFloor1StockPolicy.js"() {
-    init_warehouseShowroomLocations();
-    init_warehouseFloorLocations();
-    init_farmWarehouseLocations();
-  }
-});
-
-// server/lib/storeroomBomDeduction.js
-var storeroomBomDeduction_exports = {};
-__export(storeroomBomDeduction_exports, {
-  adjustAssemblyInventory: () => adjustAssemblyInventory,
-  deductStoreroomBomMaterials: () => deductStoreroomBomMaterials,
-  loadAssemblyInventoryQty: () => loadAssemblyInventoryQty,
-  resolveCarpentryStoreroomLocations: () => resolveCarpentryStoreroomLocations,
-  warehousePickOrder: () => warehousePickOrder
-});
-async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
-  const { data } = await sb.from(ASSEMBLY_INVENTORY8).select("quantity").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
-  return Number(data?.quantity) || 0;
-}
-async function adjustAssemblyInventory(sb, assemblyId, locationId, delta) {
-  const aid = String(assemblyId || "").trim();
-  const loc = String(locationId || "").trim();
-  const d = Number(delta) || 0;
-  if (!aid || !loc || !d) return;
-  const current = await loadAssemblyInventoryQty(sb, aid, loc);
-  const next = Math.max(0, current + d);
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  await sb.from(ASSEMBLY_INVENTORY8).upsert({
-    assembly_id: aid,
-    location_id: loc,
-    quantity: next,
-    updated_at: now2
-  }, { onConflict: "assembly_id,location_id" });
-}
-async function resolveCarpentryStoreroomLocations(sb) {
-  const { data, error } = await sb.from(LOCATIONS3).select("id, name").order("name");
-  if (error) throw new Error(error.message || "Failed to load locations");
-  const byName = new Map((data || []).map((r) => [String(r.name || "").trim(), r]));
-  return CARPENTRY_WAREHOUSE_NAMES.map((name) => byName.get(name)).filter(Boolean);
-}
-function warehousePickOrder(carpentryLocs, preferredLocationId) {
-  const ids = carpentryLocs.map((l) => String(l.id));
-  const pref = String(preferredLocationId || "").trim();
-  if (pref && ids.includes(pref)) {
-    return [pref];
-  }
-  return ids;
-}
-function allocateAcrossWarehouses(needQty, qtyByLocationId, locationOrder) {
-  const moves = [];
-  let remaining = needQty;
-  for (const locId of locationOrder) {
-    if (remaining <= 0) break;
-    const have = Number(qtyByLocationId.get(locId) ?? 0);
-    if (have <= 0) continue;
-    const take = Math.min(have, remaining);
-    moves.push({ warehouse_location_id: locId, quantity: take });
-    remaining -= take;
-  }
-  if (remaining > 1e-6) {
-    throw new Error(`Insufficient material stock (short ${remaining})`);
-  }
-  return moves;
-}
-async function deductStoreroomBomMaterials(sb, materials, productQty, storeroomLocs, options = {}) {
-  const qty = Math.max(1, Number(productQty) || 1);
-  const lines = materials || [];
-  if (!lines.length) return [];
-  if (!storeroomLocs?.length) {
-    throw new Error("Storerooms not configured \u2014 run seedCarpentryWarehouseLocations.js");
-  }
-  const preferredDefault = String(options.preferredStoreroomLocationId || "").trim() || null;
-  const uomAllowed = await loadMaterialUomAllowedSet(sb);
-  const materialIds = [...new Set(lines.map((m) => String(m.material_assembly_id)))];
-  const qtyMap = /* @__PURE__ */ new Map();
-  await Promise.all(
-    storeroomLocs.flatMap(
-      (loc) => materialIds.map(async (mid) => {
-        const q = await loadAssemblyInventoryQty(sb, mid, loc.id);
-        qtyMap.set(`${mid}:${loc.id}`, q);
-      })
-    )
-  );
-  const usageRows = [];
-  for (const line of lines) {
-    const mid = String(line.material_assembly_id);
-    const need = (Number(line.quantity) || 0) * qty;
-    if (need <= 0) continue;
-    const linePref = String(line.warehouse_location_id || "").trim() || preferredDefault || "";
-    const order = warehousePickOrder(storeroomLocs, linePref);
-    const byLoc = new Map(order.map((locId) => [locId, qtyMap.get(`${mid}:${locId}`) ?? 0]));
-    const moves = allocateAcrossWarehouses(need, byLoc, order);
-    for (const move of moves) {
-      await adjustAssemblyInventory(sb, mid, move.warehouse_location_id, -move.quantity);
-      qtyMap.set(
-        `${mid}:${move.warehouse_location_id}`,
-        Math.max(0, (qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0) - move.quantity)
-      );
-      usageRows.push({
-        material_assembly_id: mid,
-        warehouse_location_id: move.warehouse_location_id,
-        quantity: move.quantity,
-        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0)
-      });
-    }
-  }
-  try {
-    const { maybeNotifyStoreroomLowStock: maybeNotifyStoreroomLowStock2 } = await Promise.resolve().then(() => (init_storeroomLowStockAlert(), storeroomLowStockAlert_exports));
-    await Promise.all(materialIds.map((mid) => maybeNotifyStoreroomLowStock2(sb, mid)));
-  } catch (err) {
-    console.warn("[storeroom-low-stock] after BOM deduct:", err?.message || err);
-  }
-  return usageRows;
-}
-var ASSEMBLY_INVENTORY8, LOCATIONS3;
-var init_storeroomBomDeduction = __esm({
-  "server/lib/storeroomBomDeduction.js"() {
-    init_carpentryWarehouses();
-    init_carpentryUom();
-    init_materialUomMutations();
-    ASSEMBLY_INVENTORY8 = "warehouse_assembly_inventory";
-    LOCATIONS3 = "locations";
-  }
-});
-
 // server/lib/upholsteryProductionWhatsAppNotify.js
 var upholsteryProductionWhatsAppNotify_exports = {};
 __export(upholsteryProductionWhatsAppNotify_exports, {
@@ -28278,6 +28492,154 @@ var init_warehouseProductionDeliveryStaging2 = __esm({
   }
 });
 
+// server/lib/quoteProductionFloor2LineDeduct.js
+var quoteProductionFloor2LineDeduct_exports = {};
+__export(quoteProductionFloor2LineDeduct_exports, {
+  assertFloor2CardCanStartTimer: () => assertFloor2CardCanStartTimer,
+  creditFloor2ForQuoteLineHandoff: () => creditFloor2ForQuoteLineHandoff,
+  debitFloor2ForShowroomOrderCreate: () => debitFloor2ForShowroomOrderCreate,
+  deductFloor2ForQuoteLineReady: () => deductFloor2ForQuoteLineReady,
+  floor2AvailableForQuoteLine: () => floor2AvailableForQuoteLine,
+  floor2CardHasAnyStock: () => floor2CardHasAnyStock,
+  restoreFloor2ShowroomOrderDebit: () => restoreFloor2ShowroomOrderDebit
+});
+async function loadAssemblyInventoryQty2(sb, assemblyId, locationId) {
+  const { data } = await sb.from("warehouse_assembly_inventory").select("quantity").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
+  return Number(data?.quantity) || 0;
+}
+async function adjustAssemblyInventory2(sb, assemblyId, locationId, delta) {
+  const aid = String(assemblyId || "").trim();
+  const loc = String(locationId || "").trim();
+  const d = Number(delta) || 0;
+  if (!aid || !loc || !d) return;
+  const current = await loadAssemblyInventoryQty2(sb, aid, loc);
+  const next = Math.max(0, current + d);
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  await sb.from("warehouse_assembly_inventory").upsert({
+    assembly_id: aid,
+    location_id: loc,
+    quantity: next,
+    updated_at: now2
+  }, { onConflict: "assembly_id,location_id" });
+}
+async function floor2CardHasAnyStock(sb, lines = []) {
+  const aids = [...new Set(
+    (lines || []).filter(isQuoteLineFloor2Wip).map(quoteLineFloor2AssemblyId).filter(Boolean)
+  )];
+  if (!aids.length) return false;
+  const qtyMap = await loadFloor2QtyMap(sb, aids);
+  return aids.some((aid) => (qtyMap.get(aid) ?? 0) > 0);
+}
+async function assertFloor2CardCanStartTimer(sb, lines = []) {
+  const ok3 = await floor2CardHasAnyStock(sb, lines);
+  if (!ok3) {
+    throw new Error("Not enough Floor 2 WIP stock to start this order. Manufacture or add stock on Floor 2 first.");
+  }
+}
+async function debitFloor2ForShowroomOrderCreate(sb, lines = []) {
+  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
+  if (!floor2Id) {
+    throw new Error("Warehouse Floor 2 location is not configured \u2014 stock cannot be deducted.");
+  }
+  const needed = /* @__PURE__ */ new Map();
+  const nameById = /* @__PURE__ */ new Map();
+  for (const line of lines || []) {
+    const aid = String(line.assembly_id || line.floor2_assembly_id || "").trim();
+    if (!aid) continue;
+    const qty = Math.max(1, Math.floor(Number(line.quantity) || 0));
+    needed.set(aid, (needed.get(aid) || 0) + qty);
+    if (!nameById.has(aid)) {
+      nameById.set(aid, String(line.name || line.assembly?.name || aid).trim());
+    }
+  }
+  if (!needed.size) return { floor2_location_id: floor2Id, debited: [] };
+  for (const [aid, need] of needed.entries()) {
+    const have = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
+    if (have < need) {
+      throw new Error(
+        `Insufficient Floor 2 stock for "${nameById.get(aid) || aid}" (need ${need}, have ${have}).`
+      );
+    }
+  }
+  const debited = [];
+  for (const [aid, need] of needed.entries()) {
+    await adjustAssemblyInventory2(sb, aid, floor2Id, -need);
+    debited.push([aid, need]);
+  }
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  return { floor2_location_id: floor2Id, debited };
+}
+async function restoreFloor2ShowroomOrderDebit(sb, debited = []) {
+  const rows = Array.isArray(debited) ? debited : [];
+  if (!rows.length) return;
+  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
+  if (!floor2Id) return;
+  for (const [aid, qty] of rows) {
+    const n = Math.max(0, Math.floor(Number(qty) || 0));
+    if (!aid || !n) continue;
+    await adjustAssemblyInventory2(sb, String(aid), floor2Id, n);
+  }
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+}
+function lineAlreadyDebitedAtShowroomCreate(rawItem) {
+  const meta = rawItem?.metadata && typeof rawItem.metadata === "object" ? rawItem.metadata : {};
+  return Math.max(0, Math.floor(Number(meta.floor2_debited_qty) || 0)) > 0 || meta.floor2_debited_at_order === true;
+}
+async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
+  if (!isQuoteLineFloor2Wip(rawItem)) {
+    return { deducted: 0, ready_qty: Math.max(1, Math.floor(Number(requestedQty) || 0)) };
+  }
+  const want = Math.max(1, Math.floor(Number(requestedQty) || 0));
+  if (lineAlreadyDebitedAtShowroomCreate(rawItem)) {
+    return { deducted: 0, ready_qty: want, already_debited: true };
+  }
+  const aid = quoteLineFloor2AssemblyId(rawItem);
+  if (!aid) throw new Error("Floor 2 product is missing assembly id on this line.");
+  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
+  if (!floor2Id) {
+    throw new Error("Warehouse Floor 2 location is not configured \u2014 stock cannot be checked.");
+  }
+  const have = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
+  if (have <= 0) {
+    throw new Error("Not enough Floor 2 WIP stock for this product.");
+  }
+  const take = Math.min(want, Math.floor(have));
+  if (take <= 0) {
+    throw new Error("Not enough Floor 2 WIP stock for this product.");
+  }
+  await adjustAssemblyInventory2(sb, aid, floor2Id, -take);
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  const remaining = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
+  return { deducted: take, ready_qty: take, assembly_id: aid, remaining };
+}
+async function floor2AvailableForQuoteLine(sb, rawItem) {
+  if (!isQuoteLineFloor2Wip(rawItem)) return null;
+  const aid = quoteLineFloor2AssemblyId(rawItem);
+  if (!aid) return 0;
+  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
+  if (!floor2Id) return 0;
+  return await loadAssemblyInventoryQty2(sb, aid, floor2Id);
+}
+async function creditFloor2ForQuoteLineHandoff(sb, assemblyId, qty) {
+  const aid = String(assemblyId || "").trim();
+  const n = Math.max(1, Math.floor(Number(qty) || 1));
+  if (!aid) throw new Error("assembly_id required for Floor 2 credit.");
+  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
+  if (!floor2Id) throw new Error("Warehouse Floor 2 location is not configured.");
+  await adjustAssemblyInventory2(sb, aid, floor2Id, n);
+  await recomputeWarehouseLocationStockServer(sb, floor2Id);
+  const remaining = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
+  return { assembly_id: aid, credited: n, remaining, floor2_location_id: floor2Id };
+}
+var init_quoteProductionFloor2LineDeduct = __esm({
+  "server/lib/quoteProductionFloor2LineDeduct.js"() {
+    init_warehouseLocationStockRecompute();
+    init_quoteProductionLineSet();
+    init_showroomQuoteOrder();
+    init_warehouseProductionDeliveryStaging2();
+  }
+});
+
 // server/lib/showroomQuoteOrder.js
 var showroomQuoteOrder_exports = {};
 __export(showroomQuoteOrder_exports, {
@@ -28417,7 +28779,8 @@ async function createShowroomQuoteAndSend(sb, body, user) {
         line_image_url: images[0] || null,
         line_image_urls: images.length ? images : void 0,
         production_route: line.route,
-        floor2_stock_at_order: isCustom ? null : qtyMap.get(line.assembly_id) ?? 0
+        floor2_stock_at_order: isCustom ? null : qtyMap.get(line.assembly_id) ?? 0,
+        floor2_wip_line: !isCustom
       }
     };
   });
@@ -28449,15 +28812,63 @@ async function createShowroomQuoteAndSend(sb, body, user) {
     const { error: rtErr } = await sb.from(ROUTING).insert([{ ...routeRow, created_at: nowIso2 }]);
     if (rtErr) throw new Error(rtErr.message || "Failed to save routing");
   }
-  const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
-  return {
-    ...sendResult,
-    quote_id: quoteId,
-    quote_number,
-    route: workshopRoute,
-    showroom_order: true,
-    factory_location: WAREHOUSE_FACTORY_LOCATION_ID
-  };
+  let floor2Debit = null;
+  try {
+    if (hasFloor2) {
+      const { debitFloor2ForShowroomOrderCreate: debitFloor2ForShowroomOrderCreate2 } = await Promise.resolve().then(() => (init_quoteProductionFloor2LineDeduct(), quoteProductionFloor2LineDeduct_exports));
+      floor2Debit = await debitFloor2ForShowroomOrderCreate2(
+        sb,
+        normalizedLines.filter((l) => l.kind === "floor2")
+      );
+      const debitNow = (/* @__PURE__ */ new Date()).toISOString();
+      for (const it of itemRows) {
+        const aid = String(it.metadata?.floor2_assembly_id || "").trim();
+        if (!aid) continue;
+        const qty = Math.max(1, Math.floor(Number(it.quantity) || 0));
+        const nextMeta = {
+          ...it.metadata,
+          floor2_debited_qty: qty,
+          floor2_debited_at: debitNow,
+          floor2_debited_at_order: true
+        };
+        it.metadata = nextMeta;
+        const { error: debitMetaErr } = await sb.from("quotation_items").update({
+          metadata: nextMeta
+        }).eq("id", it.id);
+        if (debitMetaErr) throw new Error(debitMetaErr.message || "Failed to stamp Floor 2 debit");
+      }
+      routeRow.metadata = {
+        ...routeRow.metadata,
+        floor2_debited_at_order: true,
+        lines: itemRows.map((it) => buildProductionLineSummaryRow(it))
+      };
+      const { error: routeDebitErr } = await sb.from(ROUTING).update({
+        metadata: routeRow.metadata,
+        updated_at: debitNow
+      }).eq("quote_id", quoteId);
+      if (routeDebitErr) throw new Error(routeDebitErr.message || "Failed to stamp Floor 2 debit on routing");
+    }
+    const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
+    return {
+      ...sendResult,
+      quote_id: quoteId,
+      quote_number,
+      route: workshopRoute,
+      showroom_order: true,
+      factory_location: WAREHOUSE_FACTORY_LOCATION_ID,
+      floor2_debited: Boolean(floor2Debit?.debited?.length)
+    };
+  } catch (err) {
+    if (floor2Debit?.debited?.length) {
+      try {
+        const { restoreFloor2ShowroomOrderDebit: restoreFloor2ShowroomOrderDebit2 } = await Promise.resolve().then(() => (init_quoteProductionFloor2LineDeduct(), quoteProductionFloor2LineDeduct_exports));
+        await restoreFloor2ShowroomOrderDebit2(sb, floor2Debit.debited);
+      } catch (restoreErr) {
+        console.warn("[createShowroomQuoteAndSend] Floor 2 restore failed:", restoreErr?.message || restoreErr);
+      }
+    }
+    throw err;
+  }
 }
 function collectFloor2NeedsFromItems(items = []) {
   const needs = /* @__PURE__ */ new Map();
@@ -28603,100 +29014,6 @@ var init_hassanProductionStartGate = __esm({
   }
 });
 
-// server/lib/quoteProductionFloor2LineDeduct.js
-var quoteProductionFloor2LineDeduct_exports = {};
-__export(quoteProductionFloor2LineDeduct_exports, {
-  assertFloor2CardCanStartTimer: () => assertFloor2CardCanStartTimer,
-  creditFloor2ForQuoteLineHandoff: () => creditFloor2ForQuoteLineHandoff,
-  deductFloor2ForQuoteLineReady: () => deductFloor2ForQuoteLineReady,
-  floor2AvailableForQuoteLine: () => floor2AvailableForQuoteLine,
-  floor2CardHasAnyStock: () => floor2CardHasAnyStock
-});
-async function loadAssemblyInventoryQty2(sb, assemblyId, locationId) {
-  const { data } = await sb.from("warehouse_assembly_inventory").select("quantity").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
-  return Number(data?.quantity) || 0;
-}
-async function adjustAssemblyInventory2(sb, assemblyId, locationId, delta) {
-  const aid = String(assemblyId || "").trim();
-  const loc = String(locationId || "").trim();
-  const d = Number(delta) || 0;
-  if (!aid || !loc || !d) return;
-  const current = await loadAssemblyInventoryQty2(sb, aid, loc);
-  const next = Math.max(0, current + d);
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  await sb.from("warehouse_assembly_inventory").upsert({
-    assembly_id: aid,
-    location_id: loc,
-    quantity: next,
-    updated_at: now2
-  }, { onConflict: "assembly_id,location_id" });
-}
-async function floor2CardHasAnyStock(sb, lines = []) {
-  const aids = [...new Set(
-    (lines || []).filter(isQuoteLineFloor2Wip).map(quoteLineFloor2AssemblyId).filter(Boolean)
-  )];
-  if (!aids.length) return false;
-  const qtyMap = await loadFloor2QtyMap(sb, aids);
-  return aids.some((aid) => (qtyMap.get(aid) ?? 0) > 0);
-}
-async function assertFloor2CardCanStartTimer(sb, lines = []) {
-  const ok3 = await floor2CardHasAnyStock(sb, lines);
-  if (!ok3) {
-    throw new Error("Not enough Floor 2 WIP stock to start this order. Manufacture or add stock on Floor 2 first.");
-  }
-}
-async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
-  if (!isQuoteLineFloor2Wip(rawItem)) {
-    return { deducted: 0, ready_qty: Math.max(1, Math.floor(Number(requestedQty) || 0)) };
-  }
-  const aid = quoteLineFloor2AssemblyId(rawItem);
-  if (!aid) throw new Error("Floor 2 product is missing assembly id on this line.");
-  const want = Math.max(1, Math.floor(Number(requestedQty) || 0));
-  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
-  if (!floor2Id) {
-    throw new Error("Warehouse Floor 2 location is not configured \u2014 stock cannot be checked.");
-  }
-  const have = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
-  if (have <= 0) {
-    throw new Error("Not enough Floor 2 WIP stock for this product.");
-  }
-  const take = Math.min(want, Math.floor(have));
-  if (take <= 0) {
-    throw new Error("Not enough Floor 2 WIP stock for this product.");
-  }
-  await adjustAssemblyInventory2(sb, aid, floor2Id, -take);
-  await recomputeWarehouseLocationStockServer(sb, floor2Id);
-  const remaining = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
-  return { deducted: take, ready_qty: take, assembly_id: aid, remaining };
-}
-async function floor2AvailableForQuoteLine(sb, rawItem) {
-  if (!isQuoteLineFloor2Wip(rawItem)) return null;
-  const aid = quoteLineFloor2AssemblyId(rawItem);
-  if (!aid) return 0;
-  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
-  if (!floor2Id) return 0;
-  return await loadAssemblyInventoryQty2(sb, aid, floor2Id);
-}
-async function creditFloor2ForQuoteLineHandoff(sb, assemblyId, qty) {
-  const aid = String(assemblyId || "").trim();
-  const n = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error("assembly_id required for Floor 2 credit.");
-  const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
-  if (!floor2Id) throw new Error("Warehouse Floor 2 location is not configured.");
-  await adjustAssemblyInventory2(sb, aid, floor2Id, n);
-  await recomputeWarehouseLocationStockServer(sb, floor2Id);
-  const remaining = await loadAssemblyInventoryQty2(sb, aid, floor2Id);
-  return { assembly_id: aid, credited: n, remaining, floor2_location_id: floor2Id };
-}
-var init_quoteProductionFloor2LineDeduct = __esm({
-  "server/lib/quoteProductionFloor2LineDeduct.js"() {
-    init_warehouseLocationStockRecompute();
-    init_quoteProductionLineSet();
-    init_showroomQuoteOrder();
-    init_warehouseProductionDeliveryStaging2();
-  }
-});
-
 // src/utils/productionFinishDestination.js
 var productionFinishDestination_exports = {};
 __export(productionFinishDestination_exports, {
@@ -28767,8 +29084,8 @@ function assertProductionHandoffTargetAllowed(route, target) {
     throw new Error("Carpentry completions may only go to Painting or Delivery Queue.");
   }
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) {
-    if (t === FINISH_DESTINATION.FLOOR1) return t;
-    throw new Error("Upholstery completions may only credit Warehouse Floor 1.");
+    if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;
+    throw new Error("Upholstery completions may only go to Floor 1 storage or Delivery Queue.");
   }
   if (r === PRODUCTION_ROUTE.PAINTING) {
     if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;
@@ -28793,7 +29110,7 @@ var init_productionFinishDestination = __esm({
       LABELS: "labels"
     });
     CARPENTRY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.PAINTING, FINISH_DESTINATION.DELIVERY, FINISH_DESTINATION.LABELS]);
-    UPHOLSTERY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1]);
+    UPHOLSTERY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
     PAINTING_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
   }
 });
@@ -28955,15 +29272,18 @@ var init_formatZebraPrintError = __esm({
 // server/lib/paintingProductionJobs.js
 var paintingProductionJobs_exports = {};
 __export(paintingProductionJobs_exports, {
+  PAINTING_PHASE: () => PAINTING_PHASE,
   cancelPaintingProductionJob: () => cancelPaintingProductionJob,
   findActivePaintingJobsByProduct: () => findActivePaintingJobsByProduct,
   finishPaintingProductionJob: () => finishPaintingProductionJob,
   listPaintingProductionJobs: () => listPaintingProductionJobs,
+  normalizePaintingPhase: () => normalizePaintingPhase,
   pausePaintingProductionJob: () => pausePaintingProductionJob,
   resumePaintingProductionJob: () => resumePaintingProductionJob,
   sendAssemblyToPaintingDepartment: () => sendAssemblyToPaintingDepartment,
   sendCarpentryQuoteToPaintingDepartment: () => sendCarpentryQuoteToPaintingDepartment,
   sendPartialCarpentryQuoteLineToPainting: () => sendPartialCarpentryQuoteLineToPainting,
+  setPaintingProductionJobPhase: () => setPaintingProductionJobPhase,
   setPaintingProductionJobUnitsCompleted: () => setPaintingProductionJobUnitsCompleted
 });
 async function paintingSenderNameForUserId(userId) {
@@ -29101,12 +29421,13 @@ async function enrichPaintingJobsFromCarpentryQuotes(sb, jobs) {
     const bundle = bundles.get(qid);
     if (!bundle) return job;
     const storedTitle = String(job.product_name || "").trim();
-    const title = bundle.product_title || storedTitle;
-    const quoteImg = String(bundle.line_image_url || job.quote_line_image_url || "").trim();
+    const quoteImg = String(
+      job.quote_line_image_url || job.metadata?.quote_line_image_url || bundle.line_image_url || ""
+    ).trim();
     const photo = quoteImg || job.image_url || job.floor2_image_url || "";
     return {
       ...job,
-      product_name: title || storedTitle,
+      product_name: storedTitle || bundle.product_title || "",
       quote_number: bundle.quote_number || job.quote_number || null,
       quote_line_image_url: quoteImg || null,
       image_url: quoteImg ? quoteImg : job.image_url,
@@ -29165,6 +29486,16 @@ async function listActivePaintingJobsForCarpentryQuote(sb, quoteId) {
 }
 function normalizeJobStatus(status) {
   return String(status || "").trim().toLowerCase();
+}
+function normalizePaintingPhase(raw) {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === PAINTING_PHASE.FINISHING || v === "phase2" || v === "finishing_stage") {
+    return PAINTING_PHASE.FINISHING;
+  }
+  if (v === PAINTING_PHASE.FOUNDATION || v === "phase1" || v === "foundation_stage") {
+    return PAINTING_PHASE.FOUNDATION;
+  }
+  return null;
 }
 function computeElapsedMs(job, nowMs = Date.now()) {
   let ms = Math.max(0, Number(job.accumulated_ms) || 0);
@@ -29273,6 +29604,9 @@ function serializeJob(job) {
     quote_id: String(job.metadata?.carpentry_quote_id || job.metadata?.quote_id || "").trim() || null,
     quote_number: String(job.metadata?.quote_number || "").trim() || null,
     quote_line_image_url: String(job.metadata?.quote_line_image_url || "").trim() || null,
+    quote_line_id: String(job.metadata?.quote_line_id || job.metadata?.quotation_item_id || "").trim() || null,
+    painting_phase: normalizePaintingPhase(job.metadata?.painting_phase) || PAINTING_PHASE.FOUNDATION,
+    painting_accepted_by_alias: String(job.metadata?.painting_accepted_by_alias || "").trim() || null,
     inventory_source: job.metadata?.inventory_source || null,
     floor2_image_url: String(job.floor2_image_url || "").trim(),
     image_url: String(job.image_url || job.floor2_image_url || "").trim()
@@ -29410,81 +29744,106 @@ async function sendCarpentryQuoteToPaintingDepartment(sb, {
     throw new Error("Complete the carpentry order before sending to painting");
   }
   const activeDupes = await listActivePaintingJobsForCarpentryQuote(sb, qid);
-  if (activeDupes.length > 0) {
-    throw new Error("This order is already on the painting queue");
-  }
-  const { data: runs, error: runErr } = await sb.from(RUNS3).select("*").eq("quote_id", qid).not("completed_at", "is", null).order("completed_at", { ascending: false }).limit(1);
+  const activeLineIds = new Set(
+    activeDupes.map((row) => String(row.metadata?.quote_line_id || "").trim()).filter(Boolean)
+  );
+  const combinedOpen = activeDupes.some((row) => !String(row.metadata?.quote_line_id || "").trim());
+  const quoteDisplay = await loadCarpentryQuoteDisplayBundle(sb, qid);
+  const { data: rawItems } = await sb.from("quotation_items").select("*").eq("quotation_id", qid).order("sort_order");
+  const items = Array.isArray(rawItems) && rawItems.length ? rawItems : [{ id: "", name: quoteDisplay?.product_title, quantity: productQty }];
+  const { quoteLineOrderedQty: quoteLineOrderedQty2 } = await Promise.resolve().then(() => (init_quoteProductionLineProgress(), quoteProductionLineProgress_exports));
+  const { quoteLineOrderDisplayName: quoteLineOrderDisplayName2, quoteItemLineImageUrl: quoteItemLineImageUrl2 } = await Promise.resolve().then(() => (init_quoteProductionItemFields(), quoteProductionItemFields_exports));
+  const { readQuoteItemFloor2AssemblyId: readQuoteItemFloor2AssemblyId2 } = await Promise.resolve().then(() => (init_quoteShowroomOrder(), quoteShowroomOrder_exports));
+  const { data: runs, error: runErr } = await sb.from(RUNS3).select("*").eq("quote_id", qid).not("completed_at", "is", null).order("completed_at", { ascending: false }).limit(8);
   if (runErr) throw new Error(runErr.message || "Failed to load production run");
-  const run = (runs || [])[0];
-  if (!run) throw new Error("No completed carpentry run for this quote");
-  const assemblyId = String(run.assembly_id || "").trim();
-  const qty = Math.max(1, Math.floor(Number(productQty) || Number(run.product_qty) || 1));
+  const fallbackRun = (runs || [])[0];
+  if (!fallbackRun && !items.length) throw new Error("No completed carpentry run for this quote");
   const { floor2LocationId, floor1LocationId } = await resolveFloor2AndFactoryIds(sb);
   const isShowroom = routing.metadata?.showroom_order === true;
-  let inventory_source = "virtual_hold";
-  let ctx = { productId: assemblyId, assembly: { family_sku: "", name: "" } };
-  if (assemblyId) {
-    const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
-    if (floor2Have >= qty) {
-      inventory_source = "floor2";
-      await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
-      await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
-    } else if (isShowroom) {
-      throw new Error(
-        `Showroom order requires Floor 2 WIP before painting (need ${qty}, have ${floor2Have}). Manufacture to Floor 2 first.`
-      );
-    } else {
-      const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
-      if (floor1Have >= qty) {
-        inventory_source = "floor1";
-        await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
-        await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
-      } else {
-        inventory_source = "virtual_hold";
-      }
-    }
-    ctx = await loadPaintingProductContext(sb, assemblyId);
-  }
-  const quoteDisplay = await loadCarpentryQuoteDisplayBundle(sb, qid);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const sentByName = await paintingSenderNameForUserId(userId);
-  const jobId = newUuid();
-  const row = stripUndefinedDeep({
-    id: jobId,
-    assembly_id: ctx.productId || null,
-    product_name: quoteDisplay?.product_title || "",
-    product_sku: String(ctx.assembly.family_sku || "").trim(),
-    product_qty: qty,
-    status: "ready",
-    accumulated_ms: 0,
-    timer_started_at: null,
-    started_at: now2,
-    completed_at: null,
-    accepted_by: userId || null,
-    metadata: {
-      channel: "carpentry_workshop_app",
-      carpentry_quote_id: qid,
-      quote_id: qid,
-      quote_number: quoteDisplay?.quote_number || null,
-      quote_line_image_url: quoteDisplay?.line_image_url || null,
-      ...quoteCustomerMeta(quoteDisplay),
-      inventory_source,
-      floor2_deducted_qty: inventory_source === "floor2" ? qty : 0,
-      factory_deducted_qty: inventory_source === "floor1" ? qty : 0,
-      virtual_hold: inventory_source === "virtual_hold",
-      floor2_location_id: floor2LocationId,
-      sent_by_name: sentByName,
-      handoff_trail: seedPaintingHandoffTrail(sentByName, now2)
-    },
-    created_at: now2,
-    updated_at: now2
-  });
-  const { data: inserted, error: insErr } = await sb.from(JOBS2).insert(row).select("*").single();
-  if (insErr) throw new Error(insErr.message || "Failed to create painting job");
-  if (!inserted?.id) throw new Error("Failed to create painting job (no row returned)");
-  Promise.resolve().then(() => (init_productionExpoPush(), productionExpoPush_exports)).then(({ notifyPaintingNewJob: notifyPaintingNewJob2 }) => notifyPaintingNewJob2(serializeJob(inserted))).catch((pushErr) => {
-    console.warn("[sendCarpentryQuoteToPaintingDepartment] push notify failed:", pushErr?.message || pushErr);
-  });
+  const insertedJobs = [];
+  for (const item of items) {
+    const iid = String(item.id || "").trim();
+    if (combinedOpen) break;
+    if (iid && activeLineIds.has(iid)) continue;
+    if (!iid && activeDupes.length) continue;
+    const lineQty = Math.max(1, Math.floor(Number(quoteLineOrderedQty2(item) || productQty || fallbackRun?.product_qty) || 1));
+    const assemblyId = String(
+      readQuoteItemFloor2AssemblyId2(item) || fallbackRun?.assembly_id || ""
+    ).trim();
+    let inventory_source = "virtual_hold";
+    let ctx = { productId: assemblyId || null, assembly: { family_sku: "", name: "" } };
+    if (assemblyId) {
+      const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
+      if (floor2Have >= lineQty) {
+        inventory_source = "floor2";
+        await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -lineQty);
+        await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
+      } else if (isShowroom) {
+        throw new Error(
+          `Showroom order requires Floor 2 WIP before painting (need ${lineQty}, have ${floor2Have}). Manufacture to Floor 2 first.`
+        );
+      } else {
+        const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
+        if (floor1Have >= lineQty) {
+          inventory_source = "floor1";
+          await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -lineQty);
+          await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+        } else {
+          inventory_source = "virtual_hold";
+        }
+      }
+      ctx = await loadPaintingProductContext(sb, assemblyId);
+    }
+    const lineName = quoteLineOrderDisplayName2(item) || String(item.name || ctx.assembly.name || "").trim();
+    const jobId = newUuid();
+    const row = stripUndefinedDeep({
+      id: jobId,
+      assembly_id: ctx.productId || null,
+      product_name: lineName,
+      product_sku: String(ctx.assembly.family_sku || "").trim(),
+      product_qty: lineQty,
+      status: "ready",
+      accumulated_ms: 0,
+      timer_started_at: null,
+      started_at: now2,
+      completed_at: null,
+      accepted_by: userId || null,
+      metadata: {
+        channel: "carpentry_workshop_app",
+        carpentry_quote_id: qid,
+        quote_id: qid,
+        quote_number: quoteDisplay?.quote_number || null,
+        quote_line_id: iid || null,
+        quote_line_image_url: quoteItemLineImageUrl2(item) || quoteDisplay?.line_image_url || null,
+        showroom_new_product: item.showroom_new_product === true || item.metadata?.showroom_new_product === true,
+        ...quoteCustomerMeta(quoteDisplay),
+        inventory_source,
+        floor2_deducted_qty: inventory_source === "floor2" ? lineQty : 0,
+        factory_deducted_qty: inventory_source === "floor1" ? lineQty : 0,
+        virtual_hold: inventory_source === "virtual_hold",
+        floor2_location_id: floor2LocationId,
+        sent_by_name: sentByName,
+        painting_phase: null,
+        handoff_trail: seedPaintingHandoffTrail(sentByName, now2)
+      },
+      created_at: now2,
+      updated_at: now2
+    });
+    const { data: inserted, error: insErr } = await sb.from(JOBS2).insert(row).select("*").single();
+    if (insErr) throw new Error(insErr.message || "Failed to create painting job");
+    if (!inserted?.id) throw new Error("Failed to create painting job (no row returned)");
+    insertedJobs.push(inserted);
+    if (iid) activeLineIds.add(iid);
+    Promise.resolve().then(() => (init_productionExpoPush(), productionExpoPush_exports)).then(({ notifyPaintingNewJob: notifyPaintingNewJob2 }) => notifyPaintingNewJob2(serializeJob(inserted))).catch((pushErr) => {
+      console.warn("[sendCarpentryQuoteToPaintingDepartment] push notify failed:", pushErr?.message || pushErr);
+    });
+  }
+  if (!insertedJobs.length) {
+    if (activeDupes.length) throw new Error("This order is already on the painting queue");
+    throw new Error("No painting jobs created for this quote");
+  }
   try {
     const { queueCarpentryProductionWhatsApp: queueCarpentryProductionWhatsApp2, hassanOrderSourceFromMeta: hassanOrderSourceFromMeta2 } = await Promise.resolve().then(() => (init_carpentryProductionWhatsAppNotify(), carpentryProductionWhatsAppNotify_exports));
     const orderSource = hassanOrderSourceFromMeta2(quoteCustomerMeta(quoteDisplay));
@@ -29494,19 +29853,20 @@ async function sendCarpentryQuoteToPaintingDepartment(sb, {
       producedBy: sentByName,
       customerName: quoteDisplay?.customer_name,
       customerPhone: quoteDisplay?.customer_phone,
-      products: [{
+      products: insertedJobs.map((row) => ({
         name: String(row.product_name || "Product").trim(),
-        qty,
+        qty: Math.max(1, Math.floor(Number(row.product_qty) || 1)),
         remainingQty: 0
-      }]
+      }))
     });
   } catch (waErr) {
     console.warn("[sendCarpentryQuoteToPaintingDepartment] WhatsApp notify failed:", waErr?.message || waErr);
   }
   if (skipClientEnrichment) {
-    return { job: serializeJob(inserted) };
+    return { job: serializeJob(insertedJobs[0]), jobs: insertedJobs.map(serializeJob) };
   }
-  return { job: await serializePaintingJobForClient(sb, inserted) };
+  const first = await serializePaintingJobForClient(sb, insertedJobs[0]);
+  return { job: first, jobs: insertedJobs.map(serializeJob) };
 }
 async function sendPartialCarpentryQuoteLineToPainting(sb, {
   quoteId,
@@ -29694,20 +30054,17 @@ async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 
   await Promise.all(withQuoteDisplay.map(async (job) => {
     const qid = String(job.carpentry_quote_id || job.quote_id || "").trim();
     if (!qid) return;
-    const corrected = String(job.product_name || "").trim();
     const row = rows.find((r) => String(r.id) === String(job.job_id || job.id));
-    if (!row || !corrected) return;
-    const oldName = String(row.product_name || "").trim();
-    if (corrected === oldName) return;
+    if (!row) return;
     const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    const needsMeta = !meta.carpentry_quote_id || !meta.quote_number;
+    if (!needsMeta) return;
     await sb.from(JOBS2).update({
-      product_name: corrected,
       metadata: {
         ...meta,
         carpentry_quote_id: qid,
         quote_id: qid,
         quote_number: job.quote_number || meta.quote_number || null,
-        quote_line_image_url: job.quote_line_image_url || meta.quote_line_image_url || null,
         customer_name: job.customer_name || meta.customer_name || null,
         customer_phone: job.customer_phone || meta.customer_phone || null,
         showroom_order: job.showroom_order === true || meta.showroom_order === true,
@@ -29750,12 +30107,30 @@ async function resumePaintingProductionJob(sb, { jobId, userId }) {
       ...job.metadata || {},
       painting_accepted_by_alias: painterAlias || job.metadata?.painting_accepted_by_alias || null,
       painting_accepted_by_user_id: String(userId || "").trim() || null,
+      painting_phase: normalizePaintingPhase(job.metadata?.painting_phase) || PAINTING_PHASE.FOUNDATION,
       handoff_trail: appendHandoffTrail(
         job.metadata?.handoff_trail,
         HANDOFF_EVENT.PAINTING_ACCEPTED,
         painterAlias,
         nowIso2
       )
+    }
+  });
+  return { job: await serializePaintingJobForClient(sb, updated) };
+}
+async function setPaintingProductionJobPhase(sb, { jobId, userId, phase }) {
+  void userId;
+  const job = await loadJob(sb, jobId);
+  if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error("Job is not active");
+  const next = normalizePaintingPhase(phase);
+  if (!next) throw new Error("painting_phase must be foundation or finishing");
+  if (next === PAINTING_PHASE.FINISHING && normalizeJobStatus(job.status) === "ready") {
+    throw new Error("Start the paint job (Phase 1 \u2014 Foundation) before switching to finishing.");
+  }
+  const updated = await saveJobPatch(sb, job.id, {
+    metadata: {
+      ...job.metadata || {},
+      painting_phase: next
     }
   });
   return { job: await serializePaintingJobForClient(sb, updated) };
@@ -29803,17 +30178,21 @@ async function finishPaintingProductionJob(sb, {
   }
   let floor1Credited = false;
   let pendingFloor1 = null;
+  let tempSku = "";
   const quoteIdForJob = String(job.metadata?.carpentry_quote_id || job.metadata?.quote_id || "").trim();
-  const paintingCustomerOrder = job.metadata?.customer_order === true || Boolean(quoteIdForJob);
-  if (dest === "floor1" && paintingCustomerOrder) {
+  const showroomOrder = job.metadata?.showroom_order === true;
+  const paintingCustomerOrder = !showroomOrder && (job.metadata?.customer_order === true || Boolean(String(job.metadata?.customer_name || "").trim()));
+  const newProduct = job.metadata?.showroom_new_product === true || !String(assemblyRow?.family_sku || job.product_sku || "").trim();
+  const needsTempSku = paintingCustomerOrder || newProduct || !productId;
+  if (dest === "floor1" && needsTempSku && quoteIdForJob) {
     const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
     const temp = await creditCustomerOrderTempFloor12(sb, {
-      quoteId: quoteIdForJob || job.id,
+      quoteId: quoteIdForJob,
       quoteNumber: job.metadata?.quote_number,
       name: String(job.product_name || "").trim() || "Customer order",
       qty,
-      customerName: job.metadata?.customer_name,
-      customerPhone: job.metadata?.customer_phone,
+      customerName: paintingCustomerOrder ? job.metadata?.customer_name : "",
+      customerPhone: paintingCustomerOrder ? job.metadata?.customer_phone : "",
       quotationItemId: job.metadata?.quote_line_id || job.metadata?.quotation_item_id,
       printedBy: printedBy || "Painting workshop",
       originDepartment: "painting",
@@ -29821,19 +30200,40 @@ async function finishPaintingProductionJob(sb, {
     });
     floor1Credited = true;
     productId = temp.assembly_id;
+    tempSku = String(temp.family_sku || "").trim();
     job.metadata = {
       ...job.metadata || {},
       floor1_temp_assembly_id: temp.assembly_id,
+      floor1_temp_family_sku: tempSku,
       customer_order_temp_floor1: true
     };
   } else if (dest === "floor1" && productId) {
-    const { buildPendingFloor1Credit: buildPendingFloor1Credit2 } = await Promise.resolve().then(() => (init_floor1CreditApproval(), floor1CreditApproval_exports));
-    pendingFloor1 = buildPendingFloor1Credit2({
-      assemblyId: productId,
+    const { floor1LocationId } = await resolveFloor2AndFactoryIds(sb);
+    await adjustAssemblyInventory(sb, productId, floor1LocationId, qty);
+    await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+    floor1Credited = true;
+  } else if (dest === "delivery" && quoteIdForJob) {
+    const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+    const temp = await creditCustomerOrderTempFloor12(sb, {
+      quoteId: quoteIdForJob,
+      quoteNumber: job.metadata?.quote_number,
+      name: String(job.product_name || "").trim() || "Order product",
       qty,
-      requestedBy: userId,
-      source: "painting_job"
+      customerName: paintingCustomerOrder ? job.metadata?.customer_name : "",
+      customerPhone: paintingCustomerOrder ? job.metadata?.customer_phone : "",
+      quotationItemId: job.metadata?.quote_line_id || job.metadata?.quotation_item_id,
+      printedBy: printedBy || "Painting workshop",
+      originDepartment: "painting",
+      idempotencyKey: `temp_floor1:painting_job:${job.id}:${qty}:delivery`
     });
+    productId = temp.assembly_id;
+    tempSku = String(temp.family_sku || "").trim();
+    job.metadata = {
+      ...job.metadata || {},
+      floor1_temp_assembly_id: temp.assembly_id,
+      floor1_temp_family_sku: tempSku,
+      customer_order_temp_floor1: true
+    };
   }
   const updated = await saveJobPatch(sb, job.id, {
     status: "completed",
@@ -29854,32 +30254,19 @@ async function finishPaintingProductionJob(sb, {
   let deliveryAdminAwaiting = false;
   if (dest === "delivery") {
     const paintQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || "").trim();
-    if (paintQuoteId) {
-      const { registerQuoteOrderAwaitingDriver: registerQuoteOrderAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
-      await registerQuoteOrderAwaitingDriver2(sb, {
-        quoteId: paintQuoteId,
-        assemblyId: productId,
-        qty,
-        route: "painting",
-        quoteNumber: job.metadata?.quote_number || null,
-        userId,
-        queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || ""
-      });
-    } else {
-      const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
-      await registerProductionJobAwaitingDriver2(sb, {
-        jobsTable: JOBS2,
-        jobRow: updated,
-        assemblyId: productId,
-        assemblyName: String(job.product_name || "").trim(),
-        qty,
-        department: "painting",
-        quoteId: null,
-        quoteNumber: job.metadata?.quote_number || null,
-        userId,
-        queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || ""
-      });
-    }
+    const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
+    await registerProductionJobAwaitingDriver2(sb, {
+      jobsTable: JOBS2,
+      jobRow: updated,
+      assemblyId: productId,
+      assemblyName: String(job.product_name || "").trim(),
+      qty,
+      department: "painting",
+      quoteId: paintQuoteId || null,
+      quoteNumber: job.metadata?.quote_number || null,
+      userId,
+      queuedByAlias: await paintingSenderNameForUserId(userId) || printedBy || ""
+    });
     deliveryAdminAwaiting = true;
   }
   let labelJobId = null;
@@ -29887,21 +30274,27 @@ async function finishPaintingProductionJob(sb, {
   const quoteId = String(job.metadata?.carpentry_quote_id || job.metadata?.quote_id || "").trim();
   const catalogManufacture = job.metadata?.catalog_manufacture === true;
   const labelName = String(job.product_name || assemblyRow?.name || productId).trim();
-  const rawSku = String(assemblyRow?.family_sku || job.product_sku || "").trim();
+  const rawSku = String(
+    tempSku || job.metadata?.floor1_temp_family_sku || assemblyRow?.family_sku || job.product_sku || ""
+  ).trim();
   const operator = String(printedBy || "").trim() || "Painting workshop";
-  if (quoteId && !catalogManufacture && !(dest === "floor1" && floor1Credited)) {
+  const labelCustomerName = paintingCustomerOrder ? job.metadata?.customer_name : "";
+  const labelCustomerPhone = paintingCustomerOrder ? job.metadata?.customer_phone : "";
+  if (quoteId && !catalogManufacture) {
     try {
       const { printProductionCompletionLabels: printProductionCompletionLabels2 } = await Promise.resolve().then(() => (init_productionCompletionLabelPrint(), productionCompletionLabelPrint_exports));
       const printResult = await printProductionCompletionLabels2(sb, {
         destination: dest,
         customerOrder: paintingCustomerOrder,
+        showroomOrder,
+        tempFloor1: dest === "floor1" && Boolean(tempSku || job.metadata?.floor1_temp_family_sku),
         name: labelName,
-        sku: job.metadata?.quote_number || rawSku,
+        sku: rawSku,
         qty,
         printedBy: operator,
         source: "painting_job_finish",
-        customerName: job.metadata?.customer_name,
-        customerPhone: job.metadata?.customer_phone,
+        customerName: labelCustomerName,
+        customerPhone: labelCustomerPhone,
         quoteNumber: job.metadata?.quote_number,
         quoteId,
         itemId: job.metadata?.quote_line_id,
@@ -30078,7 +30471,7 @@ async function findActivePaintingJobsByProduct(sb, { name = "", sku = "" } = {})
     return false;
   });
 }
-var JOBS2, RUNS3, ASSEMBLIES11, LOCATIONS4, ACTIVE_STATUSES;
+var JOBS2, RUNS3, ASSEMBLIES11, LOCATIONS4, ACTIVE_STATUSES, PAINTING_PHASE;
 var init_paintingProductionJobs = __esm({
   "server/lib/paintingProductionJobs.js"() {
     init_warehouseShowroomLocations();
@@ -30099,6 +30492,10 @@ var init_paintingProductionJobs = __esm({
     ASSEMBLIES11 = "warehouse_assemblies";
     LOCATIONS4 = "locations";
     ACTIVE_STATUSES = /* @__PURE__ */ new Set(["ready", "running", "paused"]);
+    PAINTING_PHASE = Object.freeze({
+      FOUNDATION: "foundation",
+      FINISHING: "finishing"
+    });
   }
 });
 
@@ -31337,8 +31734,10 @@ async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, producti
   const { assertHassanShowroomMaterialsBeforeStart: assertHassanShowroomMaterialsBeforeStart2 } = await Promise.resolve().then(() => (init_hassanProductionStartGate(), hassanProductionStartGate_exports));
   await assertHassanShowroomMaterialsBeforeStart2(sb, routingRow);
   if (isFloor2Card) {
-    const { assertFloor2CardCanStartTimer: assertFloor2CardCanStartTimer2 } = await Promise.resolve().then(() => (init_quoteProductionFloor2LineDeduct(), quoteProductionFloor2LineDeduct_exports));
-    await assertFloor2CardCanStartTimer2(sb, scopedLines);
+    if (meta.floor2_debited_at_order !== true) {
+      const { assertFloor2CardCanStartTimer: assertFloor2CardCanStartTimer2 } = await Promise.resolve().then(() => (init_quoteProductionFloor2LineDeduct(), quoteProductionFloor2LineDeduct_exports));
+      await assertFloor2CardCanStartTimer2(sb, scopedLines);
+    }
   } else if (!split && meta.showroom_order !== true) {
     const { assertFloor2StockForQuoteItems: assertFloor2StockForQuoteItems2 } = await Promise.resolve().then(() => (init_showroomQuoteOrder(), showroomQuoteOrder_exports));
     await assertFloor2StockForQuoteItems2(sb, items);
@@ -31458,7 +31857,7 @@ async function completeQuoteProductionOrder(sb, {
   const dest = normalizeQuoteFinishDestination(destination);
   const { data: routingForDest } = await sb.from(ROUTING3).select("route").eq("quote_id", qid).maybeSingle();
   assertCarpentryQuoteFinishDestination(routingForDest?.route, dest);
-  const skipDeliveryQueue = Boolean(deferDeliveryQueue) || dest === "floor1" || dest === "labels";
+  const skipDeliveryQueue = Boolean(deferDeliveryQueue) || dest === "floor1" || dest === "labels" || dest === "painting";
   const { assertQuoteReadyForFullComplete: assertQuoteReadyForFullComplete2 } = await Promise.resolve().then(() => (init_quoteProductionPartialComplete(), quoteProductionPartialComplete_exports));
   await assertQuoteReadyForFullComplete2(sb, qid, { productionLineSet: lineSet });
   const run = await findActiveQuoteRun2(sb, qid, lineSet);
@@ -32893,13 +33292,15 @@ async function finishCarpentryProductionJob(sb, {
   destination = "delivery"
 }) {
   const destRaw = String(destination || "delivery").trim().toLowerCase();
-  const dest = destRaw === "floor1" ? "floor1" : destRaw === "floor2" ? "floor2" : "delivery";
   const job = await loadJob2(sb, jobId);
   if (!ACTIVE_STATUSES2.has(normalizeJobStatus2(job.status))) throw new Error("Job is not active");
   const productId = String(job.assembly_id || "").trim();
   const meta = job.metadata || {};
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
-  const linkedQuoteId = dest === "floor2" ? "" : String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || "").trim();
+  const linkedQuoteIdRaw = String(meta.quote_id || meta.carpentry_quote_id || job.quote_id || "").trim();
+  const catalogManufacture = meta.catalog_manufacture === true || !linkedQuoteIdRaw;
+  const dest = catalogManufacture ? "floor2" : destRaw === "painting" ? "painting" : "delivery";
+  const linkedQuoteId = dest === "floor2" ? "" : linkedQuoteIdRaw;
   let materialUsageRows = Array.isArray(meta.material_usage_rows) ? meta.material_usage_rows : [];
   const storeroomIds = Array.isArray(meta.storeroom_location_ids) ? meta.storeroom_location_ids : [];
   const { data: locRows, error: locErr } = await sb.from(LOCATIONS6).select("id, name");
@@ -32907,18 +33308,25 @@ async function finishCarpentryProductionJob(sb, {
   const outputLocationId = requireWarehouseFloor2Location(locRows);
   let runId = null;
   let manufactureResult = null;
-  if (meta.catalog_manufacture) {
-    const { completeCarpentryCatalogManufacture: completeCarpentryCatalogManufacture2 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
-    manufactureResult = await completeCarpentryCatalogManufacture2(sb, {
-      assemblyId: productId,
-      productQty: qty,
-      userId,
-      producedBy,
-      carpentryJobId: job.id,
-      preferredStoreroomLocationId
-    });
-    runId = manufactureResult.run_id;
-  } else {
+  if (catalogManufacture) {
+    if (meta.catalog_manufacture === true) {
+      const { completeCarpentryCatalogManufacture: completeCarpentryCatalogManufacture2 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+      manufactureResult = await completeCarpentryCatalogManufacture2(sb, {
+        assemblyId: productId,
+        productQty: qty,
+        userId,
+        producedBy,
+        carpentryJobId: job.id,
+        preferredStoreroomLocationId
+      });
+      runId = manufactureResult.run_id;
+    } else if (productId && outputLocationId) {
+      const { adjustAssemblyInventory: adjustAssemblyInventory5 } = await Promise.resolve().then(() => (init_storeroomBomDeduction(), storeroomBomDeduction_exports));
+      await adjustAssemblyInventory5(sb, productId, outputLocationId, qty);
+      await recomputeWarehouseLocationStockServer(sb, outputLocationId);
+    }
+  }
+  if (!catalogManufacture) {
     const now3 = (/* @__PURE__ */ new Date()).toISOString();
     const finalElapsed2 = computeElapsedMs2(job);
     runId = newUuid();
@@ -32965,16 +33373,7 @@ async function finishCarpentryProductionJob(sb, {
   const finalElapsed = computeElapsedMs2(job);
   let floor1Credited = false;
   let deliveryQueued = false;
-  let pendingFloor1 = null;
-  if (productId && dest === "floor1") {
-    const { buildPendingFloor1Credit: buildPendingFloor1Credit2 } = await Promise.resolve().then(() => (init_floor1CreditApproval(), floor1CreditApproval_exports));
-    pendingFloor1 = buildPendingFloor1Credit2({
-      assemblyId: productId,
-      qty,
-      requestedBy: userId,
-      source: "carpentry_job"
-    });
-  }
+  let sentToPainting = false;
   const updated = await saveJobPatch2(sb, job.id, {
     status: "completed",
     completed_at: now2,
@@ -32986,12 +33385,14 @@ async function finishCarpentryProductionJob(sb, {
       production_run_id: runId || null,
       finish_destination: dest,
       floor1_credited: floor1Credited,
+      floor2_wip_credited: dest === "floor2" || catalogManufacture,
+      catalog_manufacture: catalogManufacture || meta.catalog_manufacture === true,
       production_locked: true,
-      floor1_awaiting_hassan: dest === "floor1",
-      pending_floor1_credit: pendingFloor1
+      floor1_awaiting_hassan: false,
+      pending_floor1_credit: null
     }
   });
-  if ((dest === "floor1" || dest === "delivery") && linkedQuoteId && !meta.catalog_manufacture) {
+  if (dest === "delivery" && linkedQuoteId && !meta.catalog_manufacture) {
     try {
       const { printQuoteOrderLabelsForQuote: printQuoteOrderLabelsForQuote2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
       await printQuoteOrderLabelsForQuote2(sb, {
@@ -33023,7 +33424,26 @@ async function finishCarpentryProductionJob(sb, {
       console.warn("[carpentryProductionJobs] delivery label print failed:", labelErr?.message || labelErr);
     }
   }
-  if (productId && dest === "delivery") {
+  if (dest === "painting" && !catalogManufacture) {
+    if (linkedQuoteId) {
+      const { sendCarpentryQuoteToPaintingDepartment: sendCarpentryQuoteToPaintingDepartment2 } = await Promise.resolve().then(() => (init_paintingProductionJobs(), paintingProductionJobs_exports));
+      await sendCarpentryQuoteToPaintingDepartment2(sb, {
+        quoteId: linkedQuoteId,
+        productQty: qty,
+        userId,
+        skipClientEnrichment: true
+      });
+      sentToPainting = true;
+    } else if (productId) {
+      const { sendAssemblyToPaintingDepartment: sendAssemblyToPaintingDepartment2 } = await Promise.resolve().then(() => (init_paintingProductionJobs(), paintingProductionJobs_exports));
+      await sendAssemblyToPaintingDepartment2(sb, {
+        assemblyId: productId,
+        productQty: qty,
+        userId
+      });
+      sentToPainting = true;
+    }
+  } else if (productId && dest === "delivery" && !catalogManufacture) {
     const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
     await registerProductionJobAwaitingDriver2(sb, {
       jobsTable: JOBS3,
@@ -33063,6 +33483,7 @@ async function finishCarpentryProductionJob(sb, {
     assembly_id: productId,
     finish_destination: dest,
     floor1_credited: floor1Credited,
+    sent_to_painting: sentToPainting,
     delivery_admin_awaiting_driver: deliveryQueued,
     ...manufactureResult ? { product_qty: manufactureResult.product_qty } : {}
   };
@@ -34539,7 +34960,12 @@ function computeProductionFlowStatus(department, job) {
   const meta = job?.metadata && typeof job.metadata === "object" ? job.metadata : {};
   if (dept === "painting") {
     if (status === "cancelled") return "Cancelled";
-    if (ACTIVE_STATUSES3.has(status)) return "In Painting";
+    if (ACTIVE_STATUSES3.has(status)) {
+      const phase = String(meta.painting_phase || job.painting_phase || "").trim().toLowerCase();
+      if (phase === "finishing") return "In Painting \u2014 Finishing";
+      if (phase === "foundation") return "In Painting \u2014 Foundation";
+      return "In Painting";
+    }
     if (status === "completed") {
       const dest = String(meta.finish_destination || job.finish_destination || "").toLowerCase();
       const stage = deliveryAdminStage(meta);
@@ -34849,6 +35275,7 @@ function toTrackingRow(department, row, aliasByUid = /* @__PURE__ */ new Map()) 
     showroom_order: flags.showroom_order,
     customer_order: flags.customer_order,
     catalog_manufacture: flags.catalog_manufacture,
+    painting_phase: String(meta.painting_phase || "").trim() || null,
     queued_by_alias: queuedByAlias,
     sent_by_alias: sentByAlias || null,
     accepted_by_alias: acceptedAlias || null,
@@ -38063,7 +38490,6 @@ async function listUpholsteryManufactureCandidates(sb) {
     const rawAsm = assemblyById.get(rawId) || {};
     if (!parseCarpentryMeta(rawAsm).selected) continue;
     const rawQty = floor2QtyByAssembly.get(rawId) || 0;
-    if (rawQty < 1) continue;
     const rawWip = readWarehouseFloor2WipImageUrl2(rawAsm);
     const finishedWip = readWarehouseFloor2WipImageUrl2(finishedAsm);
     const familyWip = readWarehouseFloor2WipFamilyImageUrl(finishedAsm);
@@ -38504,11 +38930,12 @@ async function finishUpholsteryProductionJob(sb, {
   labelPrintedBy = "Upholstery production",
   destination = "delivery"
 }) {
-  const dest = String(destination || "delivery").trim().toLowerCase() === "floor1" ? "floor1" : "delivery";
   const job = await loadJob3(sb, jobId);
   if (!ACTIVE_STATUSES4.has(normalizeJobStatus3(job.status))) throw new Error("Job is not active");
   const qty = Math.max(1, Math.floor(Number(job.product_qty) || 1));
   const linkedQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || job.quote_id || "").trim();
+  const catalogManufacture = job.metadata?.catalog_manufacture === true || !linkedQuoteId;
+  const dest = catalogManufacture ? "floor1" : String(destination || "delivery").trim().toLowerCase() === "floor1" ? "floor1" : "delivery";
   const ctx = await loadUpholsteryManufactureContext(sb, job.raw_assembly_id);
   const meta = job.metadata || {};
   const alreadyDeducted = meta.floor2_raw_deducted === true;
@@ -38615,34 +39042,43 @@ async function finishUpholsteryProductionJob(sb, {
   const storeroomLocs = [...storeroomIds.map((id) => ({ id })), ...storeroomLocsForRecompute];
   let pendingFloor1 = null;
   if (dest === "floor1") {
-    const { buildPendingFloor1Credit: buildPendingFloor1Credit2 } = await Promise.resolve().then(() => (init_floor1CreditApproval(), floor1CreditApproval_exports));
-    pendingFloor1 = buildPendingFloor1Credit2({
-      assemblyId: output.output_assembly_id,
-      qty,
-      requestedBy: userId,
-      requestedEmail: user?.email,
-      source: "upholstery_job"
-    });
-    await logWarehouseProductionStockIncrease({
-      user,
-      assembly: output.outputAssembly,
-      delta: qty,
-      qtyBefore: 0,
-      qtyAfter: 0,
-      warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
-      source: "warehouse_production_app_floor1_pending"
-    });
-    await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    if (catalogManufacture) {
+      const { adjustAssemblyInventory: adjustAssemblyInventory5, loadAssemblyInventoryQty: loadAssemblyInventoryQty5 } = await Promise.resolve().then(() => (init_storeroomBomDeduction(), storeroomBomDeduction_exports));
+      const qtyBefore = await loadAssemblyInventoryQty5(sb, output.output_assembly_id, WAREHOUSE_FACTORY_LOCATION_ID);
+      await adjustAssemblyInventory5(sb, output.output_assembly_id, WAREHOUSE_FACTORY_LOCATION_ID, qty);
+      floor1Credited = true;
+      await logWarehouseProductionStockIncrease({
+        user,
+        assembly: output.outputAssembly,
+        delta: qty,
+        qtyBefore,
+        qtyAfter: qtyBefore + qty,
+        warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
+        source: "warehouse_production_app_floor1"
+      });
+      await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
+      await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    } else {
+      const { buildPendingFloor1Credit: buildPendingFloor1Credit2 } = await Promise.resolve().then(() => (init_floor1CreditApproval(), floor1CreditApproval_exports));
+      pendingFloor1 = buildPendingFloor1Credit2({
+        assemblyId: output.output_assembly_id,
+        qty,
+        requestedBy: userId,
+        requestedEmail: user?.email,
+        source: "upholstery_job"
+      });
+      await logWarehouseProductionStockIncrease({
+        user,
+        assembly: output.outputAssembly,
+        delta: qty,
+        qtyBefore: 0,
+        qtyAfter: 0,
+        warehouseLocationId: WAREHOUSE_FACTORY_LOCATION_ID,
+        source: "warehouse_production_app_floor1_pending"
+      });
+      await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
+    }
   } else {
-    await logWarehouseProductionStockIncrease({
-      user,
-      assembly: output.outputAssembly,
-      delta: qty,
-      qtyBefore: 0,
-      qtyAfter: qty,
-      warehouseLocationId: "warehouse_floor_2_staging",
-      source: "warehouse_production_app_delivery_queue"
-    });
     await recomputeUpholsteryManufactureLocations(sb, ctx, storeroomLocs);
   }
   const updated = await saveJobPatch3(sb, job.id, {
@@ -38660,11 +39096,11 @@ async function finishUpholsteryProductionJob(sb, {
       finish_destination: dest,
       floor1_credited: floor1Credited,
       production_locked: true,
-      floor1_awaiting_hassan: dest === "floor1",
+      floor1_awaiting_hassan: dest === "floor1" && !floor1Credited,
       pending_floor1_credit: pendingFloor1
     })
   });
-  if (dest === "delivery") {
+  if (dest === "delivery" && !catalogManufacture) {
     const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
     await registerProductionJobAwaitingDriver2(sb, {
       jobsTable: "upholstery_production_jobs",
@@ -43194,7 +43630,7 @@ async function opCarpentryJobFinish(body, user) {
     body.preferred_storeroom_location_id || body.preferredStoreroomLocationId || ""
   ).trim() || null;
   const destRaw = String(body.destination || body.finish_destination || body.finishDestination || "delivery").trim().toLowerCase();
-  const destination = destRaw === "floor1" ? "floor1" : destRaw === "floor2" ? "floor2" : "delivery";
+  const destination = destRaw === "floor2" || destRaw === "painting" || destRaw === "delivery" || destRaw === "floor1" ? destRaw : "delivery";
   const producedBy = await productionWhatsappProducerName2(user);
   return finishCarpentryProductionJob2(sb, {
     jobId,
@@ -43259,6 +43695,18 @@ async function opPaintingJobResume(body, user) {
   const sb = createFirestoreServerClient();
   const { resumePaintingProductionJob: resumePaintingProductionJob2 } = await Promise.resolve().then(() => (init_paintingProductionJobs(), paintingProductionJobs_exports));
   return resumePaintingProductionJob2(sb, { jobId, userId: user?.id || user?.uid });
+}
+async function opPaintingJobSetPhase(body, user) {
+  await assertPaintingWorkshopUser(user);
+  const jobId = String(body.job_id || body.jobId || "").trim();
+  if (!jobId) throw new Error("job_id required");
+  const sb = createFirestoreServerClient();
+  const { setPaintingProductionJobPhase: setPaintingProductionJobPhase2 } = await Promise.resolve().then(() => (init_paintingProductionJobs(), paintingProductionJobs_exports));
+  return setPaintingProductionJobPhase2(sb, {
+    jobId,
+    userId: user?.id || user?.uid,
+    phase: body.phase || body.painting_phase
+  });
 }
 async function opPaintingJobCheckUnit(body, user) {
   await assertPaintingWorkshopUser(user);
@@ -46838,6 +47286,9 @@ async function handler2(req, res) {
         break;
       case "painting-job-resume":
         result = await opPaintingJobResume(body, user);
+        break;
+      case "painting-job-set-phase":
+        result = await opPaintingJobSetPhase(body, user);
         break;
       case "painting-job-check-unit":
         result = await opPaintingJobCheckUnit(body, user);

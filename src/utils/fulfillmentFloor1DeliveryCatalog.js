@@ -8,11 +8,7 @@ import {
   isSetAssembly,
   isStoreroomMaterialAssembly,
 } from './warehouseCatalogProductCompleteness';
-import {
-  buildWarehouseAssemblyLeftoverQtyMap,
-  computeWarehouseFactorySetBuildableQty,
-  isWarehouseSetAssembly,
-} from './warehouseSetMath';
+import { isWarehouseSetAssembly } from './warehouseSetMath';
 
 function stockMapsFromCatalog(catalog) {
   const whId = String(catalog?.warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID);
@@ -40,80 +36,47 @@ function stockMapsFromCatalog(catalog) {
     return Math.max(0, Number(row?.quantity) || 0);
   };
 
-  const setComponentIds = new Set();
-  for (const row of catalog?.setItems || []) {
-    const comp = String(row?.component_assembly_id || '').trim();
-    if (comp) setComponentIds.add(comp);
-  }
-
-  const resolveComponentQty = (componentId) => {
-    const comp = (catalog?.assemblies || []).find((row) => String(row.id) === String(componentId));
-    if (!comp) return 0;
-    return qtyForProduct(comp);
-  };
-
   (catalog?.assemblies || []).forEach((a) => {
     const id = String(a.id);
-    if (isWarehouseSetAssembly(a)) {
-      assemblyWarehouseQty[id] = Math.max(
-        qtyForProduct(a),
-        computeWarehouseFactorySetBuildableQty(a.id, catalog?.setItems, resolveComponentQty),
-      );
-    } else {
-      assemblyWarehouseQty[id] = qtyForProduct(a);
-    }
+    assemblyWarehouseQty[id] = qtyForProduct(a);
   });
 
-  const leftoverRecord = buildWarehouseAssemblyLeftoverQtyMap(
-    assemblyWarehouseQty,
-    catalog?.setItems || [],
-    catalog?.assemblies || [],
-  );
-
-  return { packetsByAssembly, assemblyWarehouseQty, leftoverRecord, setComponentIds, whId };
+  return { packetsByAssembly, assemblyWarehouseQty, whId };
 }
 
-function mapDeliveryRow(assembly, packetsByAssembly, assemblyWarehouseQty, leftoverRecord, setComponentIds) {
+function mapDeliveryRow(assembly, packetsByAssembly, assemblyWarehouseQty) {
   const id = String(assembly.id);
   const pktList = packetsByAssembly.get(id) || [];
-  const isSet = isSetAssembly(assembly);
-  let onHand = Math.max(0, Number(assemblyWarehouseQty[id] ?? 0));
-  if (!isSet && setComponentIds.has(id)) {
-    onHand = Math.max(0, Number(leftoverRecord[id] ?? 0));
-  }
+  const onHand = Math.max(0, Number(assemblyWarehouseQty[id] ?? 0));
   return {
     assembly,
     pktList,
     onHand,
-    kind: isSet ? 'set' : 'product',
+    kind: 'product',
   };
 }
 
 /**
- * Floor 1 products and sets eligible for Factory → Kitwe delivery.
- * Sets use built qty from recipe + component stock (same as Warehouse Sets view).
+ * Floor 1 product SKUs eligible for Factory → Kitwe delivery.
+ * Sets are Kitwe-only; scan individual SKUs.
  * @param {object} catalog fetchWarehouseCatalog payload
  */
 export function filterFulfillmentFloor1DeliveryProducts(catalog) {
   const list = catalog?.assemblies;
   if (!Array.isArray(list) || !list.length) return { products: [], packetsByAssembly: new Map() };
 
-  const { packetsByAssembly, assemblyWarehouseQty, leftoverRecord, setComponentIds } = stockMapsFromCatalog(catalog);
+  const { packetsByAssembly, assemblyWarehouseQty } = stockMapsFromCatalog(catalog);
 
   const products = list.filter((assembly) => {
     if (!assembly?.id) return false;
     if (isStoreroomMaterialAssembly(assembly)) return false;
+    if (isSetAssembly(assembly) || isWarehouseSetAssembly(assembly)) return false;
 
     const id = String(assembly.id);
     const pktList = packetsByAssembly.get(id) || [];
-    const isSet = isSetAssembly(assembly);
-    let onHand = Math.max(0, Number(assemblyWarehouseQty[id] ?? 0));
-    if (!isSet && setComponentIds.has(id)) {
-      onHand = Math.max(0, Number(leftoverRecord[id] ?? 0));
-    }
+    const onHand = Math.max(0, Number(assemblyWarehouseQty[id] ?? 0));
     if (onHand <= 0) return false;
 
-    if (isSet) return true;
     if (isCompleteCatalogProduct(assembly, pktList)) return true;
     if (assemblyUsesPacketBom(assembly) && pktList.length > 0) return true;
     return false;
@@ -121,8 +84,6 @@ export function filterFulfillmentFloor1DeliveryProducts(catalog) {
     assembly,
     packetsByAssembly,
     assemblyWarehouseQty,
-    leftoverRecord,
-    setComponentIds,
   ));
 
   products.sort((a, b) => String(a.assembly.name || '').localeCompare(String(b.assembly.name || '')));
