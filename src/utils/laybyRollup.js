@@ -2,6 +2,8 @@ import { normalizeLaybyStatement } from './laybyStatementNormalize.js';
 import { computeQuotationTotals, resolveQuoteVatApply } from './quotationDisplay.js';
 import { buildLaybyCurrencyBucket, foldLaybyTotalsByCurrency } from './laybyColumnTotals.js';
 
+export { buildLaybyCurrencyBucket, foldLaybyTotalsByCurrency };
+
 const normalizeCurrency = (cur) => ((cur === '$' || cur === 'USD') ? 'USD' : 'K');
 
 const toNumber = (value) => {
