@@ -350,7 +350,7 @@ export default function WarehouseProductEditPage() {
     } finally {
       setLoading(false);
     }
-  }, [applyCatalogSnapshot, createPortal, farmWarehouseKey, isFarmPortal, isNew, productId, newKind]);
+  }, [applyCatalogSnapshot, createPortal, farmWarehouseKey, isFarmPortal, isFloor1Portal, isNew, productId, newKind]);
 
   const warehouseSetRecipeLocationId = warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
 

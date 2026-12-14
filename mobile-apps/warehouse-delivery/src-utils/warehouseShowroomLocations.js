@@ -30,7 +30,7 @@ export function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
 }
 
 /**
- * Set recipes: Kitwe Products portal and warehouse web (`warehouse-products`) only — not the catalog mobile app.
+ * Set recipes: Kitwe Products portal only. Floors, warehouses, and apps list product SKUs.
  */
 export function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === 'string'
