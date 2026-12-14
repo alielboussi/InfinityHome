@@ -208,6 +208,70 @@ export function deliveryNoteTypeLabel(documentKind = 'delivery') {
   return 'Warehouse';
 }
 
+const DESTINATION_LABELS = {
+  factory: 'Factory',
+  warehouse: 'Factory',
+  kitwe: 'Kitwe',
+  floor1: 'Floor 1',
+  floor2: 'Floor 2',
+  farm: 'Farm',
+  customer: 'Customer',
+  showroom: 'Showroom',
+  repair: 'Repair',
+  return: 'Return',
+};
+
+export function deliveryNoteDestinationLabel(raw) {
+  const key = String(raw || '').trim().toLowerCase();
+  if (DESTINATION_LABELS[key]) return DESTINATION_LABELS[key];
+  return String(raw || '').trim();
+}
+
+/** From / To labels for every printable delivery A4 (HTML + PDF). */
+export function deliveryNoteRouteEndpoints({
+  documentKind = 'delivery',
+  creditDestination = '',
+  fromLocationName = '',
+  toLocationName = '',
+} = {}) {
+  const kind = String(documentKind || 'delivery').trim();
+  const destFromCredit = deliveryNoteDestinationLabel(creditDestination);
+  const fromOverride = String(fromLocationName || '').trim();
+  const toOverride = String(toLocationName || '').trim();
+
+  if (kind === 'farm_return') {
+    return { from: fromOverride || 'Farm', to: toOverride || destFromCredit || 'Factory' };
+  }
+  if (kind === 'farm_delivery') {
+    return { from: fromOverride || 'Floor 2', to: toOverride || destFromCredit || 'Farm' };
+  }
+  if (kind === 'sold_delivery' || kind === 'order_delivery') {
+    return { from: fromOverride || 'Floor 1', to: toOverride || destFromCredit || 'Customer' };
+  }
+  if (kind === 'showroom_delivery') {
+    return { from: fromOverride || 'Floor 1', to: toOverride || destFromCredit || 'Showroom' };
+  }
+  if (kind === 'repair_delivery') {
+    return { from: fromOverride || 'Repair', to: toOverride || destFromCredit || 'Floor 1' };
+  }
+  if (kind === 'return_customer_delivery') {
+    return { from: fromOverride || 'Return', to: toOverride || destFromCredit || 'Customer' };
+  }
+  if (kind === 'return' || kind === 'return_shipment') {
+    return { from: fromOverride || 'Return', to: toOverride || destFromCredit || 'Kitwe' };
+  }
+  return { from: fromOverride || 'Floor 1', to: toOverride || destFromCredit || 'Kitwe' };
+}
+
+export function deliveryNoteRouteSubheadingHtml(route) {
+  const from = String(route?.from || '').trim();
+  const to = String(route?.to || '').trim();
+  if (!from && !to) return '';
+  const fromLine = from ? `<p class="route-from">From ${escapeHtml(from)}</p>` : '';
+  const toLine = to ? `<p class="route-to">To ${escapeHtml(to)}</p>` : '';
+  return `<div class="route-block">${fromLine}${toLine}</div>`;
+}
+
 function deliveryNoteShowsCustomerBlock(documentKind = 'delivery') {
   const kind = String(documentKind || '').trim();
   return kind === 'sold_delivery'
@@ -224,7 +288,7 @@ export function formatDeliveryNoteDriverLabel(name, phone) {
   return n || p || '';
 }
 
-function renderPageHeader(deliveryNumber, dateStr, timeStr, companyLogoSrc, documentKind = 'delivery', customerName = '', customerPhone = '', dispatchedBy = '', partialDelivery = false) {
+function renderPageHeader(deliveryNumber, dateStr, timeStr, companyLogoSrc, documentKind = 'delivery', customerName = '', customerPhone = '', dispatchedBy = '', partialDelivery = false, routeEndpoints = null) {
   const logoSrc = String(companyLogoSrc || '').trim();
   const logoImg = logoSrc
     ? `<img class="company-logo" src="${safeImgSrc(logoSrc)}" alt="${escapeHtml(DELIVERY_NOTE_COMPANY_NAME)}" />`
@@ -236,6 +300,9 @@ function renderPageHeader(deliveryNumber, dateStr, timeStr, companyLogoSrc, docu
   const numLabel = deliveryNoteNumberLabel(documentKind);
   const typeLabel = deliveryNoteTypeLabel(documentKind);
   const typeLine = `<p class="doc-type"><strong>Type:</strong> ${escapeHtml(typeLabel)}${partialDelivery ? ' · Partial delivery' : ''}</p>`;
+  const routeHtml = deliveryNoteRouteSubheadingHtml(
+    routeEndpoints || deliveryNoteRouteEndpoints({ documentKind }),
+  );
   const custName = String(customerName || '').trim();
   const custPhone = String(customerPhone || '').trim();
   const showCustomer = deliveryNoteShowsCustomerBlock(documentKind);
@@ -258,6 +325,7 @@ function renderPageHeader(deliveryNumber, dateStr, timeStr, companyLogoSrc, docu
         <div class="header-brand">${logoImg}</div>
         <div class="header-main">
           <h1 class="title">${escapeHtml(title)}</h1>
+          ${routeHtml}
           ${typeLine}
           ${companyNameLine}
           <p class="delivery-num-label">${escapeHtml(numLabel)}</p>
@@ -342,6 +410,9 @@ function renderPage(opts) {
     customerPhone = '',
     dispatchedBy = '',
     partialDelivery = false,
+    creditDestination = '',
+    fromLocationName = '',
+    toLocationName = '',
   } = opts;
   const bodyRows = blocks.map((b) => renderBlockRows(b, { showElapsedColumn })).join('');
   const colSpan = showElapsedColumn ? 3 : 2;
@@ -350,7 +421,23 @@ function renderPage(opts) {
   return `
     <section class="page">
       <div class="page-inner">
-        ${renderPageHeader(deliveryNumber, dateStr, timeStr, companyLogoSrc, documentKind, customerName, customerPhone, dispatchedBy, partialDelivery)}
+        ${renderPageHeader(
+          deliveryNumber,
+          dateStr,
+          timeStr,
+          companyLogoSrc,
+          documentKind,
+          customerName,
+          customerPhone,
+          dispatchedBy,
+          partialDelivery,
+          deliveryNoteRouteEndpoints({
+            documentKind,
+            creditDestination,
+            fromLocationName,
+            toLocationName,
+          }),
+        )}
         <div class="cart-table-wrap">
         ${renderCartTableHead(showElapsedColumn)}
           ${bodyRows || emptyRow}
@@ -383,6 +470,9 @@ export function buildDeliveryNotePrintHtml({
   customerPhone = '',
   dispatchedBy = '',
   partialDelivery = false,
+  creditDestination = '',
+  fromLocationName = '',
+  toLocationName = '',
 }) {
   const at = submittedAt || new Date().toISOString();
   const dateStr = formatCatDate(at);
@@ -411,6 +501,9 @@ export function buildDeliveryNotePrintHtml({
         customerPhone,
         dispatchedBy,
         partialDelivery: Boolean(partialDelivery),
+        creditDestination,
+        fromLocationName,
+        toLocationName,
       }))
     .join('');
 
@@ -499,6 +592,15 @@ export function buildDeliveryNotePrintHtml({
       font-weight: 800;
       letter-spacing: 0.04em;
       text-transform: uppercase;
+    }
+    .route-block { margin: 0 0 2.5mm; }
+    .route-from, .route-to {
+      margin: 0;
+      font-size: 13pt;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      line-height: 1.3;
+      color: #111;
     }
     .doc-type {
       margin: 0 0 2mm;

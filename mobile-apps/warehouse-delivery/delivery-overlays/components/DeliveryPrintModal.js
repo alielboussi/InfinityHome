@@ -43,6 +43,9 @@ export default function DeliveryPrintModal({
   documentKind = 'delivery',
   customerName = '',
   customerPhone = '',
+  creditDestination = '',
+  fromLocationName = '',
+  toLocationName = '',
   onDone,
 }) {
   const [printing, setPrinting] = useState(false);
@@ -74,9 +77,13 @@ export default function DeliveryPrintModal({
       documentKind,
       customerName,
       customerPhone,
+      creditDestination,
+      fromLocationName,
+      toLocationName,
     });
   }, [
     copyCount,
+    creditDestination,
     customerName,
     customerPhone,
     deliveryNumber,
@@ -86,8 +93,10 @@ export default function DeliveryPrintModal({
     driverPhone,
     driverSignatureDataUri,
     driverSignatureUrl,
+    fromLocationName,
     printGroups,
     submittedAt,
+    toLocationName,
   ]);
 
   const printNote = useCallback(async () => {

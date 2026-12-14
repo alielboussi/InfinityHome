@@ -5,6 +5,7 @@ import {
   deliveryNoteTitle,
   deliveryNoteNumberLabel,
   deliveryNoteTypeLabel,
+  deliveryNoteRouteEndpoints,
 } from '../../src/utils/buildDeliveryNotePrintHtml.js';
 import { DELIVERY_NOTE_LOGO_DATA_URI } from '../../src/utils/deliveryNoteCompanyLogoEmbedded.js';
 import {
@@ -132,13 +133,22 @@ export function buildWarehouseDeliveryNotePdfBase64({
       }
     }
 
+    const route = deliveryNoteRouteEndpoints({
+      documentKind: kind,
+      creditDestination: meta.credit_destination,
+      fromLocationName: session?.from_location_name || meta.from_location_name,
+      toLocationName: session?.to_location_name || meta.to_location_name,
+    });
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
     doc.text(deliveryNoteTitle(kind), pageW / 2, y + 6, { align: 'center' });
+    doc.setFontSize(12);
+    doc.text(`From ${route.from}`, pageW / 2, y + 12, { align: 'center' });
+    doc.text(`To ${route.to}`, pageW / 2, y + 17.5, { align: 'center' });
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
-    doc.text('Bestrest Furniture', pageW / 2, y + 12, { align: 'center' });
-    y += 18;
+    doc.text('Bestrest Furniture', pageW / 2, y + 23, { align: 'center' });
+    y += 28;
     const typeBits = [deliveryNoteTypeLabel(kind)];
     if (meta.partial_delivery === true) typeBits.push('Partial delivery');
     doc.text(`Type: ${typeBits.join(' · ')}`, pageW / 2, y, { align: 'center' });

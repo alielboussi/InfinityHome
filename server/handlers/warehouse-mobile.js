@@ -5351,6 +5351,7 @@ async function opDeliverySentDetail(body, user) {
       customer_name: String(meta.customer_name || routingMeta.customer_name || '').trim(),
       customer_phone: String(meta.customer_phone || routingMeta.customer_phone || '').trim(),
       partial_delivery: meta.partial_delivery === true,
+      credit_destination: String(meta.credit_destination || '').trim(),
     },
     print_groups: printGroups,
     customer_sent_lines: customerSentLines,

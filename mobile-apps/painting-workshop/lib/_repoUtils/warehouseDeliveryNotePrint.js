@@ -54,6 +54,9 @@ export async function buildWarehouseDeliveryNoteHtml({
     customerName: meta.customer_name || '',
     customerPhone: meta.customer_phone || '',
     partialDelivery: Boolean(meta.partial_delivery),
+    creditDestination: meta.credit_destination || '',
+    fromLocationName: session?.from_location_name || meta.from_location_name || '',
+    toLocationName: session?.to_location_name || meta.to_location_name || '',
   });
 }
 

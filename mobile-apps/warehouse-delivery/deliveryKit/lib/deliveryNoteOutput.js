@@ -28,6 +28,9 @@ async function buildNoteHtml(fields = {}) {
     documentKind: fields.documentKind,
     customerName: fields.customerName || '',
     customerPhone: fields.customerPhone || '',
+    creditDestination: fields.creditDestination || '',
+    fromLocationName: fields.fromLocationName || '',
+    toLocationName: fields.toLocationName || '',
   });
 }
 

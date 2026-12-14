@@ -68,6 +68,7 @@ export default function KitweSentDeliveryDetailScreen({ route, navigation }) {
     documentKind,
     customerName: session.customer_name || '',
     customerPhone: session.customer_phone || '',
+    creditDestination: session.credit_destination || '',
   } : null;
 
   const onViewPdf = async () => {
@@ -178,6 +179,7 @@ export default function KitweSentDeliveryDetailScreen({ route, navigation }) {
           documentKind={documentKind}
           customerName={session.customer_name || ''}
           customerPhone={session.customer_phone || ''}
+          creditDestination={session.credit_destination || ''}
           reprintMode
           autoPrintOnOpen={false}
           onDone={() => setPrintOpen(false)}

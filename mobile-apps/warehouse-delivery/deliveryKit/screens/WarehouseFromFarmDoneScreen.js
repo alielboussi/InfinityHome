@@ -18,6 +18,7 @@ export default function WarehouseFromFarmDoneScreen({ route, navigation }) {
   const driverSignatureDataUri = route.params?.driverSignatureDataUri || '';
   const driverSignatureUrl = route.params?.driverSignatureUrl || '';
   const documentKind = route.params?.documentKind || 'farm_return';
+  const creditDestination = route.params?.creditDestination || '';
   const hasPrintPayload = Boolean(transferRef) && Array.isArray(printGroups) && printGroups.length > 0;
   const [sharing, setSharing] = useState(false);
   const [whatsappSent, setWhatsappSent] = useState(false);
@@ -40,6 +41,7 @@ export default function WarehouseFromFarmDoneScreen({ route, navigation }) {
         printGroups,
         copies: 1,
         documentKind,
+        creditDestination,
         forceShare: true,
       });
       setWhatsappSent(true);
@@ -52,6 +54,7 @@ export default function WarehouseFromFarmDoneScreen({ route, navigation }) {
       setSharing(false);
     }
   }, [
+    creditDestination,
     dispatchedByName,
     documentKind,
     driverName,

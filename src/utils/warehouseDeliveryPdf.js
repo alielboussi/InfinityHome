@@ -96,7 +96,12 @@ export const buildWarehouseDeliveryPdf = async ({
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.text('Warehouse Delivery', width / 2, y, { align: 'center' });
-  y += 26;
+  y += 20;
+  doc.setFontSize(13);
+  doc.text(`From ${fromName || '-'}`, width / 2, y, { align: 'center' });
+  y += 16;
+  doc.text(`To ${toName || '-'}`, width / 2, y, { align: 'center' });
+  y += 22;
 
   try {
     const logo = await loadImageDataUrl('/bestrest-logo.png');

@@ -20,7 +20,13 @@ export async function openDeliveryNotePdf({
   submittedAt,
   printGroups,
   copies = 1,
-}) {
+  documentKind = 'delivery',
+  customerName = '',
+  customerPhone = '',
+  creditDestination = '',
+  fromLocationName = '',
+  toLocationName = '',
+} = {}) {
   const companyLogoSrc = await getDeliveryNoteCompanyLogoDataUri().catch(() => '');
   const signatureSrc = await resolveDeliveryDriverSignatureDataUri({
     dataUri: driverSignatureDataUri,
@@ -35,6 +41,12 @@ export async function openDeliveryNotePdf({
     submittedAt: submittedAt || new Date().toISOString(),
     printGroups,
     copies: Math.max(1, Math.min(10, Number(copies) || 1)),
+    documentKind,
+    customerName,
+    customerPhone,
+    creditDestination,
+    fromLocationName,
+    toLocationName,
   });
   if (Platform.OS === 'web') {
     openDeliveryNoteHtmlInBrowser(html, deliveryNumber || 'Delivery note');

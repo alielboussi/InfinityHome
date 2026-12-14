@@ -240,6 +240,7 @@ assert(!chrome.includes('warehouse-deliveries-hassan-test'), 'Hassan mirror test
 
 const noteHtml = fs.readFileSync(path.join(root, 'src/utils/buildDeliveryNotePrintHtml.js'), 'utf8');
 assert(noteHtml.includes('company-logo'), 'delivery note HTML must include company logo');
+assert(noteHtml.includes('route-from'), 'delivery note A4 must show From / To route subheading');
 assert(noteHtml.includes('company-name'), 'delivery note must show company name under Delivery Note');
 assert(noteHtml.includes('Bestrest Furniture'), 'delivery note must show Bestrest Furniture');
 assert(
@@ -451,6 +452,11 @@ import { buildDeliveryNotePrintHtml } from './src/utils/buildDeliveryNotePrintHt
 const groups = [{ assembly_name: 'Test', units: 1, lines: [] }];
 const d = buildDeliveryNotePrintHtml({ deliveryNumber: 'WHD1', driverName: 'D', printGroups: groups, documentKind: 'delivery' });
 if (!d.includes('<h1 class=\\"title\\">Delivery Note</h1>')) throw new Error('delivery header missing');
+if (!d.includes('From Floor 1') || !d.includes('To Kitwe')) throw new Error('kitwe delivery must show From Floor 1 / To Kitwe');
+const farmRet = buildDeliveryNotePrintHtml({ deliveryNumber: 'WFLR1', driverName: 'D', printGroups: groups, documentKind: 'farm_return', creditDestination: 'factory' });
+if (!farmRet.includes('From Farm') || !farmRet.includes('To Factory')) throw new Error('farm return note must show From Farm / To Factory');
+const farmDel = buildDeliveryNotePrintHtml({ deliveryNumber: 'FRM1', driverName: 'D', printGroups: groups, documentKind: 'farm_delivery' });
+if (!farmDel.includes('From Floor 2') || !farmDel.includes('To Farm')) throw new Error('farm delivery note must show From Floor 2 / To Farm');
 if (d.includes('Sold Delivery Note')) throw new Error('kitwe delivery must not use Sold Delivery Note');
 if (d.includes('Customer Name:')) throw new Error('kitwe delivery must not show customer block');
 if (d.includes('Dispatched by:')) throw new Error('delivery note must not show Dispatched by');

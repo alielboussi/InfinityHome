@@ -321,6 +321,7 @@ async function main() {
       file: '04-farm-return',
       documentKind: 'farm_return',
       deliveryNumber: 'WFLR0000000001',
+      creditDestination: 'factory',
       printGroups: finishedGroups,
     },
     {
@@ -416,6 +417,7 @@ async function main() {
       documentKind: spec.documentKind,
       customerName: spec.customerName || '',
       customerPhone: spec.customerPhone || '',
+      creditDestination: spec.creditDestination || '',
     });
     const htmlPath = path.join(a4Dir, `${spec.file}.html`);
     fs.writeFileSync(htmlPath, html, 'utf8');
