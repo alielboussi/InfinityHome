@@ -756,7 +756,7 @@ export function fillFactoryOrderArabicMapGaps(phrases, serverMap = {}) {
   return out;
 }
 
-/** Throw before factory WhatsApp/PDF when any required phrase lacks full Arabic. */
+/** Log leftover English; never block factory PDF / WhatsApp. */
 export function assertArabicTranslationsForPhrases(phrases, serverMap = {}) {
   const failures = [];
   for (const p of phrases || []) {
@@ -764,13 +764,12 @@ export function assertArabicTranslationsForPhrases(phrases, serverMap = {}) {
     if (!raw) continue;
     if (phraseNeedsServerArabic(raw, serverMap)) failures.push(raw);
   }
-  if (failures.length) {
-    const err = new Error(
-      `Arabic translation is not ready yet (${failures.length} phrase(s)). Wait a few seconds and send the order again.`,
+  if (!failures.length) return;
+  if (typeof console !== 'undefined' && console.warn) {
+    console.warn(
+      `[factory-order-arabic] ${failures.length} phrase(s) still English`,
+      failures.slice(0, 8),
     );
-    err.code = 'arabic_incomplete';
-    err.phrases = failures.slice(0, 8);
-    throw err;
   }
 }
 
