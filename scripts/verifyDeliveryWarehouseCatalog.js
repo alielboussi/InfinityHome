@@ -65,9 +65,31 @@ assert(
   kitweSrc.includes('if (!q) return [];'),
   'Floor 1 send hides products and sets until search or scan',
 );
+const floor1ScanTargetsPath = path.join(
+  root,
+  'mobile-apps/warehouse-delivery/deliveryKit/lib/deliveryFloor1ScanTargets.js',
+);
+assert(fs.existsSync(floor1ScanTargetsPath), 'deliveryFloor1ScanTargets.js missing');
+const floor1ScanTargetsSrc = fs.readFileSync(floor1ScanTargetsPath, 'utf8');
 assert(
-  kitweSrc.includes('warehouseSkuScanMatchesStored(value, a.family_sku)'),
+  floor1ScanTargetsSrc.includes('warehouseSkuScanMatchesStored'),
   'Floor 1 Code 128 scan must match family SKU without a visible list',
+);
+assert(
+  floor1ScanTargetsSrc.includes('parentSetAssembliesForComponent'),
+  'component Code 128 must resolve parent sets',
+);
+assert(
+  floor1ScanTargetsSrc.includes('finishedTargetsFromPacketScan'),
+  'packet scan must expand to finished products and sets',
+);
+assert(
+  kitweSrc.includes('finishedTargetsFromMatchedAssemblies'),
+  'Floor 1 send must map component SKU scans to finished sets/products',
+);
+assert(
+  kitweSrc.includes('finishedTargetsFromPacketScan'),
+  'Floor 1 send must pick a finished product when a packet is shared',
 );
 const deliveryScanResolverPath = path.join(
   root,

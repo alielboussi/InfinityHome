@@ -35,7 +35,11 @@ import {
   filterAssembliesToDeliveryWarehouse,
 } from '../lib/deliveryWarehouseCatalog';
 import { resolveDeliveryCatalogScan } from '../lib/deliveryScanResolve';
-import { warehouseSkuScanMatchesStored } from '../shared/warehouseScanResolver';
+import {
+  finishedTargetsFromMatchedAssemblies,
+  finishedTargetsFromPacketScan,
+  matchAssembliesByFamilySku,
+} from '../lib/deliveryFloor1ScanTargets';
 import {
   createWarehouseDeliveryNameFormatter,
   warehouseDeliveryColorContextFromCatalog,
@@ -154,6 +158,12 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     () => new Set(deliveryAssemblies.map((a) => String(a.id))),
     [deliveryAssemblies],
   );
+  const assembliesById = useMemo(() => {
+    const m = new Map();
+    allAssemblies.forEach((a) => m.set(String(a.id), a));
+    deliveryAssemblies.forEach((a) => m.set(String(a.id), a));
+    return m;
+  }, [allAssemblies, deliveryAssemblies]);
   const packets = catalog?.packets || [];
   const links = catalog?.assemblyPackets || [];
   const setItems = catalog?.setItems || [];
@@ -171,18 +181,32 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       return filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
     }
     const hits = filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
-    const setIds = new Set(
-      hits.filter((a) => isWarehouseSetAssembly(a)).map((a) => String(a.id)),
+    const skuFinished = finishedTargetsFromMatchedAssemblies(
+      matchAssembliesByFamilySku(q, allAssemblies),
+      { setItems, assembliesById, deliveryIds: deliveryAssemblyIds },
     );
-    if (!setIds.size) return hits;
+    const merged = [];
+    const seen = new Set();
+    [...hits, ...skuFinished].forEach((a) => {
+      const id = String(a?.id || '');
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      merged.push(assembliesById.get(id) || a);
+    });
+    const setIds = new Set(
+      merged.filter((a) => isWarehouseSetAssembly(a)).map((a) => String(a.id)),
+    );
+    if (!setIds.size) return merged.slice(0, limit);
     const hideComponents = new Set();
     (setItems || []).forEach((row) => {
       if (setIds.has(String(row.set_assembly_id))) {
         hideComponents.add(String(row.component_assembly_id));
       }
     });
-    return hits.filter((a) => isWarehouseSetAssembly(a) || !hideComponents.has(String(a.id)));
-  }, [deliveryAssemblies, search, isFarmFlow, setItems]);
+    return merged
+      .filter((a) => isWarehouseSetAssembly(a) || !hideComponents.has(String(a.id)))
+      .slice(0, limit);
+  }, [allAssemblies, assembliesById, deliveryAssemblies, deliveryAssemblyIds, search, isFarmFlow, setItems]);
 
   const draftPacketRows = draftAssemblyId
     ? (byAssembly.get(String(draftAssemblyId)) || [])
@@ -305,7 +329,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     setUnits('1');
   }, []);
 
-  const selectSetForDraft = useCallback((setAssembly) => {
+  const selectSetForDraft = useCallback((setAssembly, packet) => {
     if (!deliveryAssemblyIds.has(String(setAssembly?.id))) {
       setError(tUi('deliveryScanNotInWarehouse', locale));
       return;
@@ -314,21 +338,31 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     Keyboard.dismiss();
     setDraftAssemblyId('');
     setDraftSetId(setAssembly.id);
-    setDraftSetComponents(
-      initSetDraftComponents(setAssembly.id, unitsNum, setItems, allAssemblies, byAssembly),
-    );
+    let comps = initSetDraftComponents(setAssembly.id, unitsNum, setItems, allAssemblies, byAssembly);
+    if (packet?.id) {
+      comps = comps.map((comp) => {
+        if (!(comp.packetRows || []).some((p) => String(p.id) === String(packet.id))) return comp;
+        return {
+          ...comp,
+          checks: buildDeliveryPacketChecks(comp.packetRows, comp.product_qty, {
+            checkedPacketId: packet.id,
+          }),
+        };
+      });
+    }
+    setDraftSetComponents(comps);
     setDraftChecks({});
     setDraftFinishedConfirmed(false);
     setError('');
   }, [allAssemblies, byAssembly, deliveryAssemblyIds, locale, setItems, unitsNum]);
 
-  const selectAssemblyForDraft = useCallback((a) => {
+  const selectAssemblyForDraft = useCallback((a, packet) => {
     if (!a?.id || !deliveryAssemblyIds.has(String(a.id))) {
       setError(tUi('deliveryScanNotInWarehouse', locale));
       return;
     }
     if (isWarehouseSetAssembly(a)) {
-      selectSetForDraft(a);
+      selectSetForDraft(a, packet);
       return;
     }
     const rows = byAssembly.get(String(a.id)) || [];
@@ -570,67 +604,80 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       return;
     }
 
-    const skuHits = deliveryAssemblies.filter((a) => (
-      warehouseSkuScanMatchesStored(value, a.family_sku)
-      || warehouseSkuScanMatchesStored(value, a.metadata?.family_sku)
-      || warehouseSkuScanMatchesStored(value, a.metadata?.floor1_temp_family_sku)
-    ));
-    if (skuHits.length === 1) {
+    const scanMapOpts = { setItems, assembliesById, deliveryIds: deliveryAssemblyIds };
+    const applyFinishedTargets = (targets, packet, { box } = {}) => {
+      if (!targets.length) return false;
       setError('');
-      selectAssemblyForDraft(skuHits[0]);
-      return;
-    }
-    if (skuHits.length > 1) {
-      const setHit = skuHits.find((a) => isWarehouseSetAssembly(a));
-      setError('');
-      selectAssemblyForDraft(setHit || skuHits[0]);
-      return;
-    }
+      if (targets.length === 1) {
+        const chosen = targets[0];
+        if (packet && !isWarehouseSetAssembly(chosen)) applyAssemblyWithPacket(chosen, packet);
+        else selectAssemblyForDraft(chosen, packet);
+        if (box) {
+          setUnits('1');
+          setDraftFinishedConfirmed(true);
+        }
+        return true;
+      }
+      const label = packet
+        ? `#${packet.packet_number || ''} ${packet.name || ''}`.trim()
+        : value;
+      setPickModal({
+        packet: packet || null,
+        assemblies: targets,
+        packetLabel: label,
+        afterBox: Boolean(box),
+      });
+      return true;
+    };
+
+    const skuFinished = finishedTargetsFromMatchedAssemblies(
+      matchAssembliesByFamilySku(value, allAssemblies),
+      scanMapOpts,
+    );
+    if (applyFinishedTargets(skuFinished)) return;
 
     const resolved = resolveDeliveryCatalogScan(value, {
-      assemblies: deliveryAssemblies.length ? deliveryAssemblies : allAssemblies,
+      assemblies: allAssemblies,
       packets,
       assemblyPackets: links,
     });
     if (resolved?.kind === 'assembly' || resolved?.kind === 'assembly_box') {
-      if (!deliveryAssemblyIds.has(String(resolved.assembly?.id))) {
+      const finished = finishedTargetsFromMatchedAssemblies(
+        resolved.assembly ? [resolved.assembly] : [],
+        scanMapOpts,
+      );
+      if (!finished.length) {
         setError(tUi('deliveryScanNotInWarehouse', locale));
         return;
       }
-      setError('');
-      selectAssemblyForDraft(resolved.assembly);
-      if (resolved.kind === 'assembly_box') {
-        setUnits('1');
-        setDraftFinishedConfirmed(true);
-      }
+      applyFinishedTargets(finished, null, { box: resolved.kind === 'assembly_box' });
       return;
     }
     if (resolved?.kind === 'packet' && resolved.packet) {
       const packet = resolved.packet;
-      const productCandidates = filterAssembliesToDeliveryWarehouse(
-        catalog,
-        assembliesUsingPacket(packet.id, links, allAssemblies, packets),
-      );
-      if (!productCandidates.length) {
+      const finished = finishedTargetsFromPacketScan(packet, {
+        links,
+        assemblies: allAssemblies,
+        packets,
+        ...scanMapOpts,
+      });
+      if (!finished.length) {
         setError(tUi('deliveryScanNotInWarehouse', locale));
         return;
       }
-      setError('');
-      if (productCandidates.length === 1) {
-        applyAssemblyWithPacket(productCandidates[0], packet);
-        return;
-      }
-      const label = `#${packet.packet_number || ''} ${packet.name || ''}`.trim();
-      setPickModal({ packet, assemblies: productCandidates, packetLabel: label });
+      applyFinishedTargets(finished, packet);
       return;
     }
     if (resolved?.kind === 'assembly_sku_needs_carton') {
-      if (!deliveryAssemblyIds.has(String(resolved.assembly?.id))) {
+      const finished = finishedTargetsFromMatchedAssemblies(
+        resolved.assembly ? [resolved.assembly] : [],
+        scanMapOpts,
+      );
+      if (!finished.length) {
         setError(tUi('deliveryScanNotInWarehouse', locale));
         return;
       }
-      setError('');
-      selectAssemblyForDraft(resolved.assembly);
+      applyFinishedTargets(finished);
       return;
     }
 
@@ -645,34 +692,31 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       setError(tUi('deliveryScanNoPacket', locale));
       return;
     }
-    const candidates = filterAssembliesToDeliveryWarehouse(
-      catalog,
-      assembliesUsingPacket(packet.id, links, allAssemblies, packets),
-    );
+    const candidates = finishedTargetsFromPacketScan(packet, {
+      links,
+      assemblies: allAssemblies,
+      packets,
+      ...scanMapOpts,
+    });
     if (!candidates.length) {
       setError(tUi('deliveryScanNotInWarehouse', locale));
       return;
     }
-    setError('');
-    if (candidates.length === 1) {
-      applyAssemblyWithPacket(candidates[0], packet);
-      return;
-    }
-    const label = `#${packet.packet_number || ''} ${packet.name || ''}`.trim();
-    setPickModal({ packet, assemblies: candidates, packetLabel: label });
+    applyFinishedTargets(candidates, packet);
     } catch (err) {
       setError(err?.message || tUi('deliveryScanNoPacket', locale));
     }
   }, [
     allAssemblies,
     applyAssemblyWithPacket,
-    catalog,
+    assembliesById,
     deliveryAssemblies,
     deliveryAssemblyIds,
     links,
     locale,
     packets,
     selectAssemblyForDraft,
+    setItems,
     isFarmFlow,
     handleFarmFlowScan,
   ]);
@@ -1637,12 +1681,23 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
         onPick={(asm) => {
           const packet = pickModal?.packet;
           const farmAfter = pickModal?.farmQtyAfterPick;
+          const afterBox = pickModal?.afterBox;
           setPickModal(null);
           if (isFarmFlow && farmAfter) {
             openFarmQtyModal(asm, { packet });
             return;
           }
-          applyAssemblyWithPacket(asm, packet);
+          if (isWarehouseSetAssembly(asm)) {
+            selectAssemblyForDraft(asm, packet);
+          } else if (packet) {
+            applyAssemblyWithPacket(asm, packet);
+          } else {
+            selectAssemblyForDraft(asm);
+          }
+          if (afterBox) {
+            setUnits('1');
+            setDraftFinishedConfirmed(true);
+          }
         }}
       />
 
