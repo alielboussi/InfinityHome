@@ -502,6 +502,14 @@ try {
     'delivery-overlays/lib/farmDeliveryRoutes.js must survive EAS materialize',
   );
   assert(
+    fs.existsSync(path.join(appRoot, 'delivery-overlays', 'lib', 'deliveryFloor1ScanTargets.js')),
+    'delivery-overlays/lib/deliveryFloor1ScanTargets.js must survive EAS materialize',
+  );
+  assert(
+    fs.existsSync(path.join(appRoot, 'deliveryKit', 'lib', 'deliveryFloor1ScanTargets.js')),
+    'deliveryKit/lib/deliveryFloor1ScanTargets.js required after patches',
+  );
+  assert(
     fs.existsSync(path.join(appRoot, 'deliveryKit', 'lib', 'farmDeliveryRoutes.js')),
     'deliveryKit/lib/farmDeliveryRoutes.js required after patches',
   );
