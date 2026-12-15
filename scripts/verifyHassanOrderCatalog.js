@@ -72,6 +72,12 @@ try {
   const sendValidate = read('src/utils/quoteSendOrderValidate.js');
   assert(sendValidate.includes('coerceZambiaNationalPhone'), 'Send Order must coerce messy Zambia phones instead of blocking');
   assert(!sendValidate.includes('zambiaPhoneErrorMessage'), 'Send Order must not surface the 9-digit Zambia phone error');
+  const dropdown = read('src/components/QuoteRowActionsDropdown.js');
+  assert(dropdown.includes('createPortal'), 'Hassan Actions menu must portal so iPhone Safari tables cannot overlap it');
+  assert(dropdown.includes('visualViewport'), 'Hassan Actions menu must follow iOS Safari visualViewport');
+  const portalCss = read('src/portal-global-theme.css');
+  assert(portalCss.includes('quotationer-route .quotes-table-wrap'), 'Hassan dashboard must scroll tables on iPhone Safari');
+  assert(portalCss.includes('-webkit-text-size-adjust: 100%'), 'Hassan dashboard must pin Safari text size');
 
   const showroom = read('src/components/HassanShowroomOrderForm.js');
   assert(!showroom.includes('Showroom orders can only use products with Floor 2 stock.'), 'showroom must allow qty 0');

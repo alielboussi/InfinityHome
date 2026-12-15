@@ -236,6 +236,25 @@ body.enterprise-theme .portal-actions-dropdown__menu {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-sizing: border-box;
+}
+
+body.enterprise-theme .portal-actions-dropdown__menu--fixed {
+  position: fixed !important;
+  right: auto;
+  z-index: 240;
+  max-width: none;
+}
+
+body.enterprise-theme .portal-actions-dropdown__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 239;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body.enterprise-theme .portal-actions-dropdown__menu .portal-actions-dropdown__item {
@@ -307,4 +326,101 @@ body.enterprise-theme .dashboard-container h1,
 body.enterprise-theme .dashboard-container h2 {
   font-family: var(--portal-ui-font-family, Calibri, "Segoe UI", Arial, sans-serif) !important;
   font-weight: var(--portal-ui-font-weight, 400) !important;
+}
+
+/* Phone-only Hassan dashboard (iPhone Safari). Desktop quotationer layout is unchanged. */
+@media (max-width: 768px) {
+  html.quotationer-route,
+  body.quotationer-route {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  body.quotationer-route .ent-banner {
+    padding-top: env(safe-area-inset-top, 0px);
+    height: auto;
+    min-height: 52px;
+  }
+
+  body.quotationer-route .App,
+  body.quotationer-route .quotationer-dashboard-page,
+  body.quotationer-route .quotationer-subpage,
+  body.quotationer-route .quotes-page,
+  body.quotationer-route .quotes-create-page,
+  body.quotationer-route .quotes-customers-page,
+  body.quotationer-route .quotes-products-page,
+  body.quotationer-route .content {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  body.quotationer-route img,
+  body.quotationer-route video,
+  body.quotationer-route canvas,
+  body.quotationer-route svg {
+    max-width: 100%;
+  }
+
+  body.quotationer-route .quotes-table-wrap,
+  body.quotationer-route .table-container {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  body.quotationer-route .quotes-table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  body.quotationer-route .quotes-input,
+  body.quotationer-route input.quotes-input,
+  body.quotationer-route .quotes-search,
+  body.quotationer-route .quotes-orders-search,
+  body.quotationer-route .sku-whereabouts input,
+  body.quotationer-route .warehouse-sku-whereabouts input {
+    max-width: 100% !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  body.quotationer-route .hassan-customer-pair,
+  body.quotationer-route .hassan-quote-create-toolbar__row,
+  body.quotationer-route .quotes-header.page-header-row,
+  body.quotationer-route .quotationer-home-grid {
+    display: flex !important;
+    flex-direction: column;
+    align-items: stretch;
+    grid-template-columns: 1fr !important;
+  }
+
+  body.quotationer-route .hassan-order-kind-switch {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  body.quotationer-route .quotes-create-panel--hassan-compact,
+  body.quotationer-route .hassan-quote-create-layout {
+    max-width: 100%;
+  }
+
+  body.quotationer-route .portal-actions-dropdown__trigger {
+    min-width: 0 !important;
+    width: 100%;
+    justify-content: center;
+  }
+
+  body.quotationer-route .ent-banner-title {
+    font-size: 1rem;
+  }
+
+  body.quotationer-route .ent-drawer {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
 }

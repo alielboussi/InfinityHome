@@ -404,7 +404,7 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
       ) : null}
 
       <input
-        className="quotes-input"
+        className="quotes-input quotes-orders-search"
         style={{ width: boardMode === 'showroom' || boardMode === 'all' ? 420 : 340 }}
         value={search}
         onChange={e => setSearch(e.target.value)}
@@ -416,7 +416,7 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
       />
 
       {loading ? <div style={{ color: '#8ab' }}>Loading...</div> : (
-        <div className="table-container" style={{ marginTop: 12 }}>
+        <div className="table-container quotes-table-wrap" style={{ marginTop: 12 }}>
           <table className="table quotes-table">
             <thead>
               <tr>
