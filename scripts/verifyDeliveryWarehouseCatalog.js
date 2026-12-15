@@ -54,11 +54,37 @@ assert(
   kitweSrc.includes('family_sku') && kitweSrc.includes('_colorNames'),
   'Floor 1 send search cards must show SKU and color',
 );
-assert(!filterSrc.includes('leftoverById'), 'delivery must not hide Floor 1 SKUs as set leftovers');
-assert(filterSrc.includes('floor1OnHandQty'), 'delivery must use Floor 1 on-hand (not leftover) qty');
+assert(filterSrc.includes('assemblyWarehouseLeftoverQty'), 'delivery must hide leftover-0 products');
+assert(filterSrc.includes('if (productQty <= 0) return false'), 'delivery products require leftover qty > 0');
+assert(filterSrc.includes('floor1OnHandQty'), 'delivery sets still use Floor 1 on-hand qty');
 assert(
   kitweSrc.includes('!draftAssemblyId && !draftSetId && !isFarmFlow && filtered.length > 0'),
-  'Floor 1 send must list on-hand products without requiring a search first',
+  'Floor 1 send still renders the idle/search result list',
+);
+assert(
+  kitweSrc.includes('if (!q) return [];'),
+  'Floor 1 send hides products and sets until search or scan',
+);
+assert(
+  kitweSrc.includes('warehouseSkuScanMatchesStored(value, a.family_sku)'),
+  'Floor 1 Code 128 scan must match family SKU without a visible list',
+);
+const deliveryScanResolverPath = path.join(
+  root,
+  'mobile-apps/warehouse-delivery/deliveryKit/shared/warehouseScanResolver.js',
+);
+assert(fs.existsSync(deliveryScanResolverPath), 'deliveryKit warehouseScanResolver missing');
+assert(
+  fs.readFileSync(deliveryScanResolverPath, 'utf8').includes('export function warehouseSkuScanMatchesStored'),
+  'Floor 1 Code 128 must export warehouseSkuScanMatchesStored (scan crash if missing)',
+);
+assert(
+  kitweSrc.includes('floor1CatalogImageUri'),
+  'Floor 1 send cards must show catalog photo when present',
+);
+assert(
+  kitweSrc.includes('included_in_delivery'),
+  'partial set delivery still leaves unchecked components on Floor 1',
 );
 assert(
   kitweSrc.includes('_displayName'),
@@ -78,8 +104,16 @@ const floor1ScreenPath = path.join(root, 'mobile-apps/warehouse-upholstery/scree
 assert(fs.existsSync(floor1ScreenPath), 'upholstery Floor1ProductsScreen required');
 const floor1Src = fs.readFileSync(floor1ScreenPath, 'utf8');
 assert(
-  floor1Src.includes('floorQty(assemblyWarehouseQty, id) > 0'),
-  'upholstery Floor 1 must list products with Floor 1 on-hand even if carton BOM is incomplete',
+  floor1Src.includes('if (isSetAssembly(a)) return floorQty(assemblyWarehouseQty, id) > 0'),
+  'upholstery Floor 1 must list sets with Floor 1 qty > 0',
+);
+assert(
+  floor1Src.includes('assemblyWarehouseLeftoverQty'),
+  'upholstery Floor 1 must list leftover products individually when leftover qty > 0',
+);
+assert(
+  floor1Src.includes('return productQty > 0'),
+  'upholstery Floor 1 products require leftover qty > 0',
 );
 assert(filterSrc.includes('assemblyUsesPacketBom'), 'must allow warehouse packet BOM products');
 assert(filterSrc.includes('factory-warehouse-flow'), 'must reference flow doc');

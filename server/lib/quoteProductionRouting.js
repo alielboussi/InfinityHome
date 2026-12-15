@@ -25,6 +25,7 @@ import {
 import { readQuoteItemFloor2AssemblyId } from '../../src/utils/quoteShowroomOrder.js';
 import { quoteLineOrderedQty, quoteLineUnlabeledQty } from '../../src/utils/quoteProductionLineProgress.js';
 import { assertCustomerOrderZambiaPhone } from '../../src/utils/quoteSendOrderValidate.js';
+import { resolveQuoteOrderCustomerContact } from '../../src/utils/quoteOrderCustomerContact.js';
 import {
   assertHassanProductionSendPayload,
   hassanProductionListRowComplete,
@@ -260,13 +261,8 @@ async function loadQuoteBundle(sb, quoteId) {
   return { quote, items: items || [], routing };
 }
 
-async function resolveCustomerContact(sb, customerId) {
-  const cid = String(customerId || '').trim();
-  if (!cid) return { name: '', phone: '' };
-  const { data: cust } = await sb.from('customers').select('name, phone').eq('id', cid).maybeSingle();
-  if (cust?.name) return { name: cust.name, phone: cust.phone || '' };
-  const { data: qc } = await sb.from('quote_customers').select('name, phone').eq('id', cid).maybeSingle();
-  return { name: qc?.name || '', phone: qc?.phone || '' };
+async function resolveCustomerContact(sb, quote, routingMeta = {}) {
+  return resolveQuoteOrderCustomerContact(sb, quote, routingMeta);
 }
 
 async function resolvePrimaryAssemblyId(sb, items, routingMeta = null) {
@@ -317,7 +313,7 @@ export async function sendQuoteToProduction(sb, quoteId, userId) {
   const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
   const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
   const isShowroom = routing.metadata?.showroom_order === true;
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing.metadata);
   const customerName = isShowroom ? '' : String(customer.name || '').trim();
   const customerPhone = isShowroom ? '' : assertCustomerOrderZambiaPhone(customer.phone);
 
@@ -376,7 +372,7 @@ export async function sendQuoteToProduction(sb, quoteId, userId) {
 }
 
 async function pushProductionQuoteNotification(sb, quoteId, quote, routing) {
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing?.metadata);
   const { notifyProductionQuoteOrderSent } = await import('./productionExpoPush.js');
   await notifyProductionQuoteOrderSent({
     route: routing.route,
@@ -398,7 +394,7 @@ export async function resendQuoteToProduction(sb, quoteId, userId) {
   const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
   const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
   const isShowroom = routing.metadata?.showroom_order === true;
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing.metadata);
   const customerName = isShowroom ? '' : String(customer.name || '').trim();
   const customerPhone = isShowroom ? '' : assertCustomerOrderZambiaPhone(customer.phone);
   assertHassanProductionSendPayload({

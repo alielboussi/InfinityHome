@@ -22,11 +22,10 @@ import { tUi } from '../lib/productionKioskI18n';
 import { fetchProductionCatalog } from '../services/productionApi';
 import { floor1CatalogImageUri } from '../lib/floor1CatalogImageUri';
 import {
-  isCompleteCatalogProduct,
   isSetAssembly,
   isStoreroomMaterialAssembly,
 } from '../shared/warehouseCatalogProductCompleteness';
-import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
+import { catalogStockMaps } from '../shared/warehouseCatalogStockMaps';
 import {
   buildWarehouseCategoryIndex,
   resolveWarehouseCategoryName,
@@ -92,15 +91,14 @@ export default function Floor1ProductsScreen({ navigation }) {
     }, [load]),
   );
 
-  const packetsByAssembly = useMemo(
-    () => buildPacketsByAssembly(catalog?.assemblyPackets, catalog?.packets),
-    [catalog],
-  );
   const categoryIndex = useMemo(
     () => buildWarehouseCategoryIndex(catalog?.categories),
     [catalog?.categories],
   );
-  const assemblyWarehouseQty = catalog?.assemblyWarehouseQty || {};
+  const { assemblyWarehouseQty, assemblyWarehouseLeftoverQty } = useMemo(
+    () => catalogStockMaps(catalog),
+    [catalog],
+  );
 
   const categoryName = useCallback((id, assembly) => {
     const fromAssembly = String(assembly?.category_name || '').trim();
@@ -110,13 +108,16 @@ export default function Floor1ProductsScreen({ navigation }) {
 
   const products = useMemo(() => (
     (catalog?.assemblies || []).filter((a) => {
-      if (isSetAssembly(a) || isStoreroomMaterialAssembly(a)) return false;
+      if (isStoreroomMaterialAssembly(a)) return false;
       const id = String(a.id);
-      const pktList = packetsByAssembly.get(id) || [];
-      if (floorQty(assemblyWarehouseQty, id) > 0) return true;
-      return isCompleteCatalogProduct(a, pktList);
+      if (isSetAssembly(a)) return floorQty(assemblyWarehouseQty, id) > 0;
+      const leftoverRaw = assemblyWarehouseLeftoverQty?.[id];
+      const productQty = leftoverRaw != null && leftoverRaw !== ''
+        ? floorQty(assemblyWarehouseLeftoverQty, id)
+        : floorQty(assemblyWarehouseQty, id);
+      return productQty > 0;
     })
-  ), [catalog?.assemblies, packetsByAssembly, assemblyWarehouseQty]);
+  ), [catalog?.assemblies, assemblyWarehouseQty, assemblyWarehouseLeftoverQty]);
 
   const warehouseCategoryOptions = useMemo(() => {
     const counts = new Map();
@@ -184,7 +185,12 @@ export default function Floor1ProductsScreen({ navigation }) {
   const renderCard = ({ item }) => {
     const id = String(item.id);
     const uri = floor1CatalogImageUri(item);
-    const floor1 = floorQty(assemblyWarehouseQty, id);
+    const leftoverRaw = assemblyWarehouseLeftoverQty?.[id];
+    const floor1 = isSetAssembly(item)
+      ? floorQty(assemblyWarehouseQty, id)
+      : (leftoverRaw != null && leftoverRaw !== ''
+        ? floorQty(assemblyWarehouseLeftoverQty, id)
+        : floorQty(assemblyWarehouseQty, id));
     return (
       <View style={styles.gridCard}>
         <View style={styles.cardPress}>

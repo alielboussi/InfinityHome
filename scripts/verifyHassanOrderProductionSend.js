@@ -25,6 +25,10 @@ assert(
 );
 assert(sendUtil.includes('send_order_incomplete'), 'incomplete orders must be blocked at send');
 assert(routing.includes('enrichQuotationItemsForProductionSend'), 'server send must enrich lines from quotation products');
+assert(
+  routing.includes('resolveQuoteOrderCustomerContact'),
+  'server Send Order must use the same customer phone resolver as /orders (POS empty phone + quote_customers)',
+);
 assert(routing.includes('hassanProductionListRowComplete'), 'workshop list must filter incomplete rows');
 
 assert(delivery.includes('hassanDeliveryQuoteOrderRowComplete'), 'delivery must filter incomplete quote orders');

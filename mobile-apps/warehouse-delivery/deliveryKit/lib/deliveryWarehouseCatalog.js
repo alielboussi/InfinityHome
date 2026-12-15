@@ -31,8 +31,8 @@ export function isDeliveryCatalogBoundToFloor2(catalog) {
 }
 
 function warehouseProductsCatalogContext(catalog) {
-  const { assemblyWarehouseQty } = catalogStockMaps(catalog);
-  return { assemblyWarehouseQty };
+  const { assemblyWarehouseQty, assemblyWarehouseLeftoverQty } = catalogStockMaps(catalog);
+  return { assemblyWarehouseQty, assemblyWarehouseLeftoverQty };
 }
 
 function floor1OnHandQty(assembly, ctx, catalog) {
@@ -63,9 +63,15 @@ function isWarehouseFloor1DeliveryProduct(assembly, pktList, ctx, catalog) {
 
   const floor1Qty = floor1OnHandQty(assembly, ctx, catalog);
   if (isSetAssembly(assembly)) return floor1Qty > 0;
-  if (floor1Qty <= 0) return false;
 
-  // Any Floor 1 on-hand product SKU (including factory set components / incomplete carton BOM).
+  // Products: leftover (on-hand minus units in complete sets). Hide qty 0.
+  const leftoverRaw = ctx.assemblyWarehouseLeftoverQty?.[String(assembly.id)];
+  const productQty = leftoverRaw != null && leftoverRaw !== ''
+    ? Math.max(0, Math.floor(Number(leftoverRaw) || 0))
+    : floor1Qty;
+  if (productQty <= 0) return false;
+
+  // Floor 1 leftover product SKU (including incomplete carton BOM).
   if (isCompleteCatalogProduct(assembly, pktList)) return true;
   if (isWarehouseProductKind(assembly) && assemblyUsesPacketBom(assembly) && (pktList || []).length > 0) {
     return true;

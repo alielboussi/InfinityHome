@@ -101,17 +101,39 @@ export function isTuFinishedMultiUnitLabelSku(sku) {
 }
 
 /** Extra keys so TU20… packet matches 20… scan body and vice versa. */
+export function compactWarehouseSkuAlphanumeric(value) {
+  return normalizeWarehouseSku(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 export function expandWarehouseSkuMatchKeys(sku) {
   const keys = new Set();
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) return keys;
   keys.add(key);
+  const compact = compactWarehouseSkuAlphanumeric(sku);
+  if (compact) keys.add(compact);
   if (key.startsWith('tu') && key.length > 2) {
     keys.add(key.slice(2));
   } else if (/^\d{2}[a-z0-9]/.test(key)) {
     keys.add(`tu${key}`);
   }
   return keys;
+}
+
+/** Code 128 / typed SKU match: ignore spaces and allow the stored family SKU inside the scan. */
+export function warehouseSkuScanMatchesStored(scan, stored) {
+  const a = compactWarehouseSkuAlphanumeric(scan);
+  const b = compactWarehouseSkuAlphanumeric(stored);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 10 && b.includes(a)) return true;
+  if (b.length >= 10 && a.includes(b)) return true;
+  const scanKeys = expandWarehouseSkuMatchKeys(scan);
+  const storedKeys = expandWarehouseSkuMatchKeys(stored);
+  for (const k of scanKeys) {
+    if (k && storedKeys.has(k)) return true;
+  }
+  return false;
 }
 
 /**

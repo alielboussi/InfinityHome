@@ -15,6 +15,17 @@ function extractFnBody(src, name) {
 const webSrc = fs.readFileSync(webPath, 'utf8');
 const mobileSrc = fs.readFileSync(mobilePath, 'utf8');
 
+assert(
+  webSrc.includes('export function warehouseSkuScanMatchesStored')
+    && mobileSrc.includes('export function warehouseSkuScanMatchesStored'),
+  'warehouseSkuScanMatchesStored must exist on web and mobile-apps/shared',
+);
+assert(
+  webSrc.includes('export function compactWarehouseSkuAlphanumeric')
+    && mobileSrc.includes('export function compactWarehouseSkuAlphanumeric'),
+  'compactWarehouseSkuAlphanumeric must exist on web and mobile-apps/shared',
+);
+
 for (const fn of [
   'sanitizeWarehouseScannerInput',
   'stripFactoryLotSuffix',
@@ -34,8 +45,18 @@ for (const fn of [
     normalizeWarehousePacketScan,
     normalizeWarehouseProductSku,
     normalizeWarehouseCatalogSearchQuery,
+    warehouseSkuScanMatchesStored,
   } = await import(pathToFileURL(webMod).href);
   const mobile = await import(pathToFileURL(mobileMod).href);
+  assert.strictEqual(typeof mobile.warehouseSkuScanMatchesStored, 'function');
+  assert.strictEqual(
+    warehouseSkuScanMatchesStored('H3UC5OLQJ6R9U6GN', 'H3UC5OLQJ6R9U6GN'),
+    true,
+  );
+  assert.strictEqual(
+    mobile.warehouseSkuScanMatchesStored('H3UC5OLQJ6R9U6GN', 'H3UC5OLQJ6R9U6GN'),
+    true,
+  );
 
   const lot = '24281300451612AYS2300P020000';
   assert.strictEqual(

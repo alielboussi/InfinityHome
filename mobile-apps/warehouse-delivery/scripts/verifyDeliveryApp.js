@@ -339,6 +339,34 @@ try {
     prodScan.includes('export function sanitizeWarehouseScannerInput'),
     'deliveryKit/shared warehouseScanResolver must export sanitizeWarehouseScannerInput',
   );
+    assert(
+      prodScan.includes('export function warehouseSkuScanMatchesStored'),
+      'deliveryKit/shared warehouseScanResolver must export warehouseSkuScanMatchesStored (Floor 1 Code 128)',
+    );
+    function walkJs(dir, acc = []) {
+      if (!fs.existsSync(dir)) return acc;
+      for (const name of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, name.name);
+        if (name.isDirectory()) walkJs(full, acc);
+        else if (name.isFile() && name.name.endsWith('.js')) acc.push(full);
+      }
+      return acc;
+    }
+    const importRe = /import\s*\{([^}]+)\}\s*from\s*['"][^'"]*warehouseScanResolver['"]/g;
+    for (const file of walkJs(path.join(appRoot, 'deliveryKit'))) {
+      const src = fs.readFileSync(file, 'utf8');
+      let m;
+      importRe.lastIndex = 0;
+      while ((m = importRe.exec(src))) {
+        const names = m[1].split(',').map((p) => p.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean);
+        for (const name of names) {
+          assert(
+            prodScan.includes(`export function ${name}`) || prodScan.includes(`export { ${name}`),
+            `${path.relative(appRoot, file)} imports ${name} from warehouseScanResolver but deliveryKit/shared does not export it`,
+          );
+        }
+      }
+    }
   }
 
   const firebaseShared = fs.readFileSync(path.join(appRoot, 'shared', 'firebase.js'), 'utf8');

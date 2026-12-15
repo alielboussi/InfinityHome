@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Alert,
+  Image,
   Keyboard,
   Pressable,
   StyleSheet,
@@ -23,6 +24,7 @@ import {
 } from '../lib/deliveryAssemblyChecks';
 import { assembliesUsingPacket, findWarehousePacketByScan } from '../lib/deliveryPacketAssemblies';
 import { filterAssembliesForDeliverySearch } from '../lib/deliveryCatalogSearch';
+import { floor1CatalogImageUri } from '../lib/floor1CatalogImageUri';
 import {
   deliveryWarehouseAssemblyIdSet,
   filterAssembliesForDeliveryFloor1Only,
@@ -33,6 +35,7 @@ import {
   filterAssembliesToDeliveryWarehouse,
 } from '../lib/deliveryWarehouseCatalog';
 import { resolveDeliveryCatalogScan } from '../lib/deliveryScanResolve';
+import { warehouseSkuScanMatchesStored } from '../shared/warehouseScanResolver';
 import {
   createWarehouseDeliveryNameFormatter,
   warehouseDeliveryColorContextFromCatalog,
@@ -161,11 +164,25 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   );
 
   const filtered = useMemo(() => {
-    const limit = isFarmFlow ? 80 : 80;
+    const limit = 80;
     const q = String(search || '').trim();
-    if (!q) return deliveryAssemblies.slice(0, limit);
-    return filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
-  }, [deliveryAssemblies, search, isFarmFlow]);
+    if (!q) return [];
+    if (isFarmFlow) {
+      return filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
+    }
+    const hits = filterAssembliesForDeliverySearch(deliveryAssemblies, search, { limit });
+    const setIds = new Set(
+      hits.filter((a) => isWarehouseSetAssembly(a)).map((a) => String(a.id)),
+    );
+    if (!setIds.size) return hits;
+    const hideComponents = new Set();
+    (setItems || []).forEach((row) => {
+      if (setIds.has(String(row.set_assembly_id))) {
+        hideComponents.add(String(row.component_assembly_id));
+      }
+    });
+    return hits.filter((a) => isWarehouseSetAssembly(a) || !hideComponents.has(String(a.id)));
+  }, [deliveryAssemblies, search, isFarmFlow, setItems]);
 
   const draftPacketRows = draftAssemblyId
     ? (byAssembly.get(String(draftAssemblyId)) || [])
@@ -543,6 +560,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   const handleScanValue = useCallback((raw) => {
     const value = String(raw || '').trim();
     if (!value) return;
+    try {
     if (!packets.length && !deliveryAssemblies.length) {
       setError(tUi('loading', locale));
       return;
@@ -552,8 +570,25 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       return;
     }
 
+    const skuHits = deliveryAssemblies.filter((a) => (
+      warehouseSkuScanMatchesStored(value, a.family_sku)
+      || warehouseSkuScanMatchesStored(value, a.metadata?.family_sku)
+      || warehouseSkuScanMatchesStored(value, a.metadata?.floor1_temp_family_sku)
+    ));
+    if (skuHits.length === 1) {
+      setError('');
+      selectAssemblyForDraft(skuHits[0]);
+      return;
+    }
+    if (skuHits.length > 1) {
+      const setHit = skuHits.find((a) => isWarehouseSetAssembly(a));
+      setError('');
+      selectAssemblyForDraft(setHit || skuHits[0]);
+      return;
+    }
+
     const resolved = resolveDeliveryCatalogScan(value, {
-      assemblies: allAssemblies,
+      assemblies: deliveryAssemblies.length ? deliveryAssemblies : allAssemblies,
       packets,
       assemblyPackets: links,
     });
@@ -563,7 +598,6 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
         return;
       }
       setError('');
-      setSearch(resolved.assembly.name || value);
       selectAssemblyForDraft(resolved.assembly);
       if (resolved.kind === 'assembly_box') {
         setUnits('1');
@@ -596,7 +630,6 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
         return;
       }
       setError('');
-      setSearch(resolved.assembly.name || value);
       selectAssemblyForDraft(resolved.assembly);
       return;
     }
@@ -627,6 +660,9 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     }
     const label = `#${packet.packet_number || ''} ${packet.name || ''}`.trim();
     setPickModal({ packet, assemblies: candidates, packetLabel: label });
+    } catch (err) {
+      setError(err?.message || tUi('deliveryScanNoPacket', locale));
+    }
   }, [
     allAssemblies,
     applyAssemblyWithPacket,
@@ -1154,21 +1190,31 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
                 .filter(Boolean)
                 .join(', ');
               const metaBits = [sku, colors].filter(Boolean);
+              const photo = floor1CatalogImageUri(a) || resolveProductImageUrl(a?.image_url || '');
               return (
               <Pressable
                 key={a.id}
-                style={[kiosk.listItem, index === filtered.length - 1 && kiosk.listItemLast]}
+                style={[kiosk.listItem, styles.searchRowCard, index === filtered.length - 1 && kiosk.listItemLast]}
                 onPress={() => selectAssemblyForDraft(a)}
               >
-                <Text style={[kiosk.listItemText, { textAlign }]}>
-                  {title}
-                  {isWarehouseSetAssembly(a) ? ' (Set)' : ''}
-                </Text>
-                {metaBits.length ? (
-                  <Text style={[kiosk.metaLine, { textAlign, marginTop: 4, marginBottom: 0 }]}>
-                    {metaBits.join(' · ')}
+                {photo ? (
+                  <Image source={{ uri: photo }} style={styles.searchThumb} resizeMode="contain" />
+                ) : (
+                  <View style={[styles.searchThumb, styles.searchThumbEmpty]}>
+                    <MaterialCommunityIcons name="image-off-outline" size={22} color={theme.textDim || theme.muted} />
+                  </View>
+                )}
+                <View style={styles.searchRowBody}>
+                  <Text style={[kiosk.listItemText, { textAlign }]}>
+                    {title}
+                    {isWarehouseSetAssembly(a) ? ' (Set)' : ''}
                   </Text>
-                ) : null}
+                  {metaBits.length ? (
+                    <Text style={[kiosk.metaLine, { textAlign, marginTop: 4, marginBottom: 0 }]}>
+                      {metaBits.join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
               </Pressable>
               );
             })}
@@ -1638,4 +1684,21 @@ const styles = StyleSheet.create({
   setChipOn: { borderColor: theme.primary, backgroundColor: '#0c4a6e' },
   setChipText: { fontSize: 12, fontWeight: '600', color: theme.text },
   farmGridRow: { gap: 8, marginBottom: 8, alignItems: 'flex-start' },
+  searchRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  searchThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+  },
+  searchThumbEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.surfaceElevated,
+  },
+  searchRowBody: { flex: 1, minWidth: 0 },
 });
