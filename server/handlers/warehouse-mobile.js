@@ -2263,7 +2263,7 @@ async function opPaintingJobFinish(body, user) {
   const jobId = String(body.job_id || body.jobId || '').trim();
   if (!jobId) throw new Error('job_id required');
   const { assertProductionCompletionConfirmText } = await import('../lib/productionCompletionConfirm.js');
-  assertProductionCompletionConfirmText(body);
+  assertProductionCompletionConfirmText(body, { optional: true });
   const sb = createFirestoreServerClient();
   const { finishPaintingProductionJob } = await import('../lib/paintingProductionJobs.js');
   const destinationRaw = String(body.destination || body.finish_destination || body.finishDestination || 'delivery')

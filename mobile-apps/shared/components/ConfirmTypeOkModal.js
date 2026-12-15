@@ -9,10 +9,10 @@ import {
 } from 'react-native';
 import { theme } from '../theme';
 
-const REQUIRED_OK = 'OK';
+const REQUIRED_OK = 'Ok';
 
 function inputMatchesOk(value) {
-  return String(value || '').trim() === 'OK';
+  return /^ok$/i.test(String(value || '').trim());
 }
 
 export default function ConfirmTypeOkModal({
@@ -41,8 +41,9 @@ export default function ConfirmTypeOkModal({
 
   const confirm = () => {
     if (!canConfirm) return;
+    const value = String(typed || '').trim();
     setTyped('');
-    onConfirm?.();
+    onConfirm?.(value);
   };
 
   if (!visible) return null;

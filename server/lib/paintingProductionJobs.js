@@ -250,6 +250,35 @@ function stripUndefinedDeep(value) {
   return out;
 }
 
+function paintingJobInboxKey(job) {
+  const meta = job?.metadata && typeof job.metadata === 'object' ? job.metadata : {};
+  const q = String(
+    job?.quote_number || meta.quote_number || job?.carpentry_quote_id || meta.carpentry_quote_id
+    || job?.quote_id || meta.quote_id || '',
+  ).trim().toLowerCase();
+  const name = String(job?.product_name || '').trim().toLowerCase();
+  if (q && name) return `${q}::${name}`;
+  return `id:${job?.job_id || job?.id || ''}`;
+}
+
+function paintingJobInboxRank(job) {
+  const st = normalizeJobStatus(job?.status);
+  const statusRank = st === 'running' ? 3 : st === 'paused' ? 2 : st === 'ready' ? 1 : 0;
+  const t = Date.parse(job?.started_at || job?.created_at || 0) || 0;
+  return statusRank * 1e15 + t;
+}
+
+/** Same QT# + product name from a double carpentry send — keep the newest/running card. */
+export function dedupeActivePaintingJobsByQuoteProduct(jobs) {
+  const map = new Map();
+  for (const job of jobs || []) {
+    const key = paintingJobInboxKey(job);
+    const prev = map.get(key);
+    if (!prev || paintingJobInboxRank(job) >= paintingJobInboxRank(prev)) map.set(key, job);
+  }
+  return [...map.values()];
+}
+
 function paintingJobQuoteId(job) {
   const meta = job?.metadata && typeof job.metadata === 'object' ? job.metadata : {};
   return String(meta.carpentry_quote_id || meta.quote_id || '').trim();
@@ -970,7 +999,7 @@ export async function listPaintingProductionJobs(sb, { activeOnly = false, limit
   }));
 
   const withSenders = await attachPaintingSenderAliases(withQuoteDisplay);
-  return { jobs: withSenders };
+  return { jobs: dedupeActivePaintingJobsByQuoteProduct(withSenders) };
 }
 
 export async function pausePaintingProductionJob(sb, { jobId, userId }) {

@@ -20,7 +20,9 @@ function assert(cond, msg) {
 
 assert(read('src/utils/productionFinishDestination.js').includes('assertProductionHandoffTargetAllowed'), 'destination rules module');
 assert(read('server/lib/hassanProductionStartGate.js').includes('assertHassanShowroomMaterialsBeforeStart'), 'Hassan showroom start gate');
-assert(read('server/lib/productionCompletionConfirm.js').includes("'OK'"), 'typed OK validation');
+assert(read('server/lib/productionCompletionConfirm.js').includes('/^ok$/i'), 'typed OK validation is case-insensitive');
+assert(read('server/handlers/warehouse-mobile.js').includes("assertProductionCompletionConfirmText(body, { optional: true })"), 'painting finish must not fail old APKs missing confirm_text');
+assert(read('server/lib/paintingProductionJobs.js').includes('dedupeActivePaintingJobsByQuoteProduct'), 'painting inbox hides duplicate QT# cards');
 assert(read('server/handlers/warehouse-mobile.js').includes('assertProductionCompletionConfirmText'), 'mobile API enforces OK on complete/handoff');
 assert(read('server/lib/quoteProductionRouting.js').includes('assertHassanShowroomMaterialsBeforeStart'), 'accept order uses Hassan gate');
 assert(read('server/lib/quoteProductionPartialComplete.js').includes("normalizedRoute === 'carpentry'"), 'carpentry single-unit cap');
@@ -54,6 +56,7 @@ assert(upholsteryJobs.includes('ConfirmTypeOkModal'), 'upholstery jobs typed OK 
 const paintingJobs = read('mobile-apps/painting-workshop/screens/JobsScreen.js');
 assert(!paintingJobs.includes("tUi('quoteOrderTimer'"), 'painting jobs hide production timer');
 assert(paintingJobs.includes('confirm_text'), 'painting job finish sends OK');
+assert(paintingJobs.includes('dedupePaintingJobs'), 'painting jobs list collapses duplicate QT# cards');
 assert(!paintingJobs.includes('pausePaintingProductionJob'), 'painting jobs removed pause API calls');
 
 assert(read('server/handlers/warehouse-mobile.js').includes("const destination = 'floor1';"), 'upholstery job finish forces Floor 1');

@@ -11,11 +11,12 @@ export function readCompletionConfirmText(body = {}) {
 }
 
 export function isValidCompletionConfirmText(text) {
-  return String(text || '').trim() === 'OK';
+  return /^ok$/i.test(String(text || '').trim());
 }
 
-export function assertProductionCompletionConfirmText(body) {
+export function assertProductionCompletionConfirmText(body, { optional = false } = {}) {
   const text = readCompletionConfirmText(body);
+  if (!text && optional) return '';
   if (!isValidCompletionConfirmText(text)) {
     throw new Error('Type OK to confirm this completion.');
   }

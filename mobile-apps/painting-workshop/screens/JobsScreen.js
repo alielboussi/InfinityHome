@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Image,
+  InteractionManager,
   Pressable,
   StyleSheet,
   Text,
@@ -278,8 +279,32 @@ function JobCard({
   );
 }
 
+function paintingInboxKey(job) {
+  const q = String(job?.quote_number || job?.carpentry_quote_id || job?.quote_id || '').trim().toLowerCase();
+  const name = String(job?.product_name || '').trim().toLowerCase();
+  if (q && name) return `${q}::${name}`;
+  return `id:${job?.job_id || job?.id || ''}`;
+}
+
+function paintingInboxRank(job) {
+  const st = String(job?.status || '').trim().toLowerCase();
+  const statusRank = st === 'running' ? 3 : st === 'paused' ? 2 : st === 'ready' ? 1 : 0;
+  const t = Date.parse(job?.started_at || job?.created_at || 0) || 0;
+  return statusRank * 1e15 + t;
+}
+
+function dedupePaintingJobs(jobs) {
+  const map = new Map();
+  for (const job of jobs || []) {
+    const key = paintingInboxKey(job);
+    const prev = map.get(key);
+    if (!prev || paintingInboxRank(job) >= paintingInboxRank(prev)) map.set(key, job);
+  }
+  return [...map.values()];
+}
+
 function mergeQueueRows(jobs, returns) {
-  const jobRows = (jobs || []).map((job) => ({
+  const jobRows = dedupePaintingJobs(jobs).map((job) => ({
     kind: 'job',
     sortKey: `j:${job.job_id || job.id}`,
     job,
@@ -442,7 +467,10 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
 
   const completePaintingFinish = (jobId, destination) => {
     wrapJobBusy(jobId, async () => {
-      const result = await finishPaintingProductionJob(jobId, { destination, confirm_text: 'OK' });
+      const result = await finishPaintingProductionJob(jobId, {
+        destination,
+        confirm_text: 'OK',
+      });
       const dest = result?.finish_destination || destination;
       const warn = String(result?.label_print_warning || '').trim();
       if (warn) {
@@ -472,11 +500,15 @@ export default function JobsScreen({ navigation, route, allowed, accessHint, onR
 
   const proceedFinishJob = (job) => {
     const jobId = job.job_id || job.id;
-    alertProductionFinishDisposition({
-      tUi,
-      locale,
-      onFloor1: () => completePaintingFinish(jobId, 'floor1'),
-      onDelivery: () => completePaintingFinish(jobId, 'delivery'),
+    InteractionManager.runAfterInteractions(() => {
+      setTimeout(() => {
+        alertProductionFinishDisposition({
+          tUi,
+          locale,
+          onFloor1: () => completePaintingFinish(jobId, 'floor1'),
+          onDelivery: () => completePaintingFinish(jobId, 'delivery'),
+        });
+      }, 350);
     });
   };
 
