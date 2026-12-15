@@ -149,9 +149,17 @@ export async function executeSendQuoteOrder(quoteRowOrId, { fallbackRoute = '', 
       pdfBase64 = await blobToBase64(pdf.blob);
     }
   } catch (pdfErr) {
-    throw new Error(`Factory order PDF: ${pdfErr?.message || pdfErr}`);
+    console.warn('[executeSendQuoteOrder] factory PDF skipped after workshop send:', pdfErr?.message || pdfErr);
   }
-  if (!pdfBase64) throw new Error('Factory order PDF: empty document');
+  if (!pdfBase64) {
+    return {
+      ok: true,
+      quote_id: qid,
+      route,
+      sent_to_production_at: new Date().toISOString(),
+      pdf_warning: 'Workshop received the order. Factory PDF WhatsApp will retry on Send Order (Resend).',
+    };
+  }
 
   try {
     await sendFactoryOrderWhatsApp({

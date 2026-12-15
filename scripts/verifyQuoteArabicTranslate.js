@@ -36,12 +36,26 @@ if (!factoryPdf.includes('translateQuoteStringsToArabicComplete')) {
   console.error('[verifyQuoteArabicTranslate] factory PDF must use complete Arabic translation');
   process.exit(1);
 }
-if (!factoryPdf.includes('requireComplete: true')) {
-  console.error('[verifyQuoteArabicTranslate] factory PDF must wait for complete Arabic before send');
+if (!factoryPdf.includes('requireComplete: false')) {
+  console.error('[verifyQuoteArabicTranslate] factory PDF must not block Send Order on leftover English phrases');
   process.exit(1);
 }
 if (!factoryPdf.includes('assertArabicTranslationsForPhrases')) {
-  console.error('[verifyQuoteArabicTranslate] factory PDF must assert full Arabic before send');
+  console.error('[verifyQuoteArabicTranslate] factory PDF must still check Arabic coverage');
+  process.exit(1);
+}
+const webAr = readFileSync(path.join(root, 'src/utils/quoteArabicTranslate.js'), 'utf8');
+if (webAr.includes('Wait a few seconds and send the order again')) {
+  console.error('[verifyQuoteArabicTranslate] leftover English must not throw and block Send Order');
+  process.exit(1);
+}
+if (!webAr.includes('FACTORY_ORDER_ARABIC_MIN_READY_RATIO = 0.8')) {
+  console.error('[verifyQuoteArabicTranslate] Send Order must allow 80% Arabic ready');
+  process.exit(1);
+}
+const sendFlow = readFileSync(path.join(root, 'src/services/sendQuoteOrderFlow.js'), 'utf8');
+if (!sendFlow.includes('factory PDF skipped after workshop send')) {
+  console.error('[verifyQuoteArabicTranslate] workshop send must succeed even if factory PDF fails');
   process.exit(1);
 }
 

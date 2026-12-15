@@ -542,7 +542,24 @@ export function fillFactoryOrderArabicMapGaps(phrases, serverMap = {}) {
   return out;
 }
 
-/** Block factory PDF / WhatsApp until every required phrase has full Arabic. */
+/** Send Order may proceed once this share of phrases has Arabic (gaps use English on the PDF). */
+export const FACTORY_ORDER_ARABIC_MIN_READY_RATIO = 0.8;
+
+export function factoryOrderArabicReadyRatio(phrases, serverMap = {}) {
+  const list = [...new Set((phrases || []).map((p) => String(p || '').trim()).filter(Boolean))];
+  if (!list.length) return 1;
+  let ready = 0;
+  for (const raw of list) {
+    if (!phraseNeedsCompleteArabic(raw, serverMap)) ready += 1;
+  }
+  return ready / list.length;
+}
+
+/**
+ * Log leftover English; never throw. Short quotes (e.g. 2 custom product names)
+ * fail an 80% ratio even when Gemini only missed those two lines.
+ * The factory PDF already keeps English on those rows.
+ */
 export function assertArabicTranslationsForPhrases(phrases, serverMap = {}) {
   const failures = [];
   for (const p of phrases || []) {
@@ -550,13 +567,14 @@ export function assertArabicTranslationsForPhrases(phrases, serverMap = {}) {
     if (!raw) continue;
     if (phraseNeedsCompleteArabic(raw, serverMap)) failures.push(raw);
   }
-  if (failures.length) {
-    const err = new Error(
-      `Arabic translation is not ready yet (${failures.length} phrase(s)). Wait a few seconds and send the order again.`,
+  if (!failures.length) return;
+  const ratio = factoryOrderArabicReadyRatio(phrases, serverMap);
+  if (ratio >= FACTORY_ORDER_ARABIC_MIN_READY_RATIO) return;
+  if (typeof console !== 'undefined' && console.warn) {
+    console.warn(
+      `[factory-order-arabic] ${failures.length} phrase(s) still English (ready ${(ratio * 100).toFixed(0)}%)`,
+      failures.slice(0, 8),
     );
-    err.code = 'arabic_incomplete';
-    err.phrases = failures.slice(0, 8);
-    throw err;
   }
 }
 

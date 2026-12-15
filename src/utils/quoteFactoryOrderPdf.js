@@ -18,7 +18,6 @@ import {
   translateProductLineNameToArabic,
   translateSlashDimensionDescriptionToArabic,
   fallbackTranslatePhraseToArabic,
-  phraseStillHasEnglishWords,
 } from './quoteArabicTranslate';
 
 export { ARABIC_TERMS, translateTermToArabic };
@@ -204,8 +203,8 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
   const serverTranslations = fillFactoryOrderArabicMapGaps(
     checkPhrases,
     await translateQuoteStringsToArabicComplete(phraseList, {
-      requireComplete: true,
-      maxRounds: 6,
+      requireComplete: false,
+      maxRounds: 8,
     }),
   );
   assertArabicTranslationsForPhrases(checkPhrases, serverTranslations);
@@ -229,10 +228,7 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
         it.name_override || it.name || it.product_name || it.quote_product_name || it.description || '-',
       ).trim();
       const nameEn = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-      const nameAr = factoryArabicLine(nameEn, serverTranslations);
-      if (!nameAr || phraseStillHasEnglishWords(nameAr)) {
-        throw new Error(`Arabic translation is not ready for: ${nameEn}`);
-      }
+      const nameAr = factoryArabicLine(nameEn, serverTranslations) || nameEn;
 
       const fields = pickQuoteItemProductionFields(it);
       const specBlocks = [];
@@ -298,10 +294,8 @@ export async function generateFactoryOrderBilingualPdf(quote = {}, items = [], {
       if (desc) {
         const descRaw = String(it.description || '').trim();
         const descAr = factoryArabicLine(descRaw, serverTranslations)
-          || factoryArabicLine(desc, serverTranslations);
-        if (!descAr || phraseStillHasEnglishWords(descAr)) {
-          throw new Error(`Arabic translation is not ready for: ${desc}`);
-        }
+          || factoryArabicLine(desc, serverTranslations)
+          || desc;
         specBlocks.push(`
           <div class="bilingual-row desc-pair">
             <div class="en-col" dir="ltr">Description: "${escapeHtml(desc)}"</div>
