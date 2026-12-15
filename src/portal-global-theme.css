@@ -242,7 +242,7 @@ body.enterprise-theme .portal-actions-dropdown__menu {
 body.enterprise-theme .portal-actions-dropdown__menu--fixed {
   position: fixed !important;
   right: auto;
-  z-index: 240;
+  z-index: 10050;
   max-width: none;
 }
 

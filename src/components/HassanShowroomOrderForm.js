@@ -282,9 +282,10 @@ export default function HassanShowroomOrderForm({ onDonePath = '/orders', source
           line_image_urls: l.image_urls || [],
           line_image_url: (l.image_urls || [])[0] || '',
         })),
+        { send: false },
       );
       const routeLabel = WORKSHOP_OPTIONS.find((o) => o.id === payload.route)?.label || payload.route;
-      alert(`Showroom order ${payload.quote_number || ''} created and sent to ${routeLabel}.`);
+      alert(`Showroom order ${payload.quote_number || ''} saved. Send Order from Orders when it is ready for ${routeLabel}.`);
       navigate(onDonePath);
     } catch (e) {
       setError(e?.message || 'Failed to create showroom order.');

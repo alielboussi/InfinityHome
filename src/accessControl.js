@@ -481,7 +481,8 @@ export function isQuotationConverted(quote) {
 }
 
 /** Whether a quotation may be edited in the UI / saved again. */
-export function canEditQuotation(user, quote, { hasOutstandingDue = true } = {}) {
+export function canEditQuotation(user, quote, { hasOutstandingDue = true, sentToProduction = false } = {}) {
+  if (sentToProduction && (isHassanAwadUser(user) || isQuotationerOnlyUser(user))) return false;
   if (!quote || !quote.id) return true;
   if (isQuotationConverted(quote) && !hasOutstandingDue) return false;
   return true;

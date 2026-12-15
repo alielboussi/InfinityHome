@@ -27,6 +27,8 @@ const showroomCreateSrc = [
   read('src/ShowroomOrderCreate.js'),
 ].join('\n');
 assert(showroomCreateSrc.includes('createShowroomQuoteAndSend'), 'Showroom create must call API');
+assert(read('src/components/HassanShowroomOrderForm.js').includes('send: false'), 'web showroom create must not send until Actions Send Order');
+assert(read('server/lib/showroomQuoteOrder.js').includes('body?.send !== false'), 'showroom API must allow save without send');
 assert(showroomCreateSrc.includes('if (!q || !workshopRoute) return []'), 'Showroom create must hide products until search and workshop');
 assert(showroomCreateSrc.includes('sourceMode'), 'Showroom create must support Floor 2 vs new product source');
 assert(showroomCreateSrc.includes("useState('')"), 'Showroom workshop route must start unselected');

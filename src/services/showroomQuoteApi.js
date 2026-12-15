@@ -7,12 +7,12 @@ async function authHeaders() {
   return withApiHeaders({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
 }
 
-export async function createShowroomQuoteAndSend(lines) {
+export async function createShowroomQuoteAndSend(lines, { send = true } = {}) {
   const headers = await authHeaders();
   const resp = await fetch(apiUrl('/api/quote-production'), {
     method: 'POST',
     headers,
-    body: JSON.stringify({ op: 'create-showroom-order', lines }),
+    body: JSON.stringify({ op: 'create-showroom-order', lines, send }),
   });
   const payload = await resp.json().catch(() => ({}));
   if (!resp.ok || payload?.ok === false) {

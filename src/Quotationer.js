@@ -779,8 +779,9 @@ function QuotationListView({ onBackHome, onOpenQuote, refreshKey, userId }) {
   const quoteIsEditable = React.useCallback((q) => {
     const paidAmount = q?.sale_id ? Number(salePaidBySaleId.get(String(q.sale_id)) || 0) : 0;
     const hasOutstandingDue = quotationHasOutstandingDue(q, paidAmount);
-    return canEditQuotation(localUser, q, { hasOutstandingDue });
-  }, [localUser, salePaidBySaleId]);
+    const sentToProduction = Boolean(routingsMap[String(q?.id)]?.sent_to_production_at);
+    return canEditQuotation(localUser, q, { hasOutstandingDue, sentToProduction });
+  }, [localUser, salePaidBySaleId, routingsMap]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -986,7 +987,7 @@ function QuotationListView({ onBackHome, onOpenQuote, refreshKey, userId }) {
                             tone: 'pdf',
                             onClick: () => handleDownloadPdf(q),
                           },
-                          canSendOrder && !showroomOrder ? {
+                          canSendOrder ? {
                             key: 'send',
                             label: isSending ? 'Sending…' : (alreadySent ? 'Send Order (Resend)' : 'Send Order'),
                             disabled: Boolean(sendBusyId) || !isValidProductionRoute(routing?.route),
@@ -1142,7 +1143,12 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
               hasOutstandingDue = quotationHasOutstandingDue(hdr, sumPaymentRows(salesPays));
             } catch {}
           }
-          if (!cancelled) setLocked(!canEditQuotation(user, hdr, { hasOutstandingDue }));
+          let sentToProduction = false;
+          try {
+            const routingRow = await fetchQuoteProductionRouting(quoteId);
+            sentToProduction = Boolean(routingRow?.sent_to_production_at);
+          } catch {}
+          if (!cancelled) setLocked(!canEditQuotation(user, hdr, { hasOutstandingDue, sentToProduction }));
         }
       }
     }
@@ -1688,10 +1694,11 @@ export function QuotationCreateView({ quoteId, onBackHome, onSaved, hassanOrderC
   }), [isIpadProLayout]);
   const lockMessage = React.useMemo(() => {
     if (!locked) return '';
+    if (productionRoutingLocked) return 'Already sent to production — this quote cannot be edited.';
     const converted = isQuotationConverted(quote);
     if (converted) return 'This quotation layby is fully paid and is read-only.';
     return 'This quotation is read-only.';
-  }, [locked, quote]);
+  }, [locked, quote, productionRoutingLocked]);
 
   const vatCurrencyControls = (
     <>

@@ -236,6 +236,18 @@ export async function createShowroomQuoteAndSend(sb, body, user) {
       if (routeDebitErr) throw new Error(routeDebitErr.message || 'Failed to stamp Floor 2 debit on routing');
     }
 
+    const shouldSend = body?.send !== false;
+    if (!shouldSend) {
+      return {
+        quote_id: quoteId,
+        quote_number,
+        route: workshopRoute,
+        sent_to_production_at: null,
+        showroom_order: true,
+        factory_location: WAREHOUSE_FACTORY_LOCATION_ID,
+        floor2_debited: Boolean(floor2Debit?.debited?.length),
+      };
+    }
     const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
     return {
       ...sendResult,

@@ -223,8 +223,9 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
   const quoteIsEditable = React.useCallback((q) => {
     const paidAmount = q?.sale_id ? Number(salePaidBySaleId.get(String(q.sale_id)) || 0) : 0;
     const hasOutstandingDue = quotationHasOutstandingDue(q, paidAmount);
-    return canEditQuotation(user, q, { hasOutstandingDue });
-  }, [user, salePaidBySaleId]);
+    const sentToProduction = Boolean(routingsMap[String(q?.id)]?.sent_to_production_at);
+    return canEditQuotation(user, q, { hasOutstandingDue, sentToProduction });
+  }, [user, salePaidBySaleId, routingsMap]);
 
   const quotesForBoard = React.useMemo(() => {
     return quotes.filter((q) => {
@@ -416,7 +417,7 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
       />
 
       {loading ? <div style={{ color: '#8ab' }}>Loading...</div> : (
-        <div className="table-container quotes-table-wrap" style={{ marginTop: 12 }}>
+        <div className="table-container" style={{ marginTop: 12 }}>
           <table className="table quotes-table">
             <thead>
               <tr>
@@ -445,7 +446,6 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
                 const routing = routingsMap[String(q.id)];
                 const alreadySent = Boolean(routing?.sent_to_production_at);
                 const showroomOrder = isQuoteShowroomOrderFromRouting(routing);
-                const hideSendOrder = boardMode === 'showroom' || showroomOrder;
                 return (
                   <tr key={q.id}>
                     <td>{q.quote_number || `Q-${String(q.id).slice(0, 8)}`}</td>
@@ -491,7 +491,7 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
                     <td style={{ minWidth: 120 }}>
                       <QuoteRowActionsDropdown
                         items={[
-                          quoteIsEditable(q) && !showroomOrder ? {
+                          quoteIsEditable(q) ? {
                             key: 'edit',
                             label: 'Edit Quote',
                             onClick: () => handleEditQuote(q),
@@ -502,7 +502,7 @@ export default function QuotesBoard({ boardMode: boardModeProp } = {}) {
                             tone: 'pdf',
                             onClick: () => handleDownloadPdf(q),
                           },
-                          canSendOrder && !hideSendOrder ? {
+                          canSendOrder ? {
                             key: 'send',
                             label: isSending ? 'Sending…' : (alreadySent ? 'Send Order (Resend)' : 'Send Order'),
                             disabled: Boolean(sendBusyId) || !isValidProductionRoute(routing?.route),
