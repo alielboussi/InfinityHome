@@ -133,6 +133,11 @@ export function isPaintingWorkshopAppAllowed(grant) {
   return grant?.painting_workshop_app === 'allow';
 }
 
+/** /user-access — Aluminum workshop Android app (orders, warehouse stock, measurements). */
+export function isAluminumWorkshopAppAllowed(grant) {
+  return grant?.aluminum_workshop_app === 'allow';
+}
+
 /** /user-access — Warehouse Delivery Android app (factory truck → Kitwe). */
 export function isWarehouseDeliveryAppAllowed(grant) {
   return grant?.warehouse_delivery_app === 'allow';
@@ -171,6 +176,12 @@ export function evaluateCarpentryWorkshopAppAccess(grant, email) {
 export function evaluatePaintingWorkshopAppAccess(grant, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   return isPaintingWorkshopAppAllowed(grant);
+}
+
+/** Same rule as warehouse-mobile `aluminum-access-self`. */
+export function evaluateAluminumWorkshopAppAccess(grant, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  return isAluminumWorkshopAppAllowed(grant);
 }
 
 /** Hassan Awad — Orders app owner (every dashboard page). */
@@ -487,6 +498,29 @@ export const CARPENTRY_APP_SCREENS = Object.freeze([
   },
 ]);
 
+export const ALUMINUM_APP_SCREENS = Object.freeze([
+  {
+    id: 'aluminum_orders',
+    label: 'Orders',
+    description: 'Hassan aluminum quote orders (start, materials, complete)',
+  },
+  {
+    id: 'aluminum_warehouse_stock',
+    label: 'View Warehouse Stock',
+    description: 'Read-only factory warehouse stock (no prices)',
+  },
+  {
+    id: 'aluminum_measurements',
+    label: 'Measurements',
+    description: 'On-site measurement sessions for Hassan',
+  },
+  {
+    id: 'aluminum_push_settings',
+    label: 'Alert settings',
+    description: 'Aluminum push notification preferences',
+  },
+]);
+
 export const PAINTING_APP_SCREENS = Object.freeze([
   {
     id: 'painting_jobs',
@@ -605,6 +639,7 @@ const WORKSHOP_AND_DELIVERY_SCREEN_GROUPS = Object.freeze([
   { flag: 'warehouse_production_app', screens: UPHOLSTERY_APP_SCREENS },
   { flag: 'carpentry_workshop_app', screens: CARPENTRY_APP_SCREENS },
   { flag: 'painting_workshop_app', screens: PAINTING_APP_SCREENS },
+  { flag: 'aluminum_workshop_app', screens: ALUMINUM_APP_SCREENS },
   { flag: 'warehouse_delivery_app', screens: DELIVERY_APP_SCREENS },
   { flag: 'orders_app', screens: ORDERS_APP_SCREENS },
 ]);
@@ -723,6 +758,7 @@ export function defaultMobileAccessGrant() {
     warehouse_delivery_app: 'deny',
     carpentry_workshop_app: 'deny',
     painting_workshop_app: 'deny',
+    aluminum_workshop_app: 'deny',
     orders_app: 'deny',
     location_stock_increase: locationStockIncrease,
     location_photo_upload: locationPhotoUpload,
@@ -1000,6 +1036,12 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
 
   merged.painting_workshop_app = (
     merged.painting_workshop_app === 'allow' || merged.painting_workshop_app === true
+  )
+    ? 'allow'
+    : 'deny';
+
+  merged.aluminum_workshop_app = (
+    merged.aluminum_workshop_app === 'allow' || merged.aluminum_workshop_app === true
   )
     ? 'allow'
     : 'deny';
