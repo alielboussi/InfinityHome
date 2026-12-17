@@ -182,7 +182,7 @@ async function runPendingPortalSetup(sb, body, user, assembly) {
   const initialQty = Math.max(0, Math.floor(
     Number(pending.initial_quantity ?? pending.initialQuantity ?? pending.floor2_product_qty) || 0,
   ));
-  const floor2SeedForPortal = Math.max(floor2SeedQty, initialQty, 1);
+  const floor2SeedForPortal = Math.max(floor2SeedQty, initialQty, 0);
 
   if (
     warehouseLocationId

@@ -235,7 +235,7 @@ export default function WarehouseFloor2Screen() {
 
   const stockFilteredGroups = useMemo(() => allGroups.filter((group) => {
     const qty = Math.floor(Number(group.totalFloor2 ?? floor2Qty(group.items?.[0])) || 0);
-    return zeroStockOnly ? qty <= 0 : qty > 0;
+    return zeroStockOnly ? qty <= 0 : true;
   }), [allGroups, zeroStockOnly]);
 
   const groups = useMemo(() => {

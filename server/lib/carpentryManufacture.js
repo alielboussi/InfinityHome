@@ -300,10 +300,13 @@ export async function addFloor1ProductToFloor2(sb, {
   assemblyId,
   productQty = 1,
   userId = null,
-}) {
+  ensureInventoryRow = false,
+  skipCarpentrySelect = false,
+} = {}) {
   const productId = String(assemblyId || '').trim();
-  const qty = Math.max(1, Math.floor(Number(productQty) || 1));
+  const qty = Math.max(0, Math.floor(Number(productQty) || 0));
   if (!productId) throw new Error('assembly_id required');
+  if (qty < 1 && !ensureInventoryRow) throw new Error('product_qty required');
 
   const [{ data: assembly, error: aErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, item_kind').eq('id', productId).maybeSingle(),
@@ -319,7 +322,7 @@ export async function addFloor1ProductToFloor2(sb, {
     : WAREHOUSE_FACTORY_LOCATION_ID;
 
   const prevMeta = parseCarpentryMeta(assembly);
-  if (!prevMeta.selected) {
+  if (!skipCarpentrySelect && !prevMeta.selected) {
     await sb.from(ASSEMBLIES).update({
       metadata: {
         ...(assembly.metadata || {}),
@@ -332,23 +335,44 @@ export async function addFloor1ProductToFloor2(sb, {
     }).eq('id', productId);
   }
 
-  await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
-
   const now = new Date().toISOString();
-  const runId = newUuid();
-  const { error: runErr } = await sb.from(RUNS).insert({
-    id: runId,
-    source: 'manual_floor1',
-    quote_id: null,
-    assembly_id: productId,
-    product_qty: qty,
-    started_at: now,
-    completed_at: now,
-    accepted_by: userId,
-    metadata: { channel: 'warehouse_floor2_portal', manual_from_floor1: true },
-    created_at: now,
-  });
-  if (runErr) throw new Error(runErr.message || 'Failed to save Floor 2 entry');
+  if (qty > 0) {
+    await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
+  } else {
+    const { data: invRow, error: invReadErr } = await sb
+      .from('warehouse_assembly_inventory')
+      .select('quantity')
+      .eq('assembly_id', productId)
+      .eq('location_id', outputLocationId)
+      .maybeSingle();
+    if (invReadErr) throw new Error(invReadErr.message || 'Failed to read Floor 2 stock');
+    const current = Math.max(0, Math.floor(Number(invRow?.quantity) || 0));
+    const { error: upsertErr } = await sb.from('warehouse_assembly_inventory').upsert({
+      assembly_id: productId,
+      location_id: outputLocationId,
+      quantity: current,
+      updated_at: now,
+    }, { onConflict: 'assembly_id,location_id' });
+    if (upsertErr) throw new Error(upsertErr.message || 'Failed to save Floor 2 quantity');
+  }
+
+  let runId = null;
+  if (qty > 0) {
+    runId = newUuid();
+    const { error: runErr } = await sb.from(RUNS).insert({
+      id: runId,
+      source: 'manual_floor1',
+      quote_id: null,
+      assembly_id: productId,
+      product_qty: qty,
+      started_at: now,
+      completed_at: now,
+      accepted_by: userId,
+      metadata: { channel: 'warehouse_floor2_portal', manual_from_floor1: true },
+      created_at: now,
+    });
+    if (runErr) throw new Error(runErr.message || 'Failed to save Floor 2 entry');
+  }
 
   await recomputeWarehouseLocationStockServer(sb, outputLocationId);
 

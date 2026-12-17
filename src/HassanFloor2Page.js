@@ -8,7 +8,7 @@ export default function HassanFloor2Page() {
       loadFreshOnMount
       floor2StockPhysicalOnly
       pageTitle="Floor 2"
-      pageSubtitle="Unfinished WIP with stock on Warehouse Floor 2 (or a Floor 2 photo) — not the Floor 1 product catalog."
+      pageSubtitle="Warehouse Floor 2 products, including qty 0. Floor 1 catalog stays on Floor 1."
     />
   );
 }

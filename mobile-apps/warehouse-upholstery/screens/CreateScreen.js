@@ -58,7 +58,7 @@ function portalSetupWithQty(pending, extras = {}) {
 /** @param {'upholstery'|'carpentry'} presetGroup — upholstery = seater presets only; carpentry = carpentry presets only */
 export default function CreateScreen({ navigation, presetGroup = 'upholstery', inventoryTarget }) {
   const carpentryOnly = presetGroup === 'carpentry';
-  const floor2Create = inventoryTarget === 'floor2' || carpentryOnly;
+  const floor2Create = true;
   const insets = useSafeAreaInsets();
   const { locale, toggleLocale, textAlign } = useProductionKioskLocale();
 

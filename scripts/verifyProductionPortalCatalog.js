@@ -20,7 +20,7 @@ function resolveFloor2SeedQuantity(body, initialQty = 0) {
     ?? body?.initial_quantity
     ?? body?.initialQuantity
     ?? initialQty;
-  return Math.max(1, Math.floor(Number(raw) || 0));
+  return Math.max(0, Math.floor(Number(raw) || 0));
 }
 
 function testPortalProductScope() {
@@ -89,7 +89,7 @@ function testFloor2SeedQty() {
   assert.equal(resolveFloor2SeedQuantity({ initial_quantity: 12 }, 0), 12);
   assert.equal(resolveFloor2SeedQuantity({ floor2_quantity: 7 }, 3), 7);
   assert.equal(resolveFloor2SeedQuantity({}, 4), 4);
-  assert.equal(resolveFloor2SeedQuantity({}, 0), 1);
+  assert.equal(resolveFloor2SeedQuantity({}, 0), 0);
 }
 
 testPortalProductScope();

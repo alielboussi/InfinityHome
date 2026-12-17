@@ -43,6 +43,7 @@ import { opDeliveryNoteCloudPrint } from '../lib/deliveryNoteCloudPrint.js';
 import { buildWarehouseDeliveryNotePdfBase64 } from '../lib/buildWarehouseDeliveryNotePdfBase64.js';
 import { normalizeMobileAccessGrant } from '../lib/mobileAccessDefaults.js';
 import {
+  evaluateAluminumWorkshopAppAccess,
   evaluateCarpentryWorkshopAppAccess,
   evaluatePaintingWorkshopAppAccess,
   evaluateWarehouseDeliveryDriverAppAccess,
@@ -403,6 +404,16 @@ async function assertPaintingWorkshopUser(user) {
   throw err;
 }
 
+async function assertAluminumWorkshopUser(user) {
+  const grant = await mobileAccessGrantForUser(user);
+  if (evaluateAluminumWorkshopAppAccess(grant, user?.email)) {
+    return grant;
+  }
+  const err = new Error('You do not have access to the aluminum workshop app.');
+  err.status = 403;
+  throw err;
+}
+
 /** Catalog portal + production app — same Zebra / worker label template. */
 async function assertWarehouseLabelPrintUser(user) {
   if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
@@ -485,6 +496,16 @@ async function opPaintingAccessSelf(user) {
   const record = await getLoginAccessRecord(user?.id);
   return {
     allowed: evaluatePaintingWorkshopAppAccess(grant, user?.email),
+    display_name: record?.mobile_display_name || record?.display_name || user?.full_name || user?.email || null,
+    grant,
+  };
+}
+
+async function opAluminumAccessSelf(user) {
+  const grant = await mobileAccessGrantForUser(user);
+  const record = await getLoginAccessRecord(user?.id);
+  return {
+    allowed: evaluateAluminumWorkshopAppAccess(grant, user?.email),
     display_name: record?.mobile_display_name || record?.display_name || user?.full_name || user?.email || null,
     grant,
   };
@@ -862,9 +883,11 @@ async function opCatalogFloor2StockIncrease(body, user, { carpentryWorkshop = fa
   });
 }
 
-async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = false } = {}) {
+async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = false, upholsteryWorkshop = false } = {}) {
   if (carpentryWorkshop) {
     await assertCarpentryWorkshopUser(user);
+  } else if (upholsteryWorkshop) {
+    await assertProductionKioskUser(user);
   } else {
     const grant = await assertCatalogScreenViewUser(user, 'warehouse_floor_2');
     if (
@@ -920,7 +943,13 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
   const deferProductPhoto = body.defer_product_photo === true || body.deferProductPhoto === true;
   const deferPortalSetup = deferProductPhoto && !imageBase64 && carpentryWorkshop;
 
-  await saveCarpentryProductSelection(sb, assemblyId, true);
+  if (upholsteryWorkshop) {
+    const { saveUpholsteryProductSelection, saveUpholsteryRawAssemblyLink } = await import('../lib/upholsteryCatalog.js');
+    await saveUpholsteryProductSelection(sb, assemblyId, true);
+    await saveUpholsteryRawAssemblyLink(sb, assemblyId, assemblyId);
+  } else {
+    await saveCarpentryProductSelection(sb, assemblyId, true);
+  }
   if (imageBase64) {
     const { saveAssemblyFloor2WipPhotoFromBase64 } = await import('../lib/assemblyFloor2WipPhoto.js');
     const wipResult = await saveAssemblyFloor2WipPhotoFromBase64(sb, {
@@ -945,7 +974,7 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
     const { addFloor2ProductToFloor1 } = await import('../lib/carpentryManufacture.js');
     await addFloor2ProductToFloor1(sb, {
       assemblyId,
-      productQty: initialQty,
+      productQty: 0,
       userId: user?.id || user?.uid || null,
       ensureInventoryRow: true,
     });
@@ -953,7 +982,9 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
     console.warn('[catalog-floor2-create-product] Floor 1 mirror failed:', mirrorErr?.message || mirrorErr);
   }
 
-  const clientSource = carpentryWorkshop ? 'carpentry_workshop_app' : 'warehouse_floor_2';
+  const clientSource = carpentryWorkshop
+    ? 'carpentry_workshop_app'
+    : (upholsteryWorkshop ? 'warehouse_production_app' : 'warehouse_floor_2');
   const labelSku = normalizeWarehousePacketScan(familySku) || familySku;
   let labelCopies = Math.max(0, Math.floor(Number(initialQty) || 0));
   let labelJobId = null;
@@ -963,6 +994,8 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
 
   if (carpentryWorkshop) {
     // Labels print only after Painting finishes (Floor 1 or delivery).
+    labelCopies = 0;
+  } else if (upholsteryWorkshop) {
     labelCopies = 0;
   } else {
     deferLabels = Boolean(deferProductPhoto && labelCopies > 0);
@@ -1250,9 +1283,11 @@ async function opCatalogFloor2CreateSet(body, user) {
   };
 }
 
-async function opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop = false } = {}) {
+async function opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop = false, upholsteryWorkshop = false } = {}) {
   if (carpentryWorkshop) {
     await assertCarpentryWorkshopUser(user);
+  } else if (upholsteryWorkshop) {
+    await assertProductionKioskUser(user);
   } else {
     const grant = await assertCatalogScreenViewUser(user, 'warehouse_floor_2');
     if (
@@ -2304,6 +2339,16 @@ async function assertQuoteRouteUser(user, route) {
       }
     }
     return 'carpentry';
+  }
+  if (normalized === 'aluminum') {
+    try {
+      await assertAluminumWorkshopUser(user);
+    } catch (workshopErr) {
+      if (!canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+        throw workshopErr;
+      }
+    }
+    return 'aluminum';
   }
   try {
     await assertProductionKioskUser(user);
@@ -5937,6 +5982,60 @@ export default async function handler(req, res) {
       case 'painting-access-self':
         result = await opPaintingAccessSelf(user);
         break;
+      case 'aluminum-access-self':
+        result = await opAluminumAccessSelf(user);
+        break;
+      case 'aluminum-stock-list': {
+        await assertAluminumWorkshopUser(user);
+        const { listAluminumWarehouseStock } = await import('../lib/aluminumWorkshopOps.js');
+        result = await listAluminumWarehouseStock(getService());
+        break;
+      }
+      case 'aluminum-measurement-upsert': {
+        await assertAluminumWorkshopUser(user);
+        const { upsertAluminumMeasurementSession } = await import('../lib/aluminumWorkshopOps.js');
+        result = await upsertAluminumMeasurementSession(user, body);
+        break;
+      }
+      case 'aluminum-measurement-submit': {
+        await assertAluminumWorkshopUser(user);
+        const { submitAluminumMeasurementSession } = await import('../lib/aluminumWorkshopOps.js');
+        result = await submitAluminumMeasurementSession(user, body);
+        break;
+      }
+      case 'aluminum-measurement-list': {
+        if (!isHassanAwadUser(user) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+          await assertAluminumWorkshopUser(user);
+        }
+        const { listAluminumMeasurementSessions } = await import('../lib/aluminumWorkshopOps.js');
+        result = await listAluminumMeasurementSessions({
+          submittedOnly: body.submitted_only !== false,
+          limit: body.limit,
+        });
+        break;
+      }
+      case 'aluminum-measurement-get': {
+        if (!isHassanAwadUser(user) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+          await assertAluminumWorkshopUser(user);
+        }
+        const { getAluminumMeasurementSession } = await import('../lib/aluminumWorkshopOps.js');
+        result = await getAluminumMeasurementSession(body.id || body.session_id);
+        break;
+      }
+      case 'aluminum-quote-complete-ack': {
+        await assertAluminumWorkshopUser(user);
+        const { completeAluminumQuoteWithAck } = await import('../lib/aluminumWorkshopOps.js');
+        const record = await getLoginAccessRecord(user?.id);
+        result = await completeAluminumQuoteWithAck(getService(), {
+          quoteId: body.quote_id || body.quoteId,
+          user,
+          customerFullName: body.customer_full_name || body.customerFullName,
+          customerPhone: body.customer_phone || body.customerPhone,
+          signaturePngBase64: body.signature_png_base64 || body.signaturePngBase64,
+          producedBy: record?.mobile_display_name || record?.display_name || user?.email || '',
+        });
+        break;
+      }
       case 'delivery-access-self':
         result = await opDeliveryAccessSelf(user);
         break;
@@ -6162,6 +6261,9 @@ export default async function handler(req, res) {
       case 'catalog-floor2-create-product':
         result = await opCatalogFloor2CreateProduct(body, user);
         break;
+      case 'upholstery-floor2-create-product':
+        result = await opCatalogFloor2CreateProduct(body, user, { upholsteryWorkshop: true });
+        break;
       case 'catalog-floor2-create-set':
         result = await opCatalogFloor2CreateSet(body, user);
         break;
@@ -6270,6 +6372,9 @@ export default async function handler(req, res) {
         break;
       case 'carpentry-floor2-create-product':
         result = await opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop: true });
+        break;
+      case 'upholstery-floor2-photo-upload':
+        result = await opCatalogFloor2PhotoUpload(body, user, { upholsteryWorkshop: true });
         break;
       case 'carpentry-floor2-photo-upload':
         result = await opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop: true });

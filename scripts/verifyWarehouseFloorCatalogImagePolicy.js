@@ -38,6 +38,12 @@ if (createFn.includes('attachProductionAssemblyCatalogPhoto')) {
 if (!createFn.includes('saveAssemblyFloor2WipPhotoFromBase64')) {
   errors.push('catalog-floor2-create must use saveAssemblyFloor2WipPhotoFromBase64');
 }
+if (!floor2Create.includes("'upholstery-floor2-create-product'")) {
+  errors.push('warehouse-mobile must expose upholstery-floor2-create-product');
+}
+if (!read('mobile-apps/warehouse-upholstery/screens/CreateScreen.js').includes('const floor2Create = true')) {
+  errors.push('upholstery CreateScreen must create on Floor 2 (qty 0 + WIP photo, Floor 1 mirror without image)');
+}
 
 if (errors.length) {
   console.error('[verifyWarehouseFloorCatalogImagePolicy] FAILED');

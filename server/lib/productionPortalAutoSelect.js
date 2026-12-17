@@ -26,7 +26,7 @@ export function resolveFloor2SeedQuantity(body, initialQty = 0) {
     ?? body?.initial_quantity
     ?? body?.initialQuantity
     ?? initialQty;
-  return Math.max(1, Math.floor(Number(raw) || 0));
+  return Math.max(0, Math.floor(Number(raw) || 0));
 }
 
 /**
@@ -36,7 +36,7 @@ export function resolveFloor2SeedQuantity(body, initialQty = 0) {
 export async function creditCarpentryFloor2SeedIfNeeded(sb, assemblyId, seedQty, userId = null) {
   const id = String(assemblyId || '').trim();
   const targetQty = Math.max(0, Math.floor(Number(seedQty) || 0));
-  if (!id || targetQty < 1) return { credited: false, quantity: 0 };
+  if (!id) return { credited: false, quantity: 0 };
 
   const { requireWarehouseFloor2Location } = await import('./productionFloor1StockPolicy.js');
   const { data: locRows, error: locErr } = await sb.from('locations').select('id, name');
@@ -52,16 +52,25 @@ export async function creditCarpentryFloor2SeedIfNeeded(sb, assemblyId, seedQty,
   if (invErr) throw new Error(invErr.message || 'Failed to read Floor 2 stock');
 
   const current = Math.max(0, Math.floor(Number(inv?.quantity) || 0));
+  const { addFloor1ProductToFloor2 } = await import('./carpentryManufacture.js');
+  if (!inv) {
+    await addFloor1ProductToFloor2(sb, {
+      assemblyId: id,
+      productQty: 0,
+      userId,
+      ensureInventoryRow: true,
+    });
+  }
   if (current >= targetQty) {
     return { credited: false, quantity: current, floor2_location_id: floor2Id };
   }
 
-  const { addFloor1ProductToFloor2 } = await import('./carpentryManufacture.js');
   const delta = targetQty - current;
   await addFloor1ProductToFloor2(sb, {
     assemblyId: id,
     productQty: delta,
     userId,
+    ensureInventoryRow: true,
   });
   return { credited: true, quantity: targetQty, floor2_location_id: floor2Id, floor2_product_qty: targetQty };
 }
@@ -96,23 +105,22 @@ export async function autoSelectProductionPortalCatalog(sb, assemblyId, {
         assemblyId: id,
         productQty: qty,
         userId,
+        ensureInventoryRow: true,
       });
       floor2_added = true;
     } catch (err) {
       throw new Error(err?.message || 'Failed to save Floor 2 quantity on the web portal.');
     }
-    if (clientSource === 'carpentry_workshop_app') {
-      try {
-        const { addFloor2ProductToFloor1 } = await import('./carpentryManufacture.js');
-        await addFloor2ProductToFloor1(sb, {
-          assemblyId: id,
-          productQty: qty,
-          userId,
-          ensureInventoryRow: true,
-        });
-      } catch (mirrorErr) {
-        console.warn('[productionPortalAutoSelect] Floor 1 mirror failed:', mirrorErr?.message || mirrorErr);
-      }
+    try {
+      const { addFloor2ProductToFloor1 } = await import('./carpentryManufacture.js');
+      await addFloor2ProductToFloor1(sb, {
+        assemblyId: id,
+        productQty: 0,
+        userId,
+        ensureInventoryRow: true,
+      });
+    } catch (mirrorErr) {
+      console.warn('[productionPortalAutoSelect] Floor 1 mirror failed:', mirrorErr?.message || mirrorErr);
     }
     return {
       applied: 'carpentry',
@@ -135,10 +143,23 @@ export async function autoSelectProductionPortalCatalog(sb, assemblyId, {
         assemblyId: id,
         productQty: qty,
         userId,
+        ensureInventoryRow: true,
+        skipCarpentrySelect: true,
       });
       floor2_added = true;
     } catch (err) {
       throw new Error(err?.message || 'Failed to save Floor 2 quantity on the web portal.');
+    }
+    try {
+      const { addFloor2ProductToFloor1 } = await import('./carpentryManufacture.js');
+      await addFloor2ProductToFloor1(sb, {
+        assemblyId: id,
+        productQty: 0,
+        userId,
+        ensureInventoryRow: true,
+      });
+    } catch (mirrorErr) {
+      console.warn('[productionPortalAutoSelect] Floor 1 mirror failed:', mirrorErr?.message || mirrorErr);
     }
     return {
       applied: 'upholstery',

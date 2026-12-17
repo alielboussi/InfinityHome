@@ -319,7 +319,7 @@ export async function createCarpentryFloor2Product({
   dimWidth,
   dimHeight,
 } = {}) {
-  const payload = await productionOp('carpentry-floor2-create-product', {
+  const payload = await productionOp('upholstery-floor2-create-product', {
     name,
     base_name: baseName,
     preset: preset ? String(preset).trim() : undefined,
@@ -334,7 +334,7 @@ export async function createCarpentryFloor2Product({
 }
 
 export async function uploadCarpentryFloor2ProductPhoto({ assemblyId, imageBase64 }) {
-  return productionOp('carpentry-floor2-photo-upload', {
+  return productionOp('upholstery-floor2-photo-upload', {
     assembly_id: assemblyId,
     image_base64: imageBase64,
   });

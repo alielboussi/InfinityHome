@@ -4,9 +4,7 @@ import db from './dataClient';
 import './kitwe-catalog-page.css';
 import { canManageCatalog, getCurrentUser } from './accessControl';
 import { deleteWarehouseAssembly } from './services/warehouseCatalog';
-import { mergeWarehouseFloor2WipImageMetadata, readWarehouseFloor2WipImageUrl } from './utils/warehouseFloor2WipImage';
-import { parseCarpentryMeta } from './utils/carpentryCatalogView';
-import { warehouseProductListedOnFloor2AtZero } from './utils/farmWarehouseCatalogView';
+import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
 import { overlaySkuFamilyIdentity } from './utils/warehouseSkuFamilyIdentity';
 import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
@@ -214,24 +212,16 @@ export default function WarehouseFloor2Page({
 
   const displayFloor2Stock = useMemo(() => {
     if (!floor2StockPhysicalOnly) return floor2Stock;
-    return (floor2Stock || []).filter((row) => {
-      const qty = Math.max(0, Number(row.quantity) || 0);
-      if (qty > 0) return true;
-      const asm = assemblyById.get(String(row.assembly_id || ''));
-      return Boolean(readWarehouseFloor2WipImageUrl(asm));
-    });
-  }, [floor2Stock, assemblyById, floor2StockPhysicalOnly]);
+    // Hassan Floor 2: listed Floor 2 products including qty 0 (no WIP photo required).
+    return floor2Stock;
+  }, [floor2Stock, floor2StockPhysicalOnly]);
 
   const stockFamilyGroups = useMemo(
     () => floor2StockAsFlatGroups(displayFloor2Stock, assemblyById)
       .filter((group) => {
         const asm = assemblyById.get(String(group.assemblyIds?.[0] || ''));
         if (isWarehouseAccessorySubcategory(asm)) return false;
-        const qty = Math.max(0, Number(group.totalQty) || 0);
-        if (qty > 0) return true;
-        if (!asm) return false;
-        if (parseCarpentryMeta(asm).selected) return true;
-        return warehouseProductListedOnFloor2AtZero(asm, [...assemblyById.values()]);
+        return true;
       }),
     [displayFloor2Stock, assemblyById],
   );
