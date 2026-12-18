@@ -7,6 +7,7 @@ const MOBILE_APP_SLUGS = Object.freeze([
   'orders',
   'carpentry-workshop',
   'painting-workshop',
+  'aluminum-workshop',
   'warehouse-catalog',
   'warehouse-delivery',
   'warehouse-upholstery',

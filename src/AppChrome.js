@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FaArrowLeft, FaChevronDown, FaChevronUp } from 'react-icons/fa';
+import { FaChevronDown, FaChevronUp } from 'react-icons/fa';
 import {
   getCurrentUser,
   getHomeDashboardPath,
@@ -322,7 +322,7 @@ export default function AppChrome() {
         m.fetchFarmCatalogList({ forceFresh: false }).catch(() => {});
       }).catch(() => {});
     }
-  }, [visibleGroups, homePath]);
+  }, [visibleGroups, homePath, quotationerOnly]);
 
   if (isLogin || isPublicCount || isKioskStock || !user) return null;
 
@@ -377,17 +377,6 @@ export default function AppChrome() {
         </button>
       ) : null}
       <header className="ent-banner">
-        {path !== homePath && path !== '/dashboard' ? (
-          <button
-            type="button"
-            className="ent-back-btn portal-btn-back"
-            onClick={() => navigate(-1)}
-            title="Back"
-            aria-label="Back"
-          >
-            <FaArrowLeft aria-hidden />
-          </button>
-        ) : null}
         <h1 className="ent-banner-title">{title}</h1>
         <span className="ent-banner-spacer" aria-hidden="true" />
         <div className="ent-banner-actions">

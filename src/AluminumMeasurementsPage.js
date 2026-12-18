@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { firebaseGetAccessToken } from './utils/firebaseAuthApi';
 import { apiUrl, withApiHeaders } from './utils/apiUrl';
 import { formatAreaM2, formatDimensionLabel } from './utils/aluminumMeasurementCalc';
