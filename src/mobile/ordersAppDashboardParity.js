@@ -265,7 +265,13 @@ export function buildQuotationerOnlyNavGroups() {
 export const QUOTATIONER_ONLY_NAV_GROUPS = buildQuotationerOnlyNavGroups();
 
 export function hassanParityWebPaths() {
-  const paths = new Set(['/quotationer', HASSAN_WEB_ORDERS_PATH, HASSAN_WEB_ORDER_CREATE_PATH]);
+  const paths = new Set([
+    '/quotationer',
+    HASSAN_WEB_ORDERS_PATH,
+    HASSAN_WEB_ORDER_CREATE_PATH,
+    // Web-only Hassan page (Aluminum + carpentry on-site photos). Not an Orders APK tile.
+    '/aluminum-measurements',
+  ]);
   for (const row of ORDERS_APP_DASHBOARD_PARITY) {
     paths.add(row.webRoute);
   }
