@@ -5,12 +5,14 @@ export const PRODUCTION_TRACKING_DEPARTMENTS = Object.freeze([
   { value: 'carpentry', label: 'Carpentry' },
   { value: 'upholstery', label: 'Upholstery' },
   { value: 'painting', label: 'Painting' },
+  { value: 'aluminum', label: 'Aluminum' },
 ]);
 
 export const PRODUCTION_TRACKING_DEPARTMENT_ORDER = Object.freeze([
   'carpentry',
   'upholstery',
   'painting',
+  'aluminum',
 ]);
 
 export const PRODUCTION_TRACKING_KINDS = Object.freeze([
