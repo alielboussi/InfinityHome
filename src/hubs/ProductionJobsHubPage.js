@@ -6,6 +6,7 @@ const VIEW_TO_DEPARTMENT = {
   'upholstery-jobs': 'upholstery',
   'carpentry-jobs': 'carpentry',
   'painting-jobs': 'painting',
+  'aluminum-jobs': 'aluminum',
 };
 
 export default function ProductionJobsHubPage() {
@@ -23,7 +24,7 @@ export default function ProductionJobsHubPage() {
       <ProductionJobsTrackingPanel
         embedInHub
         initialDepartment={initialDepartment}
-        description="Latest upholstery, carpentry, and painting jobs — same queues as the workshop apps. Cards show customer / showroom / repair badges and which department the work is in. Completed jobs stay hidden until you show them."
+        description="Latest upholstery, carpentry, painting, and aluminum jobs — same queues as the workshop apps. Cards show customer / showroom / repair badges and which department the work is in. Completed jobs stay hidden until you show them."
       />
     </div>
   );

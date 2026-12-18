@@ -20,7 +20,7 @@ const TABLES = Object.freeze({
 function normalizeDepartmentFilter(raw) {
   const d = String(raw || '').trim().toLowerCase();
   if (!d || d === 'all') return null;
-  if (d === 'upholstery' || d === 'carpentry' || d === 'painting') return d;
+  if (d === 'upholstery' || d === 'carpentry' || d === 'painting' || d === 'aluminum') return d;
   return null;
 }
 
@@ -417,6 +417,6 @@ export async function listProductionJobsForTracking(sb, {
 
   return {
     jobs: sorted.slice(0, cap),
-    departments: ['upholstery', 'carpentry', 'painting'],
+    departments: ['upholstery', 'carpentry', 'painting', 'aluminum'],
   };
 }

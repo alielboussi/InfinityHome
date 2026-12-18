@@ -10,6 +10,7 @@ import {
   isWorkshopOrDeliveryScreenAllowed,
   ORDERS_APP_SCREENS,
   PAINTING_APP_SCREENS,
+  ALUMINUM_APP_SCREENS,
   sanitizeMobileAccessGrantForUser,
   UPHOLSTERY_APP_SCREENS,
   UPHOLSTERY_ORDERS_CANONICAL_SCREEN_ID,
@@ -36,6 +37,13 @@ const APP_CONFIG = Object.freeze({
     hint: 'Users always open the Painting dashboard first. Yes enables that page on the app; No hides it.',
     flag: 'painting_workshop_app',
     screens: PAINTING_APP_SCREENS,
+    showPhotoUpload: false,
+  },
+  aluminum: {
+    title: 'Aluminum',
+    hint: 'Users always open the Aluminum dashboard first. Yes enables Orders, Warehouse Stock, and Measurements.',
+    flag: 'aluminum_workshop_app',
+    screens: ALUMINUM_APP_SCREENS,
     showPhotoUpload: false,
   },
   orders: {

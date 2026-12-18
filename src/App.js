@@ -30,6 +30,7 @@ import {
   ShowroomOrderCreate,
   HassanFloor2Page,
   HassanFarmPage,
+  AluminumMeasurementsPage,
   HassanOrderCreatePage,
   Reversal,
   SalesReportMobile,
@@ -68,6 +69,7 @@ import {
   ProductionCatalogsHubPage,
   ProductionJobsHubPage,
   ProductionIntakeHubPage,
+  OnSiteMeasurementsHubPage,
   ReportsHubPage,
 } from './lazyPages';
 import LegacyStoreroomRedirect from './hubs/LegacyStoreroomRedirect';
@@ -121,6 +123,7 @@ const DASHBOARD_THEME_PATHS = new Set([
       '/production-catalogs',
       '/production-jobs',
       '/production-intake',
+      '/on-site-measurements',
       '/reports',
       '/warehouse-floor-2',
       '/carpentry-warehouse/1',
@@ -387,6 +390,8 @@ function App() {
           <Route path="/showroom-orders/create" element={<ShowroomOrderCreate />} />
           <Route path="/hassan-floor-2" element={<HassanFloor2Page />} />
           <Route path="/hassan-farm" element={<HassanFarmPage />} />
+          <Route path="/aluminum-measurements" element={<AluminumMeasurementsPage />} />
+          <Route path="/aluminum-measurements/:sessionId" element={<AluminumMeasurementsPage />} />
           <Route path="/QuotationsList" element={<Navigate to="/quotes-board" replace />} />
           <Route path="/layby-management" element={<LaybyManagement />} />
           <Route path="/layby-management-mobile" element={<LaybyManagementMobile />} />
@@ -443,6 +448,10 @@ function App() {
           <Route path="/production-catalogs" element={<ProductionCatalogsHubPage />} />
           <Route path="/production-jobs" element={<ProductionJobsHubPage />} />
           <Route path="/production-intake" element={<ProductionIntakeHubPage />} />
+          <Route path="/on-site-measurements" element={<OnSiteMeasurementsHubPage />} />
+          <Route path="/on-site-measurements/aluminum" element={<Navigate to="/on-site-measurements" replace />} />
+          <Route path="/on-site-measurements/carpentry" element={<Navigate to="/on-site-measurements" replace />} />
+          <Route path="/on-site-measurements/:sessionId" element={<OnSiteMeasurementsHubPage />} />
           <Route path="/production-workspace" element={<ProductionWorkspaceHubPage />} />
           <Route path="/upholstery" element={<Navigate to="/production-catalogs?view=upholstery-catalog" replace />} />
           <Route path="/carpentry" element={<Navigate to="/production-catalogs?view=carpentry-catalog" replace />} />

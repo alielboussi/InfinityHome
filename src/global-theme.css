@@ -418,6 +418,11 @@
   color: #6d28d9;
 }
 
+.production-tracking-card__dept--aluminum {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .production-tracking-section-heading--carpentry {
   color: #9a3412;
 }
@@ -428,6 +433,10 @@
 
 .production-tracking-section-heading--painting {
   color: #6d28d9;
+}
+
+.production-tracking-section-heading--aluminum {
+  color: #0369a1;
 }
 
 .production-tracking-card__timer-chip {

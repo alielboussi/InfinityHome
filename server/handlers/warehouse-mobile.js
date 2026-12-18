@@ -979,7 +979,7 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
       ensureInventoryRow: true,
     });
   } catch (mirrorErr) {
-    console.warn('[catalog-floor2-create-product] Floor 1 mirror failed:', mirrorErr?.message || mirrorErr);
+    throw new Error(mirrorErr?.message || 'Failed to add this product to Floor 1 with qty 0.');
   }
 
   const clientSource = carpentryWorkshop
@@ -2900,23 +2900,18 @@ async function opProductionPacketCreate(body, user) {
     }
 
     let portalCatalog = null;
-    if (!deferPortalCatalog) {
-      try {
-        const { autoSelectProductionPortalCatalog } = await import('../lib/productionPortalAutoSelect.js');
-        portalCatalog = await autoSelectProductionPortalCatalog(sb, assemblyId, {
-          clientSource,
-          portal_catalog: body.portal_catalog,
-          auto_portal_catalog: body.auto_portal_catalog,
-          initialQuantity: floor2SeedQty,
-          floor2_product_qty: floor2SeedQty,
-          userId: user?.id || user?.uid || null,
-        });
-      } catch (portalErr) {
-        console.warn('[warehouse-mobile] portal catalog auto-select failed:', portalErr?.message || portalErr);
-        portalCatalog = {
-          applied: null,
-          error: portalErr?.message || String(portalErr),
-        };
+    if (portalChannel === 'upholstery' || portalChannel === 'carpentry') {
+      const { autoSelectProductionPortalCatalog } = await import('../lib/productionPortalAutoSelect.js');
+      portalCatalog = await autoSelectProductionPortalCatalog(sb, assemblyId, {
+        clientSource,
+        portal_catalog: portalExplicit,
+        auto_portal_catalog: body.auto_portal_catalog,
+        initialQuantity: floor2SeedQty,
+        floor2_product_qty: floor2SeedQty,
+        userId: user?.id || user?.uid || null,
+      });
+      if (!portalCatalog?.floor2_added) {
+        throw new Error('Failed to add this product to Warehouse Floor 2.');
       }
     }
 
@@ -5995,6 +5990,12 @@ export default async function handler(req, res) {
         await assertAluminumWorkshopUser(user);
         const { upsertAluminumMeasurementSession } = await import('../lib/aluminumWorkshopOps.js');
         result = await upsertAluminumMeasurementSession(user, body);
+        break;
+      }
+      case 'aluminum-measurement-photo-upload': {
+        await assertAluminumWorkshopUser(user);
+        const { uploadAluminumMeasurementPhoto } = await import('../lib/aluminumWorkshopOps.js');
+        result = await uploadAluminumMeasurementPhoto(user, body);
         break;
       }
       case 'aluminum-measurement-submit': {

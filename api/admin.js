@@ -19,6 +19,7 @@ const HANDLER_LOADERS = {
   'warehouse-catalog-photo': () => import('../server/handlers/warehouse-catalog-photo.js'),
   'carpentry-catalog': () => import('../server/handlers/carpentry-catalog.js'),
   'upholstery-catalog': () => import('../server/handlers/upholstery-catalog.js'),
+  'aluminum-catalog': () => import('../server/handlers/aluminum-catalog.js'),
   'quote-production': () => import('../server/handlers/quote-production.js'),
 };
 

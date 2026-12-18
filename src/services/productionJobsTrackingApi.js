@@ -5,6 +5,7 @@ import { fetchUpholsteryProductionJobs } from './warehouseProductionApi';
 import {
   fetchCarpentryProductionJobs,
   fetchPaintingProductionJobs,
+  fetchProductionQuoteOrdersForRoute,
 } from './carpentryCatalogApi';
 
 function isUnknownOpError(message) {
@@ -14,10 +15,11 @@ function isUnknownOpError(message) {
 
 async function fetchProductionJobsTrackingFallback({ department, limit } = {}) {
   const cap = Math.min(500, Math.max(1, Number(limit) || 300));
-  const [upholstery, carpentryPayload, paintingPayload] = await Promise.all([
+  const [upholstery, carpentryPayload, paintingPayload, aluminumQuotes] = await Promise.all([
     fetchUpholsteryProductionJobs({ activeOnly: false }).catch(() => []),
     fetchCarpentryProductionJobs({ activeOnly: false, limit: cap }).catch(() => ({ jobs: [] })),
     fetchPaintingProductionJobs({ activeOnly: false, limit: cap }).catch(() => ({ jobs: [] })),
+    fetchProductionQuoteOrdersForRoute('aluminum').catch(() => []),
   ]);
   const carpentry = carpentryPayload?.jobs || [];
   const painting = paintingPayload?.jobs || [];
@@ -25,6 +27,7 @@ async function fetchProductionJobsTrackingFallback({ department, limit } = {}) {
     upholstery,
     carpentry,
     painting,
+    aluminum: aluminumQuotes,
     department,
   });
   return {

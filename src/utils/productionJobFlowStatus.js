@@ -6,6 +6,7 @@ const DEPARTMENT_LABELS = Object.freeze({
   upholstery: 'Upholstery',
   carpentry: 'Carpentry',
   painting: 'Painting',
+  aluminum: 'Aluminum',
 });
 
 export function productionDepartmentLabel(department) {
@@ -20,7 +21,7 @@ function deliveryAdminStage(meta) {
 
 /**
  * Flow status for a production job row (server metadata + timer status).
- * @param {'upholstery'|'carpentry'|'painting'} department
+ * @param {'upholstery'|'carpentry'|'painting'|'aluminum'} department
  * @param {object} job — raw or serialized; needs status + metadata
  */
 export function computeProductionFlowStatus(department, job) {
@@ -56,6 +57,7 @@ export function computeProductionFlowStatus(department, job) {
     if (dept === 'carpentry') return 'In Carpentry';
     if (dept === 'upholstery') return 'In Upholstery';
     if (dept === 'painting') return 'In Painting';
+    if (dept === 'aluminum') return 'In Aluminum';
     return 'In production';
   }
 
@@ -80,6 +82,7 @@ export const PRODUCTION_FLOW_STATUS_COLORS = Object.freeze({
   painting: '#7c3aed',
   carpentry: '#ea580c',
   upholstery: '#0d9488',
+  aluminum: '#0369a1',
   ready: '#16a34a',
   driver: '#d97706',
   delivered: '#16a34a',
@@ -100,6 +103,7 @@ export function productionFlowStatusTone(flowStatus) {
   if (s.includes('painting')) return 'painting';
   if (s.includes('carpentry')) return 'carpentry';
   if (s.includes('upholstery')) return 'upholstery';
+  if (s.includes('aluminum')) return 'aluminum';
   if (s.includes('completed')) return 'completed';
   return 'active';
 }

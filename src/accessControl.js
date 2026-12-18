@@ -32,6 +32,7 @@ export const HASSAN_AWAD = Object.freeze({
     '/warehouse-returns',
     '/warehouse-returns-trackage',
     '/warehouse-storage',
+    '/aluminum-measurements',
   ]),
   quotationerOnly: true,
   canManageLaybys: false,
@@ -646,7 +647,8 @@ export function isPathAllowed(user, path) {
   if (p === '/production-workspace' || p.startsWith('/production-workspace/')
     || p === '/production-catalogs' || p.startsWith('/production-catalogs/')
     || p === '/production-jobs' || p.startsWith('/production-jobs/')
-    || p === '/production-intake' || p.startsWith('/production-intake/')) {
+    || p === '/production-intake' || p.startsWith('/production-intake/')
+    || p === '/on-site-measurements' || p.startsWith('/on-site-measurements/')) {
     return canManageCatalog(user) || pathInAllow('/production');
   }
   if (p === '/reports' || p.startsWith('/reports/')) {

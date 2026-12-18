@@ -112,6 +112,7 @@ export const ProductionWorkspaceHubPage = lazyRoute(() => import('./hubs/Product
 export const ProductionCatalogsHubPage = lazyRoute(() => import('./hubs/ProductionCatalogsHubPage'));
 export const ProductionJobsHubPage = lazyRoute(() => import('./hubs/ProductionJobsHubPage'));
 export const ProductionIntakeHubPage = lazyRoute(() => import('./hubs/ProductionIntakeHubPage'));
+export const OnSiteMeasurementsHubPage = lazyRoute(() => import('./OnSiteMeasurementsHubPage'));
 export const ReportsHubPage = lazyRoute(() => import('./hubs/ReportsHubPage'));
 export const StockHistoryPage = lazyRoute(() => import('./StockHistoryPage'));
 export const ZeroStockLocationReset = lazyRoute(() => import('./ZeroStockLocationReset'));
@@ -123,6 +124,7 @@ export const ShowroomOrdersBoard = lazyRoute(() => import('./ShowroomOrdersBoard
 export const ShowroomOrderCreate = lazyRoute(() => import('./ShowroomOrderCreate.js'));
 export const HassanFloor2Page = lazyRoute(() => import('./HassanFloor2Page.js'));
 export const HassanFarmPage = lazyRoute(() => import('./HassanFarmPage.js'));
+export const AluminumMeasurementsPage = lazyRoute(() => import('./AluminumMeasurementsPage.js'));
 export const HassanOrderCreatePage = lazyRoute(() => import('./HassanOrderCreatePage.js'));
 export const UserActivityLog = lazyRoute(() => import('./UserActivityLog'));
 export const UserAccessManagement = lazyRoute(() => import('./UserAccessManagement'));
@@ -137,6 +139,7 @@ export const routePreloadByPath = {
   '/production-catalogs': () => ProductionCatalogsHubPage.preload(),
   '/production-jobs': () => ProductionJobsHubPage.preload(),
   '/production-intake': () => ProductionIntakeHubPage.preload(),
+  '/on-site-measurements': () => OnSiteMeasurementsHubPage.preload(),
   '/reports': () => ReportsHubPage.preload(),
   '/warehouse-products': () => WarehouseFloorsHubPage.preload(),
   '/upholstery': () => UpholsteryPage.preload(),

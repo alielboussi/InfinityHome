@@ -514,11 +514,6 @@ export const ALUMINUM_APP_SCREENS = Object.freeze([
     label: 'Measurements',
     description: 'On-site measurement sessions for Hassan',
   },
-  {
-    id: 'aluminum_push_settings',
-    label: 'Alert settings',
-    description: 'Aluminum push notification preferences',
-  },
 ]);
 
 export const PAINTING_APP_SCREENS = Object.freeze([

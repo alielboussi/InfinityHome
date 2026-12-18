@@ -201,7 +201,7 @@ export default function UserAccessManagement() {
         New mobile users are added when they sign in with <strong>Google</strong> on a warehouse mobile app. They appear
         in the list below after first sign-in — use <strong>Refresh</strong>, then set the{' '}
         <strong>Name</strong> column manually if needed, and set <strong>Catalog</strong>, <strong>Upholstery</strong>,{' '}
-        <strong>Carpentry</strong>, <strong>Painting</strong>, <strong>Delivery</strong>, or <strong>Orders</strong>{' '}
+        <strong>Carpentry</strong>, <strong>Painting</strong>, <strong>Aluminum</strong>, <strong>Delivery</strong>, or <strong>Orders</strong>{' '}
         permissions. <strong>Disable</strong> blocks sign-in until re-enabled. <strong>Remove</strong> permanently
         blocks that email on the portal and all mobile apps.
       </p>
@@ -307,7 +307,7 @@ export default function UserAccessManagement() {
                               if (next === 'catalog') {
                                 clearOtherEditors('warehouse');
                                 setMobileUserId(row.id);
-                              } else if (next === 'upholstery' || next === 'carpentry' || next === 'painting' || next === 'orders') {
+                              } else if (next === 'upholstery' || next === 'carpentry' || next === 'painting' || next === 'aluminum' || next === 'orders') {
                                 clearOtherEditors('upholstery');
                                 setUpholsteryFocusApp(next);
                                 setUpholsteryUserId(row.id);
@@ -324,6 +324,7 @@ export default function UserAccessManagement() {
                             <option value="upholstery">Upholstery</option>
                             <option value="carpentry">Carpentry</option>
                             <option value="painting">Painting</option>
+                            <option value="aluminum">Aluminum</option>
                             <option value="delivery">Delivery</option>
                             <option value="orders">Orders</option>
                           </select>

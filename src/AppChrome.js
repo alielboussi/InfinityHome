@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FaChevronDown, FaChevronUp } from 'react-icons/fa';
+import { FaArrowLeft, FaChevronDown, FaChevronUp } from 'react-icons/fa';
 import {
   getCurrentUser,
   getHomeDashboardPath,
@@ -65,6 +65,7 @@ const NAV_GROUPS = [
       { label: 'Catalogs', route: '/production-catalogs?view=upholstery-catalog', catalogOnly: true },
       { label: 'Jobs', route: '/production-jobs', catalogOnly: true },
       { label: 'Production intake', route: '/production-intake', catalogOnly: true },
+      { label: 'On Site Measurements', route: '/on-site-measurements', catalogOnly: true },
     ],
   },
   {
@@ -141,6 +142,8 @@ const TITLE_MAP = {
   '/production-catalogs': 'Catalogs',
   '/production-jobs': 'Jobs',
   '/production-intake': 'Production intake',
+  '/on-site-measurements': 'On Site Measurements',
+  '/aluminum-measurements': 'On Site Measurements',
   '/reports': 'Reports',
   '/warehouse-products': 'Floor 1',
   '/upholstery': 'Upholstery Products',
@@ -275,7 +278,17 @@ export default function AppChrome() {
     const warehouseStaffNav = !canManageCatalog(user) && !isHassanAwadUser(user);
     const staffGroupIds = ['overview', 'fulfillment', 'warehouse', 'inventory', 'stocktake'];
     const baseGroups = quotationerOnly
-      ? QUOTATIONER_ONLY_NAV_GROUPS
+      ? QUOTATIONER_ONLY_NAV_GROUPS.map((group) => (
+        group.id === 'quotationer'
+          ? {
+            ...group,
+            items: [
+              ...group.items,
+              { label: 'On Site Measurements', route: '/aluminum-measurements' },
+            ],
+          }
+          : group
+      ))
       : (warehouseStaffNav
         ? NAV_GROUPS.filter((g) => staffGroupIds.includes(g.id))
         : NAV_GROUPS);
@@ -301,12 +314,14 @@ export default function AppChrome() {
     const routes = visibleGroups.flatMap((group) => group.items.map((item) => item.route));
     if (homePath) routes.push(homePath);
     prefetchNavRoutesOnIdle(routes);
-    import('./utils/loadProductionPortalCatalogInputs').then((m) => {
-      m.prefetchPortalCatalogOnIdle();
-    }).catch(() => {});
-    import('./services/carpentryCatalogApi').then((m) => {
-      m.fetchFarmCatalogList({ forceFresh: false }).catch(() => {});
-    }).catch(() => {});
+    if (!quotationerOnly) {
+      import('./utils/loadProductionPortalCatalogInputs').then((m) => {
+        m.prefetchPortalCatalogOnIdle();
+      }).catch(() => {});
+      import('./services/carpentryCatalogApi').then((m) => {
+        m.fetchFarmCatalogList({ forceFresh: false }).catch(() => {});
+      }).catch(() => {});
+    }
   }, [visibleGroups, homePath]);
 
   if (isLogin || isPublicCount || isKioskStock || !user) return null;
@@ -362,6 +377,17 @@ export default function AppChrome() {
         </button>
       ) : null}
       <header className="ent-banner">
+        {path !== homePath && path !== '/dashboard' ? (
+          <button
+            type="button"
+            className="ent-back-btn portal-btn-back"
+            onClick={() => navigate(-1)}
+            title="Back"
+            aria-label="Back"
+          >
+            <FaArrowLeft aria-hidden />
+          </button>
+        ) : null}
         <h1 className="ent-banner-title">{title}</h1>
         <span className="ent-banner-spacer" aria-hidden="true" />
         <div className="ent-banner-actions">

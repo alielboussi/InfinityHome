@@ -3,6 +3,13 @@ import { newUuid } from './uuid.js';
 import { sectionTotalM2 } from '../../src/utils/aluminumMeasurementCalc.js';
 import { fetchCatalogForMobile } from './warehouseCatalogMobile.js';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import {
+  aluminumCatalogImageUrl,
+  aluminumCatalogSourceKind,
+  aluminumCatalogUom,
+  isAluminumCatalogSelected,
+  qtyForAluminumAssembly,
+} from '../../src/utils/aluminumCatalogView.js';
 import { allocateAluminumJobDocumentNumber } from './aluminumJobCompletionNumber.js';
 import { getLoginAccessRecord } from './loginAccess.js';
 
@@ -36,19 +43,72 @@ function qtyFromAssembly(row) {
 
 export async function listAluminumWarehouseStock(sb) {
   const catalog = await fetchCatalogForMobile(sb, { packetLoad: 'linked', includeColors: false });
-  const assemblies = (catalog.assemblies || catalog.products || []).map((row) => {
+  const assemblies = catalog.assemblies || catalog.products || [];
+  const selected = assemblies.filter((row) => isAluminumCatalogSelected(row));
+  const inventory = catalog.assemblyInventory || catalog.inventory || [];
+  const locations = catalog.locations || [];
+  const items = selected.map((row) => {
     const clean = stripPrices(row);
+    const qty = qtyForAluminumAssembly(clean, inventory, locations);
+    const fallback = qtyFromAssembly(clean);
     return {
       id: clean.id,
       name: clean.name || clean.turkish_name || '—',
       sku: clean.family_sku || clean.sku || '',
-      image_url: clean.image_url || clean.thumbnail_url || clean.cover_image_url || clean.photo_url || '',
-      qty: qtyFromAssembly(clean),
-      uom: clean.units_per_carton ? 'carton' : 'unit',
+      image_url: aluminumCatalogImageUrl(clean),
+      qty: qty > 0 ? qty : fallback,
+      uom: aluminumCatalogUom(clean),
+      source_kind: aluminumCatalogSourceKind(clean),
       location_id: WAREHOUSE_FACTORY_LOCATION_ID,
     };
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  return { items, location_id: WAREHOUSE_FACTORY_LOCATION_ID };
+}
+
+function sanitizeMeasurementImages(images) {
+  return (images || []).map((img) => {
+    const url = String(img?.url || img?.originalImageReference || '').trim();
+    const isRemote = /^https?:\/\//i.test(url);
+    return {
+      id: img?.id || img?.image_id,
+      url: isRemote ? url : '',
+      originalImageReference: isRemote ? url : '',
+      annotations: Array.isArray(img?.annotations) ? img.annotations : [],
+      quantity: Math.max(1, Number(img?.quantity) || 1),
+    };
+  }).filter((img) => img.url);
+}
+
+export async function uploadAluminumMeasurementPhoto(user, body) {
+  const db = getFirestore();
+  if (!db) throw new Error('Firebase admin not configured');
+  const sessionId = String(body.id || body.session_id || body.sessionId || '').trim();
+  if (!sessionId) throw new Error('session_id required');
+  const imageBase64 = String(body.image_base64 || body.imageBase64 || '').trim();
+  if (!imageBase64) throw new Error('Photo is required.');
+  if (imageBase64.length > 3_200_000) {
+    throw new Error('Photo is too large. Retake closer to the opening.');
+  }
+  const ref = db.collection(SESSIONS).doc(sessionId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new Error('Measurement session not found.');
+  if (snap.data()?.status === 'submitted') throw new Error('Measurement session already submitted.');
+
+  const { jpegBufferFromCatalogDirectUpload } = await import('./catalogDirectPhotoUpload.js');
+  const { firebaseStoragePublicUrl, uploadBufferToFirebaseStorage } = await import('./firebaseStorage.js');
+  const jpeg = await jpegBufferFromCatalogDirectUpload(imageBase64);
+  const imageId = newUuid();
+  const objectPath = `aluminum-measurements/${sessionId}/${imageId}.jpg`;
+  await uploadBufferToFirebaseStorage({
+    bucketFolder: 'productimages',
+    objectPath,
+    buffer: jpeg,
+    contentType: 'image/jpeg',
+    cacheControl: '86400',
   });
-  return { items: assemblies, location_id: WAREHOUSE_FACTORY_LOCATION_ID };
+  const publicUrl = firebaseStoragePublicUrl('productimages', objectPath);
+  if (!publicUrl) throw new Error('Failed to resolve public image URL.');
+  return { image_id: imageId, image_url: publicUrl, session_id: sessionId };
 }
 
 function recalcSession(session) {
@@ -92,12 +152,16 @@ export async function upsertAluminumMeasurementSession(user, body) {
   const alias = record?.mobile_display_name || record?.display_name || user?.full_name || user?.email || '';
   const draft = recalcSession({
     id,
-    title: String(body.title || '').trim() || 'Measurements',
-    project_reference: String(body.project_reference || body.projectReference || '').trim(),
+    title: String(body.title || body.project_reference || body.projectReference || '').trim() || 'Measurements',
+    project_reference: String(body.project_reference || body.projectReference || body.title || '').trim(),
+    notes: String(body.notes != null ? body.notes : (existing.exists ? existing.data()?.notes : '') || '').slice(0, 8000),
     quote_id: String(body.quote_id || body.quoteId || '').trim(),
     order_reference: String(body.order_reference || '').trim(),
-    images: Array.isArray(body.images) ? body.images : [],
+    images: sanitizeMeasurementImages(Array.isArray(body.images) ? body.images : []),
     sections: Array.isArray(body.sections) ? body.sections : [],
+    workshop: String(body.workshop || (existing.exists ? existing.data()?.workshop : '') || 'aluminum').toLowerCase() === 'carpentry'
+      ? 'carpentry'
+      : 'aluminum',
     status: 'draft',
     created_by_user_id: user?.id || user?.uid || null,
     created_by_alias: alias,
@@ -122,7 +186,8 @@ export async function submitAluminumMeasurementSession(user, body) {
   }
   const merged = recalcSession({
     ...current,
-    images: Array.isArray(body.images) ? body.images : current.images,
+    notes: body.notes != null ? String(body.notes).slice(0, 8000) : current.notes,
+    images: Array.isArray(body.images) ? sanitizeMeasurementImages(body.images) : current.images,
     sections: Array.isArray(body.sections) ? body.sections : current.sections,
   });
   if (!merged.sections.length) throw new Error('Add at least one measured section.');

@@ -4,10 +4,12 @@ import PortalHubBar from '../components/PortalHubBar';
 import { usePortalHubView } from '../hooks/usePortalHubView';
 import UpholsteryPage from '../UpholsteryPage';
 import CarpentryPage from '../CarpentryPage';
+import AluminumCatalogPage from '../AluminumCatalogPage';
 
 const CATALOG_OPTIONS = [
   { value: 'upholstery-catalog', label: 'Upholstery catalog' },
   { value: 'carpentry-catalog', label: 'Carpentry catalog' },
+  { value: 'aluminum-catalog', label: 'Aluminum catalog' },
 ];
 
 export default function ProductionCatalogsHubPage() {
@@ -20,6 +22,9 @@ export default function ProductionCatalogsHubPage() {
       break;
     case 'carpentry-catalog':
       body = <CarpentryPage embedInHub />;
+      break;
+    case 'aluminum-catalog':
+      body = <AluminumCatalogPage embedInHub />;
       break;
     default:
       return <Navigate to="/production-catalogs?view=upholstery-catalog" replace />;

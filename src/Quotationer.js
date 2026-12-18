@@ -914,7 +914,7 @@ function QuotationListView({ onBackHome, onOpenQuote, refreshKey, userId }) {
       const deptLabel = res.route === 'carpentry'
         ? 'Carpentry'
         : (res.route === 'aluminum' ? 'Aluminum' : 'Upholstery');
-      const waGroup = res.route === 'aluminum' ? 'Aluminum Production' : 'Factory New';
+      const waGroup = res.route === 'aluminum' ? 'Aluminum Orders' : 'Factory New';
       alert(
         res?.pdf_warning
           ? `Order sent to ${deptLabel} app. ${res.pdf_warning}`
@@ -2935,13 +2935,18 @@ function QuotesCustomersView({ onBackHome }) {
   );
 }
 
+const EMPTY_QUOTE_PRODUCT_FORM = { name: '', description: '', price: '', currency: 'K', unit_id: '' };
+
 function QuoteProductsView({ onBackHome }) {
   const tableCellStyle = { border: '1px solid #c9d3df', padding: '8px 10px' };
   const canDelete = canDeleteQuotationData(readLocalUser());
   const [units, setUnits] = React.useState([]);
   const [products, setProducts] = React.useState([]);
-  const [form, setForm] = React.useState({ name: '', description: '', price: '', currency: 'K', unit_id: '' });
+  const [form, setForm] = React.useState(() => ({ ...EMPTY_QUOTE_PRODUCT_FORM }));
   const [editingId, setEditingId] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
+  const [saveNotice, setSaveNotice] = React.useState('');
+  const [saveError, setSaveError] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [tableSearch, setTableSearch] = React.useState('');
   const [descDialogOpen, setDescDialogOpen] = React.useState(false);
@@ -3015,7 +3020,12 @@ function QuoteProductsView({ onBackHome }) {
 
   const save = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
+    if (saving) return;
     if (!form.name) return;
+    const wasEdit = Boolean(editingId);
+    setSaving(true);
+    setSaveNotice('');
+    setSaveError('');
     try {
       const payload = {
         name: form.name,
@@ -3026,18 +3036,28 @@ function QuoteProductsView({ onBackHome }) {
       if (editingId) {
         await fetchQuotationWrite('update-product', { id: editingId, ...payload });
       } else {
-        const created = await fetchQuotationWrite('create-product', payload);
-        const newId = created?.row?.id || created?.id;
-        if (newId) setEditingId(String(newId));
+        await fetchQuotationWrite('create-product', payload);
       }
       invalidateQuoteProductCatalogCache();
-      await fetchProducts(tableSearch);
+      setEditingId('');
+      setForm({ ...EMPTY_QUOTE_PRODUCT_FORM });
+      setDescDialogOpen(false);
+      setSaveNotice(wasEdit ? 'Product updated.' : 'Product added.');
+      try {
+        await fetchProducts(tableSearch);
+      } catch {
+        /* write already succeeded */
+      }
     } catch (e2) {
-      alert((editingId ? 'Update' : 'Save') + ' failed: ' + (e2.message || e2));
+      setSaveError((wasEdit ? 'Update' : 'Save') + ' failed: ' + (e2.message || e2));
+    } finally {
+      setSaving(false);
     }
   };
 
   const startEdit = (product, { openDescription = false } = {}) => {
+    setSaveNotice('');
+    setSaveError('');
     setEditingId(product.id);
     setForm({
       name: product.name || '',
@@ -3051,7 +3071,9 @@ function QuoteProductsView({ onBackHome }) {
 
   const cancelEdit = () => {
     setEditingId('');
-    setForm({ name: '', description: '', price: '', currency: 'K', unit_id: '' });
+    setForm({ ...EMPTY_QUOTE_PRODUCT_FORM });
+    setSaveError('');
+    setSaveNotice('');
   };
 
   const toggleActive = async (id, active) => {
@@ -3093,6 +3115,8 @@ function QuoteProductsView({ onBackHome }) {
         <h2 className="quotes-title" style={{ margin: 0 }}>Quote Products</h2>
       </div>
 
+      {saveNotice ? <div style={{ color: '#166534', marginBottom: 8 }}>{saveNotice}</div> : null}
+      {saveError ? <div style={{ color: '#c62828', marginBottom: 8 }}>{saveError}</div> : null}
       <form className="quotes-products-form-row" onSubmit={save}>
         <input
           className="quotes-field-5cm"
@@ -3152,8 +3176,8 @@ function QuoteProductsView({ onBackHome }) {
             </option>
           ))}
         </select>
-        <button className={`action-button quotes-submit-5cm ${ENT_BTN_PRIMARY}`} type="submit">
-          {editingId ? 'Save Changes' : 'Add'}
+        <button className={`action-button quotes-submit-5cm ${ENT_BTN_PRIMARY}`} type="submit" disabled={saving}>
+          {saving ? 'Saving…' : (editingId ? 'Save Changes' : 'Add')}
         </button>
         {editingId ? (
           <button type="button" className="danger-button quotes-submit-5cm" onClick={cancelEdit}>

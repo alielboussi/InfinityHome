@@ -78,10 +78,45 @@ export function jobToTrackingRow(department, job) {
 }
 
 /** Client merge when `production-jobs-tracking-list` is not deployed yet. */
+export function aluminumQuoteToTrackingRow(quote) {
+  const q = quote || {};
+  const status = String(q.status || q.timer_status || '').toLowerCase();
+  const completed = Boolean(q.completed_at);
+  const accepted = Boolean(q.accepted_at);
+  let timerStatus = 'ready';
+  if (completed) timerStatus = 'completed';
+  else if (status === 'paused') timerStatus = 'paused';
+  else if (accepted || status === 'running') timerStatus = 'running';
+  return {
+    id: `quote:${q.quote_id || q.id}`,
+    track_kind: q.showroom_order ? 'showroom_order' : 'quote_order',
+    quote_id: q.quote_id || q.id,
+    quote_number: q.quote_number || null,
+    department: 'aluminum',
+    department_label: productionDepartmentLabel('aluminum'),
+    product_name: q.quote_number || q.customer_name || 'Aluminum order',
+    product_sku: '',
+    product_qty: Math.max(1, Number(q.lines?.length) || 1),
+    timer_status: timerStatus,
+    flow_status: completed
+      ? 'Production complete'
+      : (accepted ? 'In Aluminum' : 'Awaiting Aluminum'),
+    accumulated_ms: 0,
+    elapsed_ms: 0,
+    started_at: q.accepted_at || q.sent_to_production_at || null,
+    completed_at: q.completed_at || null,
+    customer_name: q.customer_name || null,
+    customer_phone: q.customer_phone || null,
+    showroom_order: q.showroom_order === true,
+    customer_order: q.showroom_order !== true,
+  };
+}
+
 export function mergeProductionJobsTrackingClient({
   upholstery = [],
   carpentry = [],
   painting = [],
+  aluminum = [],
   department = null,
 } = {}) {
   const deptFilter = String(department || '').trim().toLowerCase();
@@ -107,10 +142,17 @@ export function mergeProductionJobsTrackingClient({
       merged.push(row);
     }
   }
+  if (!deptFilter || deptFilter === 'all' || deptFilter === 'aluminum') {
+    for (const job of aluminum) {
+      const row = aluminumQuoteToTrackingRow(job);
+      if (isProductionTrackingRowHidden(row)) continue;
+      merged.push(row);
+    }
+  }
 
   const jobs = collapseProductionTrackingDisplayRows(merged);
   return {
     jobs,
-    departments: ['upholstery', 'carpentry', 'painting'],
+    departments: ['upholstery', 'carpentry', 'painting', 'aluminum'],
   };
 }
