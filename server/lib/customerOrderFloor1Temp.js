@@ -65,10 +65,13 @@ async function findExistingCustomerOrderTempAssembly(sb, { quoteId, quotationIte
   const itemId = String(quotationItemId || '').trim();
   const { data, error } = await sb
     .from(ASSEMBLIES)
-    .select('id, name, family_sku, metadata')
-    .filter('metadata->>quote_id', 'eq', qid);
+    .select('id, name, family_sku, metadata');
   if (error || !data?.length) return null;
-  const rows = data.filter((row) => isCustomerOrderTempFloor1Meta(row.metadata));
+  const rows = data.filter((row) => {
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    if (String(meta.quote_id || '').trim() !== qid) return false;
+    return isCustomerOrderTempFloor1Meta(meta);
+  });
   if (!itemId) return rows[0] || null;
   const matched = rows.find((row) => {
     const m = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};

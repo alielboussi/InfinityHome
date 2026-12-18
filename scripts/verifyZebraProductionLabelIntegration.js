@@ -24,6 +24,10 @@ assert(read('server/lib/productionCompletionLabelPrint.js').includes('printProdu
 assert(read('server/lib/productionCompletionLabelPrint.js').includes('label_print_ledger'), 'idempotency ledger');
 assert(read('server/lib/productionLabelPrint.js').includes('labelKind'), 'enqueue respects label kind');
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('creditCustomerOrderTempFloor1'), 'temp Floor 1 credit + reuse');
+assert(
+  !read('server/lib/customerOrderFloor1Temp.js').includes(".filter('metadata"),
+  'Firebase sb has no PostgREST .filter(); match quote_id in JS',
+);
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('TEMP_CUSTOMER_FLOOR1'), 'temp labels use persisted SKU template');
 assert(read('server/lib/customerOrderFloor1Temp.js').includes('warehouse_packet_inventory'), 'temp Floor 1 credits packet stock before recompute');
 assert(read('server/lib/paintingProductionJobs.js').includes('carpentry_painting:'), 'carpentry partial → painting auto label');
