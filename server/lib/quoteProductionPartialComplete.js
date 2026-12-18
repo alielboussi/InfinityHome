@@ -764,13 +764,57 @@ export async function handoffQuoteLinePartialToPainting(sb, {
   return { ...painted, metadata: nextMeta };
 }
 
+function sliceDispositionForFinishDest(destination) {
+  const dest = String(destination || '').trim().toLowerCase();
+  if (dest === 'floor1' || dest === 'painting' || dest === 'delivery' || dest === 'floor2' || dest === 'labels') {
+    return dest;
+  }
+  return 'delivery';
+}
+
+/**
+ * End-order with no completed qty: treat remaining units as the full line qty
+ * instead of locking the card at 0/x and skipping delivery.
+ */
+export async function fillUnspecifiedQuoteLineQtyOnEnd(sb, quoteId, {
+  productionLineSet = null,
+  userId = null,
+  destination = 'delivery',
+} = {}) {
+  const qid = String(quoteId || '').trim();
+  if (!qid) throw new Error('quote_id required');
+  const routing = await getQuoteProductionRouting(sb, qid);
+  if (!routing) throw new Error('Quote routing not found');
+  const items = await loadQuoteItems(sb, qid);
+  let meta = routing.metadata && typeof routing.metadata === 'object' ? { ...routing.metadata } : {};
+  let lines = items.map((it) => buildProductionLineSummaryRow(it, meta));
+  const lineSet = normalizeProductionLineSet(productionLineSet);
+  if (lineSet) lines = filterLinesForProductionLineSet(lines, lineSet);
+  if (!lines.length) return meta;
+  const disposition = sliceDispositionForFinishDest(destination);
+  let changed = false;
+  for (const line of lines) {
+    const remaining = lineRemainingQty(line, meta);
+    if (remaining <= 0) continue;
+    const id = String(line?.id || '').trim();
+    if (!id) continue;
+    meta = applyPartialLineProgressPatch(meta, id, remaining, { userId });
+    meta = tagLastLineSliceDisposition(meta, id, disposition);
+    changed = true;
+  }
+  if (!changed) return meta;
+  const now = new Date().toISOString();
+  const { error } = await sb.from(ROUTING).update({
+    metadata: meta,
+    updated_at: now,
+  }).eq('quote_id', qid);
+  if (error) throw new Error(error.message || 'Failed to fill remaining quote qty');
+  return meta;
+}
+
 export async function assertQuoteReadyForFullComplete(sb, quoteId, { productionLineSet = null } = {}) {
   const routing = await getQuoteProductionRouting(sb, quoteId);
   const meta = routing?.metadata || {};
-  const progress = meta.line_progress && typeof meta.line_progress === 'object' ? meta.line_progress : {};
-  if (!Object.keys(progress).length) {
-    return;
-  }
   const items = await loadQuoteItems(sb, quoteId);
   let lines = items.map((it) => buildProductionLineSummaryRow(it, meta));
   const lineSet = normalizeProductionLineSet(productionLineSet);

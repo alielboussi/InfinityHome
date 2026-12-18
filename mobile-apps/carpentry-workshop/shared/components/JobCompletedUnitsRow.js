@@ -68,7 +68,11 @@ export default function JobCompletedUnitsRow({
         <Pressable
           style={[styles.unitConfirmBtn, disabled && styles.unitConfirmBtnDisabled]}
           disabled={disabled}
-          onPress={() => onApply?.(rowKey, parsed())}
+          onPress={() => {
+            const n = parsed();
+            const count = n < 1 && savedCount < 1 ? productQty : n;
+            onApply?.(rowKey, count);
+          }}
           accessibilityLabel={tUi('upholsteryCompletedItemsApply', locale)}
         >
           <MaterialCommunityIcons name="check-circle" size={46} color="#22c55e" />

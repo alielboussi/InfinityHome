@@ -853,7 +853,12 @@ export async function completeQuoteProductionOrder(sb, {
     || dest === 'floor1'
     || dest === 'labels'
     || dest === 'painting';
-  const { assertQuoteReadyForFullComplete } = await import('./quoteProductionPartialComplete.js');
+  const { assertQuoteReadyForFullComplete, fillUnspecifiedQuoteLineQtyOnEnd } = await import('./quoteProductionPartialComplete.js');
+  await fillUnspecifiedQuoteLineQtyOnEnd(sb, qid, {
+    productionLineSet: lineSet,
+    userId,
+    destination: dest,
+  });
   await assertQuoteReadyForFullComplete(sb, qid, { productionLineSet: lineSet });
   let run = await findActiveQuoteRun(sb, qid, lineSet);
   if (!run) {
@@ -919,11 +924,15 @@ export async function completeQuoteProductionOrder(sb, {
     routePatch.completed_at = now;
     routePatch.metadata = { ...routeMeta, production_locked: true };
   }
+  if (routePatch.metadata) {
+    routePatch.metadata = { ...routePatch.metadata, finish_destination: dest };
+  }
   const { error: routeDoneErr } = await sb.from(ROUTING).update(routePatch).eq('quote_id', qid);
   if (routeDoneErr) throw new Error(routeDoneErr.message || 'Failed to update routing completion');
   let floor1Credited = false;
   let floor1PendingApproval = false;
-  const finishQty = Math.max(1, Number(run.product_qty) || 1);
+  const orderedLineQty = summaryLines.reduce((n, line) => n + quoteLineOrderedQty(line), 0);
+  const finishQty = Math.max(1, orderedLineQty || Number(run.product_qty) || 1);
   const isCustomerOrder = routeMeta.customer_order === true;
   const { shouldCreditCustomerTempStock } = await import('./customerOrderFloor1Temp.js');
   const needsTempStock = shouldCreditCustomerTempStock(routeMeta, run.assembly_id);
@@ -1106,7 +1115,7 @@ export async function completeQuoteProductionOrder(sb, {
     }
   }
 
-  if ((routeName === 'upholstery' || routeName === 'carpentry') && !hadLineSlices) {
+  if ((routeName === 'upholstery' || routeName === 'carpentry' || routeName === 'aluminum') && !hadLineSlices) {
     try {
       const alias = producedBy || (await (async () => {
         const { resolveUpholsteryWhatsAppAlias } = await import('./upholsteryProductionWhatsAppNotify.js');
@@ -1130,6 +1139,14 @@ export async function completeQuoteProductionOrder(sb, {
           './carpentryProductionWhatsAppNotify.js'
         );
         queueCarpentryProductionWhatsApp({
+          ...payload,
+          orderSource: hassanOrderSourceFromMeta(routeMeta),
+        });
+      } else if (routeName === 'aluminum') {
+        const { queueAluminumProductionWhatsApp, hassanOrderSourceFromMeta } = await import(
+          './aluminumProductionWhatsAppNotify.js'
+        );
+        queueAluminumProductionWhatsApp({
           ...payload,
           orderSource: hassanOrderSourceFromMeta(routeMeta),
         });

@@ -11,6 +11,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 const send = read('src/services/sendQuoteOrderFlow.js');
 const routing = read('server/lib/quoteProductionRouting.js');
+const partial = read('server/lib/quoteProductionPartialComplete.js');
 const delivery = read('server/lib/warehouseDeliveryAdminQueue.js');
 const painting = read('server/lib/paintingProductionJobs.js');
 const carpJobsLib = read('server/lib/carpentryProductionJobs.js');
@@ -42,6 +43,8 @@ assert(
 assert(routing.includes('.not(\'sent_to_production_at\', \'is\', null)'), 'workshop list requires sent_to_production_at');
 assert(routing.includes('Already sent to production'), 'send must refuse duplicates');
 assert(routing.includes('assertCarpentryQuoteFinishDestination'), 'carpentry must reject Floor 1 complete');
+assert(routing.includes('fillUnspecifiedQuoteLineQtyOnEnd'), 'End without qty must fill remaining line qty');
+assert(partial.includes('fillUnspecifiedQuoteLineQtyOnEnd'), 'partial complete fills remaining qty on End');
 assert(routing.includes('quote.quote_number'), 'send must stamp quotations.quote_number');
 assert(routing.includes('buildProductionLineSummaryRow'), 'send/list must use quotation_items line rows');
 assert(routing.includes('contactByCustomerId'), 'workshop list must hydrate customers table');
