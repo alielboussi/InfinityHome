@@ -1072,7 +1072,7 @@ export async function catalogFarmList(sb) {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
     const catalogImage = farmImageUrl(asm || row);
-    const wipImage = readWarehouseFloor2WipImageUrl(asm || row);
+    const wipImage = warehouseAssemblyFloor2WipImageUrl(asm || row);
     const categoryId = asm?.category_id || row.category_id || null;
     const qty_by_location = {};
     for (const wh of warehouses) {
