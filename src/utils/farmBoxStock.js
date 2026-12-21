@@ -83,21 +83,43 @@ export function farmBoxStockLabel(storedQty, unitsPerCarton) {
   return formatWarehouseBoxAndUnitStock(units, per);
 }
 
+/**
+ * Operator qty = boxes when boxed.
+ * Debit source that many boxes (as stored boxes, or as finished units).
+ * Credit dest Total Qty = Box Qty × Unit / Box.
+ */
+export function farmSourceDebitDestinationCredit(assembly, cartQty, peers, storedQty) {
+  const split = farmDeliveryBoxesAndPieces(assembly, cartQty, peers);
+  const boxed = split.unitsPerCarton > 1;
+  const creditUnits = boxed ? split.pieces : split.pieces;
+  const have = Math.max(0, Math.floor(Number(storedQty) || 0));
+  const storedAsBoxes = boxed && have > 0 && have % split.unitsPerCarton !== 0;
+  const debitQty = boxed
+    ? (storedAsBoxes ? split.boxes : creditUnits)
+    : Math.max(0, Math.floor(Number(cartQty) || 0));
+  return {
+    split,
+    boxed,
+    boxes: split.boxes,
+    unitsPerCarton: split.unitsPerCarton,
+    debitQty,
+    creditUnits,
+  };
+}
+
 export function farmBoxesToFinishedUnits(boxCount, unitsPerCarton) {
   return finishedUnitsFromBoxCount(boxCount, unitsPerCarton);
 }
 
 /**
- * Cart qty may be boxes (2) or already pieces (72). For box products, always return pieces + box count.
+ * Operator qty is always Box Qty when units/box > 1.
+ * 2 boxes × 2 units/box → { boxes: 2, pieces: 4 }.
  */
 export function farmDeliveryBoxesAndPieces(assembly, cartQty, peers = []) {
   const per = resolveFarmUnitsPerCarton(assembly, peers);
   const q = Math.max(0, Math.floor(Number(cartQty) || 0));
   if (per <= 1 || q < 1) {
     return { unitsPerCarton: Math.max(1, per), boxes: q, pieces: q };
-  }
-  if (q % per === 0) {
-    return { unitsPerCarton: per, boxes: q / per, pieces: q };
   }
   return {
     unitsPerCarton: per,
