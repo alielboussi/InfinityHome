@@ -2,6 +2,7 @@ import {
   movePacketsForDeliveryReceive,
   moveAssembliesForDeliveryReceive,
   moveReturnShipmentAssembliesToKitwe,
+  restoreSourceStockForDeliveryLines,
   syncWarehouseStockAfterDeliveryReceive,
   deliveryEntryFinishedUnit,
 } from './warehouseDeliveryAcceptStock.js';
@@ -15,6 +16,7 @@ import {
 import {
   warehouseDeliveryReceiverTickRows,
   deliveryEntrySentToCustomer,
+  deliveryEntryReturnedToSource,
   deliveryEntrySkipKitweRetailCatalog,
   WAREHOUSE_FROM_LOCATION_ID,
   WAREHOUSE_TO_LOCATION_ID,
@@ -113,6 +115,7 @@ export async function finalizeWarehouseDeliverySession(sb, session, {
     lines
       .filter(entryReceived)
       .filter((line) => !deliveryEntrySentToCustomer(line))
+      .filter((line) => !deliveryEntryReturnedToSource(line))
       .filter((line) => !deliveryEntrySkipKitweRetailCatalog(line, session))
       .map((line) => String(line.metadata?.assembly_id || '').trim())
       .filter(Boolean),
@@ -223,7 +226,7 @@ export async function acceptWarehouseDeliveryServer(sb, sessionId, { acceptedBy,
 
   const receivable = lines.filter(entryReceivable);
   const toReceive = receivable.filter(
-    (e) => entryReceiverChecked(e) && !entryReceived(e),
+    (e) => entryReceiverChecked(e) && !entryReceived(e) && !deliveryEntryReturnedToSource(e),
   );
 
   const now = new Date().toISOString();
@@ -311,6 +314,77 @@ export async function acceptWarehouseDeliveryServer(sb, sessionId, { acceptedBy,
   }
 
   return finalizeResult;
+}
+
+/**
+ * Hassan: ticked lines go back to the location they were deducted from (not Kitwe).
+ * Unticked lines stay open for a later Accept into Kitwe.
+ */
+export async function returnWarehouseDeliveryCheckedLinesToSource(sb, sessionId, {
+  acceptedBy,
+  acceptedByEmail,
+} = {}) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) throw new Error('session_id is required');
+
+  const { data: session } = await sb.from('warehouse_delivery_sessions').select('*').eq('id', sid).maybeSingle();
+  if (!session) throw new Error('Delivery session not found.');
+  const status = String(session.status || '').toLowerCase();
+  if (status !== 'submitted' && status !== 'pending' && status !== 'partially_received') {
+    throw new Error('Delivery is not awaiting acceptance.');
+  }
+  if (session.metadata?.is_return_shipment === true) {
+    throw new Error('Return-to-Kitwe shipments cannot be sent back to factory from this screen.');
+  }
+
+  const { data: entries, error: entErr } = await sb
+    .from('warehouse_delivery_entries')
+    .select('*')
+    .eq('session_id', sid);
+  if (entErr) throw new Error(entErr.message || 'Failed to load delivery lines');
+  const lines = entries || [];
+  const toReturn = lines.filter(
+    (e) => entryReceivable(e)
+      && entryReceiverChecked(e)
+      && !entryReceived(e)
+      && !deliveryEntryReturnedToSource(e),
+  );
+  if (!toReturn.length) {
+    throw new Error('Tick at least one item to return to the factory, then tap Return.');
+  }
+
+  const now = new Date().toISOString();
+  const fromLocationId = session.from_location || WAREHOUSE_FROM_LOCATION_ID;
+  await restoreSourceStockForDeliveryLines(sb, toReturn, { fromLocationId });
+
+  for (const line of toReturn) {
+    const fromLoc = String(line.metadata?.stock_deduct_location_id || fromLocationId).trim() || fromLocationId;
+    const metadata = {
+      ...(line.metadata || {}),
+      returned_to_source: true,
+      returned_to_source_at: now,
+      returned_to_source_by_email: acceptedByEmail || null,
+      return_credit_location_id: fromLoc,
+      source_stock_restored_at: now,
+      received_at: now,
+      received_by_email: acceptedByEmail || null,
+      received_as_factory_return: true,
+    };
+    await sb.from('warehouse_delivery_entries').update({
+      metadata,
+      returned_to_source: true,
+    }).eq('id', line.id);
+    line.metadata = metadata;
+    line.returned_to_source = true;
+  }
+
+  return finalizeWarehouseDeliverySession(sb, session, {
+    acceptedBy,
+    acceptedByEmail,
+    now,
+    receivedLineCount: 0,
+    finalizedOnly: true,
+  });
 }
 
 export function deliveryEntryProgress(entries) {

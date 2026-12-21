@@ -30,7 +30,10 @@ import {
   loadQuoteOrderDisplayLookupForDeliveries,
 } from './quoteOrderDisplayName.js';
 import { getQuoteDisplayLines } from '../../src/utils/quoteOrderDisplayName.js';
-import { acceptWarehouseDeliveryServer } from './warehouseDeliveryAccept.js';
+import {
+  acceptWarehouseDeliveryServer,
+  returnWarehouseDeliveryCheckedLinesToSource,
+} from './warehouseDeliveryAccept.js';
 import {
   createWarehouseReturnOrder,
   listKitweReturnProductOptions,
@@ -561,6 +564,15 @@ export async function opOrdersDeliveryAccept(sb, body, user) {
   const sessionId = trim(body.session_id);
   if (!sessionId) throw new Error('session_id is required.');
   return acceptWarehouseDeliveryServer(sb, sessionId, {
+    acceptedBy: user?.id || null,
+    acceptedByEmail: user?.email || null,
+  });
+}
+
+export async function opOrdersDeliveryReturn(sb, body, user) {
+  const sessionId = trim(body.session_id);
+  if (!sessionId) throw new Error('session_id is required.');
+  return returnWarehouseDeliveryCheckedLinesToSource(sb, sessionId, {
     acceptedBy: user?.id || null,
     acceptedByEmail: user?.email || null,
   });

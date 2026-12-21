@@ -110,7 +110,10 @@ import {
   resolveSetComponentsForDelivery,
 } from '../../src/utils/warehouseDeliverySetPrint.js';
 import { isWarehouseSetAssembly } from '../../src/utils/warehouseCatalogHierarchy.js';
-import { acceptWarehouseDeliveryServer } from '../lib/warehouseDeliveryAccept.js';
+import {
+  acceptWarehouseDeliveryServer,
+  returnWarehouseDeliveryCheckedLinesToSource,
+} from '../lib/warehouseDeliveryAccept.js';
 import { cancelWarehouseDeliveryServer, deleteWarehouseDeliverySessionHard } from '../lib/cancelWarehouseDelivery.js';
 import { assertPacketStockAvailable, assertAssemblyStockAvailable } from '../lib/warehouseDeliveryStock.js';
 import {
@@ -5577,6 +5580,19 @@ async function opDeliveryAccept(body, user) {
   return result;
 }
 
+async function opDeliveryReceiverReturn(body, user) {
+  if (!canWarehouseDeliveryReceiverActions(user)) {
+    const err = new Error('Only Hassan can return delivery items to factory stock.');
+    err.status = 403;
+    throw err;
+  }
+  const sessionId = String(body.session_id || '');
+  return returnWarehouseDeliveryCheckedLinesToSource(getService(), sessionId, {
+    acceptedBy: user?.id || WAREHOUSE_ACCEPT_USER_ID,
+    acceptedByEmail: user?.email || null,
+  });
+}
+
 async function opDeliveryQuoteOrderNames(body, user) {
   if (!canWarehouseDeliveryReceiverActions(user)) {
     const err = new Error('Only Hassan or catalog admin can load delivery quote names.');
@@ -5896,6 +5912,9 @@ export default async function handler(req, res) {
       case 'delivery-accept':
         result = await opDeliveryAccept(body, user);
         break;
+      case 'delivery-receiver-return':
+        result = await opDeliveryReceiverReturn(body, user);
+        break;
       case 'delivery-quote-order-names':
         result = await opDeliveryQuoteOrderNames(body, user);
         break;
@@ -6185,6 +6204,12 @@ export default async function handler(req, res) {
         result = await withOrdersApp(user, async (sb) => {
           const { opOrdersDeliveryAccept } = await import('../lib/ordersAppMobile.js');
           return opOrdersDeliveryAccept(sb, body, user);
+        });
+        break;
+      case 'orders-delivery-return':
+        result = await withOrdersApp(user, async (sb) => {
+          const { opOrdersDeliveryReturn } = await import('../lib/ordersAppMobile.js');
+          return opOrdersDeliveryReturn(sb, body, user);
         });
         break;
       case 'orders-return-products-list':

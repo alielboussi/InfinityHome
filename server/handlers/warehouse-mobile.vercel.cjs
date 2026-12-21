@@ -29455,15 +29455,6 @@ async function returnWarehouseDeliveryCheckedLinesToSource(sb, sessionId, {
     line.metadata = metadata;
     line.returned_to_source = true;
   }
-  try {
-    const { ensureFollowUpCasesForReturnedDeliveryLines: ensureFollowUpCasesForReturnedDeliveryLines2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
-    await ensureFollowUpCasesForReturnedDeliveryLines2(sb, session, toReturn, {
-      email: acceptedByEmail,
-      id: acceptedBy
-    });
-  } catch (err) {
-    console.warn("[follow-up] delivery return cases:", err?.message || err);
-  }
   return finalizeWarehouseDeliverySession(sb, session, {
     acceptedBy,
     acceptedByEmail,
@@ -48832,6 +48823,18 @@ async function opDeliveryAccept(body, user) {
   });
   return result;
 }
+async function opDeliveryReceiverReturn(body, user) {
+  if (!canWarehouseDeliveryReceiverActions(user)) {
+    const err = new Error("Only Hassan can return delivery items to factory stock.");
+    err.status = 403;
+    throw err;
+  }
+  const sessionId = String(body.session_id || "");
+  return returnWarehouseDeliveryCheckedLinesToSource(getService2(), sessionId, {
+    acceptedBy: user?.id || WAREHOUSE_ACCEPT_USER_ID,
+    acceptedByEmail: user?.email || null
+  });
+}
 async function opDeliveryQuoteOrderNames(body, user) {
   if (!canWarehouseDeliveryReceiverActions(user)) {
     const err = new Error("Only Hassan or catalog admin can load delivery quote names.");
@@ -49117,6 +49120,9 @@ async function handler2(req, res) {
         break;
       case "delivery-accept":
         result = await opDeliveryAccept(body, user);
+        break;
+      case "delivery-receiver-return":
+        result = await opDeliveryReceiverReturn(body, user);
         break;
       case "delivery-quote-order-names":
         result = await opDeliveryQuoteOrderNames(body, user);
@@ -49407,6 +49413,12 @@ async function handler2(req, res) {
         result = await withOrdersApp(user, async (sb) => {
           const { opOrdersDeliveryAccept: opOrdersDeliveryAccept2 } = await Promise.resolve().then(() => (init_ordersAppMobile(), ordersAppMobile_exports));
           return opOrdersDeliveryAccept2(sb, body, user);
+        });
+        break;
+      case "orders-delivery-return":
+        result = await withOrdersApp(user, async (sb) => {
+          const { opOrdersDeliveryReturn: opOrdersDeliveryReturn2 } = await Promise.resolve().then(() => (init_ordersAppMobile(), ordersAppMobile_exports));
+          return opOrdersDeliveryReturn2(sb, body, user);
         });
         break;
       case "orders-return-products-list":
