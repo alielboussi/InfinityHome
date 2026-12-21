@@ -9,6 +9,13 @@ import {
   openWarehouseProductionLabelPdfPreview,
 } from '../utils/warehouseProductionLabelPdf';
 
+function normalizeLabelPngBase64(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^data:image\/png;base64,/i, '')
+    .replace(/\s+/g, '');
+}
+
 /**
  * @param {{ name: string, sku: string, defaultCopies?: number }} item
  */
@@ -40,12 +47,38 @@ export default function WarehouseProductionLabelPrintDialog({
     const n = Math.max(1, Math.floor(Number(item?.defaultCopies) || 1));
     setCopies(n);
     setCopiesInput(String(n));
-    setBusy(false);
-    setError('');
     setWarning('');
-    setPreviewPng('');
     setDone(false);
-  }, [open, item?.defaultCopies, item?.color, name, sku]);
+    setPreviewPng('');
+    setError('');
+    if (!name || !sku) return undefined;
+    let cancelled = false;
+    setBusy(true);
+    (async () => {
+      try {
+        const prev = await fetchProductionLabelPreview({
+          name,
+          sku,
+          color,
+          boxUnitsPerCarton,
+          dimLength,
+          dimWidth,
+          dimHeight,
+          photoFloor,
+          catalogNumber,
+        });
+        if (cancelled) return;
+        const png = normalizeLabelPngBase64(prev?.label_preview_png_base64);
+        if (!png) throw new Error('Could not build label preview.');
+        setPreviewPng(png);
+      } catch (err) {
+        if (!cancelled) setError(err?.message || 'Could not build label preview.');
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open, item?.defaultCopies, item?.color, name, sku, color, boxUnitsPerCarton, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber]);
 
   if (!open) return null;
 
@@ -89,9 +122,10 @@ export default function WarehouseProductionLabelPrintDialog({
       let png = previewPng;
       if (!png) {
         const prev = await fetchProductionLabelPreview(labelPrintParams(printCopies));
-        png = prev?.label_preview_png_base64 || '';
+        png = normalizeLabelPngBase64(prev?.label_preview_png_base64);
         if (png) setPreviewPng(png);
       }
+      png = normalizeLabelPngBase64(png);
       if (!png) throw new Error('Could not build label preview.');
       openWarehouseProductionLabelPdfPreview(png, printCopies);
     } catch (err) {
@@ -110,9 +144,10 @@ export default function WarehouseProductionLabelPrintDialog({
       let png = previewPng;
       if (!png) {
         const prev = await fetchProductionLabelPreview(labelPrintParams(printCopies));
-        png = prev?.label_preview_png_base64 || '';
+        png = normalizeLabelPngBase64(prev?.label_preview_png_base64);
         if (png) setPreviewPng(png);
       }
+      png = normalizeLabelPngBase64(png);
       if (!png) throw new Error('Could not build label preview.');
       downloadWarehouseProductionLabelPdf(png, printCopies, safePdfFilename());
     } catch (err) {
@@ -130,7 +165,8 @@ export default function WarehouseProductionLabelPrintDialog({
     setWarning('');
     try {
       const result = await printWarehouseProductionLabel(labelPrintParams(printCopies));
-      setPreviewPng(result.labelPreviewPngBase64 || '');
+      const printedPng = normalizeLabelPngBase64(result.labelPreviewPngBase64);
+      if (printedPng) setPreviewPng(printedPng);
       setWarning(String(result.labelPrintWarning || '').trim());
       setDone(true);
     } catch (err) {
@@ -234,16 +270,20 @@ export default function WarehouseProductionLabelPrintDialog({
           </div>
         </div>
 
-        {previewPng ? (
-          <div className="warehouse-label-print-modal__preview">
-            <p className="warehouse-label-print-modal__preview-caption">Preview (actual label size 80 × 68 mm)</p>
+        <div className="warehouse-label-print-modal__preview">
+          <p className="warehouse-label-print-modal__preview-caption">Preview of 1 label (80 × 68 mm)</p>
+          {previewPng ? (
             <img
               className="warehouse-label-print-modal__preview-img"
               src={`data:image/png;base64,${previewPng}`}
               alt="Label preview at 80 by 68 millimetres"
             />
-          </div>
-        ) : null}
+          ) : (
+            <p className="warehouse-label-print-modal__preview-caption">
+              {busy ? 'Loading preview…' : 'Preview unavailable.'}
+            </p>
+          )}
+        </div>
 
         {error ? (
           <p className="warehouse-label-print-modal__error" role="alert">{error}</p>

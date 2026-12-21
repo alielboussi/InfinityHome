@@ -2,17 +2,32 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-/** Bundled next to this module so Vercel traces the TTF into warehouse-mobile. */
-const BUNDLED_FONT = fileURLToPath(new URL('./fonts/DejaVuSans.ttf', import.meta.url));
+function bundledFontFromImportMeta() {
+  try {
+    const meta = typeof import.meta?.url === 'string' ? import.meta.url.trim() : '';
+    if (!meta) return '';
+    if (/^[a-z][a-z0-9+.-]*:/i.test(meta)) {
+      return fileURLToPath(new URL('./fonts/DejaVuSans.ttf', meta));
+    }
+    return path.join(path.dirname(meta), 'fonts', 'DejaVuSans.ttf');
+  } catch {
+    return '';
+  }
+}
 
+/** DejaVu Sans for label PNG previews. Never throws — Vercel import.meta.url is often not a file URL. */
 export function dejavuSansFontPath() {
   const candidates = [
-    BUNDLED_FONT,
+    bundledFontFromImportMeta(),
     path.join(process.cwd(), 'server', 'lib', 'fonts', 'DejaVuSans.ttf'),
     path.join(process.cwd(), 'node_modules', 'dejavu-fonts-ttf', 'ttf', 'DejaVuSans.ttf'),
-  ];
+  ].filter(Boolean);
   for (const file of candidates) {
-    if (file && fs.existsSync(file)) return file;
+    try {
+      if (fs.existsSync(file)) return file;
+    } catch {
+      /* skip */
+    }
   }
-  return BUNDLED_FONT;
+  return candidates[0] || '';
 }

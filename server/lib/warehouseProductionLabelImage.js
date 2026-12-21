@@ -119,10 +119,11 @@ async function makeQrPng(text, sizePx) {
 
 function rasterizeLabelSvg(textSvg) {
   const fontFile = dejavuSansFontPath();
+  const fontFiles = fontFile ? [fontFile] : [];
   const resvg = new Resvg(textSvg, {
     fitTo: { mode: 'width', value: W },
     font: {
-      fontFiles: [fontFile],
+      fontFiles,
       loadSystemFonts: true,
       defaultFontFamily: 'DejaVu Sans',
     },
