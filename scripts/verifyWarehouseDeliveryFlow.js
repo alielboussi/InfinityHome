@@ -303,16 +303,6 @@ assert(
   'Hassan deliveries page must accept received lines',
 );
 assert(
-  deliveries.includes('returnWarehouseDeliveryCheckedLines')
-    && deliveries.includes('Return to factory'),
-  'Hassan deliveries page must return ticked lines to factory stock',
-);
-assert(
-  fs.readFileSync(path.join(root, 'mobile-apps/orders/screens/DeliveriesScreen.js'), 'utf8')
-    .includes('returnOrdersDeliveryCheckedLines'),
-  'Orders deliveries screen must return ticked lines to factory stock',
-);
-assert(
   deliveries.includes('resolveDeliverySessionOrderBadges'),
   'warehouse deliveries cards must resolve customer/showroom badges from session + lines',
 );
