@@ -141,7 +141,7 @@ export default function WarehouseAssemblyInlineSpecs({
     return (
       <div className="warehouse-assembly-card__specs">
         <div className="warehouse-inline-spec warehouse-inline-spec--locked">
-          <span className="warehouse-inline-spec__label">Dimensions:</span>
+          <span className="warehouse-inline-spec__label">Dimension:</span>
           <span
             className="warehouse-inline-spec__value"
             title="Summed from component L × W × H (cm) × qty per set"
@@ -150,7 +150,7 @@ export default function WarehouseAssemblyInlineSpecs({
           </span>
         </div>
         <div className="warehouse-inline-spec warehouse-inline-spec--locked">
-          <span className="warehouse-inline-spec__label">Total volume (m³):</span>
+          <span className="warehouse-inline-spec__label">Total m³:</span>
           <span
             className="warehouse-inline-spec__value warehouse-inline-spec__value--calc"
             title={volumeTitle}
@@ -171,12 +171,12 @@ export default function WarehouseAssemblyInlineSpecs({
     return (
       <div className="warehouse-assembly-card__specs">
         <div className="warehouse-inline-spec">
-          <span className="warehouse-inline-spec__label">Dimensions:</span>
+          <span className="warehouse-inline-spec__label">Dimension:</span>
           <span className="warehouse-inline-spec__value">{dimDisplay}</span>
         </div>
         <div className="warehouse-inline-spec warehouse-inline-spec--locked">
           <span className="warehouse-inline-spec__label">
-            {assemblyStockQty(stockQty) > 0 ? 'Total volume (m³):' : 'Unit volume (m³):'}
+            {assemblyStockQty(stockQty) > 0 ? 'Total m³:' : 'Unit m³:'}
           </span>
           <span className="warehouse-inline-spec__value">
             <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} stockQty={stockQty} />
@@ -210,7 +210,7 @@ export default function WarehouseAssemblyInlineSpecs({
   return (
     <div className="warehouse-assembly-card__specs">
       <div className="warehouse-inline-spec warehouse-inline-spec--edit">
-        <span className="warehouse-inline-spec__label">Dimensions (cm):</span>
+        <span className="warehouse-inline-spec__label">Dimension:</span>
         <span className="warehouse-inline-spec__dims">
           {dimInput(dimL, setDimL, 'L', 'Length cm')}
           <span className="warehouse-inline-spec__sep" aria-hidden>×</span>
@@ -221,7 +221,7 @@ export default function WarehouseAssemblyInlineSpecs({
       </div>
       <div className="warehouse-inline-spec warehouse-inline-spec--locked">
         <span className="warehouse-inline-spec__label">
-          {assemblyStockQty(stockQty) > 0 ? 'Total volume (m³):' : 'Unit volume (m³):'}
+          {assemblyStockQty(stockQty) > 0 ? 'Total m³:' : 'Unit m³:'}
         </span>
         <span
           className="warehouse-inline-spec__value warehouse-inline-spec__value--calc"

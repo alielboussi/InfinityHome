@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Image, Platform, StyleSheet, View } from 'react-native';
 import { theme } from './theme';
 
+const naturalSizeByUri = new Map();
+
 /**
  * Square white cell. Android Fresco ignores resizeMode contain for RGBA PNGs
  * (Black Cherry is 540×540 color-type 6) and draws the bitmap 1:1 top-left,
@@ -13,16 +15,29 @@ export default function CatalogUniformThumb({ uri, style }) {
   const [nat, setNat] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
+    if (!src) {
+      setNat({ w: 0, h: 0 });
+      return undefined;
+    }
+    const cached = naturalSizeByUri.get(src);
+    if (cached) {
+      setNat(cached);
+      return undefined;
+    }
     setNat({ w: 0, h: 0 });
-    if (!src) return undefined;
     let cancelled = false;
     Image.getSize(
       src,
       (w, h) => {
-        if (!cancelled && w > 0 && h > 0) setNat({ w, h });
+        if (!(w > 0 && h > 0)) return;
+        const next = { w, h };
+        naturalSizeByUri.set(src, next);
+        if (!cancelled) setNat(next);
       },
       () => {
-        if (!cancelled) setNat({ w: 1, h: 1 });
+        const next = { w: 1, h: 1 };
+        naturalSizeByUri.set(src, next);
+        if (!cancelled) setNat(next);
       },
     );
     return () => {

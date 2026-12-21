@@ -1,57 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-function catalogLowMemoryDevice() {
-  return Boolean(globalThis.__INFINITY_LOW_MEMORY_DEVICE__);
-}
-
-/** RN 0.88+ — InteractionManager removed from core. */
-function deferAfterUiIdle(fn) {
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(() => fn(), { timeout: 400 });
-    return () => {
-      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(id);
-    };
-  }
-  const t = setTimeout(fn, 0);
-  return () => clearTimeout(t);
-}
-
-/** Mount on first visit; after idle, warm the rest so the next tab is already in memory. */
-export function useCatalogKeepAliveIds(activeId, candidateIds) {
-  const idsKey = (candidateIds || []).map((id) => String(id ?? '')).join('\0');
-  const ids = useMemo(
-    () => [...new Set(idsKey ? idsKey.split('\0') : [])],
-    [idsKey],
-  );
+/** Mount the active tab plus the last visited one — never pre-warm every warehouse/floor list. */
+export function useCatalogKeepAliveIds(activeId) {
   const active = String(activeId ?? '');
+  const prevActiveRef = useRef(active);
   const [mounted, setMounted] = useState(() => new Set([active]));
 
   useEffect(() => {
-    setMounted((prev) => {
-      if (prev.has(active)) return prev;
-      const next = new Set(prev);
-      next.add(active);
+    setMounted(() => {
+      const next = new Set([active]);
+      const prev = String(prevActiveRef.current ?? '');
+      if (prev && prev !== active) next.add(prev);
+      prevActiveRef.current = active;
       return next;
     });
   }, [active]);
-
-  useEffect(() => {
-    if (catalogLowMemoryDevice()) return undefined;
-    let cancelled = false;
-    const cancelIdle = deferAfterUiIdle(() => {
-      if (cancelled) return;
-      setMounted((prev) => {
-        const next = new Set(prev);
-        ids.forEach((id) => next.add(id));
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-      cancelIdle();
-    };
-  }, [ids]);
 
   return mounted;
 }

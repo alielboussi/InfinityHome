@@ -66,6 +66,21 @@ export function formatAssemblyVolumeLine(assembly, stockQty) {
   return `${amount} m³`;
 }
 
+export function productGridDimensionLabel(dimsText) {
+  const d = String(dimsText || '').trim();
+  if (!d) return 'Dimension: —';
+  if (/^dimension/i.test(d)) return d;
+  return `Dimension: ${d}`;
+}
+
+export function productGridVolumeLabel(volumeText) {
+  const raw = String(volumeText || '').trim();
+  if (!raw) return 'Total m³: —';
+  if (/^total m/i.test(raw)) return raw;
+  const num = raw.replace(/\s*m³\s*$/i, '').trim();
+  return `Total m³: ${num || '—'}`;
+}
+
 /** Boxed farm / Floor 1 / Floor 2: L×W×H × boxes when pcs/box applies. */
 export function warehouseDimensionVolumeQty(assembly, storedQty, peers = []) {
   return farmDimensionVolumeQty(assembly, storedQty, peers);

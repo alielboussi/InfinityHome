@@ -63,3 +63,18 @@ export function formatAssemblyVolume(assembly, stockQty) {
   if (display == null) return '';
   return `${display} m³`;
 }
+
+export function productGridDimensionLabel(dimsText) {
+  const d = String(dimsText || '').trim();
+  if (!d) return 'Dimension: —';
+  if (/^dimension/i.test(d)) return d;
+  return `Dimension: ${d}`;
+}
+
+export function productGridVolumeLabel(volumeText) {
+  const raw = String(volumeText || '').trim();
+  if (!raw) return 'Total m³: —';
+  if (/^total m/i.test(raw)) return raw;
+  const num = raw.replace(/\s*m³\s*$/i, '').trim();
+  return `Total m³: ${num || '—'}`;
+}

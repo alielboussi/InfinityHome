@@ -16,6 +16,8 @@ import {
   isFarmCatalogAssembly,
   isFarmProductListedAtWarehouse,
 } from './utils/farmWarehouseCatalogView';
+import { isWarehouseSetAssembly } from './utils/warehouseCatalogHierarchy';
+import { shouldShowFarmWarehouseSetAwareRow } from './utils/farmWarehouseSetDisplay';
 import {
   assembliesWithMatchingSkuFromList,
   overlaySkuFamilyIdentity,
@@ -76,10 +78,10 @@ import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSp
 import {
   farmBoxesToFinishedUnits,
   farmInventoryBoxCount,
-  farmBoxStockLabel,
   farmDimensionVolumeQty,
   resolveFarmUnitsPerCarton,
 } from './utils/farmBoxStock';
+import WarehouseBoxedStockPanel from './components/WarehouseBoxedStockPanel';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
 import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprintAllSummary';
@@ -104,6 +106,15 @@ function farmOnHandQty(row) {
 
 function qtyAtLocation(row, locId) {
   const lid = String(locId || '').trim();
+  if (row?.set_component === true) {
+    const leftover = lid
+      ? Math.max(0, Math.floor(Number(row?.leftover_by_location?.[lid]) || 0))
+      : Object.values(row?.leftover_by_location || {}).reduce(
+        (sum, n) => sum + Math.max(0, Math.floor(Number(n) || 0)),
+        0,
+      );
+    return leftover;
+  }
   const mapped = lid ? Math.max(0, Math.floor(Number(row?.qty_by_location?.[lid]) || 0)) : 0;
   if (mapped > 0) return mapped;
   if (!lid || lid === 'farm') return farmOnHandQty(row);
@@ -148,6 +159,7 @@ export default function FarmWarehouse1Page({
   const [loading, setLoading] = useState(!initialCatalog);
   const [error, setError] = useState('');
   const [rows, setRows] = useState([]);
+  const [farmSetComponentIds, setFarmSetComponentIds] = useState(() => new Set());
   const [assemblyById, setAssemblyById] = useState(() => buildAssemblyMapFromCatalog(initialCatalog));
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -338,6 +350,27 @@ export default function FarmWarehouse1Page({
         { qtyZero: qtyZeroActive },
       );
       const asm = assemblyById.get(aid);
+      const leftover = isAllWarehouses
+        ? Object.values(source?.leftover_by_location || {}).reduce(
+          (sum, n) => sum + Math.max(0, Math.floor(Number(n) || 0)),
+          0,
+        )
+        : Math.max(0, Math.floor(Number(source?.leftover_by_location?.[activeWarehouse.id]) || 0));
+      const setQty = isAllWarehouses
+        ? Object.values(source?.set_qty_by_location || source?.qty_by_location || {}).reduce(
+          (sum, n) => sum + Math.max(0, Math.floor(Number(n) || 0)),
+          0,
+        )
+        : Math.max(0, Math.floor(Number(
+          source?.set_qty_by_location?.[activeWarehouse.id]
+          ?? source?.qty_by_location?.[activeWarehouse.id],
+        ) || 0));
+      if (!shouldShowFarmWarehouseSetAwareRow(asm || source, {
+        setComponentIds: farmSetComponentIds,
+        leftoverQty: leftover,
+        setQty,
+        searchActive: Boolean(search.trim()),
+      })) return false;
       if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
       const name = String(asm?.name || source?.name || '').toLowerCase();
       const sku = String(asm?.family_sku || source?.family_sku || '').toLowerCase();
@@ -354,6 +387,7 @@ export default function FarmWarehouse1Page({
           ? normalizeFarmDeliveryRoutes(draft).length === 0
           : farmProductHasNoDeliveryRoutes({ ...asm, ...source });
         if (!noRoutes) return false;
+        return true;
       }
       if (listed) return true;
       return Boolean(q) && !qtyZeroActive;
@@ -372,6 +406,7 @@ export default function FarmWarehouse1Page({
     farmLocationId,
     qtyZeroActive,
     pinnedAssemblyIds,
+    farmSetComponentIds,
   ]);
 
   const rowsByAssemblyId = useMemo(() => {
@@ -711,14 +746,21 @@ export default function FarmWarehouse1Page({
         const id = String(row?.assembly_id || row?.id || '');
         if (!id) return;
         const prev = merged.get(id);
+        const isSet = isWarehouseSetAssembly({ ...prev, ...row });
+        const qty_by_location = isSet && prev?.qty_by_location
+          ? prev.qty_by_location
+          : (row.qty_by_location || prev?.qty_by_location || {});
         merged.set(id, {
           ...(prev || {}),
           ...row,
           id,
           assembly_id: id,
           farm_catalog: true,
-          qty_by_location: row.qty_by_location || prev?.qty_by_location || {},
-          grand_qty: grandOnHandQty(row),
+          leftover_by_location: prev?.leftover_by_location || row.leftover_by_location || {},
+          set_qty_by_location: prev?.set_qty_by_location || row.set_qty_by_location || {},
+          set_component: Boolean(prev?.set_component || row.set_component),
+          qty_by_location,
+          grand_qty: grandOnHandQty({ ...row, qty_by_location }),
         });
       });
       candidates = [...merged.values()];
@@ -746,7 +788,11 @@ export default function FarmWarehouse1Page({
           name: c.name || prev.name,
           family_sku: c.family_sku || prev.family_sku,
           category_id: c.category_id ?? prev.category_id,
-          image_url: farmImageUrl(c, assemblies) || farmImageUrl(prev, assemblies) || c.image_url || prev.image_url,
+          image_url: (
+            isWarehouseSetAssembly({ ...prev, ...c })
+              ? (c.image_url || prev.image_url || farmImageUrl(c, assemblies))
+              : (farmImageUrl(c, assemblies) || farmImageUrl(prev, assemblies) || c.image_url || prev.image_url)
+          ),
           farm_delivery_routes: mergedRoutes,
           metadata: farmCatalogMetadata({
             ...prevMeta,
@@ -795,6 +841,10 @@ export default function FarmWarehouse1Page({
         }
         return next;
       });
+      const fromPayload = Array.isArray(farmPayload?.set_component_ids)
+        ? farmPayload.set_component_ids
+        : nextRows.filter((row) => row.set_component).map((row) => row.assembly_id || row.id);
+      setFarmSetComponentIds(new Set((fromPayload || []).map((id) => String(id || '')).filter(Boolean)));
       setWarehouses(nextWarehouses.filter((w) => w?.id));
       setRows(nextRows);
       setAssemblyById(baseMap);
@@ -1078,44 +1128,33 @@ export default function FarmWarehouse1Page({
   const renderStockEditor = (aid, rowQty, asm, source) => {
     const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
     const boxDisplay = farmInventoryBoxCount(rowQty, per);
-    const stockText = farmBoxStockLabel(rowQty, per).text;
-    if (!canIncreaseFarmStock) {
-      return (
-        <span className="kitwe-catalog-product-row__stock-readonly" title={stockText}>
-          {per > 1 ? stockText : Math.max(0, Number(rowQty) || 0)}
-        </span>
-      );
-    }
-    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : boxDisplay;
     const isSaving = busyId === `row-${aid}`;
+    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : boxDisplay;
+    const saveBtn = canIncreaseFarmStock ? (
+      <button
+        type="button"
+        className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
+        disabled={isSaving || !activeWarehouse.id}
+        onClick={() => handleSaveFarmRow(aid, asm, source)}
+      >
+        Save
+      </button>
+    ) : null;
     return (
-      <div className="floor2-stock-editor farm-stock-on-hand">
-        <input
-          type="number"
-          min="0"
-          step="1"
-          className="kitwe-cell-input farm-stock-on-hand-input"
-          value={draftVal}
-          disabled={!activeWarehouse.id}
-          onChange={(e) => setStockEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') handleSaveFarmRow(aid, asm, source);
-          }}
-          aria-label={`${activeWarehouse.label} ${per > 1 ? 'boxes' : 'stock'} for ${asm?.name || aid}`}
-          title={per > 1 ? `1 box = ${per} pieces. ${stockText}` : undefined}
-        />
-        {per > 1 ? (
-          <span className="farm-stock-box-hint">{per} pcs/box</span>
-        ) : null}
-        <button
-          type="button"
-          className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-          disabled={isSaving || !activeWarehouse.id}
-          onClick={() => handleSaveFarmRow(aid, asm, source)}
-        >
-          Save
-        </button>
-      </div>
+      <WarehouseBoxedStockPanel
+        storedQty={rowQty}
+        unitsPerBox={per}
+        farmStored
+        editable={canIncreaseFarmStock}
+        inputValue={draftVal}
+        disabled={!activeWarehouse.id || isSaving}
+        ariaLabel={`${activeWarehouse.label} ${per > 1 ? 'boxes' : 'stock'} for ${asm?.name || aid}`}
+        onInputChange={(e) => setStockEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
+        onInputKeyDown={(e) => {
+          if (e.key === 'Enter') handleSaveFarmRow(aid, asm, source);
+        }}
+        saveButton={saveBtn}
+      />
     );
   };
 
@@ -1239,7 +1278,12 @@ export default function FarmWarehouse1Page({
             </span>
             {canPrintLabels ? (
               <div className="farm-stock-heading__bulk">
-                <label className="farm-stock-heading__select-all" title="Select all products in this list">
+                <label
+                  className="farm-stock-heading__select-all"
+                  title={unroutedFilter || search.trim() || categoryFilter
+                    ? 'Select all products in this filter'
+                    : 'Select all products in this list'}
+                >
                   <input
                     type="checkbox"
                     className="products-bulk-checkbox warehouse-bulk-print-checkbox"
@@ -1253,7 +1297,9 @@ export default function FarmWarehouse1Page({
                       handleFarmBulkSelectAll(!farmBulkAllSelected);
                     }}
                     onChange={() => {}}
-                    aria-label="Select all products for bulk print"
+                    aria-label={unroutedFilter || search.trim() || categoryFilter
+                      ? 'Select all products in this filter'
+                      : 'Select all products for bulk print'}
                   />
                 </label>
                 <button
@@ -1266,6 +1312,16 @@ export default function FarmWarehouse1Page({
                 >
                   <FaTag aria-hidden />
                 </button>
+                {(unroutedFilter || search.trim() || categoryFilter) && farmBulkLabelIds.size > 0 ? (
+                  <button
+                    type="button"
+                    className="farm-stock-heading__clear"
+                    disabled={bulkLabelBusy || farmBulkAllSelected}
+                    onClick={() => handleFarmBulkSelectAll(true)}
+                  >
+                    Select all in filter
+                  </button>
+                ) : null}
                 {bulkLabelSelected.size > 0 ? (
                   <span className="farm-stock-heading__selected">
                     {bulkLabelSelected.size} selected
@@ -1476,14 +1532,25 @@ export default function FarmWarehouse1Page({
                         {warehouses.map((wh) => {
                           const qty = qtyAtLocation(source, wh.id);
                           if (qty <= 0) return null;
+                          const per = resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()]);
                           return (
                             <div key={wh.id} className="farm-warehouse-qty-line is-positive">
-                              {wh.label} Qty {qty}
+                              <div>{wh.label}</div>
+                              <WarehouseBoxedStockPanel
+                                storedQty={qty}
+                                unitsPerBox={per}
+                                farmStored
+                              />
                             </div>
                           );
                         })}
                         <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${locQty > 0 ? ' is-positive' : ' is-zero'}`}>
-                          Total {locQty}
+                          <div>Total</div>
+                          <WarehouseBoxedStockPanel
+                            storedQty={locQty}
+                            unitsPerBox={resolveFarmUnitsPerCarton(asm || source, [...assemblyById.values()])}
+                            farmStored
+                          />
                         </div>
                       </div>
                     ) : (

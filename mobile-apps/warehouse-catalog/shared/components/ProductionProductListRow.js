@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View } fr
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { theme } from '../theme';
 import ProductionProductImagePreviewModal from './ProductionProductImagePreviewModal';
+import ProductGridSpecLines from '../ProductGridSpecLines';
 
 /** Pressable wrapper styles for a full-width list row (add marginBottom via listGap). */
 export function productionProductRowPressableStyle(listGap = 12) {
@@ -14,8 +15,8 @@ export function productionProductRowPressableStyle(listGap = 12) {
       width: '100%',
       minHeight: 88,
       marginBottom: listGap,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
+      paddingVertical: 8,
+      paddingHorizontal: 8,
       borderRadius: theme.radius,
       borderWidth: 1,
       borderColor: theme.border,
@@ -44,10 +45,8 @@ export const productionProductRowStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  body: { flex: 1, minWidth: 0, gap: 2 },
-  name: { fontSize: 17, fontWeight: '800', color: theme.text, lineHeight: 22 },
-  sku: { fontSize: 13, fontWeight: '600', color: theme.textMuted },
-  subtitle: { fontSize: 14, fontWeight: '700', color: theme.primary, marginTop: 4 },
+  body: { flex: 1, minWidth: 0, alignItems: 'center' },
+  subtitle: { fontSize: 13, fontWeight: '700', color: theme.primary, marginTop: 4, textAlign: 'center' },
   spinner: { position: 'absolute', right: 36 },
 });
 
@@ -56,6 +55,8 @@ export default function ProductionProductListRow({
   imageUrl,
   name,
   sku = '',
+  dimensions = '',
+  volume = '',
   subtitle = '',
   busy = false,
   showChevron = true,
@@ -88,10 +89,12 @@ export default function ProductionProductListRow({
         </View>
       )}
       <View style={productionProductRowStyles.body}>
-        <Text style={productionProductRowStyles.name} numberOfLines={2}>{name || '—'}</Text>
-        {String(sku || '').trim() ? (
-          <Text style={productionProductRowStyles.sku} numberOfLines={1}>{sku}</Text>
-        ) : null}
+        <ProductGridSpecLines
+          title={name}
+          sku={sku}
+          dimText={dimensions}
+          volText={volume}
+        />
         {subtitle ? (
           <Text style={productionProductRowStyles.subtitle}>{subtitle}</Text>
         ) : null}

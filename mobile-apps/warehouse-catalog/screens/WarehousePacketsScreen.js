@@ -38,6 +38,7 @@ import {
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
 } from '../shared/warehouseAssemblySpecs';
+import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
 import { sumFarmProductsStockVolumeM3 } from '../shared/farmWarehouseFootprint';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
@@ -245,10 +246,12 @@ export default function PacketsCatalogScreen({ navigation }) {
               ) : null}
             </View>
             <Pressable onPress={() => openInlay(packet)}>
-            <Text style={styles.cardTitle} numberOfLines={2}>{packet.name}</Text>
-            <Text style={styles.cardSku} numberOfLines={1}>{packet.sku || '—'}</Text>
-            <Text style={styles.cardDims} numberOfLines={1}>{dimLine || ' '}</Text>
-            <Text style={styles.cardVol} numberOfLines={1}>{volLine || ' '}</Text>
+            <ProductGridSpecLines
+              title={packet.name}
+              sku={packet.sku}
+              dimText={dimLine}
+              volText={volLine}
+            />
             </Pressable>
           </View>
           <Pressable onPress={() => openInlay(packet)}>
@@ -511,8 +514,8 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   cardPressed: { opacity: 0.92 },
-  cardPress: { flex: 1, padding: 8, paddingBottom: 6, justifyContent: 'space-between' },
-  cardBody: { flexGrow: 1, flexShrink: 1, minHeight: 0 },
+  cardPress: { padding: 4, paddingBottom: 0, justifyContent: 'flex-start' },
+  cardBody: { flexShrink: 1 },
   thumbWrap: { position: 'relative', overflow: 'hidden', borderRadius: 8 },
   printFab: { position: 'absolute', top: 8, left: 8, zIndex: 2 },
   cardTitle: {
@@ -530,11 +533,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
     minHeight: 16,
   },
-  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
-  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
+  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 1 },
   qtyFooter: {
-    marginTop: 4,
-    paddingTop: 4,
+    marginTop: 0,
+    paddingTop: 2,
+    paddingBottom: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',

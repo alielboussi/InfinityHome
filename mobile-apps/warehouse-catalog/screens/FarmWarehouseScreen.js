@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   ActivityIndicator,
@@ -20,6 +20,14 @@ import {
 } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
+import {
+  clearFarmWarehouseListInflight,
+  farmWarehouseListCacheFresh,
+  peekFarmWarehouseListCache,
+  setFarmWarehouseListCache,
+  setFarmWarehouseListInflight,
+  takeFarmWarehouseListInflight,
+} from '../shared/farmWarehouseListCache';
 import { FARM_GROUP_WAREHOUSE_DEFS } from '../vendor/repoSrc/constants/farmWarehouseLocations.js';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
@@ -35,8 +43,16 @@ import {
 import {
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
+  productGridDimensionLabel,
+  productGridVolumeLabel,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
+import ProductGridSpecLines from '../shared/ProductGridSpecLines';
+import {
+  leftoverQtyForFarmProduct,
+  setQtyForFarmProduct,
+  shouldShowFarmWarehouseSetAwareRow,
+} from '../shared/farmWarehouseSetDisplay';
 import { theme } from '../shared/theme';
 import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
@@ -49,7 +65,6 @@ import {
 import { farmInventoryFinishedUnits, resolveFarmUnitsPerCarton } from '../shared/farmBoxStock';
 import { formatWarehouseLocationBoxQty } from '../shared/warehouseUnitsPerCarton';
 import {
-  PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
   productGridCatalogCardStyle,
   productGridCatalogRowStyle,
 } from '../shared/catalogGridCardHeight';
@@ -208,6 +223,9 @@ function farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId) 
 }
 
 function qtyForWarehouseSlot(item, wh, farmLocationId) {
+  if (item?.set_component === true) {
+    return leftoverQtyForFarmProduct(item, wh?.id);
+  }
   const by = item?.qty_by_location || {};
   const mapped = Math.max(0, Math.floor(Number(by[wh?.id]) || 0));
   if (mapped > 0) return mapped;
@@ -259,7 +277,7 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
         cardBusy && farmCardStyles.cardBusy,
       ]}
     >
-      <View style={farmCardStyles.cardPress}>
+      <View style={[farmCardStyles.cardPress, locationFilterId ? farmCardStyles.cardPressFiltered : null]}>
         <View style={farmCardStyles.cardBody}>
           <View style={farmCardStyles.thumbWrap}>
           {cardImage && !canIncreaseStock ? (
@@ -284,27 +302,24 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
           ) : null}
           </View>
           <Pressable disabled={Boolean(busyId)} onPress={() => onOpen(group)}>
-          <Text style={farmCardStyles.cardTitle} numberOfLines={2}>{group.displayName}</Text>
-          <Text style={farmCardStyles.cardSku} numberOfLines={1}>{sku || '—'}</Text>
-          <Text style={farmCardStyles.cardDims} numberOfLines={1}>
-            {formatAssemblyDimensions(product) || ' '}
-          </Text>
-          <Text style={farmCardStyles.cardVol} numberOfLines={1}>
-            {formatAssemblyVolumeLine(
+          <ProductGridSpecLines
+            title={group.displayName}
+            sku={sku}
+            assembly={product}
+            stockQty={warehouseDimensionVolumeQty(
               product,
-              warehouseDimensionVolumeQty(
-                product,
-                locationFilterId ? (rooms[0] ? qtyForWarehouseSlot(productWithQty, rooms[0], farmLocationId) : 0) : grand,
-              ),
-            ) || ' '}
-          </Text>
-          <Text style={farmCardStyles.cardCat} numberOfLines={1}>
-            {readFarmCatalogNumber(product) ? `Cat. # ${readFarmCatalogNumber(product)}` : ' '}
-          </Text>
+              locationFilterId ? (rooms[0] ? qtyForWarehouseSlot(productWithQty, rooms[0], farmLocationId) : 0) : grand,
+            )}
+            extra={readFarmCatalogNumber(product) ? (
+              <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+                {`Cat. # ${readFarmCatalogNumber(product)}`}
+              </Text>
+            ) : null}
+          />
           </Pressable>
         </View>
         <Pressable disabled={Boolean(busyId)} onPress={() => onOpen(group)}>
-        <View style={farmCardStyles.qtyFooter}>
+        <View style={[farmCardStyles.qtyFooter, locationFilterId ? farmCardStyles.qtyFooterFiltered : null]}>
           {rooms.map((wh) => {
             const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
             if (qty <= 0) return null;
@@ -336,20 +351,23 @@ const farmCardStyles = StyleSheet.create({
   },
   cardPressed: { opacity: 0.92 },
   cardBusy: { opacity: 0.7 },
-  cardPress: { flex: 1, padding: 6, paddingBottom: 4, justifyContent: 'space-between' },
+  cardPress: { padding: 4, paddingBottom: 0, justifyContent: 'flex-start' },
+  cardPressFiltered: { paddingBottom: 0 },
   cardBody: { flexShrink: 1 },
   thumbWrap: { position: 'relative' },
   printFab: { position: 'absolute', top: 8, left: 8, zIndex: 2 },
   qtyTotal: { marginTop: 2 },
-  cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
-  cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
-  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
-  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
-  cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2, minHeight: 15 },
+  cardCat: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 3, textAlign: 'center' },
+  qtyFooterFiltered: {
+    marginTop: 0,
+    paddingTop: 0,
+    minHeight: 0,
+  },
   qtyFooter: {
-    marginTop: 4,
-    paddingTop: 4,
-    minHeight: PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
+    marginTop: 0,
+    paddingTop: 2,
+    paddingBottom: 0,
+    minHeight: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
@@ -385,6 +403,7 @@ export default function FarmWarehouseScreen() {
   const productsRef = useRef([]);
   productsRef.current = products;
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [inlayGroupKey, setInlayGroupKey] = useState('');
@@ -398,26 +417,48 @@ export default function FarmWarehouseScreen() {
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
 
+  const applyFarmListPayload = useCallback((res) => {
+    const list = Array.isArray(res?.products) ? res.products : [];
+    const filtered = list.filter((row) => row?.farm_catalog === true || row?.farm_warehouse_product === true);
+    const farmId = String(res?.farm_location_id || '').trim();
+    setProducts(filtered);
+    setFarmLocationId(farmId);
+    setWarehouses(mergeWarehouseSlots(res?.warehouses, farmId));
+    setFarmWarehouseListCache({
+      products: filtered,
+      warehouses: res?.warehouses,
+      farm_location_id: farmId,
+    });
+  }, []);
+
   const loadProducts = useCallback(async ({ fromPull = false } = {}) => {
-    const hasCached = productsRef.current.length > 0;
+    const memory = peekFarmWarehouseListCache();
+    if (memory?.products?.length && productsRef.current.length === 0) {
+      applyFarmListPayload(memory);
+      setLoading(false);
+    }
+    const hasCached = productsRef.current.length > 0 || Boolean(memory?.products?.length);
     if (!hasCached) setLoading(true);
     else if (fromPull) setRefreshing(true);
+    if (!fromPull && farmWarehouseListCacheFresh() && hasCached) {
+      setLoading(false);
+    }
     setError('');
     try {
-      const res = await warehouseMobileRequest('catalog-farm-list', {});
-      const list = Array.isArray(res?.products) ? res.products : [];
-      setProducts(list.filter((row) => row?.farm_catalog === true || row?.farm_warehouse_product === true));
-      const farmId = String(res?.farm_location_id || '').trim();
-      setFarmLocationId(farmId);
-      setWarehouses(mergeWarehouseSlots(res?.warehouses, farmId));
+      const pending = takeFarmWarehouseListInflight();
+      const res = pending || setFarmWarehouseListInflight(warehouseMobileRequest('catalog-farm-list', {}));
+      const data = await res;
+      clearFarmWarehouseListInflight();
+      applyFarmListPayload(data);
     } catch (e) {
+      clearFarmWarehouseListInflight();
       setError(e?.message || 'Failed to load warehouse products');
       if (!hasCached) setProducts([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [applyFarmListPayload]);
 
   useFocusEffect(
     useCallback(() => {
@@ -471,7 +512,7 @@ export default function FarmWarehouseScreen() {
   const categoryFilterActive = selectedCategoryIds.size > 0;
 
   const groupsForLocation = useCallback((locId, qtyZero) => {
-    const q = String(search || '').trim().toLowerCase();
+    const q = String(deferredSearch || '').trim().toLowerCase();
     return allGroups.filter((group) => {
       const scopeQty = farmGroupScopeQty(group, locId, warehouses, farmLocationId);
       if (selectedCategoryIds.size > 0) {
@@ -484,6 +525,11 @@ export default function FarmWarehouseScreen() {
           (item) => String(item.name || '').toLowerCase().includes(q)
             || String(item.family_sku || '').toLowerCase().includes(q),
         );
+      if (!group.items.some((item) => shouldShowFarmWarehouseSetAwareRow(item, {
+        leftoverQty: leftoverQtyForFarmProduct(item, locId),
+        setQty: setQtyForFarmProduct(item, locId),
+        searchActive: Boolean(q),
+      }))) return false;
       if (!matchesSearch) return false;
       if (qtyZero) {
         if (scopeQty > 0) return false;
@@ -494,7 +540,7 @@ export default function FarmWarehouseScreen() {
     });
   }, [
     allGroups,
-    search,
+    deferredSearch,
     selectedCategoryIds,
     warehouses,
     farmLocationId,
@@ -509,10 +555,11 @@ export default function FarmWarehouseScreen() {
   const groupsByTab = useMemo(() => {
     const next = {};
     farmTabIds.forEach((id) => {
+      if (!mountedFarmTabs.has(id) && String(id) !== String(locationFilterId)) return;
       next[id] = groupsForLocation(id, !id && qtyZeroActive);
     });
     return next;
-  }, [farmTabIds, groupsForLocation, qtyZeroActive]);
+  }, [farmTabIds, groupsForLocation, qtyZeroActive, mountedFarmTabs, locationFilterId]);
 
   const groups = groupsByTab[locationFilterId] || groupsByTab[''] || [];
 
@@ -637,17 +684,6 @@ export default function FarmWarehouseScreen() {
 
   const openInlay = useCallback((group) => {
     if (busyId || !group?.items?.length) return;
-    const rooms = warehouses.length
-      ? warehouses
-      : [{ id: farmLocationId || 'farm', label: 'Farm' }];
-    const drafts = {};
-    (group.items || []).forEach((item) => {
-      const id = String(item.assembly_id || item.id || '');
-      rooms.forEach((wh) => {
-        drafts[`${id}:${wh.id}`] = String(qtyForWarehouseSlot(item, wh, farmLocationId));
-      });
-    });
-    setQtyDraftById(drafts);
     const cats = {};
     (group.items || []).forEach((item) => {
       const id = String(item.assembly_id || item.id || '');
@@ -655,7 +691,7 @@ export default function FarmWarehouseScreen() {
     });
     setCatalogDraftById(cats);
     setInlayGroupKey(group.key);
-  }, [busyId, farmLocationId, warehouses]);
+  }, [busyId]);
 
   const closeInlay = useCallback(() => {
     if (busyId) return;
@@ -986,10 +1022,12 @@ export default function FarmWarehouseScreen() {
                           </View>
                         )}
                         <Text style={styles.routeHint}>
-                          {formatAssemblyDimensions(item) || 'Dimensions (cm) —'}
+                          {productGridDimensionLabel(formatAssemblyDimensions(item))}
                         </Text>
                         <Text style={styles.routeHint}>
-                          {formatAssemblyVolumeLine(item, warehouseDimensionVolumeQty(item, grand)) || 'Total volume (m³) —'}
+                          {productGridVolumeLabel(
+                            formatAssemblyVolumeLine(item, warehouseDimensionVolumeQty(item, grand)),
+                          )}
                         </Text>
                         <Text style={styles.routeHint}>Delivery routes</Text>
                         <View style={styles.routeRow}>

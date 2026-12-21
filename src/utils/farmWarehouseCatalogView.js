@@ -6,6 +6,7 @@ import {
 import { readFarmCatalogNumber } from './farmBoardCatalogNumber.js';
 import { readFarmDeliveryRoutes } from './farmDeliveryRoutes.js';
 import { buildCarpentryFinishingCandidates } from './carpentryFinishingView.js';
+import { isWarehouseSetAssembly } from './warehouseCatalogHierarchy.js';
 import { normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 import { warehouseSkuFamilyFloor2ImageUrl } from './warehouseSkuFamilyIdentity.js';
 import { resolveFloor1CatalogImageUrlForAssembly } from './warehouseFloor1CatalogImage.js';
@@ -218,13 +219,18 @@ export function buildFarmReturnSendCatalogRows(
   floor2LocationId,
   farmLocationId,
 ) {
+  const asmById = new Map((assemblies || []).map((row) => [String(row.id), row]));
   return buildFarmWarehouseCandidates(
     assemblies,
     floor2InventoryRows,
     farmInventoryRows,
     floor2LocationId,
     farmLocationId,
-  ).filter((row) => Math.max(0, Math.floor(Number(row.farm_qty) || 0)) > 0);
+  ).filter((row) => {
+    if (Math.max(0, Math.floor(Number(row.farm_qty) || 0)) <= 0) return false;
+    const asm = asmById.get(String(row.assembly_id || row.id));
+    return !isWarehouseSetAssembly(asm || row);
+  });
 }
 
 function signedFloor2QtyByAssembly(floor2InventoryRows, floor2LocationId) {

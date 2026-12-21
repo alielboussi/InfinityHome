@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FaPlus } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
 import WarehouseAccessoryCreateDialog from './WarehouseAccessoryCreateDialog';
+import { warehouseCatalogAllowsSetCreate } from '../constants/warehouseShowroomLocations';
 
 export default function WarehouseCatalogCreateActions({
   canManage = false,
@@ -38,8 +39,19 @@ export default function WarehouseCatalogCreateActions({
 
   if (compact) {
     if (!canAddProduct) return null;
+    const showSet = !productOnly && warehouseCatalogAllowsSetCreate(createPortal);
     return (
       <div className="warehouse-catalog-header-actions warehouse-catalog-header-actions--compact">
+        {showSet ? (
+          <button
+            type="button"
+            className="warehouse-catalog-action-btn warehouse-catalog-add-set-btn"
+            onClick={() => navigate(newProductUrl('set'))}
+          >
+            <FaPlus aria-hidden />
+            <span>Set</span>
+          </button>
+        ) : null}
         <button
           type="button"
           className="warehouse-catalog-action-btn warehouse-catalog-action-btn--primary warehouse-catalog-add-product-btn"

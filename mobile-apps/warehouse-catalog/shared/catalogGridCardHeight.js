@@ -3,4 +3,5 @@ export {
   PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
   productGridCatalogCardStyle,
   productGridCatalogRowStyle,
+  productGridGetItemLayout,
 } from './productGridCardLayout';

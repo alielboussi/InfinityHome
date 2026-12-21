@@ -81,25 +81,48 @@ export function isThreeSeaterCatalogComponent(assembly, categoryIndex) {
   return false;
 }
 
+export function isTwoSeaterCatalogComponent(assembly, categoryIndex) {
+  if (!assembly) return false;
+  const name = String(assembly.name || '');
+  const categoryName = categoryNameForAssembly(assembly, categoryIndex);
+  if (inferSeaterPresetFromProductName(name) === '2 Seater') return true;
+  if (String(categoryName).trim().toLowerCase() === '2 seaters') return true;
+  if (/\b2\s*[- ]?\s*seater\b/i.test(name)) return true;
+  return false;
+}
+
+function pickNamedSeaterCoverAssembly(assemblies, categoryIndex, predicate) {
+  const rows = (assemblies || []).filter((row) => predicate(row, categoryIndex));
+  if (!rows.length) return null;
+  return rows.find((row) => assemblyImageUrlFromRow(row)) || rows[0];
+}
+
 /** Pick the 3-seater component row to supply the set thumbnail. */
 export function pickThreeSeaterCoverAssembly(assemblies, categoryIndex) {
-  const threeSeaters = (assemblies || []).filter((row) => isThreeSeaterCatalogComponent(row, categoryIndex));
-  if (!threeSeaters.length) return null;
-  return threeSeaters.find((row) => assemblyImageUrlFromRow(row)) || threeSeaters[0];
+  return pickNamedSeaterCoverAssembly(assemblies, categoryIndex, isThreeSeaterCatalogComponent);
+}
+
+/** 3-seater photo, else 2-seater photo. */
+export function pickSeaterSetCoverAssembly(assemblies, categoryIndex) {
+  const three = pickThreeSeaterCoverAssembly(assemblies, categoryIndex);
+  if (three && assemblyImageUrlFromRow(three)) return three;
+  const two = pickNamedSeaterCoverAssembly(assemblies, categoryIndex, isTwoSeaterCatalogComponent);
+  if (two && assemblyImageUrlFromRow(two)) return two;
+  return three || two || null;
 }
 
 /**
- * @returns {string|null|undefined} cover URL, null when seater set but no 3-seater image, undefined when not a seater set
+ * @returns {string|null|undefined} cover URL, null when seater set but no 3/2-seater image, undefined when not a seater set
  */
 export function resolveSeaterSetCoverImageUrl(componentAssemblies, categoryIndex) {
   if (!isSeaterOrReclinerComponentSet(componentAssemblies, categoryIndex)) return undefined;
-  const pick = pickThreeSeaterCoverAssembly(componentAssemblies, categoryIndex);
+  const pick = pickSeaterSetCoverAssembly(componentAssemblies, categoryIndex);
   if (!pick) return null;
   return assemblyImageUrlFromRow(pick) || null;
 }
 
 /**
- * Catalog list/detail image: seater/recliner sets always show the 3-seater component photo.
+ * Catalog list/detail image: seater/recliner sets use 3-seater photo, else 2-seater.
  */
 export function resolveWarehouseCatalogAssemblyImageUri(assembly, { setComponentAssemblies, categoryIndex } = {}) {
   if (setComponentAssemblies?.length && categoryIndex) {

@@ -28,6 +28,7 @@ import {
   formatAssemblyDimensions,
   formatAssemblyVolumeLine,
 } from '../shared/warehouseAssemblySpecs';
+import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { flattenPacketDimensions } from '../shared/warehousePacketDimensions';
 import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 
@@ -118,10 +119,12 @@ export default function WarehouseUnusedPacketsScreen({ navigation }) {
             {unusedQty}
           </Text>
         </View>
-        <Text style={styles.cardTitle} numberOfLines={2}>{packet.name}</Text>
-        <Text style={styles.cardSku} numberOfLines={1}>{packet.sku}</Text>
-        {dimLine ? <Text style={styles.cardMeta} numberOfLines={1}>{dimLine}</Text> : null}
-        {volLine ? <Text style={styles.cardMeta} numberOfLines={1}>{volLine}</Text> : null}
+        <ProductGridSpecLines
+          title={packet.name}
+          sku={packet.sku}
+          dimText={dimLine}
+          volText={volLine}
+        />
         <Text style={styles.cardMeta} numberOfLines={2}>
           On hand {onHand} · Allocated {allocated}
         </Text>

@@ -116,7 +116,11 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
       setFarmLocations(locs);
       setFarmLocationId(selectedId);
       setFarmLocationName(selectedName);
-      setProducts(Array.isArray(catalog?.products) ? catalog.products : []);
+      setProducts(
+        (Array.isArray(catalog?.products) ? catalog.products : []).filter(
+          (row) => String(row?.item_kind || '').toLowerCase() !== 'set',
+        ),
+      );
       setCart([]);
       setSessionOpening(true);
       try {

@@ -281,7 +281,9 @@ export default function WarehouseProductEditPage() {
           const isSetRow = String(row.item_kind || '').toLowerCase() === 'set';
           const setLines = expandWarehouseSetItemsRows(data.setItems || [])
             .filter((line) => String(line.set_assembly_id) === String(row.id));
-          const factorySetLoc = data.warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
+          const factorySetLoc = (isFarmPortal && farmStockLocId)
+            ? farmStockLocId
+            : (data.warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID);
           const setLocKey = setItemsAssemblyLocationKey(row.id, factorySetLoc);
           const factoryLines = setLines
             .filter((line) => String(line.location_id) === String(factorySetLoc))
@@ -1059,9 +1061,10 @@ export default function WarehouseProductEditPage() {
     () => (assemblies || []).filter((a) => {
       if (!isWarehouseProductAssembly(a)) return false;
       if (!isNew && String(a.id) === String(productId)) return false;
-      return true;
+      if (isFarmPortal) return isFarmCatalogAssembly(a);
+      return !isFarmCatalogAssembly(a);
     }),
-    [assemblies, isNew, productId],
+    [assemblies, isFarmPortal, isNew, productId],
   );
 
   const componentProductById = useMemo(
@@ -1718,7 +1721,8 @@ export default function WarehouseProductEditPage() {
             <div className="warehouse-field warehouse-field--set-components warehouse-field--span-full">
               <label>Set components (products)</label>
               <p className="warehouse-field-hint" style={{ marginTop: 0 }}>
-                Each line is a warehouse product (built from packets) and how many go into one set at Warehouse (factory).
+                Each line is a warehouse product and how many go into one set
+                {isFarmPortal ? ' at this warehouse.' : ' at Warehouse (factory).'}
               </p>
               <div className="warehouse-packet-linked-list">
                 <div className="warehouse-packet-linked-header">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -67,9 +67,11 @@ import WarehouseCatalogColorChips from '../shared/WarehouseCatalogColorChips';
 import {
   assemblyHasDimensions,
   formatAssemblyDimensions,
+  formatAssemblyVolumeAmount,
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
+import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { firstLinkedPacketWithDims } from '../shared/warehousePacketDimensions';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -96,14 +98,11 @@ import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
 
 import {
-  CATALOG_GRID_CARD_HEIGHT,
-  PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
   productGridCatalogCardStyle,
   productGridCatalogRowStyle,
 } from '../shared/catalogGridCardHeight';
 
 const UNCATEGORIZED_CATEGORY_KEY = '__none__';
-const CARD_BODY_HEIGHT = CATALOG_GRID_CARD_HEIGHT;
 
 function assemblyCategoryKey(assembly, categoryIndex) {
   const raw = assembly?.category_id;
@@ -127,6 +126,8 @@ function CardSpecLines({
   setRecipeLines,
   resolveSetComponent,
   volumePeers,
+  title,
+  sku,
 }) {
   const setDerived = Boolean(setRecipeLines?.length && typeof resolveSetComponent === 'function');
   const spec = dimHost || assembly;
@@ -141,18 +142,20 @@ function CardSpecLines({
         stockQty,
         volumePeers,
       );
-      return amount != null ? `${amount} m³` : '';
+      return amount != null ? String(amount) : '';
     })()
     : (dims
-      ? formatAssemblyVolumeLine(spec, warehouseDimensionVolumeQty(spec, stockQty))
+      ? formatAssemblyVolumeAmount(spec, warehouseDimensionVolumeQty(spec, stockQty))
       : '');
   const catNo = String(readFarmCatalogNumber(assembly) || '').trim();
   return (
-    <>
-      {dims ? <Text style={styles.cardSpec} numberOfLines={1}>{dims}</Text> : null}
-      {vol ? <Text style={styles.cardVol} numberOfLines={1}>{vol}</Text> : null}
-      {catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
-    </>
+    <ProductGridSpecLines
+      title={title}
+      sku={sku}
+      dimText={dims}
+      volText={vol}
+      extra={catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
+    />
   );
 }
 
@@ -175,6 +178,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const canImportPhoto = isWarehouseCatalogPhotoImportAllowed(grant, userEmail);
   const canEditSetRecipe = isWarehouseProductStockQtyEditAllowed(grant);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const searchRef = useRef(null);
   /** '' = all floors. floor1 | floor2 = list only that floor's on-hand (shared SKU). */
   const [floorFilter, setFloorFilter] = useState(() => {
@@ -429,7 +433,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       rows.push({ listKind: 'product', id: String(a.id), assembly: a });
     });
 
-    const raw = search.trim();
+    const raw = deferredSearch.trim();
     let base = rows;
     if (catalogMode === 'complete') {
       base = rows.filter((row) => {
@@ -463,7 +467,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   }, [
     catalogSetEntries,
     productAssemblies,
-    search,
+    deferredSearch,
     categoryIndex,
     selectedCategoryIds,
     matchesProductSearch,
@@ -793,7 +797,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return (
       <Pressable style={styles.gridCard} onPress={() => openInlay(setAssembly)}>
         <View style={styles.cardBody}>
-        <View style={styles.cardPress}>
+        <View style={[styles.cardPress, paneFloor ? styles.cardPressFiltered : null]}>
           <View style={styles.cardMain}>
             <View style={styles.thumbWrap}>
               <Pressable
@@ -806,23 +810,23 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Pressable>
               {renderCardPhotoActions(setAssembly)}
             </View>
-            <Text style={styles.cardTitle} numberOfLines={2}>{setAssembly.name}</Text>
-            <Text style={styles.cardSku} numberOfLines={1}>{setAssembly.family_sku}</Text>
             <CardSpecLines
+              title={setAssembly.name}
+              sku={setAssembly.family_sku}
               assembly={setAssembly}
               stockQty={buildableQty}
               setRecipeLines={componentLines}
               resolveSetComponent={resolveCatalogAssembly}
               volumePeers={catalog?.assemblies || []}
             />
-            <View style={styles.colorSlot}>
+            <View style={[styles.colorSlot, paneFloor ? styles.colorSlotFiltered : null]}>
               <WarehouseCatalogColorChips colors={assemblyColorList(setAssembly)} compact />
             </View>
             <Text style={styles.cardMeta} numberOfLines={1}>
               Set · {cat || '—'}
             </Text>
           </View>
-          <View style={styles.qtyFooter}>
+          <View style={[styles.qtyFooter, paneFloor ? styles.qtyFooterFiltered : null]}>
             {renderFloorQtyLines(buildableQty, assemblyFloor2Qty[setId] ?? 0)}
             {(componentLines.length > 0 || packetLines.length > 0) ? (
             <View style={styles.setInlayBar}>
@@ -960,7 +964,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return (
       <Pressable style={styles.gridCard} onPress={() => openInlay(assembly)}>
         <View style={styles.cardBody}>
-        <View style={styles.cardPress}>
+        <View style={[styles.cardPress, paneFloor ? styles.cardPressFiltered : null]}>
           <View style={styles.cardMain}>
           <View style={styles.thumbWrap}>
             <Pressable
@@ -990,9 +994,9 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             </Pressable>
             ) : null}
           </View>
-          <Text style={styles.cardTitle} numberOfLines={2}>{assembly.name}</Text>
-          <Text style={styles.cardSku} numberOfLines={1}>{assembly.family_sku}</Text>
           <CardSpecLines
+            title={assembly.name}
+            sku={assembly.family_sku}
             assembly={assembly}
             dimHost={catalogMode === 'incomplete' ? firstLinkedPacketWithDims(pktList) : assembly}
             stockQty={
@@ -1004,24 +1008,20 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 : finishedQty
             }
           />
-          <View style={styles.colorSlot}>
+          <View style={[styles.colorSlot, paneFloor ? styles.colorSlotFiltered : null]}>
             <WarehouseCatalogColorChips colors={colorList} compact />
           </View>
           {catalogMode === 'incomplete' && bomHint ? (
             <Text style={styles.cardMeta} numberOfLines={1}>{bomHint}</Text>
           ) : null}
           </View>
-          <View style={styles.qtyFooter}>
+          <View style={[styles.qtyFooter, paneFloor ? styles.qtyFooterFiltered : null]}>
             {catalogMode === 'incomplete' ? (
               <Text
                 style={[styles.qtyValue, qtyStyle]}
                 numberOfLines={4}
               >
                 {qtyDisplayText}
-              </Text>
-            ) : isSetComponent ? (
-              <Text style={[styles.floorQtyLine, displayQty > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
-                Extra {formatQty(displayQty)}
               </Text>
             ) : (
               <>
@@ -1643,22 +1643,27 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   cardBody: {
-    height: CARD_BODY_HEIGHT,
     overflow: 'hidden',
   },
   cardPress: {
-    flex: 1,
-    height: CARD_BODY_HEIGHT,
-    padding: 8,
-    paddingBottom: 6,
-    justifyContent: 'space-between',
+    padding: 4,
+    paddingBottom: 0,
+    justifyContent: 'flex-start',
+  },
+  cardPressFiltered: {
+    justifyContent: 'flex-start',
+    paddingBottom: 0,
   },
   cardMain: { flexGrow: 1, flexShrink: 1, minHeight: 0 },
   colorSlot: {
-    minHeight: 22,
+    minHeight: 18,
     maxHeight: 22,
     marginTop: 4,
     overflow: 'hidden',
+  },
+  colorSlotFiltered: {
+    minHeight: 0,
+    marginTop: 2,
   },
   thumbWrap: { position: 'relative', overflow: 'hidden', borderRadius: 8 },
   thumbPressablePressed: { opacity: 0.88 },
@@ -1689,10 +1694,10 @@ const styles = StyleSheet.create({
     backgroundColor: theme.surface,
   },
   qtyFooter: {
-    marginTop: 4,
-    paddingTop: 4,
-    paddingBottom: 2,
-    minHeight: PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
+    marginTop: 0,
+    paddingTop: 2,
+    paddingBottom: 0,
+    minHeight: 0,
     flexShrink: 0,
     zIndex: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1701,6 +1706,11 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     width: '100%',
     backgroundColor: theme.surface,
+  },
+  qtyFooterFiltered: {
+    marginTop: 0,
+    paddingTop: 0,
+    minHeight: 0,
   },
   floorQtyLine: {
     fontSize: 12,
@@ -1812,9 +1822,10 @@ const styles = StyleSheet.create({
   cardVol: { color: '#cbd5e1', marginTop: 2, fontSize: 10, lineHeight: 14 },
   cardCatNo: {
     color: '#38bdf8',
-    marginTop: 2,
+    marginTop: 3,
     fontSize: 11,
     fontWeight: '700',
+    textAlign: 'center',
   },
   packetList: {
     borderTopWidth: 1,

@@ -21,6 +21,8 @@ const three = {
   image_url: 'https://example.com/three.jpg',
 };
 const two = { id: 'a2', name: 'Layla 2 Seater Recliner', category_id: 'c2', image_url: '' };
+const twoWithPhoto = { id: 'a2p', name: 'Layla 2 Seater Recliner', category_id: 'c2', image_url: 'https://example.com/two.jpg' };
+const threeNoPhoto = { id: 'a3n', name: 'Layla 3 Seater Recliner', category_id: 'c3', image_url: '' };
 const setAsm = { id: 'set1', name: 'Layla Set', image_url: 'https://example.com/wrong.jpg' };
 
 if (!isSeaterOrReclinerComponentSet([three, two], categoryIndex)) {
@@ -52,6 +54,12 @@ if (resolveSeaterSetCoverImageUrl([three, table], categoryIndex) !== undefined) 
 const pick = pickThreeSeaterCoverAssembly([two, three], categoryIndex);
 if (!pick || assemblyImageUrlFromRow(pick) !== 'https://example.com/three.jpg') {
   console.error('[verifyWarehouseSeaterSetCoverImage] pickThreeSeaterCoverAssembly failed');
+  process.exit(1);
+}
+
+const twoCover = resolveSeaterSetCoverImageUrl([threeNoPhoto, twoWithPhoto], categoryIndex);
+if (twoCover !== 'https://example.com/two.jpg') {
+  console.error('[verifyWarehouseSeaterSetCoverImage] expected 2-seater fallback URL, got', twoCover);
   process.exit(1);
 }
 

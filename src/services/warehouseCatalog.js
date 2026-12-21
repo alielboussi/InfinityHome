@@ -712,7 +712,7 @@ async function syncAssemblySetItems(setAssemblyId, setLocationId, setComponents,
   const locationId = String(setLocationId || '');
   if (!setId) return;
   if (!isWarehouseSetRecipeLocation(locationId, { portal })) {
-    throw new Error('Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.');
+    throw new Error('Set recipe location must be Warehouse (factory), a farm-group warehouse, Kitwe, or Lusaka.');
   }
   await db.from(SET_ITEMS).delete().eq('set_assembly_id', setId).eq('location_id', locationId);
   const now = new Date().toISOString();
@@ -805,7 +805,7 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   if (!familySku) throw new Error('Product SKU is required');
   const createPortal = payload?.create_portal || payload?.portal || '';
   if (isSet && !isWarehouseSetRecipeLocation(setLocationId, { portal: createPortal })) {
-    throw new Error('Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.');
+    throw new Error('Set recipe location must be Warehouse (factory), a farm-group warehouse, Kitwe, or Lusaka.');
   }
   if (isSet && createPortal === 'warehouse-products') {
     const factoryId = warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
@@ -921,7 +921,7 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
       ),
     } : {}),
   };
-  if (isFarmPortal && !isSet) {
+  if (isFarmPortal) {
     row.dim_length = dimLength;
     row.dim_width = dimWidth;
     row.dim_height = dimHeight;

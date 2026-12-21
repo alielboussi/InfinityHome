@@ -26,15 +26,20 @@ export function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
   if (p === 'warehouse-products' || p === 'warehouse-catalog-mobile') {
     return String(locationId) === WAREHOUSE_FACTORY_LOCATION_ID;
   }
+  if (p === 'warehouse-farm-1') {
+    return Boolean(String(locationId || '').trim());
+  }
   return false;
 }
 
 /**
- * Set recipes: Kitwe Products portal only. Floors, warehouses, and apps list product SKUs.
+ * Set create: Kitwe Products, Farm/Back warehouses web, and Floors web.
  */
 export function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === 'string'
     ? portalOrOptions
     : portalOrOptions?.create_portal || portalOrOptions?.portal;
-  return portal === 'kitwe-products';
+  return portal === 'kitwe-products'
+    || portal === 'warehouse-farm-1'
+    || portal === 'warehouse-products';
 }

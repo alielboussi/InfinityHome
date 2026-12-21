@@ -18,7 +18,7 @@ const mustInclude = [
   ['src/constants/farmWarehouseLocations.js', "name: 'Exterior Room'"],
   ['src/constants/farmWarehouseLocations.js', "key: 'aluminium'"],
   ['mobile-apps/warehouse-catalog/vendor/repoSrc/constants/farmWarehouseLocations.js', "name: 'Exterior Room'"],
-  ['mobile-apps/warehouse-catalog/App.js', "title: 'Warehouses'"],
+  ['mobile-apps/warehouse-catalog/screens/CatalogHubScreen.js', "FarmWarehouse: 'Warehouses'"],
   ['src/mobile/mobileAccessManifest.js', "label: 'Warehouses'"],
   ['server/lib/farmWarehouseDelivery.js', 'farm_locations'],
   ['server/lib/farmWarehouseDelivery.js', 'fetchCatalogForFarmDelivery'],
@@ -27,7 +27,7 @@ const mustInclude = [
   ['src/mobile/mobileAccessManifest.js', 'delivery_floor2_to_farm'],
   ['mobile-apps/warehouse-delivery/screens/DashboardScreen.js', 'dashFloor2ToFarm'],
   ['server/lib/warehouseFarmReturnNumber.js', 'WFLR0000000001'],
-  ['mobile-apps/warehouse-catalog/App.js', 'FarmWarehouse'],
+  ['mobile-apps/warehouse-catalog/screens/CatalogHubScreen.js', 'FarmWarehouse'],
   ['mobile-apps/warehouse-delivery/App.js', 'FarmSendHome'],
   ['mobile-apps/warehouse-delivery/App.js', 'WarehouseFromFarmHome'],
   ['src/mobile/mobileAccessManifest.js', 'delivery_send_warehouse'],
@@ -304,7 +304,7 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/shared/productGridCardLayout.js'), 'utf8')
-    .includes('PRODUCT_GRID_CARD_HEIGHT = 420'),
+    .includes('PRODUCT_GRID_CARD_HEIGHT = 348'),
   'catalog product grids lock a shared card height',
 );
 assert(
@@ -544,5 +544,55 @@ const extraVol = sumFloor1OccupancyExtrasM3({
 });
 assert(extraVol.stockM3 > 0, 'Floor 1 occupancy must include unused packets with packet dims');
 assert(extraVol.linesWithVolume >= 2, 'Hassan inbound must use order-line dimensions for volume');
+
+const farmReturnView = fs.readFileSync(path.join(root, 'src/utils/farmWarehouseCatalogView.js'), 'utf8');
+assert(
+  farmReturnView.includes('!isWarehouseSetAssembly(asm || row)'),
+  'Farm → delivery catalog lists components only (no sets)',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/farmWarehouseDelivery.js'), 'utf8')
+    .includes('cannot be sent from Farm — send the individual products'),
+  'Farm delivery submit must reject set rows',
+);
+const { buildFarmWarehouseSetStockMaps, shouldShowFarmWarehouseSetAwareRow } = await import(
+  '../src/utils/farmWarehouseSetDisplay.js'
+);
+const setAsm = { id: 'set1', item_kind: 'set', name: 'Layla Set' };
+const three = { id: 'c3', item_kind: 'product', name: '3 Seater' };
+const two = { id: 'c2', item_kind: 'product', name: '2 Seater' };
+const loc = 'farm-loc';
+const setItems = [
+  { set_assembly_id: 'set1', component_assembly_id: 'c3', quantity: 1, location_id: loc },
+  { set_assembly_id: 'set1', component_assembly_id: 'c2', quantity: 1, location_id: loc },
+];
+const qtyFull = { c3: 1, c2: 1 };
+const before = buildFarmWarehouseSetStockMaps({
+  assemblies: [setAsm, three, two],
+  setItems,
+  recipeLocationId: loc,
+  qtyAt: (id, lid) => (lid === loc ? (qtyFull[id] || 0) : 0),
+  locationIds: [loc],
+});
+assert(before.setQtyByLocation[loc].set1 === 1, 'complete farm set is 1');
+assert(before.leftoverByLocation[loc].c3 === 0, 'complete set has no leftover 3-seater');
+const qtyAfterShip = { c3: 0, c2: 1 };
+const after = buildFarmWarehouseSetStockMaps({
+  assemblies: [setAsm, three, two],
+  setItems,
+  recipeLocationId: loc,
+  qtyAt: (id, lid) => (lid === loc ? (qtyAfterShip[id] || 0) : 0),
+  locationIds: [loc],
+});
+assert(after.setQtyByLocation[loc].set1 === 0, 'shipping a set component breaks the set');
+assert(after.leftoverByLocation[loc].c2 === 1, 'remaining 2-seater is leftover after break');
+assert(
+  !shouldShowFarmWarehouseSetAwareRow(setAsm, { setQty: 0, leftoverQty: 0 }),
+  'catalog hides the broken set',
+);
+assert(
+  shouldShowFarmWarehouseSetAwareRow(two, { setComponentIds: after.setComponentIds, leftoverQty: 1 }),
+  'catalog shows leftover components after the set breaks',
+);
 
 console.log('verifyFarmWarehouse: ok');

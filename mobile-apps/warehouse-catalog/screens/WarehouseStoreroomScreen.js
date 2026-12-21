@@ -45,6 +45,7 @@ import {
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
+import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { labelFromMaterialUomCode, slugifyMaterialUomCode } from '../shared/repoSrc/constants/carpentryUom';
 
 const UNCATEGORIZED_KEY = '__uncategorized__';
@@ -418,7 +419,7 @@ export default function WarehouseStoreroomScreen() {
     const uom = storeroomUomLabel(item, uomByCode);
     return (
       <View style={styles.gridCard}>
-        <View style={styles.cardPress}>
+        <View style={[styles.cardPress, locId ? styles.cardPressFiltered : null]}>
           <View style={styles.cardBody}>
             <View style={styles.thumbWrap}>
               {cardImage ? (
@@ -452,21 +453,19 @@ export default function WarehouseStoreroomScreen() {
               ) : null}
             </View>
             <Pressable onPress={() => openModal(item)}>
-            <Text style={styles.cardTitle} numberOfLines={2}>{item.name}</Text>
-            <Text style={styles.cardSku} numberOfLines={1}>{item.family_sku || '—'}</Text>
-            <Text style={styles.cardDims} numberOfLines={1}>
-              {formatAssemblyDimensions(item) || ' '}
-            </Text>
-            <Text style={styles.cardVol} numberOfLines={1}>
-              {formatAssemblyVolumeLine(item, volumeQty) || ' '}
-            </Text>
-            <Text style={styles.cardUom} numberOfLines={1}>
-              {uom ? uom : ' '}
-            </Text>
+            <ProductGridSpecLines
+              title={item.name}
+              sku={item.family_sku}
+              assembly={item}
+              stockQty={volumeQty}
+              extra={uom ? (
+                <Text style={styles.cardUom} numberOfLines={1}>{uom}</Text>
+              ) : null}
+            />
             </Pressable>
           </View>
           <Pressable onPress={() => openModal(item)}>
-          <View style={styles.qtyFooter}>
+          <View style={[styles.qtyFooter, locId ? styles.qtyFooterFiltered : null]}>
             {rooms.map((room) => {
               const qty = roomQty(item, room);
               if (locId && qty <= 0) {
@@ -909,11 +908,12 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   cardPressed: { opacity: 0.92 },
-  cardPress: { flex: 1, padding: 6, paddingBottom: 4, justifyContent: 'space-between' },
+  cardPress: { padding: 4, paddingBottom: 0, justifyContent: 'flex-start' },
+  cardPressFiltered: { paddingBottom: 0 },
   cardBody: { flexShrink: 1 },
-  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
-  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 2, minHeight: 15 },
-  cardUom: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 2, minHeight: 15 },
+  cardDims: { color: theme.textMuted, fontSize: 11, marginTop: 2 },
+  cardVol: { color: theme.textMuted, fontSize: 11, marginTop: 1 },
+  cardUom: { color: '#38bdf8', fontSize: 11, fontWeight: '700', marginTop: 3, textAlign: 'center' },
   thumbWrap: { position: 'relative' },
   printFab: { position: 'absolute', top: 8, left: 8, zIndex: 2 },
   thumb: { width: '100%', aspectRatio: 1, borderRadius: 8, backgroundColor: '#ffffff' },
@@ -925,9 +925,15 @@ const styles = StyleSheet.create({
   },
   cardTitle: { color: theme.text, fontSize: 13, fontWeight: '700', marginTop: 6 },
   cardSku: { color: theme.textMuted, fontSize: 11, marginTop: 1, minHeight: 15 },
+  qtyFooterFiltered: {
+    marginTop: 0,
+    paddingTop: 0,
+    minHeight: 0,
+  },
   qtyFooter: {
-    marginTop: 4,
-    paddingTop: 4,
+    marginTop: 0,
+    paddingTop: 2,
+    paddingBottom: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
