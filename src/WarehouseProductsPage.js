@@ -6,6 +6,7 @@ import WarehouseAssemblyInlineName from './components/WarehouseAssemblyInlineNam
 import WarehouseAssemblyInlineSku from './components/WarehouseAssemblyInlineSku';
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 import WarehouseAssemblyThumbnail from './components/WarehouseAssemblyThumbnail';
+import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import WarehouseCatalogViewToggle from './components/WarehouseCatalogViewToggle';
 import WarehouseCatalogCreateActions from './components/WarehouseCatalogCreateActions';
 import WarehouseCatalogListPager, {
@@ -19,6 +20,7 @@ import useDebouncedValue from './hooks/useDebouncedValue';
 import {
   deleteWarehouseAssembly,
   deleteWarehousePacket,
+  duplicateWarehouseCatalogAssembly,
   invalidateWarehouseCatalogCache,
   setWarehouseAssemblyProductQuantity,
   setWarehouseSetQuantityFromRecipe,
@@ -74,6 +76,8 @@ import {
   mergeOccupancyVolume,
   sumFloor1OccupancyExtrasM3,
 } from './utils/warehouseFloor1OccupancyVolume';
+import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
+import { postAddFloor2Product } from './services/carpentryCatalogApi';
 import WarehouseProductionLabelPrintDialog, {
   WarehouseLabelPrintIconButton,
 } from './components/WarehouseProductionLabelPrintDialog';
@@ -168,6 +172,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   const [expanded, setExpanded] = useState(() => new Set());
   const [setRecipeDraft, setSetRecipeDraft] = useState({});
   const [saving, setSaving] = useState(false);
+  const catalogDupLockRef = useRef(false);
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [categoryDialogAssembly, setCategoryDialogAssembly] = useState(null);
   const warehouseBulkStorageKey = `floor1:${String(warehouseLocationId || 'warehouse')}`;
@@ -818,6 +823,45 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     ],
   );
 
+  const catalogProductEditHref = (assemblyId) => {
+    const id = String(assemblyId || '').trim();
+    if (floorFilter === 'floor2') {
+      const ret = embedInHub ? '/warehouse-floors?floor=2' : '/warehouse-products?floor=2';
+      return `/warehouse-products/${id}/edit?portal=warehouse-floor-2&return=${encodeURIComponent(ret)}`;
+    }
+    if (floorFilter === 'floor1' && embedInHub) {
+      return `/warehouse-products/${id}/edit?portal=warehouse-floor-1&return=${encodeURIComponent('/warehouse-floors?floor=1')}`;
+    }
+    return `/warehouse-products/${id}/edit`;
+  };
+
+  const handleDuplicateProduct = async (row) => {
+    if (!canManage || catalogDupLockRef.current) return;
+    const id = String(row?.id || '').trim();
+    if (!id) return;
+    catalogDupLockRef.current = true;
+    if (!window.confirm(`Duplicate "${row.name || id}" with a new SKU? Stock on the copy starts at 0.`)) {
+      catalogDupLockRef.current = false;
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await duplicateWarehouseCatalogAssembly(id);
+      const newId = String(saved?.id || '').trim();
+      if (!newId) throw new Error('Duplicate did not return a product.');
+      if (floorFilter === 'floor2') {
+        await postAddFloor2Product(newId, 0);
+      }
+      await refreshCatalog();
+    } catch (err) {
+      setError(err?.message || 'Failed to duplicate product');
+    } finally {
+      catalogDupLockRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const handleDeleteProduct = async (row) => {
     if (!canManage) return;
     if (!window.confirm(`Delete product "${row.name}"? This removes all warehouse stock (Floor 1 and Floor 2 WIP) and unlinks packets.`)) return;
@@ -975,10 +1019,17 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       return prev.map((row) => {
         if (!peerIds.has(String(row.id))) return row;
         if (isFarmCatalogAssembly(row) && String(row.id) !== String(assemblyId)) return row;
+        if (floorFilter === 'floor2') {
+          if (String(row.id) !== String(assemblyId)) return row;
+          return {
+            ...row,
+            metadata: mergeWarehouseFloor2WipImageMetadata(row.metadata, imageUrl),
+          };
+        }
         return { ...row, image_url: imageUrl };
       });
     });
-  }, []);
+  }, [floorFilter]);
 
   const handleAssemblyFieldsUpdated = useCallback((assemblyId, patch) => {
     setAssemblies((prev) => {
@@ -1290,13 +1341,22 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                     >
                       <span className="warehouse-assembly-card__expand-icon" aria-hidden />
                     </button>
-                    <WarehouseAssemblyThumbnail
-                      assembly={thumbAsm}
-                      canEdit={canManage && floorFilter !== 'floor2'}
-                      thumbSize="40mm"
-                      onUpdated={handleAssemblyImageUpdated}
-                      onError={(msg) => setError(msg)}
-                    />
+                    {floorFilter === 'floor2' ? (
+                      <WarehouseFloor2WipThumbnail
+                        assembly={thumbAsm}
+                        canEdit={canManage}
+                        onUpdated={handleAssemblyImageUpdated}
+                        onError={(msg) => setError(msg)}
+                      />
+                    ) : (
+                      <WarehouseAssemblyThumbnail
+                        assembly={thumbAsm}
+                        canEdit={canManage}
+                        thumbSize="40mm"
+                        onUpdated={handleAssemblyImageUpdated}
+                        onError={(msg) => setError(msg)}
+                      />
+                    )}
                     <div className="warehouse-assembly-card__main">
                       <div className="warehouse-assembly-card__title-row">
                         <span className={`warehouse-kind-badge warehouse-kind-badge--${isWarehouseSetAssembly(assembly) ? 'set' : (isWarehouseAccessory(assembly) ? 'set' : 'product')}`}>
@@ -1512,20 +1572,30 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               type="button"
                               className="warehouse-card-btn"
                               style={{ flex: 1 }}
-                              onClick={() => navigate(`/warehouse-products/${assembly.id}/edit`)}
+                              onClick={() => navigate(catalogProductEditHref(assembly.id))}
                             >
                               Edit
                             </button>
                           ) : null}
                         </div>
                         {canManage ? (
-                          <button
-                            type="button"
-                            className="warehouse-card-btn warehouse-card-btn--danger"
-                            onClick={() => handleDeleteProduct(assembly)}
-                          >
-                            Delete
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="warehouse-card-btn"
+                              disabled={saving}
+                              onClick={() => handleDuplicateProduct(assembly)}
+                            >
+                              Duplicate
+                            </button>
+                            <button
+                              type="button"
+                              className="warehouse-card-btn warehouse-card-btn--danger"
+                              onClick={() => handleDeleteProduct(assembly)}
+                            >
+                              Delete
+                            </button>
+                          </>
                         ) : null}
                       </div>
                     ) : canManage ? (
@@ -1535,11 +1605,19 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                             type="button"
                             className="warehouse-card-btn"
                             style={{ flex: 1 }}
-                            onClick={() => navigate(`/warehouse-products/${assembly.id}/edit`)}
+                            onClick={() => navigate(catalogProductEditHref(assembly.id))}
                           >
                             Edit
                           </button>
                         </div>
+                        <button
+                          type="button"
+                          className="warehouse-card-btn"
+                          disabled={saving}
+                          onClick={() => handleDuplicateProduct(assembly)}
+                        >
+                          Duplicate
+                        </button>
                         <button
                           type="button"
                           className="warehouse-card-btn warehouse-card-btn--danger"

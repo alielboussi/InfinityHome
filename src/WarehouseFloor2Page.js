@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
 import { canManageCatalog, getCurrentUser } from './accessControl';
-import { deleteWarehouseAssembly } from './services/warehouseCatalog';
+import { deleteWarehouseAssembly, duplicateWarehouseCatalogAssembly } from './services/warehouseCatalog';
+import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
 import { overlaySkuFamilyIdentity } from './utils/warehouseSkuFamilyIdentity';
 import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
@@ -25,7 +27,6 @@ import { useAuthProfileMobileGrant } from './hooks/useAuthProfileMobileGrant';
 import { isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
 import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
-import { formatAssemblyDimensions, formatAssemblyVolume } from './utils/warehouseAssemblySpecs';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 import { isWarehouseAccessorySubcategory } from './utils/warehouseAccessoryCatalog';
 
@@ -90,6 +91,8 @@ export default function WarehouseFloor2Page({
   const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [categoryDialogAssembly, setCategoryDialogAssembly] = useState(null);
   const [nameEdit, setNameEdit] = useState(null);
+  const navigate = useNavigate();
+  const catalogDupLockRef = useRef(false);
   const nameInputRef = useRef(null);
   const nameDraftRef = useRef('');
   const nameSaveLockRef = useRef(false);
@@ -372,6 +375,33 @@ export default function WarehouseFloor2Page({
     }
   };
 
+  const handleDuplicateFloor2Product = async (assemblyId) => {
+    if (!canManage || catalogDupLockRef.current) return;
+    const id = String(assemblyId || '').trim();
+    if (!id) return;
+    catalogDupLockRef.current = true;
+    const asm = assemblyById.get(id);
+    const name = asm?.name || id;
+    if (!window.confirm(`Duplicate "${name}" with a new SKU? Stock on the copy starts at 0.`)) {
+      catalogDupLockRef.current = false;
+      return;
+    }
+    setBusyId(`dup-${id}`);
+    setError('');
+    try {
+      const saved = await duplicateWarehouseCatalogAssembly(id);
+      const newId = String(saved?.id || '').trim();
+      if (!newId) throw new Error('Duplicate did not return a product.');
+      await postAddFloor2Product(newId, 0);
+      await load({ forceFresh: true });
+    } catch (err) {
+      setError(err?.message || 'Failed to duplicate product');
+    } finally {
+      catalogDupLockRef.current = false;
+      setBusyId('');
+    }
+  };
+
   const handleDeleteFloor2Product = async (assemblyId) => {
     if (!canManage) return;
     const id = String(assemblyId || '').trim();
@@ -522,9 +552,7 @@ export default function WarehouseFloor2Page({
                 [...assemblyById.values()],
               );
               const sku = asm?.family_sku || '—';
-              const dimensionsText = asm ? formatAssemblyDimensions(asm) : '';
               const stockQty = Math.max(0, Number(row.quantity) || 0);
-              const volumeText = asm ? formatAssemblyVolume(asm, stockQty) : '';
               const displayName = floor2ProductDisplayName(asm, group.familyBase);
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
@@ -593,12 +621,14 @@ export default function WarehouseFloor2Page({
                         {displayName}
                       </strong>
                     )}
-                    {dimensionsText ? (
-                      <span className="kitwe-catalog-product-row__dims" title="From warehouse catalog (Floor 1). Total m³ = L×W×H × qty in stock.">
-                        {dimensionsText}
-                        {volumeText ? ` · ${volumeText}` : ''}
-                      </span>
-                    ) : null}
+                    <WarehouseAssemblyInlineSpecs
+                      assembly={asm || { id: aid }}
+                      stockQty={stockQty}
+                      canEdit={canManage}
+                      showDimFieldLabels
+                      onUpdated={handleAssemblyFieldsUpdated}
+                      onError={(msg) => setError(msg || 'Failed to save dimensions')}
+                    />
                   </div>
                   <div className="kitwe-catalog-product-row__category">
                     {canManage ? (
@@ -637,14 +667,35 @@ export default function WarehouseFloor2Page({
                           />
                         ) : null}
                         {canManage ? (
-                          <button
-                            type="button"
-                            className="kitwe-btn-secondary kitwe-btn-compact kitwe-btn-danger"
-                            disabled={busyId === `del-${aid}`}
-                            onClick={() => handleDeleteFloor2Product(aid)}
-                          >
-                            {busyId === `del-${aid}` ? '…' : 'Delete'}
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="kitwe-btn-secondary kitwe-btn-compact"
+                              onClick={() => navigate(
+                                `/warehouse-products/${aid}/edit?portal=warehouse-floor-2&return=${encodeURIComponent(
+                                  embedInHub ? '/warehouse-floors?floor=2' : '/warehouse-floor-2',
+                                )}`,
+                              )}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="kitwe-btn-secondary kitwe-btn-compact"
+                              disabled={busyId === `dup-${aid}`}
+                              onClick={() => handleDuplicateFloor2Product(aid)}
+                            >
+                              {busyId === `dup-${aid}` ? '…' : 'Duplicate'}
+                            </button>
+                            <button
+                              type="button"
+                              className="kitwe-btn-secondary kitwe-btn-compact kitwe-btn-danger"
+                              disabled={busyId === `del-${aid}`}
+                              onClick={() => handleDeleteFloor2Product(aid)}
+                            >
+                              {busyId === `del-${aid}` ? '…' : 'Delete'}
+                            </button>
+                          </>
                         ) : !canPrintLabels ? (
                           <span style={{ fontSize: 13, color: 'var(--kitwe-muted, #64748b)' }}>
                             Qty: {Math.max(0, Number(row.quantity) || 0)}

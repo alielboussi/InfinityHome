@@ -372,6 +372,73 @@ async function duplicateFarmCatalogAssemblyOnce(sid) {
   return created;
 }
 
+const catalogDuplicateInFlight = new Map();
+
+/** Copy a Floor 1 / Floor 2 catalog product onto a new SKU (stock starts at 0). */
+export async function duplicateWarehouseCatalogAssembly(sourceId) {
+  const sid = String(sourceId || '').trim();
+  if (!sid) throw new Error('Product is required.');
+  const pending = catalogDuplicateInFlight.get(sid);
+  if (pending) return pending;
+  const run = duplicateWarehouseCatalogAssemblyOnce(sid).finally(() => {
+    catalogDuplicateInFlight.delete(sid);
+  });
+  catalogDuplicateInFlight.set(sid, run);
+  return run;
+}
+
+async function duplicateWarehouseCatalogAssemblyOnce(sid) {
+  const { data: source, error } = await db.from(ASSEMBLIES).select('*').eq('id', sid).maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to load product');
+  if (!source) throw new Error('Product not found.');
+  if (isFarmCatalogAssembly(source)) {
+    return duplicateFarmCatalogAssemblyOnce(sid);
+  }
+  const familySku = await generateUniqueWarehouseSku();
+  const now = new Date().toISOString();
+  const meta = source.metadata && typeof source.metadata === 'object' ? { ...source.metadata } : {};
+  const row = {
+    name: source.name,
+    turkish_name: source.turkish_name || null,
+    family_sku: familySku,
+    category_id: source.category_id || null,
+    item_kind: source.item_kind || WAREHOUSE_ITEM_KIND.PRODUCT,
+    inventory_mode: source.inventory_mode || WAREHOUSE_INVENTORY_MODE.FINISHED,
+    packet_count: source.packet_count ?? null,
+    has_color_variants: source.has_color_variants === true,
+    units_per_carton: source.units_per_carton ?? 1,
+    image_url: source.image_url || null,
+    thumbnail_url: source.thumbnail_url || null,
+    dim_length: source.dim_length ?? null,
+    dim_width: source.dim_width ?? null,
+    dim_height: source.dim_height ?? null,
+    metadata: meta,
+    created_at: now,
+    updated_at: now,
+  };
+  let { data: created, error: insErr } = await db.from(ASSEMBLIES).insert(row).select('*').single();
+  if (insErr && /turkish_name|thumbnail_url|has_color_variants/i.test(String(insErr.message || ''))) {
+    const slim = { ...row };
+    delete slim.turkish_name;
+    delete slim.thumbnail_url;
+    delete slim.has_color_variants;
+    ({ data: created, error: insErr } = await db.from(ASSEMBLIES).insert(slim).select('*').single());
+  }
+  if (insErr) {
+    throw new Error(warehouseSkuInsertErrorMessage(insErr, { farmCatalog: false }));
+  }
+  const { data: colorRows } = await db
+    .from(ASSEMBLY_COLORS)
+    .select('color_id')
+    .eq('assembly_id', sid);
+  const colorIds = [...new Set((colorRows || []).map((c) => String(c.color_id || '').trim()).filter(Boolean))];
+  if (colorIds.length) {
+    await syncAssemblyColors(created.id, colorIds);
+  }
+  invalidateWarehouseCatalogCache();
+  return created;
+}
+
 /** 16-char random SKU unique across warehouse products, packets, and legacy products. */
 export async function generateUniqueWarehouseSku(options = {}) {
   for (let attempt = 0; attempt < 40; attempt += 1) {

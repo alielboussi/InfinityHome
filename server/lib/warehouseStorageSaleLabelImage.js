@@ -3,8 +3,8 @@
  */
 import { Resvg } from '@resvg/resvg-js';
 import bwipjs from 'bwip-js';
-import path from 'path';
 import sharp from 'sharp';
+import { dejavuSansFontPath } from './dejavuSansFontPath.js';
 import { buildProductPhotoQrUrl } from './productPhotoBySku.js';
 import {
   BARCODE_HEIGHT_MM,
@@ -88,16 +88,13 @@ async function makeQrPng(text, sizePx) {
     .toBuffer();
 }
 
-function dejavuSansFontPath() {
-  return path.join(process.cwd(), 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf');
-}
-
 function rasterizeLabelSvg(textSvg) {
+  const fontFile = dejavuSansFontPath();
   const resvg = new Resvg(textSvg, {
     fitTo: { mode: 'width', value: W },
     font: {
-      fontFiles: [dejavuSansFontPath()],
-      loadSystemFonts: false,
+      fontFiles: [fontFile],
+      loadSystemFonts: true,
       defaultFontFamily: 'DejaVu Sans',
     },
   });

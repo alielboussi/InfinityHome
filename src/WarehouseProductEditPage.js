@@ -4,7 +4,7 @@ import WarehouseColorChip from './components/WarehouseColorChip';
 import { canManageCatalog, getCurrentUser } from './accessControl';
 import useRealtimeRefresh from './hooks/useRealtimeRefresh';
 import { useAuthProfileMobileGrant } from './hooks/useAuthProfileMobileGrant';
-import { isCatalogLocationStockIncreaseAllowed, isWarehouseCatalogAddProductAllowed } from './mobile/mobileAccessManifest';
+import { isCatalogLocationStockIncreaseAllowed, isWarehouseCatalogAddProductAllowed, isWarehouseCatalogLabelPrintAllowed } from './mobile/mobileAccessManifest';
 import {
   fetchWarehouseCatalog,
   findOrCreateWarehouseCategory,
@@ -67,6 +67,8 @@ import {
   suggestUnusedProductionBaseName,
 } from './services/warehouseProductionApi';
 import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
+import WarehouseProductionLabelPrintDialog from './components/WarehouseProductionLabelPrintDialog';
+import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
 
 const emptyProductForm = {
   name: '',
@@ -143,6 +145,7 @@ export default function WarehouseProductEditPage() {
   const { grant, loading: grantLoading } = useAuthProfileMobileGrant();
   const canAddProduct = canManage || isWarehouseCatalogAddProductAllowed(grant)
     || (isFarmPortal && isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', getCurrentUser()?.email));
+  const canPrintLabels = canManage || isWarehouseCatalogLabelPrintAllowed(grant, getCurrentUser()?.email);
   const rtTick = useRealtimeRefresh([
     'warehouse_assemblies',
     'warehouse_packets',
@@ -183,6 +186,8 @@ export default function WarehouseProductEditPage() {
   const [formReady, setFormReady] = useState(false);
   const newProductFormInitializedRef = useRef(false);
   const saveInFlightRef = useRef(false);
+  const saveIntentRef = useRef('list');
+  const [labelPrintItem, setLabelPrintItem] = useState(null);
   const [farmFloor2SkuHint, setFarmFloor2SkuHint] = useState('');
   const [pendingFarmWipFile, setPendingFarmWipFile] = useState(null);
   const [pendingFarmWipPreview, setPendingFarmWipPreview] = useState('');
@@ -659,6 +664,51 @@ export default function WarehouseProductEditPage() {
   }, [isFarmPortal, isNew, productId]);
 
 
+  const stockQtyForCreateLabel = (payload, farmQty) => {
+    if (isFarmPortal) return Math.max(0, Math.floor(Number(farmQty ?? payload?.farm_qty) || 0));
+    if (isFloor2Portal) return Math.max(0, Math.floor(Number(payload?.floor2_wip_qty) || 0));
+    return Math.max(0, Math.floor(Number(payload?.floor1_qty) || 0));
+  };
+
+  const openLabelPrintForSavedProduct = (saved, payload, farmQty) => {
+    const assembly = {
+      ...(saved && typeof saved === 'object' ? saved : {}),
+      id: saved?.id,
+      name: payload?.name || saved?.name,
+      family_sku: payload?.family_sku || saved?.family_sku,
+      dim_length: saved?.dim_length ?? payload?.dim_length,
+      dim_width: saved?.dim_width ?? payload?.dim_width,
+      dim_height: saved?.dim_height ?? payload?.dim_height,
+      farm_catalog_number: payload?.farm_catalog_number,
+      metadata: {
+        ...((saved?.metadata && typeof saved.metadata === 'object') ? saved.metadata : {}),
+        farm_catalog_number: payload?.farm_catalog_number
+          || saved?.metadata?.farm_catalog_number
+          || '',
+      },
+    };
+    const colorRecords = (variantColors || []).filter((c) => (
+      (payload?.color_ids || []).map(String).includes(String(c.id))
+    ));
+    const photoFloor = (isFarmPortal || isFloor2Portal) ? 'floor2' : 'floor1';
+    const item = warehouseLabelPrintItemFromRow(
+      assembly,
+      stockQtyForCreateLabel(payload, farmQty),
+      { colorRecords, photoFloor },
+    );
+    if (!item) {
+      setError('Name and SKU are required to print a label.');
+      navigate(returnPath);
+      return;
+    }
+    setLabelPrintItem(item);
+  };
+
+  const closeCreateLabelPrint = () => {
+    setLabelPrintItem(null);
+    navigate(returnPath);
+  };
+
   const handleSaveProduct = async (e) => {
     e.preventDefault();
     if (saveInFlightRef.current || saving) return;
@@ -831,7 +881,8 @@ export default function WarehouseProductEditPage() {
         && !floor1QtyCaptured
         && !farmQtyCaptured
         && shouldPromptWarehouseBoxQtyOnProductSave(assemblyLike);
-      if (showBoxModal) {
+      const wantPrint = saveIntentRef.current === 'print' && canPrintLabels && !savingSet;
+      if (showBoxModal && !wantPrint) {
         const unitsPerBox = assemblyUnitsPerCarton(assemblyLike);
         let currentBoxes = 0;
         if (packetBoxPrompt?.packet) {
@@ -856,12 +907,15 @@ export default function WarehouseProductEditPage() {
           saveTarget: packetBoxPrompt?.packet ? 'packet' : 'assembly',
           packet: packetBoxPrompt?.packet || null,
         });
+      } else if (wantPrint) {
+        openLabelPrintForSavedProduct(saved, productPayload, farmStockQty);
       } else {
         navigate(returnPath);
       }
     } catch (err) {
       setError(err?.message || 'Save failed');
     } finally {
+      saveIntentRef.current = 'list';
       setSaving(false);
       saveInFlightRef.current = false;
     }
@@ -916,6 +970,12 @@ export default function WarehouseProductEditPage() {
       || { id: productId, family_sku: productForm.family_sku };
     return resolveSkuFamilyFloor2ImageAssembly(row, assemblies) || row;
   }, [assemblies, isFarmPortal, isNew, isSetForm, productForm.family_sku, productId]);
+
+  const floor2WipImageAssembly = useMemo(() => {
+    if (!isFloor2Portal || isNew || isSetForm) return null;
+    return (assemblies || []).find((a) => String(a.id) === String(productId))
+      || { id: productId, family_sku: productForm.family_sku };
+  }, [assemblies, isFloor2Portal, isNew, isSetForm, productForm.family_sku, productId]);
 
   useEffect(() => () => {
     if (pendingFarmWipPreview) URL.revokeObjectURL(pendingFarmWipPreview);
@@ -1107,7 +1167,7 @@ export default function WarehouseProductEditPage() {
                   className="warehouse-generate-sku-btn"
                   onClick={handleGenerateProductName}
                   disabled={nameGenBusy || saving}
-                  title="Suggest a production first name from the same list as Factory / Floor 2 manufacture"
+                  title="Suggest a feminine first name or exotic place name from the production name list"
                 >
                   {nameGenBusy ? 'Generating…' : 'Suggest a name'}
                 </button>
@@ -1306,6 +1366,21 @@ export default function WarehouseProductEditPage() {
               />
               <p className="warehouse-field-hint">
                 Floor 2 WIP photo — shown on Farm, PEP, Lubambe, Factory, and Exterior Room lists.
+              </p>
+            </div>
+          ) : null}
+          {isFloor2Portal && !isSetForm && !isNew && floor2WipImageAssembly?.id ? (
+            <div className="warehouse-field warehouse-field--span-full">
+              <label>Product photo</label>
+              <WarehouseFloor2WipThumbnail
+                assembly={floor2WipImageAssembly}
+                allAssemblies={assemblies}
+                canEdit
+                compactLabel="Photo"
+                onError={(msg) => setError(msg || 'Failed to update photo')}
+              />
+              <p className="warehouse-field-hint">
+                Remove or replace this Floor 2 WIP photo the same way as Farm.
               </p>
             </div>
           ) : null}
@@ -1863,14 +1938,34 @@ export default function WarehouseProductEditPage() {
           </div>
           )}
           <div className="warehouse-form-actions warehouse-field--span-full">
-            <button type="submit" className="product-form-btn product-form-btn--primary" disabled={saving || !warehouseLocationId}>
+            <button
+              type="submit"
+              className="product-form-btn product-form-btn--primary"
+              disabled={saving || !warehouseLocationId}
+              onClick={() => { saveIntentRef.current = 'list'; }}
+            >
               {saving ? 'Saving…' : (isSetForm ? 'Save set' : 'Save product')}
             </button>
-            <button type="button" className="product-form-btn product-form-btn--secondary" onClick={() => navigate('/warehouse-products')}>Cancel</button>
+            {canPrintLabels && !isSetForm ? (
+              <button
+                type="submit"
+                className="product-form-btn product-form-btn--secondary"
+                disabled={saving || !warehouseLocationId}
+                onClick={() => { saveIntentRef.current = 'print'; }}
+              >
+                {saving ? 'Saving…' : 'Save & print labels'}
+              </button>
+            ) : null}
+            <button type="button" className="product-form-btn product-form-btn--secondary" onClick={() => navigate(returnPath)}>Cancel</button>
           </div>
           </div>
         </form>
       )}
+      <WarehouseProductionLabelPrintDialog
+        open={Boolean(labelPrintItem)}
+        item={labelPrintItem}
+        onClose={closeCreateLabelPrint}
+      />
       {warehouseBoxModal ? (
         <div
           className="products-adjust-modal-overlay warehouse-box-qty-modal-overlay"

@@ -351,11 +351,11 @@ export async function registerQuoteOrderAwaitingDriver(sb, {
     metadata: {
       ...prev,
       quote_number: resolvedQuoteNumber || prev.quote_number || null,
+      finish_destination: 'delivery',
       ...(floor1Fulfill ? {
         floor1_order_fulfillment: true,
         pending_floor1_credit: null,
         floor1_awaiting_hassan: false,
-        finish_destination: 'delivery',
       } : {}),
       ...(customerName ? { customer_name: customerName, customer_phone: customerPhone } : {}),
       ...(showroomOrder ? { showroom_order: true, customer_order: false } : {}),
