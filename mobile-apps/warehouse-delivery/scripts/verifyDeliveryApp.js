@@ -172,8 +172,8 @@ try {
     'Factory to Farm cards must use Floor 2 images only',
   );
   assert(
-    kitweHome.includes('farmGridQtyLabel') && kitweHome.includes('farmSendFloor2Qty'),
-    'Factory to Farm cards must show Floor 2 product qty',
+    kitweHome.includes('farmGridQtyLabel') && kitweHome.includes('formatWarehouseBoxAndUnitStock'),
+    'Factory to Farm cards must show Floor 2 box · unit qty',
   );
   assert(
     kitweHome.includes('farmSendFloor2DebitDisabled'),

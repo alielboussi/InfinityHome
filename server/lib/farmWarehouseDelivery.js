@@ -33,6 +33,7 @@ import {
 } from '../../src/utils/farmBoxStock.js';
 import { ensureFarmGroupWarehouses, ensureFarmWarehouseLocation } from './ensureFarmWarehouseLocation.js';
 import { KITWE_LOCATION_ID, WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import { deliveryFinishedUnitsFromEntryMetadata } from '../../src/utils/warehouseDeliveryBoxUnits.js';
 import { parseStoreroomIndexFromLocationName } from '../../src/constants/carpentryWarehouses.js';
 import {
   isFarmBoardCatalogCategory,
@@ -710,7 +711,10 @@ export async function creditFarmStockFromDeliveryEntries(sb, entries, farmId) {
   for (const line of entries || []) {
     const meta = line.metadata || {};
     const aid = String(meta.assembly_id || '').trim();
-    const units = Math.max(0, Number(meta.units ?? line.quantity) || 0);
+    const units = Math.max(
+      0,
+      deliveryFinishedUnitsFromEntryMetadata(line, [], null) || Number(meta.units ?? line.quantity) || 0,
+    );
     if (!aid || units < 1) continue;
     credited.set(aid, Math.max(credited.get(aid) || 0, units));
   }
@@ -881,9 +885,12 @@ export async function submitFarmDeliverySimple(sb, body, user) {
   for (const line of lines) {
     const src = skuAssemblies.find((row) => String(row.id) === String(line.assembly_id));
     const sku = line.sku || src?.family_sku || '';
-    const have = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, floor2Id);
-    if (have < line.quantity) {
-      throw new Error(`Insufficient Floor 2 stock for ${line.name || line.assembly_id} (need ${line.quantity}, have ${have}).`);
+    const split = farmDeliveryBoxesAndPieces(src, line.quantity, skuAssemblies);
+    const need = split.pieces;
+    const haveStored = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, floor2Id);
+    const have = farmInventoryFinishedUnits(haveStored, split.unitsPerCarton);
+    if (have < need) {
+      throw new Error(`Insufficient Floor 2 stock for ${line.name || line.assembly_id} (need ${need}, have ${have}).`);
     }
   }
 
@@ -895,14 +902,17 @@ export async function submitFarmDeliverySimple(sb, body, user) {
   for (const line of lines) {
     const { data: floor2Asm } = await sb
       .from('warehouse_assemblies')
-      .select('id, name, family_sku, item_kind, metadata, image_url, category_id')
+      .select('id, name, family_sku, item_kind, metadata, image_url, category_id, units_per_carton')
       .eq('id', line.assembly_id)
       .maybeSingle();
+    const split = farmDeliveryBoxesAndPieces(floor2Asm, line.quantity, skuAssemblies);
+    const boxed = split.unitsPerCarton > 1;
+    const moveQty = boxed ? split.pieces : line.quantity;
     await debitMatchingSkuAtLocation(sb, {
       assemblies: skuAssemblies,
       sku: line.sku || floor2Asm?.family_sku,
       locationId: floor2Id,
-      quantity: line.quantity,
+      quantity: moveQty,
       preferAssemblyId: line.assembly_id,
       label: line.name || floor2Asm?.name,
     });
@@ -910,10 +920,10 @@ export async function submitFarmDeliverySimple(sb, body, user) {
       sourceAsm: floor2Asm,
       line,
       locationId: farmId,
-      quantity: line.quantity,
+      quantity: moveQty,
       farmCatalog: true,
     });
-    totalQty += line.quantity;
+    totalQty += moveQty;
     const entryId = newUuid();
     entries.push({
       id: entryId,
@@ -921,12 +931,17 @@ export async function submitFarmDeliverySimple(sb, body, user) {
       kind: 'finished',
       name: line.name || farmAsm.name || line.assembly_id,
       sku: line.sku || farmAsm.family_sku || '',
-      quantity: line.quantity,
+      quantity: moveQty,
       metadata: farmFirestoreMetadata({
         assembly_id: farmAsm.id,
         source_assembly_id: line.assembly_id,
         finished_unit: true,
-        units: line.quantity,
+        units: moveQty,
+        ...(boxed ? {
+          truck_boxes: split.boxes,
+          farm_boxes: split.boxes,
+          units_per_carton: split.unitsPerCarton,
+        } : {}),
         driver_checked: true,
         driver_checked_at: now,
         received_at: now,
@@ -1411,7 +1426,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
       .maybeSingle();
     const sku = line.sku || routeAsm?.family_sku || '';
     const split = farmDeliveryBoxesAndPieces(routeAsm, line.quantity, skuAssemblies);
-    const need = toKitwe ? split.pieces : line.quantity;
+    const need = split.pieces;
     const haveStored = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, farmId);
     const have = farmInventoryFinishedUnits(haveStored, split.unitsPerCarton);
     if (have < need) {
@@ -1458,15 +1473,15 @@ export async function submitFarmReturnDelivery(sb, body, user) {
       .eq('id', line.assembly_id)
       .maybeSingle();
     const split = farmDeliveryBoxesAndPieces(farmAsm, line.quantity, skuAssemblies);
-    const kitwePieces = toKitwe && split.unitsPerCarton > 1;
-    const moveQty = kitwePieces ? split.pieces : line.quantity;
+    const boxed = split.unitsPerCarton > 1;
+    const moveQty = boxed ? split.pieces : line.quantity;
     const haveStored = await sumSkuQtyAtLocation(
       sb,
       skuAssemblies,
       line.sku || farmAsm?.family_sku,
       farmId,
     );
-    const storedAsBoxes = kitwePieces
+    const storedAsBoxes = boxed
       && haveStored > 0
       && haveStored % split.unitsPerCarton !== 0;
     const debitQty = storedAsBoxes ? split.boxes : moveQty;
@@ -1527,7 +1542,7 @@ export async function submitFarmReturnDelivery(sb, body, user) {
     }
     totalQty += moveQty;
     const entryId = newUuid();
-    const kitweBoxMeta = kitwePieces
+    const kitweBoxMeta = boxed
       ? {
         truck_boxes: split.boxes,
         farm_boxes: split.boxes,

@@ -46,6 +46,7 @@ import {
   sumFarmProductsStockVolumeM3,
   warehouseUtilizationPercent,
 } from '../shared/farmWarehouseFootprint';
+import { farmBoxStockLabel, resolveFarmUnitsPerCarton } from '../shared/farmBoxStock';
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
 const UNCATEGORIZED_KEY = '__uncategorized__';
@@ -135,6 +136,12 @@ function formatQty(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return '0';
   return String(Math.max(0, Math.floor(n)));
+}
+
+function farmSlotStockText(product, qty) {
+  const per = resolveFarmUnitsPerCarton(product);
+  if (per <= 1) return formatQty(qty);
+  return farmBoxStockLabel(qty, per).text;
 }
 
 function qtyLineStyle(qty) {
@@ -295,14 +302,14 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
             const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
             if (qty <= 0) return null;
             return (
-              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]}>
-                {wh.label} Qty {formatQty(qty)}
+              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]} numberOfLines={2}>
+                {wh.label} {farmSlotStockText(productWithQty, qty)}
               </Text>
             );
           })}
           {!locationFilterId ? (
-            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]}>
-              Total {formatQty(grand)}
+            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={2}>
+              Total {farmSlotStockText(productWithQty, grand)}
             </Text>
           ) : null}
         </View>
@@ -1032,7 +1039,7 @@ export default function FarmWarehouseScreen() {
                           <View key={wh.id} style={styles.roomCell}>
                             <View style={styles.roomHead}>
                               <Text style={styles.roomName}>{wh.label}</Text>
-                              <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{formatQty(qty)}</Text>
+                              <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{farmSlotStockText(item, qty)}</Text>
                             </View>
                           </View>
                         );

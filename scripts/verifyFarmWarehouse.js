@@ -59,6 +59,8 @@ const mustInclude = [
   ['src/FarmWarehouse1Page.js', 'FarmWarehouseFootprintAllSummary'],
   ['src/FarmWarehouse1Page.js', 'listFarmGroupWarehouseLocations(locRows'],
   ['src/components/FarmWarehouseFootprintPanel.js', 'postSetFarmWarehouseFootprint'],
+  ['src/components/FarmWarehouseFootprintPanel.js', 'farm-warehouse-footprint__edit'],
+  ['src/components/FarmWarehouseFootprintPanel.js', 'fieldsLocked'],
   ['src/services/carpentryCatalogApi.js', 'catalog-farm-set-warehouse-footprint'],
   ['src/services/carpentryCatalogApi.js', 'catalog-farm-duplicate'],
   ['server/lib/farmWarehouseDelivery.js', 'setFarmWarehouseFootprint'],
@@ -231,6 +233,8 @@ assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes leng
 assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');
 assert(farmCreatePage.includes('wh-farm-wip-photo'), 'farm create form allows optional product photo');
 assert(farmCreatePage.includes('wh-farm-qty'), 'farm product form includes stock qty');
+assert(farmCreatePage.includes('Save & print labels'), 'farm create can print labels using stock qty');
+assert(farmCreatePage.includes('openLabelPrintForSavedProduct'), 'farm create opens label dialog after save');
 assert(farmCreatePage.includes('uploadWarehouseFloor2WipImage'), 'farm create uploads WIP photo after save');
 assert(farmCreatePage.includes('dim_length'), 'farm create form stores dim_length');
 const farmSave = fs.readFileSync(path.join(root, 'src/services/warehouseCatalog.js'), 'utf8');
@@ -244,6 +248,11 @@ assert(farmPage.includes('handleDeleteFarmProduct'), 'Farm list must offer Delet
 assert(farmPage.includes('qty_by_location'), 'web farm page must load qty per warehouse location');
 assert(farmPage.includes('farm-delivery-route-chip'), 'web farm page must set Kitwe/Factory/Floor 1/Floor 2 routes');
 assert(farmPage.includes('unroutedFilter'), 'clicking Routes header filters products with no routes selected');
+assert(farmPage.includes('Select all in filter'), 'routes/search/category filter can select all visible products');
+assert(
+  farmPage.includes('if (!noRoutes) return false;') && farmPage.includes('unroutedFilter'),
+  'unrouted filter lists products even when not stocked at the open warehouse',
+);
 const farmRoutesSrc = fs.readFileSync(path.join(root, 'src/utils/farmDeliveryRoutes.js'), 'utf8');
 assert(farmRoutesSrc.includes("'floor1'"), 'farm routes include Floor 1');
 assert(farmRoutesSrc.includes('farmProductHasFloor1Route'), 'farm Floor 1 route helper for warehouse list');
@@ -291,6 +300,7 @@ assert(
 assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 uses floor list filter');
 assert(fs.readFileSync(path.join(root, 'src/WarehouseFloor2Page.js'), 'utf8').includes('group.totalQty'), 'web Floor 2 hides zero qty');
 assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
+assert(catalogFarmUi.includes('farmBoxStockLabel'), 'catalog farm cards show box · unit qty when boxed');
 assert(catalogFarmUi.includes('cardVol'), 'catalog farm cards reserve volume line height');
 const catalogFloor2Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseFloor2Screen.js'), 'utf8');
 assert(catalogFloor2Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 2 rows show m³');
@@ -302,10 +312,19 @@ assert(catalogSpecs.warehouseDimensionVolumeQty(solar, 48) === 48);
 assert(Math.abs(catalogSpecs.assemblyVolumeM3(solar, 48) - 137.2272) < 0.001);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 2).pieces === 72);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 72).pieces === 72);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 3 }, 2).pieces === 6);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 3 }, 6).pieces === 6);
 assert(farmDel.includes('kitwe_products_credit'), 'farm→Kitwe waits for Hassan accept');
-assert(farmDel.includes('units_per_carton: split.unitsPerCarton'), 'farm→Kitwe stores pieces/box for accept');
+assert(farmDel.includes('units_per_carton: split.unitsPerCarton'), 'farm send stores pieces/box for accept');
+assert(farmDel.includes('const moveQty = boxed ? split.pieces : line.quantity'), 'farm send credits finished units at Kitwe, Factory, Floor 1, Floor 2, and Farm');
+assert((farmDel.match(/const moveQty = boxed \? split\.pieces : line\.quantity/g) || []).length >= 2, 'Floor 2→Farm and Farm→warehouse both credit finished units');
+assert(!farmDel.includes('toKitwe ? split.pieces'), 'farm send must not convert box×units only for Kitwe');
 const farmSendUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-delivery/deliveryKit/screens/WarehouseFromFarmHomeScreen.js'), 'utf8');
 assert(farmSendUi.includes('formatWarehouseBoxAndUnitStock'), 'farm delivery shows boxes · pieces');
+assert(
+  farmSendUi.includes('formatWarehouseBoxAndUnitStock(remainUnits, per)'),
+  'farm delivery product grid shows box qty and product qty like catalog floors',
+);
 
 const {
   overlaySkuFamilyIdentity,

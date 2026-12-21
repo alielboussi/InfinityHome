@@ -64,6 +64,7 @@ const KITWE_SEND_SCROLL_STUB = [{ id: '__kitwe_send_scroll__' }];
 import { tUi } from '../lib/productionKioskI18n';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { pickManufactureFloor2ImageUrl } from '../shared/manufactureFloor2Image';
+import { assemblyUnitsPerCarton, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { fetchWarehouseCatalogCached, loadPersistedWarehouseCatalog } from '../shared/warehouseCatalogStore';
 import { mapFarmWarehouseSetupError, warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -1138,7 +1139,10 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   );
 
   const farmGridQtyLabel = useCallback(
-    (a) => `Qty ${farmSendFloor2Qty(catalog, a)}`,
+    (a) => formatWarehouseBoxAndUnitStock(
+      farmSendFloor2Qty(catalog, a),
+      assemblyUnitsPerCarton(a),
+    ).text,
     [catalog],
   );
 

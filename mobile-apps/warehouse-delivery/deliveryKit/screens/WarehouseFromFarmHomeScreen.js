@@ -387,11 +387,7 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
   const gridQtyLabel = useCallback((p) => {
     const per = productUnitsPerCarton(p);
     const remainUnits = remainingFinishedQty(p);
-    if (per > 1) {
-      const boxes = boxCountFromFinishedUnits(remainUnits, per);
-      return `${boxes} box${boxes === 1 ? '' : 'es'}`;
-    }
-    return String(remainUnits);
+    return formatWarehouseBoxAndUnitStock(remainUnits, per).text;
   }, [productUnitsPerCarton, remainingFinishedQty]);
 
   const gridSku = useCallback((p) => String(p?.family_sku || p?.sku || '').trim(), []);

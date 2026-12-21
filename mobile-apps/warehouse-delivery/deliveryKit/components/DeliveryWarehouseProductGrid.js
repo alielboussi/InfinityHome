@@ -59,7 +59,7 @@ export function DeliveryWarehouseGridCard({
         )}
         {qtyText ? (
           <View style={styles.qtyBadge}>
-            <Text style={styles.qtyText} numberOfLines={1}>{qtyText}</Text>
+            <Text style={styles.qtyText} numberOfLines={2}>{qtyText}</Text>
           </View>
         ) : null}
       </View>

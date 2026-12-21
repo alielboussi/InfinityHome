@@ -9,6 +9,7 @@ import {
   recomputeWarehouseLocationStockServer,
   recomputeWarehouseStockForPacketTouch,
 } from './warehouseLocationStockRecompute.js';
+import { deliveryFinishedUnitsFromEntryMetadata } from '../../src/utils/warehouseDeliveryBoxUnits.js';
 
 export function deliveryEntryPacketId(entry) {
   return String(entry?.metadata?.packet_id || '').trim();
@@ -129,18 +130,25 @@ export async function deductSourceStockOnDeliverySubmit(sb, entries, {
   }
 }
 
-/** Cancel before Kitwe accept — put in-transit stock back on the send location. */
-export async function restoreSourceStockOnDeliveryCancel(sb, entries, {
+/**
+ * Credit in-transit qty back onto the location it was deducted from.
+ * Skips lines already received at Kitwe, already restored, or admin-queue virtual holds.
+ */
+export async function restoreSourceStockForDeliveryLines(sb, entries, {
   fromLocationId = WAREHOUSE_FROM_LOCATION_ID,
 } = {}) {
   const touchedPackets = new Set();
   const locations = new Set();
+  const credited = [];
   for (const line of entries || []) {
     if (!deliverySourceStockDeducted(line)) continue;
     if (line?.metadata?.received_at) continue;
+    if (line?.metadata?.returned_to_source_at) continue;
+    if (line?.metadata?.source_stock_restored_at) continue;
     if (line?.metadata?.delivery_admin_hold === true || line?.metadata?.admin_queue_delivery === true) {
       continue;
     }
+    if (line?.metadata?.source_stock_deduct_skipped === true) continue;
 
     const qty = Math.max(0, Number(line.quantity) || 0);
     if (qty < 1) continue;
@@ -153,6 +161,7 @@ export async function restoreSourceStockOnDeliveryCancel(sb, entries, {
       await adjustPacketStock(sb, pid, fromLoc, qty);
       touchedPackets.add(pid);
       locations.add(fromLoc);
+      credited.push({ line, fromLoc, qty });
       continue;
     }
 
@@ -161,6 +170,7 @@ export async function restoreSourceStockOnDeliveryCancel(sb, entries, {
       if (!aid) continue;
       await adjustAssemblyStock(sb, aid, fromLoc, qty);
       locations.add(fromLoc);
+      credited.push({ line, fromLoc, qty });
     }
   }
 
@@ -172,6 +182,14 @@ export async function restoreSourceStockOnDeliveryCancel(sb, entries, {
   for (const loc of locations) {
     await recomputeWarehouseLocationStockServer(sb, loc);
   }
+  return credited;
+}
+
+/** Cancel before Kitwe accept — put in-transit stock back on the send location. */
+export async function restoreSourceStockOnDeliveryCancel(sb, entries, {
+  fromLocationId = WAREHOUSE_FROM_LOCATION_ID,
+} = {}) {
+  await restoreSourceStockForDeliveryLines(sb, entries, { fromLocationId });
 }
 
 /**
@@ -191,7 +209,7 @@ export async function movePacketsForDeliveryReceive(sb, lines, {
     if (!deliverySourceStockDeducted(line)) {
       await applyPacketSourceDeduct(sb, pid, fromLoc, qty, { allowAlreadyGone: true });
     }
-    if (deliveryEntrySentToCustomer(line)) continue;
+    if (deliveryEntrySentToCustomer(line) || line?.metadata?.returned_to_source) continue;
     await adjustPacketStock(sb, pid, toLocationId, qty);
     moved.push({
       lineId: String(line.id),
@@ -215,15 +233,9 @@ export async function moveAssembliesForDeliveryReceive(sb, lines, {
   for (const line of lines || []) {
     if (!deliveryEntryFinishedUnit(line)) continue;
     const aid = String(line.metadata?.assembly_id || '').trim();
-    const meta = line.metadata || {};
-    const creditedUnits = Math.max(0, Number(meta.units) || 0);
     const qty = Math.max(
       0,
-      Number(
-        (meta.kitwe_products_credit === true && creditedUnits > 0)
-          ? creditedUnits
-          : line.quantity,
-      ) || 0,
+      deliveryFinishedUnitsFromEntryMetadata(line, [], null) || Number(line.quantity) || 0,
     );
     if (!aid || qty < 1) continue;
     if (line.metadata?.admin_queue_delivery === true) {
@@ -234,7 +246,8 @@ export async function moveAssembliesForDeliveryReceive(sb, lines, {
       await applyAssemblySourceDeduct(sb, aid, fromLoc, qty, { allowAlreadyGone: true });
     }
     const skipKitweAdd = line.metadata?.return_has_customer === true
-      || deliveryEntrySentToCustomer(line);
+      || deliveryEntrySentToCustomer(line)
+      || line.metadata?.returned_to_source === true;
     if (!skipKitweAdd) {
       await adjustAssemblyStock(sb, aid, toLocationId, qty);
     }

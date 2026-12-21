@@ -1439,6 +1439,7 @@ function analyzeAssemblyPacketBom(packetCount, packets) {
   };
 }
 function assemblyDerivesWarehouseStockFromPackets(assembly, pktList) {
+  if (String(assembly?.inventory_mode || "").toLowerCase() === "finished") return false;
   const bom = analyzeAssemblyPacketBom(assembly?.packet_count, pktList);
   if (!bom.isComplete || !(pktList || []).length) return false;
   if (assemblyUsesFinishedBoxReceiving(assembly, pktList)) return false;
@@ -1598,9 +1599,12 @@ var init_warehouseDeliveryBoxUnits = __esm({
 // src/utils/warehouseScanResolver.js
 var warehouseScanResolver_exports = {};
 __export(warehouseScanResolver_exports, {
+  collectWarehouseScanMatchKeys: () => collectWarehouseScanMatchKeys,
+  compactWarehouseSkuAlphanumeric: () => compactWarehouseSkuAlphanumeric,
   expandWarehouseSkuMatchKeys: () => expandWarehouseSkuMatchKeys,
   isTuFinishedMultiUnitLabelSku: () => isTuFinishedMultiUnitLabelSku,
   isWarehousePacketCartonSku: () => isWarehousePacketCartonSku,
+  matchWarehouseCatalogRowByScan: () => matchWarehouseCatalogRowByScan,
   normalizeWarehouseCatalogSearchQuery: () => normalizeWarehouseCatalogSearchQuery,
   normalizeWarehouseCatalogSku: () => normalizeWarehouseCatalogSku,
   normalizeWarehousePacketScan: () => normalizeWarehousePacketScan,
@@ -1610,7 +1614,9 @@ __export(warehouseScanResolver_exports, {
   normalizeWarehouseSkuKey: () => normalizeWarehouseSkuKey2,
   normalizeWarehouseWedgeScanInput: () => normalizeWarehouseWedgeScanInput,
   resolvePacketFromScan: () => resolvePacketFromScan,
-  sanitizeWarehouseScannerInput: () => sanitizeWarehouseScannerInput2
+  sanitizeWarehouseScannerInput: () => sanitizeWarehouseScannerInput2,
+  warehouseCatalogRowScanKeys: () => warehouseCatalogRowScanKeys,
+  warehouseSkuScanMatchesStored: () => warehouseSkuScanMatchesStored
 });
 function sanitizeWarehouseScannerInput2(value) {
   let s = String(value ?? "");
@@ -1669,17 +1675,36 @@ function isTuFinishedMultiUnitLabelSku(sku) {
   if (!s) return false;
   return /^TU\d{2}[A-Z0-9]{8,}$/i.test(s);
 }
+function compactWarehouseSkuAlphanumeric(value) {
+  return normalizeWarehouseSku2(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
 function expandWarehouseSkuMatchKeys(sku) {
   const keys = /* @__PURE__ */ new Set();
   const key = normalizeWarehouseSkuKey2(sku);
   if (!key) return keys;
   keys.add(key);
+  const compact = compactWarehouseSkuAlphanumeric(sku);
+  if (compact) keys.add(compact);
   if (key.startsWith("tu") && key.length > 2) {
     keys.add(key.slice(2));
   } else if (/^\d{2}[a-z0-9]/.test(key)) {
     keys.add(`tu${key}`);
   }
   return keys;
+}
+function warehouseSkuScanMatchesStored(scan, stored) {
+  const a = compactWarehouseSkuAlphanumeric(scan);
+  const b = compactWarehouseSkuAlphanumeric(stored);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 10 && b.includes(a)) return true;
+  if (b.length >= 10 && a.includes(b)) return true;
+  const scanKeys = expandWarehouseSkuMatchKeys(scan);
+  const storedKeys = expandWarehouseSkuMatchKeys(stored);
+  for (const k of scanKeys) {
+    if (k && storedKeys.has(k)) return true;
+  }
+  return false;
 }
 function normalizeWarehouseProductSku(raw) {
   let code = stripFactoryLotSuffix(normalizeWarehouseSku2(raw));
@@ -1754,6 +1779,66 @@ function resolvePacketFromScan(scan, packets) {
     }
   }
   return null;
+}
+function addWarehouseScanSkuKeys(keys, sku) {
+  const s = sanitizeWarehouseScannerInput2(sku);
+  if (!s) return;
+  keys.add(s.toLowerCase());
+  expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehouseCatalogSearchQuery(s)).forEach((k) => keys.add(k));
+}
+function skuFromProductPhotoQr(raw) {
+  const trimmed = String(raw || "").trim();
+  const m = trimmed.match(/[?&]sku=([^&\s#]+)/i);
+  if (!m) return "";
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return String(m[1] || "").trim();
+  }
+}
+function collectWarehouseScanMatchKeys(raw) {
+  const keys = /* @__PURE__ */ new Set();
+  addWarehouseScanSkuKeys(keys, raw);
+  const photoSku = skuFromProductPhotoQr(raw);
+  if (photoSku) addWarehouseScanSkuKeys(keys, photoSku);
+  return keys;
+}
+function warehouseCatalogRowScanKeys(row) {
+  const keys = /* @__PURE__ */ new Set();
+  addWarehouseScanSkuKeys(keys, row?.family_sku);
+  addWarehouseScanSkuKeys(keys, row?.sku);
+  (row?.packet_skus || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  (row?.sku_aliases || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  return keys;
+}
+function matchWarehouseCatalogRowByScan(rows, raw) {
+  const scanKeys = [...collectWarehouseScanMatchKeys(raw)].filter((k) => k && k.length >= 3);
+  if (!scanKeys.length) return null;
+  const q = sanitizeWarehouseScannerInput2(raw).toLowerCase();
+  let nameHit = null;
+  let containsHit = null;
+  for (const row of rows || []) {
+    const stored = warehouseCatalogRowScanKeys(row);
+    for (const k of scanKeys) {
+      if (stored.has(k)) return row;
+    }
+    if (!containsHit) {
+      const storedList = [...stored].filter((s) => s && s.length >= 6);
+      outer: for (const k of scanKeys) {
+        for (const s of storedList) {
+          if (k.includes(s) || k.length >= 6 && s.includes(k)) {
+            containsHit = row;
+            break outer;
+          }
+        }
+      }
+    }
+    const name = String(row?.name || row?.raw_name || "").toLowerCase();
+    if (!nameHit && q.length >= 2 && name.includes(q)) nameHit = row;
+  }
+  return containsHit || nameHit;
 }
 var PRODUCT_LABEL_LOT_SCAN;
 var init_warehouseScanResolver = __esm({
@@ -1890,7 +1975,7 @@ function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
 }
 function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === "string" ? portalOrOptions : portalOrOptions?.create_portal || portalOrOptions?.portal;
-  return portal === "kitwe-products" || portal === "warehouse-products";
+  return portal === "kitwe-products";
 }
 var WAREHOUSE_FACTORY_LOCATION_ID, KITWE_LOCATION_ID, LUSAKA_LOCATION_ID, WAREHOUSE_KIT_SHOWROOM_LOCATION_IDS;
 var init_warehouseShowroomLocations = __esm({
@@ -2113,16 +2198,12 @@ function attachWarehouseStockTotals(catalog) {
     const id = String(assembly.id);
     const pktList = packetsByAssembly.get(id) || [];
     const usePacketMath = assemblyDerivesWarehouseStockFromPackets(assembly, pktList);
-    const bom = analyzeAssemblyPacketBom(assembly.packet_count, pktList);
-    const packetBomMode = String(assembly?.inventory_mode || "packets") === "packets";
     if (usePacketMath) {
       assemblyWarehouseQty[id] = assemblableUnits(pktList, packetQtyMap, assembly.packet_count, {
         assemblyId: assembly.id,
         assemblyPacketRows: assemblyPackets,
         catalogPackets: packets
       });
-    } else if (packetBomMode && !bom.isComplete) {
-      assemblyWarehouseQty[id] = 0;
     } else {
       assemblyWarehouseQty[id] = assemblyInvMap.get(id) ?? 0;
     }
@@ -3031,6 +3112,8 @@ function assembliesWithMatchingSkuFromList(assemblies, sku) {
 function pickSkuFamilyIdentitySource(peers) {
   const list = (peers || []).filter((row) => row?.id);
   if (!list.length) return null;
+  const farmPeers = list.filter((row) => isFarmCatalogAssembly(row));
+  if (farmPeers.length) return farmPeers[0];
   const warehousePeers = list.filter((row) => !isFarmCatalogAssembly(row));
   const pool = warehousePeers.length ? warehousePeers : list;
   const withWip = pool.find((row) => warehouseAssemblyFloor2WipImageUrl(row));
@@ -3039,17 +3122,23 @@ function pickSkuFamilyIdentitySource(peers) {
 function resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies) {
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
   if (!peers.length) return assembly || null;
+  const farmPeers = peers.filter((row) => isFarmCatalogAssembly(row));
+  const farmWithPhoto = farmPeers.find((row) => warehouseAssemblyFloor2WipImageUrl(row) || String(row.image_url || "").trim());
+  if (farmWithPhoto) return farmWithPhoto;
   const warehousePeers = peers.filter((row) => !isFarmCatalogAssembly(row));
-  if (warehousePeers.length) {
-    return pickSkuFamilyIdentitySource(warehousePeers) || warehousePeers[0];
-  }
-  return pickSkuFamilyIdentitySource(peers) || assembly;
+  const withWip = warehousePeers.find((row) => warehouseAssemblyFloor2WipImageUrl(row));
+  if (withWip) return withWip;
+  if (farmPeers.length) return farmPeers[0];
+  return warehousePeers[0] || assembly;
 }
 function warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies) {
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly?.family_sku);
   const source = resolveSkuFamilyFloor2ImageAssembly(assembly, allAssemblies || peers);
   if (!source) return "";
-  return warehouseAssemblyFloor2WipImageUrl(source);
+  const wip = warehouseAssemblyFloor2WipImageUrl(source);
+  if (wip) return wip;
+  if (isFarmCatalogAssembly(source)) return String(source.image_url || "").trim();
+  return "";
 }
 function overlaySkuFamilyIdentity(assembly, allAssemblies) {
   if (!assembly?.id) return assembly;
@@ -3432,6 +3521,7 @@ __export(farmWarehouseCatalogView_exports, {
   buildFarmWarehouseCandidates: () => buildFarmWarehouseCandidates,
   copyFloor2IdentityForFarmProduct: () => copyFloor2IdentityForFarmProduct,
   farmCatalogMetadata: () => farmCatalogMetadata,
+  farmCatalogPhotoUrl: () => farmCatalogPhotoUrl,
   farmGroupQtyAtLocation: () => farmGroupQtyAtLocation,
   farmImageUrl: () => farmImageUrl,
   findAssemblyBySkuInScope: () => findAssemblyBySkuInScope,
@@ -3522,31 +3612,36 @@ function farmCatalogMetadata(existing = {}, { farmHomeWarehouseId, farmHomeWareh
   }
   return meta;
 }
+function farmCatalogPhotoUrl(assembly) {
+  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
+  if (wip) return wip;
+  if (!isFarmCatalogAssembly(assembly)) return "";
+  return String(assembly?.image_url || "").trim();
+}
 function farmImageUrl(assembly, allAssemblies = null) {
   if (allAssemblies?.length) {
     const fromFamily = warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies);
     if (fromFamily) return fromFamily;
+    const key = normalizeWarehouseSkuKey2(assembly?.family_sku);
+    if (key) {
+      const farmPeer = allAssemblies.find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey2(row.family_sku) === key);
+      const fromFarm = farmCatalogPhotoUrl(farmPeer);
+      if (fromFarm) return fromFarm;
+    }
   }
-  const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
-  if (wip) return wip;
-  return "";
+  return farmCatalogPhotoUrl(assembly);
 }
 function resolveWarehouseFloor1PortalImageUrl(assembly, allAssemblies = null) {
   return resolveFloor1CatalogImageUrlForAssembly(assembly, allAssemblies || []);
 }
 function resolveWarehouseFloor2PortalImageUrl(assembly, allAssemblies = null) {
   if (!assembly?.id) return "";
+  const peers = allAssemblies || [];
+  const fromFarm = farmImageUrl(assembly, peers);
+  if (fromFarm) return fromFarm;
   const wip = warehouseAssemblyFloor2WipImageUrl(assembly);
   if (wip) return wip;
-  const peers = allAssemblies || [];
-  if (warehouseProductListedOnFloor2AtZero(assembly, peers)) {
-    const fromFarm = farmImageUrl(assembly, peers);
-    if (fromFarm) return fromFarm;
-    const key = normalizeWarehouseSkuKey2(assembly.family_sku);
-    if (key) {
-      const farmPeer = peers.find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey2(row.family_sku) === key);
-      if (farmPeer) return farmImageUrl(farmPeer, peers) || "";
-    }
+  if (warehouseProductListedOnFloor2AtZero(assembly, peers) || warehouseSkuHasFarmCatalogPeer(assembly, peers) || readWarehouseFloor2FarmMirror(assembly)) {
     return "";
   }
   return String(assembly?.image_url || assembly?.thumbnail_url || "").trim();
@@ -4161,7 +4256,7 @@ function matchProductionGirlNameFromPool(raw) {
 function requireProductionGirlBaseName(raw) {
   const hit = matchProductionGirlNameFromPool(raw);
   if (!hit) {
-    throw new Error("Name must be a feminine first name from the production name list.");
+    throw new Error("Name must be a feminine first name or place name from the production name list.");
   }
   return hit;
 }
@@ -4187,7 +4282,7 @@ async function fetchUniqueRandomProductionBaseName(checkNameTaken) {
   if (typeof checkNameTaken !== "function") {
     return pickRandomProductionBaseName();
   }
-  for (let attempt = 0; attempt < 35; attempt += 1) {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
     const candidate = pickRandomProductionBaseName();
     const taken = await checkNameTaken(candidate);
     if (!taken) return candidate;
@@ -4259,7 +4354,7 @@ function extractProductionBaseName(productName) {
   }
   return n;
 }
-var PRODUCTION_SEATER_PRESETS, PRODUCTION_CARPENTRY_PRESETS, PRODUCTION_LEGACY_PRESET_SUFFIXES, PRODUCTION_ITEM_PRESETS, PRODUCTION_SEAT_PRESETS, PRODUCTION_GIRL_NAME_POOL, GIRL_NAME_BY_KEY;
+var PRODUCTION_SEATER_PRESETS, PRODUCTION_CARPENTRY_PRESETS, PRODUCTION_LEGACY_PRESET_SUFFIXES, PRODUCTION_ITEM_PRESETS, PRODUCTION_SEAT_PRESETS, PRODUCTION_GIRL_NAME_POOL_RAW, PRODUCTION_GIRL_NAME_POOL, GIRL_NAME_BY_KEY;
 var init_productionItemName = __esm({
   "src/utils/productionItemName.js"() {
     init_titleCaseWords();
@@ -4291,7 +4386,7 @@ var init_productionItemName = __esm({
       ...PRODUCTION_CARPENTRY_PRESETS
     ]);
     PRODUCTION_SEAT_PRESETS = PRODUCTION_ITEM_PRESETS;
-    PRODUCTION_GIRL_NAME_POOL = Object.freeze([
+    PRODUCTION_GIRL_NAME_POOL_RAW = [
       "Aisha",
       "Amara",
       "Anika",
@@ -4361,8 +4456,188 @@ var init_productionItemName = __esm({
       "Rania",
       "Sana",
       "Tara",
-      "Yasmin"
-    ]);
+      "Yasmin",
+      "Adeline",
+      "Alina",
+      "Althea",
+      "Amelia",
+      "Anastasia",
+      "Angelica",
+      "Annika",
+      "Astrid",
+      "Athena",
+      "Aurelia",
+      "Beatrice",
+      "Brielle",
+      "Calliope",
+      "Camille",
+      "Catalina",
+      "Cecilia",
+      "Chloe",
+      "Clara",
+      "Daphne",
+      "Delphine",
+      "Diana",
+      "Eliana",
+      "Elodie",
+      "Emilia",
+      "Estelle",
+      "Eva",
+      "Fiona",
+      "Flora",
+      "Francesca",
+      "Genevieve",
+      "Gloria",
+      "Grace",
+      "Hazel",
+      "Ingrid",
+      "Irene",
+      "Iris",
+      "Isabella",
+      "Isadora",
+      "Isolde",
+      "Ivy",
+      "Josephine",
+      "Juliet",
+      "Kalina",
+      "Kamila",
+      "Karina",
+      "Katarina",
+      "Lila",
+      "Liliana",
+      "Lily",
+      "Livia",
+      "Lola",
+      "Louise",
+      "Luciana",
+      "Lyra",
+      "Magdalena",
+      "Margot",
+      "Marina",
+      "Marisol",
+      "Matilda",
+      "Melina",
+      "Mia",
+      "Miranda",
+      "Nadine",
+      "Natalia",
+      "Natasha",
+      "Naomi",
+      "Nour",
+      "Octavia",
+      "Odette",
+      "Paloma",
+      "Paola",
+      "Paulina",
+      "Penelope",
+      "Phoebe",
+      "Rafaela",
+      "Renata",
+      "Rhiannon",
+      "Romina",
+      "Roxana",
+      "Salma",
+      "Samira",
+      "Selene",
+      "Seraphina",
+      "Serena",
+      "Sofia",
+      "Solene",
+      "Sonia",
+      "Sophie",
+      "Sylvia",
+      "Tatiana",
+      "Thalia",
+      "Thea",
+      "Valeria",
+      "Vanessa",
+      "Violet",
+      "Violetta",
+      "Vivienne",
+      "Willow",
+      "Xiomara",
+      "Zahra",
+      "Zola",
+      "Zoya",
+      "Amalfi",
+      "Antibes",
+      "Assisi",
+      "Bagan",
+      "Bali",
+      "Bonifacio",
+      "Bukhara",
+      "Calvi",
+      "Cannes",
+      "Capri",
+      "Cartagena",
+      "Casablanca",
+      "Chiang Mai",
+      "Corfu",
+      "Corsica",
+      "Dubrovnik",
+      "Essaouira",
+      "Fez",
+      "Firenze",
+      "Florence",
+      "Goa",
+      "Granada",
+      "Havana",
+      "Hoi An",
+      "Hydra",
+      "Ibiza",
+      "Isfahan",
+      "Jaipur",
+      "Kanazawa",
+      "Kotor",
+      "Kyoto",
+      "Lisbon",
+      "Lombok",
+      "Luang Prabang",
+      "Lucca",
+      "Lucerne",
+      "Mallorca",
+      "Marrakech",
+      "Menton",
+      "Milos",
+      "Monaco",
+      "Mykonos",
+      "Nara",
+      "Naxos",
+      "Ohrid",
+      "Oaxaca",
+      "Palermo",
+      "Paros",
+      "Petra",
+      "Phuket",
+      "Portofino",
+      "Positano",
+      "Ravello",
+      "Rhodes",
+      "Samarkand",
+      "Santorini",
+      "Sardinia",
+      "Savannah",
+      "Sevilla",
+      "Seychelles",
+      "Shiraz",
+      "Siena",
+      "Siem Reap",
+      "Sorrento",
+      "Split",
+      "St Tropez",
+      "Taormina",
+      "Tbilisi",
+      "Tulum",
+      "Udaipur",
+      "Valencia",
+      "Venezia",
+      "Verona",
+      "Vienna",
+      "Zanzibar"
+    ];
+    PRODUCTION_GIRL_NAME_POOL = Object.freeze(
+      [...new Set(PRODUCTION_GIRL_NAME_POOL_RAW.map((n) => String(n).trim()).filter(Boolean))]
+    );
     GIRL_NAME_BY_KEY = Object.freeze(
       Object.fromEntries(PRODUCTION_GIRL_NAME_POOL.map((n) => [n.toLowerCase(), n]))
     );
@@ -4922,13 +5197,14 @@ async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssemblyId, 
   ]);
   const { data: peerRows, error: peerErr } = peerRes;
   if (peerErr) throw new Error(peerErr.message || "Failed to load catalog products");
+  const { data: farmAsm, error: farmErr } = await sb.from(ASSEMBLIES2).select("*").eq("id", farmId).maybeSingle();
+  if (farmErr) throw new Error(farmErr.message || "Failed to load farm product");
+  if (!farmAsm?.id) throw new Error("Farm product not found");
   let warehouseAsm = findAssemblyBySkuInScope(peerRows || [], sku, { farmCatalog: false });
   if (!warehouseAsm?.id) {
-    const { data: farmAsm, error: farmErr } = await sb.from(ASSEMBLIES2).select("*").eq("id", farmId).maybeSingle();
-    if (farmErr) throw new Error(farmErr.message || "Failed to load farm product");
-    if (!farmAsm?.id) throw new Error("Farm product not found");
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const newWarehouseId = newUuid2();
+    const farmPhoto2 = farmCatalogPhotoUrl(farmAsm);
     const { error: insErr } = await sb.from(ASSEMBLIES2).insert({
       id: newWarehouseId,
       name: farmAsm.name,
@@ -4938,11 +5214,14 @@ async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssemblyId, 
       inventory_mode: "finished",
       packet_count: null,
       image_url: null,
+      turkish_name: farmAsm.turkish_name || null,
       dim_length: farmAsm.dim_length ?? null,
       dim_width: farmAsm.dim_width ?? null,
       dim_height: farmAsm.dim_height ?? null,
       units_per_carton: Math.max(1, Math.floor(Number(farmAsm.units_per_carton) || 1)),
-      metadata: {
+      metadata: farmPhoto2 ? mergeWarehouseFloor2WipImageMetadata({
+        carpentry: { ...parseCarpentryMeta(farmAsm), selected: true }
+      }, farmPhoto2) : {
         carpentry: { ...parseCarpentryMeta(farmAsm), selected: true }
       },
       created_at: now2,
@@ -4989,23 +5268,26 @@ async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssemblyId, 
       updated_at: now2
     }, { onConflict: "assembly_id,location_id" });
   }
-  const [{ data: whRow }, { data: farmAsmFull }] = await Promise.all([
-    sb.from(ASSEMBLIES2).select("id, metadata").eq("id", warehouseId).maybeSingle(),
-    sb.from(ASSEMBLIES2).select("id, metadata").eq("id", farmId).maybeSingle()
-  ]);
+  const { data: whRow } = await sb.from(ASSEMBLIES2).select("id, metadata, image_url").eq("id", warehouseId).maybeSingle();
   const prev = parseCarpentryMeta(whRow);
   const baseMeta = whRow?.metadata && typeof whRow.metadata === "object" ? { ...whRow.metadata } : {};
-  const farmMeta = farmAsmFull?.metadata && typeof farmAsmFull.metadata === "object" ? farmAsmFull.metadata : {};
   let nextMeta = {
     ...baseMeta,
     [WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY]: true,
     carpentry: { ...prev, selected: true }
   };
-  const farmWip = String(farmMeta.floor2_wip_image_url || "").trim();
-  if (farmWip && !readWarehouseFloor2WipImageUrl2({ metadata: nextMeta })) {
-    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmWip);
+  const farmPhoto = farmCatalogPhotoUrl(farmAsm);
+  if (farmPhoto) {
+    nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmPhoto);
   }
   await sb.from(ASSEMBLIES2).update({
+    name: farmAsm.name,
+    category_id: farmAsm.category_id || null,
+    turkish_name: farmAsm.turkish_name || null,
+    dim_length: farmAsm.dim_length ?? null,
+    dim_width: farmAsm.dim_width ?? null,
+    dim_height: farmAsm.dim_height ?? null,
+    units_per_carton: Math.max(1, Math.floor(Number(farmAsm.units_per_carton) || 1)),
     metadata: nextMeta,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", warehouseId);
@@ -8067,171 +8349,6 @@ var init_staleCache = __esm({
   }
 });
 
-// src/utils/loadProductionPortalCatalogInputs.js
-var loadProductionPortalCatalogInputs_exports = {};
-__export(loadProductionPortalCatalogInputs_exports, {
-  fetchSharedProductionPortalSnapshot: () => fetchSharedProductionPortalSnapshot,
-  getCachedProductionPortalSnapshot: () => getCachedProductionPortalSnapshot,
-  invalidateProductionPortalSnapshotCache: () => invalidateProductionPortalSnapshotCache,
-  loadProductionPortalCatalogInputs: () => loadProductionPortalCatalogInputs,
-  prefetchPortalCatalogOnIdle: () => prefetchPortalCatalogOnIdle
-});
-function invalidateProductionPortalSnapshotCache() {
-  inFlightSnapshot = null;
-  cacheClear(PORTAL_SNAPSHOT_CACHE_KEY);
-}
-function getCachedProductionPortalSnapshot() {
-  return cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
-}
-async function loadProductionPortalCatalogInputs(customDb = dataClient_default) {
-  const [
-    { data: inventory, error: invErr },
-    { data: locations, error: locErr },
-    { data: assemblyPackets, error: apErr },
-    { data: packets, error: pktErr },
-    { data: categories, error: catErr }
-  ] = await Promise.all([
-    customDb.from("warehouse_assembly_inventory").select("assembly_id, location_id, quantity"),
-    customDb.from("locations").select("id, name, metadata"),
-    customDb.from("warehouse_assembly_packets").select("assembly_id, packet_id, quantity_per_unit"),
-    customDb.from("warehouse_packets").select("id"),
-    customDb.from("categories").select("id, name").order("name")
-  ]);
-  if (invErr) throw new Error(invErr.message || "Failed to load warehouse assembly inventory");
-  if (locErr) throw new Error(locErr.message || "Failed to load locations");
-  if (apErr) throw new Error(apErr.message || "Failed to load assembly packet links");
-  if (pktErr) throw new Error(pktErr.message || "Failed to load warehouse packets");
-  if (catErr) throw new Error(catErr.message || "Failed to load categories");
-  return {
-    inventory: inventory || [],
-    locations: locations || [],
-    assemblyPackets: assemblyPackets || [],
-    packets: packets || [],
-    categories: categories || []
-  };
-}
-async function refreshProductionPortalSnapshot() {
-  if (inFlightSnapshot) return inFlightSnapshot;
-  inFlightSnapshot = (async () => {
-    const [
-      { data: assemblies, error: asmErr },
-      { data: setItems, error: setItemsErr },
-      portalInputs
-    ] = await Promise.all([
-      dataClient_default.from("warehouse_assemblies").select(
-        "id, name, family_sku, item_kind, category_id, metadata, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton"
-      ),
-      dataClient_default.from("warehouse_set_items").select("set_assembly_id, component_assembly_id, quantity, location_id"),
-      loadProductionPortalCatalogInputs(dataClient_default)
-    ]);
-    if (asmErr) throw new Error(asmErr.message || "Failed to load warehouse catalog");
-    if (setItemsErr) throw new Error(setItemsErr.message || "Failed to load warehouse set lines");
-    const snapshot = {
-      assemblies: assemblies || [],
-      setItems: setItems || [],
-      portalInputs
-    };
-    cacheSet(PORTAL_SNAPSHOT_CACHE_KEY, snapshot, PORTAL_SNAPSHOT_TTL_MS);
-    return snapshot;
-  })().finally(() => {
-    inFlightSnapshot = null;
-  });
-  return inFlightSnapshot;
-}
-async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
-  const peek = cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
-  if (!forceFresh && peek && Array.isArray(peek.assemblies) && cacheGet(PORTAL_SNAPSHOT_CACHE_KEY)) {
-    return peek;
-  }
-  if (!forceFresh && peek && Array.isArray(peek.assemblies)) {
-    const pending = refreshProductionPortalSnapshot();
-    const raced = await Promise.race([
-      pending,
-      new Promise((resolve) => {
-        setTimeout(() => resolve(peek), 1600);
-      })
-    ]);
-    return raced && Array.isArray(raced.assemblies) ? raced : peek;
-  }
-  return refreshProductionPortalSnapshot();
-}
-function prefetchPortalCatalogOnIdle() {
-  if (typeof window === "undefined") return;
-  const run = () => {
-    void fetchSharedProductionPortalSnapshot({ forceFresh: false });
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 2500 });
-    return;
-  }
-  setTimeout(run, 120);
-}
-var PORTAL_SNAPSHOT_CACHE_KEY, PORTAL_SNAPSHOT_TTL_MS, inFlightSnapshot;
-var init_loadProductionPortalCatalogInputs = __esm({
-  "src/utils/loadProductionPortalCatalogInputs.js"() {
-    init_dataClient();
-    init_staleCache();
-    PORTAL_SNAPSHOT_CACHE_KEY = "warehouse:productionPortalSnapshot:v1";
-    PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
-    inFlightSnapshot = null;
-  }
-});
-
-// src/utils/apiUrl.js
-var apiUrl_exports = {};
-__export(apiUrl_exports, {
-  apiUrl: () => apiUrl,
-  getApiBase: () => getApiBase,
-  isLocalDev: () => isLocalDev,
-  shouldUseRemoteApi: () => shouldUseRemoteApi,
-  withApiHeaders: () => withApiHeaders
-});
-function getApiBase() {
-  return String(process.env.REACT_APP_API_BASE || "").trim().replace(/\/+$/, "");
-}
-function isLocalDev() {
-  try {
-    const host = typeof window !== "undefined" ? window.location.hostname : "";
-    return /^(localhost|127\.0\.0\.1)$/i.test(host);
-  } catch {
-    return false;
-  }
-}
-function apiUrl(path4) {
-  const p = path4.startsWith("/") ? path4 : `/${path4}`;
-  if (/^https?:\/\//i.test(path4)) return path4;
-  if (!isLocalDev()) return p;
-  const base = getApiBase();
-  if (!base) {
-    if (!warnedMissingBase && process.env.NODE_ENV === "development") {
-      warnedMissingBase = true;
-      console.warn(
-        "[apiUrl] Set REACT_APP_API_BASE in .env.local (e.g. https://www.infinity-home.online) so localhost can call production APIs."
-      );
-    }
-    return p;
-  }
-  return `${base}${p}`;
-}
-function withApiHeaders(headers = {}) {
-  const out = { ...headers };
-  const bypass = String(process.env.REACT_APP_VERCEL_BYPASS || "").trim();
-  if (bypass) out["x-vercel-protection-bypass"] = bypass;
-  return out;
-}
-function shouldUseRemoteApi() {
-  const forceApi = String(process.env.REACT_APP_FORCE_API || "").trim() === "1";
-  if (forceApi) return true;
-  if (isLocalDev()) return Boolean(getApiBase());
-  return process.env.NODE_ENV === "production" || Boolean(getApiBase());
-}
-var warnedMissingBase;
-var init_apiUrl = __esm({
-  "src/utils/apiUrl.js"() {
-    warnedMissingBase = false;
-  }
-});
-
 // src/utils/stocktakeLocationSlug.js
 var init_stocktakeLocationSlug = __esm({
   "src/utils/stocktakeLocationSlug.js"() {
@@ -8300,6 +8417,9 @@ function isCarpentryWorkshopAppAllowed(grant) {
 function isPaintingWorkshopAppAllowed(grant) {
   return grant?.painting_workshop_app === "allow";
 }
+function isAluminumWorkshopAppAllowed(grant) {
+  return grant?.aluminum_workshop_app === "allow";
+}
 function isWarehouseDeliveryAppAllowed(grant) {
   return grant?.warehouse_delivery_app === "allow";
 }
@@ -8324,6 +8444,10 @@ function evaluateCarpentryWorkshopAppAccess(grant, email) {
 function evaluatePaintingWorkshopAppAccess(grant, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   return isPaintingWorkshopAppAllowed(grant);
+}
+function evaluateAluminumWorkshopAppAccess(grant, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  return isAluminumWorkshopAppAllowed(grant);
 }
 function isOrdersAppOwnerEmail(email) {
   return String(email || "").trim().toLowerCase() === ORDERS_APP_OWNER_EMAIL;
@@ -8461,6 +8585,7 @@ function defaultMobileAccessGrant() {
     warehouse_delivery_app: "deny",
     carpentry_workshop_app: "deny",
     painting_workshop_app: "deny",
+    aluminum_workshop_app: "deny",
     orders_app: "deny",
     location_stock_increase: locationStockIncrease,
     location_photo_upload: locationPhotoUpload,
@@ -8559,6 +8684,7 @@ function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   merged.warehouse_production_photo_upload = merged.warehouse_production_photo_upload === "allow" || merged.warehouse_production_photo_upload === true ? "allow" : "deny";
   merged.carpentry_workshop_app = merged.carpentry_workshop_app === "allow" || merged.carpentry_workshop_app === true ? "allow" : "deny";
   merged.painting_workshop_app = merged.painting_workshop_app === "allow" || merged.painting_workshop_app === true ? "allow" : "deny";
+  merged.aluminum_workshop_app = merged.aluminum_workshop_app === "allow" || merged.aluminum_workshop_app === true ? "allow" : "deny";
   merged.warehouse_delivery_app = merged.warehouse_delivery_app === "allow" || merged.warehouse_delivery_app === true ? "allow" : "deny";
   merged.orders_app = merged.orders_app === "allow" || merged.orders_app === true ? "allow" : "deny";
   WORKSHOP_AND_DELIVERY_SCREEN_GROUPS.forEach(({ flag, screens: groupScreens }) => {
@@ -8624,7 +8750,7 @@ function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   });
   return merged;
 }
-var CATALOG_LABEL_PRINT_PAGE_IDS, PRODUCTION_LOGIN_ACCESS_ADMIN_EMAIL, ORDERS_APP_OWNER_EMAIL, FLOOR2_AND_STOREROOM_SCREEN_IDS, LEGACY_STOREROOM_SCREEN_IDS, MOBILE_DASHBOARD_NAV_SCREEN_IDS, MOBILE_SCREENS, DEFAULT_MOBILE_LANDING_SCREEN, SCREEN_NAV_ROUTE, WAREHOUSE_PRODUCTS_CHILD_SCREENS, UPHOLSTERY_ORDERS_LEGACY_SCREEN_IDS, CARPENTRY_ORDERS_LEGACY_SCREEN_IDS, UPHOLSTERY_ORDERS_CANONICAL_SCREEN_ID, CARPENTRY_ORDERS_CANONICAL_SCREEN_ID, DELIVERY_ORDERS_QUEUE_SCREEN_IDS, UPHOLSTERY_APP_SCREENS, CARPENTRY_APP_SCREENS, PAINTING_APP_SCREENS, ORDERS_APP_SCREENS, DELIVERY_APP_SCREENS, WORKSHOP_AND_DELIVERY_SCREEN_GROUPS;
+var CATALOG_LABEL_PRINT_PAGE_IDS, PRODUCTION_LOGIN_ACCESS_ADMIN_EMAIL, ORDERS_APP_OWNER_EMAIL, FLOOR2_AND_STOREROOM_SCREEN_IDS, LEGACY_STOREROOM_SCREEN_IDS, MOBILE_DASHBOARD_NAV_SCREEN_IDS, MOBILE_SCREENS, DEFAULT_MOBILE_LANDING_SCREEN, SCREEN_NAV_ROUTE, WAREHOUSE_PRODUCTS_CHILD_SCREENS, UPHOLSTERY_ORDERS_LEGACY_SCREEN_IDS, CARPENTRY_ORDERS_LEGACY_SCREEN_IDS, UPHOLSTERY_ORDERS_CANONICAL_SCREEN_ID, CARPENTRY_ORDERS_CANONICAL_SCREEN_ID, DELIVERY_ORDERS_QUEUE_SCREEN_IDS, UPHOLSTERY_APP_SCREENS, CARPENTRY_APP_SCREENS, ALUMINUM_APP_SCREENS, PAINTING_APP_SCREENS, ORDERS_APP_SCREENS, DELIVERY_APP_SCREENS, WORKSHOP_AND_DELIVERY_SCREEN_GROUPS;
 var init_mobileAccessManifest = __esm({
   "src/mobile/mobileAccessManifest.js"() {
     CATALOG_LABEL_PRINT_PAGE_IDS = Object.freeze([
@@ -8858,6 +8984,23 @@ var init_mobileAccessManifest = __esm({
         description: "Production push notification preferences"
       }
     ]);
+    ALUMINUM_APP_SCREENS = Object.freeze([
+      {
+        id: "aluminum_orders",
+        label: "Orders",
+        description: "Hassan aluminum quote orders (start, materials, complete)"
+      },
+      {
+        id: "aluminum_warehouse_stock",
+        label: "View Warehouse Stock",
+        description: "Read-only factory warehouse stock (no prices)"
+      },
+      {
+        id: "aluminum_measurements",
+        label: "Measurements",
+        description: "On-site measurement sessions for Hassan"
+      }
+    ]);
     PAINTING_APP_SCREENS = Object.freeze([
       {
         id: "painting_jobs",
@@ -8973,6 +9116,7 @@ var init_mobileAccessManifest = __esm({
       { flag: "warehouse_production_app", screens: UPHOLSTERY_APP_SCREENS },
       { flag: "carpentry_workshop_app", screens: CARPENTRY_APP_SCREENS },
       { flag: "painting_workshop_app", screens: PAINTING_APP_SCREENS },
+      { flag: "aluminum_workshop_app", screens: ALUMINUM_APP_SCREENS },
       { flag: "warehouse_delivery_app", screens: DELIVERY_APP_SCREENS },
       { flag: "orders_app", screens: ORDERS_APP_SCREENS }
     ]);
@@ -9059,7 +9203,10 @@ var init_accessControl = __esm({
         "/warehouse-deliveries",
         "/warehouse-returns",
         "/warehouse-returns-trackage",
-        "/warehouse-storage"
+        "/warehouse-storage",
+        "/aluminum-measurements",
+        "/returns",
+        "/follow-up"
       ]),
       quotationerOnly: true,
       canManageLaybys: false,
@@ -9163,6 +9310,61 @@ var init_accessControl = __esm({
     LOCKED_LOCATION_BY_USER = /* @__PURE__ */ new Map([
       [HASSAN_AWAD.id, HASSAN_AWAD.lockedStockReportLocationId]
     ]);
+  }
+});
+
+// src/utils/apiUrl.js
+var apiUrl_exports = {};
+__export(apiUrl_exports, {
+  apiUrl: () => apiUrl,
+  getApiBase: () => getApiBase,
+  isLocalDev: () => isLocalDev,
+  shouldUseRemoteApi: () => shouldUseRemoteApi,
+  withApiHeaders: () => withApiHeaders
+});
+function getApiBase() {
+  return String(process.env.REACT_APP_API_BASE || "").trim().replace(/\/+$/, "");
+}
+function isLocalDev() {
+  try {
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    return /^(localhost|127\.0\.0\.1)$/i.test(host);
+  } catch {
+    return false;
+  }
+}
+function apiUrl(path3) {
+  const p = path3.startsWith("/") ? path3 : `/${path3}`;
+  if (/^https?:\/\//i.test(path3)) return path3;
+  if (!isLocalDev()) return p;
+  const base = getApiBase();
+  if (!base) {
+    if (!warnedMissingBase && process.env.NODE_ENV === "development") {
+      warnedMissingBase = true;
+      console.warn(
+        "[apiUrl] Set REACT_APP_API_BASE in .env.local (e.g. https://www.infinity-home.online) so localhost can call production APIs."
+      );
+    }
+    return p;
+  }
+  return `${base}${p}`;
+}
+function withApiHeaders(headers = {}) {
+  const out = { ...headers };
+  const bypass = String(process.env.REACT_APP_VERCEL_BYPASS || "").trim();
+  if (bypass) out["x-vercel-protection-bypass"] = bypass;
+  return out;
+}
+function shouldUseRemoteApi() {
+  const forceApi = String(process.env.REACT_APP_FORCE_API || "").trim() === "1";
+  if (forceApi) return true;
+  if (isLocalDev()) return Boolean(getApiBase());
+  return process.env.NODE_ENV === "production" || Boolean(getApiBase());
+}
+var warnedMissingBase;
+var init_apiUrl = __esm({
+  "src/utils/apiUrl.js"() {
+    warnedMissingBase = false;
   }
 });
 
@@ -9351,6 +9553,119 @@ var init_firebaseAuthApi = __esm({
   }
 });
 
+// src/utils/loadProductionPortalCatalogInputs.js
+var loadProductionPortalCatalogInputs_exports = {};
+__export(loadProductionPortalCatalogInputs_exports, {
+  fetchSharedProductionPortalSnapshot: () => fetchSharedProductionPortalSnapshot,
+  getCachedProductionPortalSnapshot: () => getCachedProductionPortalSnapshot,
+  invalidateProductionPortalSnapshotCache: () => invalidateProductionPortalSnapshotCache,
+  loadProductionPortalCatalogInputs: () => loadProductionPortalCatalogInputs,
+  prefetchPortalCatalogOnIdle: () => prefetchPortalCatalogOnIdle
+});
+function invalidateProductionPortalSnapshotCache() {
+  inFlightSnapshot = null;
+  cacheClear(PORTAL_SNAPSHOT_CACHE_KEY);
+}
+function getCachedProductionPortalSnapshot() {
+  return cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
+}
+async function loadProductionPortalCatalogInputs(customDb = dataClient_default) {
+  await waitForFirebaseAuthReady(8e3);
+  const [
+    { data: inventory, error: invErr },
+    { data: locations, error: locErr },
+    { data: assemblyPackets, error: apErr },
+    { data: packets, error: pktErr },
+    { data: categories, error: catErr }
+  ] = await Promise.all([
+    customDb.from("warehouse_assembly_inventory").select("assembly_id, location_id, quantity"),
+    customDb.from("locations").select("id, name, metadata"),
+    customDb.from("warehouse_assembly_packets").select("assembly_id, packet_id, quantity_per_unit"),
+    customDb.from("warehouse_packets").select("id"),
+    customDb.from("categories").select("id, name").order("name")
+  ]);
+  if (invErr) throw new Error(invErr.message || "Failed to load warehouse assembly inventory");
+  if (locErr) throw new Error(locErr.message || "Failed to load locations");
+  if (apErr) throw new Error(apErr.message || "Failed to load assembly packet links");
+  if (pktErr) throw new Error(pktErr.message || "Failed to load warehouse packets");
+  if (catErr) throw new Error(catErr.message || "Failed to load categories");
+  return {
+    inventory: inventory || [],
+    locations: locations || [],
+    assemblyPackets: assemblyPackets || [],
+    packets: packets || [],
+    categories: categories || []
+  };
+}
+async function refreshProductionPortalSnapshot() {
+  if (inFlightSnapshot) return inFlightSnapshot;
+  inFlightSnapshot = (async () => {
+    const [
+      { data: assemblies, error: asmErr },
+      { data: setItems, error: setItemsErr },
+      portalInputs
+    ] = await Promise.all([
+      dataClient_default.from("warehouse_assemblies").select(
+        "id, name, family_sku, item_kind, category_id, metadata, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton"
+      ),
+      dataClient_default.from("warehouse_set_items").select("set_assembly_id, component_assembly_id, quantity, location_id"),
+      loadProductionPortalCatalogInputs(dataClient_default)
+    ]);
+    if (asmErr) throw new Error(asmErr.message || "Failed to load warehouse catalog");
+    if (setItemsErr) throw new Error(setItemsErr.message || "Failed to load warehouse set lines");
+    const snapshot = {
+      assemblies: assemblies || [],
+      setItems: setItems || [],
+      portalInputs
+    };
+    cacheSet(PORTAL_SNAPSHOT_CACHE_KEY, snapshot, PORTAL_SNAPSHOT_TTL_MS);
+    return snapshot;
+  })().finally(() => {
+    inFlightSnapshot = null;
+  });
+  return inFlightSnapshot;
+}
+async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
+  const peek = cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
+  if (!forceFresh && peek && Array.isArray(peek.assemblies) && cacheGet(PORTAL_SNAPSHOT_CACHE_KEY)) {
+    return peek;
+  }
+  if (!forceFresh && peek && Array.isArray(peek.assemblies)) {
+    const pending = refreshProductionPortalSnapshot();
+    const raced = await Promise.race([
+      pending,
+      new Promise((resolve) => {
+        setTimeout(() => resolve(peek), 1600);
+      })
+    ]);
+    return raced && Array.isArray(raced.assemblies) ? raced : peek;
+  }
+  return refreshProductionPortalSnapshot();
+}
+function prefetchPortalCatalogOnIdle() {
+  if (typeof window === "undefined") return;
+  const run2 = () => {
+    void fetchSharedProductionPortalSnapshot({ forceFresh: false }).catch(() => {
+    });
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(run2, { timeout: 2500 });
+    return;
+  }
+  setTimeout(run2, 120);
+}
+var PORTAL_SNAPSHOT_CACHE_KEY, PORTAL_SNAPSHOT_TTL_MS, inFlightSnapshot;
+var init_loadProductionPortalCatalogInputs = __esm({
+  "src/utils/loadProductionPortalCatalogInputs.js"() {
+    init_dataClient();
+    init_firebaseAuthApi();
+    init_staleCache();
+    PORTAL_SNAPSHOT_CACHE_KEY = "warehouse:productionPortalSnapshot:v1";
+    PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
+    inFlightSnapshot = null;
+  }
+});
+
 // src/utils/storeroomMinQty.js
 function parseStoreroomMinQty(raw) {
   const n = Number(raw);
@@ -9406,14 +9721,14 @@ __export(storeroomLowStockAlert_exports, {
   maybeNotifyStoreroomLowStock: () => maybeNotifyStoreroomLowStock
 });
 async function postStoreroomLowStockWhatsApp(message) {
-  const path4 = "/api/notify?action=whatsapp-storeroom-low-stock";
-  let url = apiUrl(path4);
+  const path3 = "/api/notify?action=whatsapp-storeroom-low-stock";
+  let url = apiUrl(path3);
   if (typeof window === "undefined" && url.startsWith("/")) {
     const raw = String(
       process.env.INFINITY_PUBLIC_URL || process.env.REACT_APP_API_BASE || process.env.VERCEL_URL || "https://www.infinity-home.online"
     ).trim().replace(/\/+$/, "");
     const host = raw.startsWith("http") ? raw : `https://${raw}`;
-    url = `${host}${path4}`;
+    url = `${host}${path3}`;
   }
   const res = await fetch(url, {
     method: "POST",
@@ -10564,6 +10879,8 @@ __export(warehouseCatalog_exports, {
   deleteWarehouseAssembly: () => deleteWarehouseAssembly,
   deleteWarehousePacket: () => deleteWarehousePacket,
   duplicateFarmCatalogAssembly: () => duplicateFarmCatalogAssembly,
+  duplicateWarehouseCatalogAssembly: () => duplicateWarehouseCatalogAssembly,
+  ensureWarehouseFloorInventoryZeros: () => ensureWarehouseFloorInventoryZeros,
   fetchWarehouseCatalog: () => fetchWarehouseCatalog,
   findOrCreateWarehouseCategory: () => findOrCreateWarehouseCategory,
   findOrCreateWarehouseColor: () => findOrCreateWarehouseColor,
@@ -10598,6 +10915,36 @@ function invalidateWarehouseCatalogCache() {
   cacheClear("farm:catalog-list:v2");
   Promise.resolve().then(() => (init_carpentryCatalogApi(), carpentryCatalogApi_exports)).then((mod) => mod.invalidateFarmCatalogList?.()).catch(() => {
   });
+}
+async function ensureWarehouseFloorInventoryZeros(assemblyId) {
+  const id = String(assemblyId || "").trim();
+  if (!id) return;
+  const { data: locRows } = await dataClient_default.from("locations").select("id, name");
+  const floor2Id = resolveWarehouseFloor2Location(locRows || [])?.id;
+  const locIds = [WAREHOUSE_FACTORY_LOCATION_ID, floor2Id].map((v) => String(v || "").trim()).filter(Boolean);
+  const unique = [...new Set(locIds)];
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  for (const locationId of unique) {
+    const { data: inv } = await dataClient_default.from(ASSEMBLY_INVENTORY5).select("quantity").eq("assembly_id", id).eq("location_id", locationId).maybeSingle();
+    if (inv) continue;
+    await dataClient_default.from(ASSEMBLY_INVENTORY5).upsert({
+      assembly_id: id,
+      location_id: locationId,
+      quantity: 0,
+      updated_at: now2
+    }, { onConflict: "assembly_id,location_id" });
+  }
+}
+async function markAssemblyListedOnFloorsWhenZero(assemblyId) {
+  const id = String(assemblyId || "").trim();
+  if (!id) return;
+  const { data: row } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const prev = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  if (prev.list_on_floors_when_zero === true) return;
+  await dataClient_default.from(ASSEMBLIES7).update({
+    metadata: { ...prev, list_on_floors_when_zero: true },
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  }).eq("id", id);
 }
 function showroomLocations(locations, warehouseLocationId) {
   return (locations || []).filter(
@@ -10751,11 +11098,11 @@ async function duplicateFarmCatalogAssembly(sourceId) {
   if (!sid) throw new Error("Product is required.");
   const pending = farmDuplicateInFlight.get(sid);
   if (pending) return pending;
-  const run = duplicateFarmCatalogAssemblyOnce(sid).finally(() => {
+  const run2 = duplicateFarmCatalogAssemblyOnce(sid).finally(() => {
     farmDuplicateInFlight.delete(sid);
   });
-  farmDuplicateInFlight.set(sid, run);
-  return run;
+  farmDuplicateInFlight.set(sid, run2);
+  return run2;
 }
 async function duplicateFarmCatalogAssemblyOnce(sid) {
   const { data: source, error } = await dataClient_default.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
@@ -10796,6 +11143,65 @@ async function duplicateFarmCatalogAssemblyOnce(sid) {
   }
   if (insErr) {
     throw new Error(warehouseSkuInsertErrorMessage(insErr, { farmCatalog: true }));
+  }
+  const { data: colorRows } = await dataClient_default.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
+  const colorIds = [...new Set((colorRows || []).map((c) => String(c.color_id || "").trim()).filter(Boolean))];
+  if (colorIds.length) {
+    await syncAssemblyColors2(created.id, colorIds);
+  }
+  invalidateWarehouseCatalogCache();
+  return created;
+}
+async function duplicateWarehouseCatalogAssembly(sourceId) {
+  const sid = String(sourceId || "").trim();
+  if (!sid) throw new Error("Product is required.");
+  const pending = catalogDuplicateInFlight.get(sid);
+  if (pending) return pending;
+  const run2 = duplicateWarehouseCatalogAssemblyOnce(sid).finally(() => {
+    catalogDuplicateInFlight.delete(sid);
+  });
+  catalogDuplicateInFlight.set(sid, run2);
+  return run2;
+}
+async function duplicateWarehouseCatalogAssemblyOnce(sid) {
+  const { data: source, error } = await dataClient_default.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
+  if (error) throw new Error(error.message || "Failed to load product");
+  if (!source) throw new Error("Product not found.");
+  if (isFarmCatalogAssembly(source)) {
+    return duplicateFarmCatalogAssemblyOnce(sid);
+  }
+  const familySku = await generateUniqueWarehouseSku();
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const meta = source.metadata && typeof source.metadata === "object" ? { ...source.metadata } : {};
+  const row = {
+    name: source.name,
+    turkish_name: source.turkish_name || null,
+    family_sku: familySku,
+    category_id: source.category_id || null,
+    item_kind: source.item_kind || WAREHOUSE_ITEM_KIND2.PRODUCT,
+    inventory_mode: source.inventory_mode || WAREHOUSE_INVENTORY_MODE.FINISHED,
+    packet_count: source.packet_count ?? null,
+    has_color_variants: source.has_color_variants === true,
+    units_per_carton: source.units_per_carton ?? 1,
+    image_url: source.image_url || null,
+    thumbnail_url: source.thumbnail_url || null,
+    dim_length: source.dim_length ?? null,
+    dim_width: source.dim_width ?? null,
+    dim_height: source.dim_height ?? null,
+    metadata: meta,
+    created_at: now2,
+    updated_at: now2
+  };
+  let { data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(row).select("*").single();
+  if (insErr && /turkish_name|thumbnail_url|has_color_variants/i.test(String(insErr.message || ""))) {
+    const slim = { ...row };
+    delete slim.turkish_name;
+    delete slim.thumbnail_url;
+    delete slim.has_color_variants;
+    ({ data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(slim).select("*").single());
+  }
+  if (insErr) {
+    throw new Error(warehouseSkuInsertErrorMessage(insErr, { farmCatalog: false }));
   }
   const { data: colorRows } = await dataClient_default.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
   const colorIds = [...new Set((colorRows || []).map((c) => String(c.color_id || "").trim()).filter(Boolean))];
@@ -11287,20 +11693,16 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
       await recomputeWarehouseAssemblyStockAtLocation2(assemblyId, warehouseLocationId);
     }
   }
-  if (!id && !isSet && createPortal === "warehouse-products") {
+  if (!id && !isSet && (createPortal === "warehouse-products" || createPortal === "kitwe-products" || createPortal === "warehouse-floor-1")) {
     try {
-      const { addFloor1ProductToFloor2Local: addFloor1ProductToFloor2Local2 } = await Promise.resolve().then(() => (init_carpentryCatalogMutations(), carpentryCatalogMutations_exports));
-      const seedQty = Math.max(
-        1,
-        Math.floor(Number(payload?.floor2_wip_qty ?? payload?.floor2_product_qty) || 1)
-      );
-      await addFloor1ProductToFloor2Local2(dataClient_default, {
-        assemblyId,
-        productQty: seedQty,
-        userId: null
-      });
-    } catch (floor2Err) {
-      console.warn("[saveWarehouseAssembly] Floor 2 WIP seed failed:", floor2Err?.message || floor2Err);
+      await ensureWarehouseFloorInventoryZeros(assemblyId);
+      await markAssemblyListedOnFloorsWhenZero(assemblyId);
+      const floor1Qty = Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
+      if (floor1Qty > 0) {
+        await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, floor1Qty);
+      }
+    } catch (floorSeedErr) {
+      console.warn("[saveWarehouseAssembly] Floor inventory seed failed:", floorSeedErr?.message || floorSeedErr);
     }
   }
   let warehouseFloor2AssemblyId = null;
@@ -11998,7 +12400,7 @@ async function saveWarehouseAccessory({
   invalidateWarehouseCatalogCache();
   return { ...data, image_url: imageUrl || data.image_url };
 }
-var WAREHOUSE_CATALOG_CACHE_KEY, ASSEMBLIES7, PACKETS4, INVENTORY5, ASSEMBLY_LOCATIONS2, COLORS2, ASSEMBLY_COLORS2, ASSEMBLY_INVENTORY5, ASSEMBLY_PACKETS4, SET_ITEMS5, WAREHOUSE_ITEM_KIND2, farmDuplicateInFlight, WAREHOUSE_IMAGE_BUCKET, INLINE_ASSEMBLY_NUMERIC_FIELDS;
+var WAREHOUSE_CATALOG_CACHE_KEY, ASSEMBLIES7, PACKETS4, INVENTORY5, ASSEMBLY_LOCATIONS2, COLORS2, ASSEMBLY_COLORS2, ASSEMBLY_INVENTORY5, ASSEMBLY_PACKETS4, SET_ITEMS5, WAREHOUSE_ITEM_KIND2, farmDuplicateInFlight, catalogDuplicateInFlight, WAREHOUSE_IMAGE_BUCKET, INLINE_ASSEMBLY_NUMERIC_FIELDS;
 var init_warehouseCatalog = __esm({
   "src/services/warehouseCatalog.js"() {
     init_dataClient();
@@ -12041,6 +12443,7 @@ var init_warehouseCatalog = __esm({
       SET: "set"
     });
     farmDuplicateInFlight = /* @__PURE__ */ new Map();
+    catalogDuplicateInFlight = /* @__PURE__ */ new Map();
     WAREHOUSE_IMAGE_BUCKET = "productimages";
     INLINE_ASSEMBLY_NUMERIC_FIELDS = /* @__PURE__ */ new Set([
       "dim_length",
@@ -13414,6 +13817,10 @@ function warehouseDeliveryReceiverTickRows(entries) {
   return groupWarehouseDisplayLines(entries).filter(
     (line) => warehouseDeliveryReceiverLineKind(line) === "receiver-line"
   );
+}
+function deliveryEntryReturnedToSource(entry) {
+  const meta = entry?.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+  return meta.returned_to_source === true || Boolean(meta.returned_to_source_at);
 }
 function deliveryEntrySentToCustomer(entry) {
   const meta = entry?.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
@@ -14886,6 +15293,408 @@ var init_startingDueBalance = __esm({
   }
 });
 
+// src/utils/laybyStatementNormalize.js
+function normalizeLaybyStatement(statement) {
+  const sales = Array.isArray(statement?.sales) ? statement.sales.map((sale) => ({ ...sale })) : [];
+  const items = Array.isArray(statement?.items) ? statement.items.map((item) => ({ ...item })) : [];
+  const payments = Array.isArray(statement?.payments) ? statement.payments.map((payment) => ({ ...payment })) : [];
+  return { sales, items, payments };
+}
+var init_laybyStatementNormalize = __esm({
+  "src/utils/laybyStatementNormalize.js"() {
+  }
+});
+
+// src/utils/quotationDisplay.js
+function resolveQuoteLineQuantity(quantity, unitPrice = 0) {
+  if (quantity === "" || quantity === null || quantity === void 0) return 1;
+  const n = Number(quantity);
+  if (!Number.isFinite(n)) return 0;
+  if (n <= 0 && Number(unitPrice || 0) > 0) return 1;
+  return n;
+}
+function normalizeQuotationItemRow(row) {
+  if (!row) return row;
+  const unit_price = row.unit_price == null || row.unit_price === "" ? "" : row.unit_price;
+  let quantity = row.quantity == null || row.quantity === "" ? "" : row.quantity;
+  if (Number(quantity) === 0 && Number(unit_price || 0) > 0) {
+    quantity = 1;
+  }
+  const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const fields = pickQuoteItemProductionFields({
+    ...row,
+    quantity,
+    unit_price,
+    metadata: meta
+  });
+  return {
+    ...row,
+    name: quoteLineOrderDisplayName(row),
+    description: row.description || "",
+    quantity,
+    unit_price,
+    leather_code: fields.leather_code ?? "",
+    dim_l_cm: fields.dim_l_cm ?? "",
+    dim_w_cm: fields.dim_w_cm ?? "",
+    dim_h_cm: fields.dim_h_cm ?? "",
+    dimension_sets: fields.dimension_sets,
+    dimensions_lwh: fields.dimensions_lwh ?? "",
+    color_code: fields.color_code ?? "",
+    wood: fields.wood ?? "",
+    foam_type: fields.foam_type ?? "",
+    aluminum_thickness_mm: fields.aluminum_thickness_mm ?? "",
+    accessories: fields.accessories ?? [],
+    accessory_picks: fields.accessory_picks ?? [],
+    accessory_subcategory_fields: fields.accessory_subcategory_fields ?? [],
+    line_image_url: row.line_image_url ?? meta.line_image_url ?? meta.floor2_image_url ?? "",
+    line_image_urls: Array.isArray(row.line_image_urls) ? row.line_image_urls : Array.isArray(meta.line_image_urls) ? meta.line_image_urls : [],
+    floor2_assembly_id: row.floor2_assembly_id ?? meta.floor2_assembly_id ?? fields.floor2_assembly_id ?? "",
+    floor2_image_url: row.floor2_image_url ?? meta.floor2_image_url ?? "",
+    floor2_wip_line: fields.floor2_wip_line === true || row.floor2_wip_line === true || meta.floor2_wip_line === true,
+    metadata: meta
+  };
+}
+function computeQuotationTotals({ subtotal = 0, discount = 0, vatApply = false, vatRate = 0.16 } = {}) {
+  const safeSubtotal = Number(subtotal || 0);
+  const safeDiscount = Number(discount || 0);
+  const afterDiscount = Math.max(safeSubtotal - safeDiscount, 0);
+  if (!vatApply) {
+    return {
+      subtotal: safeSubtotal,
+      discount: safeDiscount,
+      vatAmount: 0,
+      total: afterDiscount,
+      vatInclusive: false
+    };
+  }
+  const rateRaw = Number(vatRate) > 0 ? Number(vatRate) : 0.16;
+  const rate = rateRaw > 1 ? rateRaw / 100 : rateRaw;
+  const vatAmount = afterDiscount * rate;
+  return {
+    subtotal: safeSubtotal,
+    discount: safeDiscount,
+    vatAmount,
+    total: afterDiscount + vatAmount,
+    vatInclusive: false
+  };
+}
+function computeQuotationSubtotalFromItems(items = []) {
+  return (items || []).reduce((sum, it) => {
+    const price = Number(it.unit_price || 0);
+    const qty = resolveQuoteLineQuantity(it.quantity, price);
+    return sum + qty * price;
+  }, 0);
+}
+function computeQuotationDisplayTotal(quote, items = null) {
+  if (!quote) return 0;
+  const subtotalFromItems = Array.isArray(items) && items.length ? computeQuotationSubtotalFromItems(items) : 0;
+  const subtotal = Number(quote.subtotal);
+  const discount = Number(quote.discount || 0);
+  const storedTotal = Number(quote.total || 0);
+  let effectiveSubtotal = Number.isFinite(subtotal) && subtotal > 0 ? subtotal : storedTotal > 0 ? storedTotal : 0;
+  if (effectiveSubtotal <= 0 && subtotalFromItems > 0) {
+    effectiveSubtotal = subtotalFromItems;
+  }
+  const vatApply = resolveQuoteVatApply(quote, effectiveSubtotal, discount);
+  if (effectiveSubtotal > 0 || storedTotal > 0) {
+    return computeQuotationTotals({
+      subtotal: effectiveSubtotal,
+      discount,
+      vatApply,
+      vatRate: vatApply ? Number(quote.vat_rate) > 0 ? Number(quote.vat_rate) : 0.16 : 0
+    }).total;
+  }
+  return storedTotal;
+}
+function resolveQuoteVatApply(quote, subtotal, discount = 0) {
+  if (Boolean(quote?.vat_apply)) return true;
+  const afterDiscount = Math.max(0, Number(subtotal || 0) - Number(discount || 0));
+  const storedTotal = Number(quote?.total || 0);
+  const rate = Number(quote?.vat_rate) > 0 ? Number(quote.vat_rate) : 0.16;
+  if (afterDiscount > 0 && storedTotal > afterDiscount + 9e-3) {
+    const withVat = afterDiscount * (1 + rate);
+    if (Math.abs(storedTotal - withVat) < 1) return true;
+  }
+  return false;
+}
+function computeSaleLaybyTotalDue({ sale, fin, items, linkedQuote }) {
+  const itemSubtotal = (items || []).reduce(
+    (sum, item) => sum + Number(item?.quantity || 0) * Number(item?.unit_price || 0),
+    0
+  );
+  const subtotal = itemSubtotal > 0 ? itemSubtotal : Number(fin?.subtotal_before_discount || sale?.total_amount || linkedQuote?.subtotal || 0);
+  const discount = Number(sale?.discount ?? fin?.discount_amount ?? linkedQuote?.discount ?? 0);
+  if (linkedQuote) {
+    return computeQuotationDisplayTotal({
+      ...linkedQuote,
+      subtotal: subtotal > 0 ? subtotal : Number(linkedQuote.subtotal || 0),
+      discount
+    });
+  }
+  const vatInclusive = Boolean(sale?.vat_inclusive ?? linkedQuote?.vat_inclusive);
+  const vatApply = !vatInclusive && (Boolean(sale?.vat_apply) || resolveQuoteVatApply({
+    vat_apply: sale?.vat_apply,
+    vat_rate: sale?.vat_rate,
+    subtotal,
+    total: fin?.total_due ?? sale?.total_amount,
+    discount
+  }, subtotal, discount));
+  const rateRaw = vatApply ? Number(sale?.vat_rate) || 0.16 : 0;
+  const computed = computeQuotationTotals({
+    subtotal,
+    discount,
+    vatApply,
+    vatRate: rateRaw
+  }).total;
+  const reported = Number(fin?.total_due ?? sale?.total_amount ?? 0);
+  if (vatApply && computed > reported + 9e-3) return computed;
+  if (reported > 0 && Math.abs(reported - computed) < 1) return reported;
+  return computed > 0 ? computed : reported;
+}
+function parseQuoteNumberValue(quoteNumber) {
+  const match = String(quoteNumber || "").match(/^QT#(\d+)$/i);
+  return match ? Number.parseInt(match[1], 10) : 0;
+}
+function quotationSortStamp(row) {
+  const stamp = String(row?.updated_at || row?.created_at || "");
+  if (stamp) return stamp;
+  const num = parseQuoteNumberValue(row?.quote_number);
+  if (num > 0) {
+    return `9999-12-31T${String(num).padStart(8, "0")}`;
+  }
+  return "";
+}
+function sortQuotationRows(rows = []) {
+  return [...rows].sort((a, b) => {
+    const aStamp = quotationSortStamp(a);
+    const bStamp = quotationSortStamp(b);
+    const createdCmp = bStamp.localeCompare(aStamp);
+    if (createdCmp !== 0) return createdCmp;
+    const numCmp = parseQuoteNumberValue(b.quote_number) - parseQuoteNumberValue(a.quote_number);
+    if (numCmp !== 0) return numCmp;
+    return String(b.id || "").localeCompare(String(a.id || ""));
+  });
+}
+var init_quotationDisplay = __esm({
+  "src/utils/quotationDisplay.js"() {
+    init_quoteProductionItemFields();
+  }
+});
+
+// src/utils/laybyRollup.js
+function resolveNegotiatedGrossSubtotal({
+  itemSubtotal = 0,
+  subtotalBeforeDiscount = 0,
+  saleDiscount = 0,
+  canonicalTotal = 0
+} = {}) {
+  const item = toNumber2(itemSubtotal);
+  const discount = Math.max(0, toNumber2(saleDiscount));
+  const canonical = toNumber2(canonicalTotal);
+  let gross = toNumber2(subtotalBeforeDiscount);
+  if (gross <= 0 && item > 0) gross = item;
+  if (gross <= 0 && canonical > 0) {
+    gross = discount > 0 ? canonical + discount : canonical;
+  }
+  if (item > 0 && canonical > 0) {
+    const impliedGross = discount > 0 ? canonical + discount : canonical;
+    if (item > impliedGross + 0.5 && impliedGross > 0) {
+      gross = impliedGross;
+    } else if (item > canonical + 0.5 && gross > canonical + 0.5) {
+      gross = canonical;
+    }
+  } else if (canonical > 0 && gross > canonical + 0.5) {
+    gross = canonical;
+  }
+  return Math.max(0, gross);
+}
+function buildLaybySaleFinancials(statement) {
+  const normalized = normalizeLaybyStatement(statement || {});
+  const sales = Array.isArray(normalized?.sales) ? normalized.sales : [];
+  const items = Array.isArray(normalized?.items) ? normalized.items : [];
+  const payments = Array.isArray(normalized?.payments) ? normalized.payments : [];
+  const itemsSumBySale = /* @__PURE__ */ new Map();
+  items.forEach((item) => {
+    const saleKey = String(item?.sale_id || "").trim();
+    if (!saleKey) return;
+    const lineAmount = toNumber2(item?.unit_price) * toNumber2(item?.quantity);
+    itemsSumBySale.set(saleKey, toNumber2(itemsSumBySale.get(saleKey)) + lineAmount);
+  });
+  const paymentsBySale = /* @__PURE__ */ new Map();
+  payments.forEach((payment) => {
+    const saleKey = String(payment?.sale_id || "").trim();
+    if (!saleKey) return;
+    const previous = paymentsBySale.get(saleKey) || { paid: 0, paymentDiscount: 0, currency: null };
+    paymentsBySale.set(saleKey, {
+      paid: previous.paid + toNumber2(payment?.amount),
+      paymentDiscount: previous.paymentDiscount + toNumber2(payment?.discount_amount),
+      currency: normalizeCurrency(payment?.currency || previous.currency || "K")
+    });
+  });
+  return sales.map((sale, index) => {
+    const rawSaleId = sale?.sale_id ?? sale?.id ?? null;
+    const saleKey = String(rawSaleId || "").trim();
+    if (!saleKey) return null;
+    const paymentAgg = paymentsBySale.get(saleKey) || { paid: 0, paymentDiscount: 0, currency: null };
+    const itemSubtotal = toNumber2(itemsSumBySale.get(saleKey));
+    const saleDiscountRaw = toNumber2(sale?.discount_amount);
+    const reportedTotal = Math.max(0, toNumber2(sale?.total_due || sale?.total_amount));
+    let subtotalBeforeDiscount = itemSubtotal > 0 ? itemSubtotal : toNumber2(sale?.subtotal_before_discount);
+    if (subtotalBeforeDiscount <= 0) {
+      const totalDue = toNumber2(sale?.total_due);
+      subtotalBeforeDiscount = totalDue > 0 ? totalDue + saleDiscountRaw : 0;
+    }
+    subtotalBeforeDiscount = resolveNegotiatedGrossSubtotal({
+      itemSubtotal,
+      subtotalBeforeDiscount,
+      saleDiscount: saleDiscountRaw,
+      canonicalTotal: toNumber2(sale?.total_amount ?? sale?.total_due)
+    });
+    const saleDiscount = Math.min(Math.max(0, saleDiscountRaw), Math.max(0, subtotalBeforeDiscount));
+    const derivedNet = Math.max(0, subtotalBeforeDiscount - saleDiscount);
+    const vatApply = Boolean(sale?.vat_apply) || resolveQuoteVatApply(sale, subtotalBeforeDiscount, saleDiscount);
+    const vatRate = Number(sale?.vat_rate) > 0 ? Number(sale?.vat_rate) : 0.16;
+    const vatInclusive = Boolean(sale?.vat_inclusive);
+    const derivedTotal = vatApply && !vatInclusive ? computeQuotationTotals({
+      subtotal: subtotalBeforeDiscount,
+      discount: saleDiscount,
+      vatApply: true,
+      vatRate
+    }).total : derivedNet;
+    let total = derivedTotal;
+    if (reportedTotal > 0) {
+      if (Math.abs(reportedTotal - derivedTotal) < 1) {
+        total = reportedTotal;
+      } else if (vatApply && reportedTotal < derivedTotal) {
+        total = derivedTotal;
+      } else if (!vatApply || reportedTotal >= derivedTotal) {
+        total = reportedTotal;
+      }
+    }
+    const totalLooksNet = Math.abs(total - derivedTotal) < 1;
+    if (total > 0 && totalLooksNet && subtotalBeforeDiscount < total + saleDiscount) {
+      subtotalBeforeDiscount = total + saleDiscount;
+    }
+    const paid = toNumber2(paymentAgg.paid);
+    const paymentDiscount = toNumber2(paymentAgg.paymentDiscount);
+    const netOwed = vatApply && !vatInclusive ? computeQuotationTotals({
+      subtotal: subtotalBeforeDiscount,
+      discount: saleDiscount,
+      vatApply: true,
+      vatRate
+    }).total : Math.max(0, subtotalBeforeDiscount - saleDiscount);
+    return {
+      saleId: rawSaleId,
+      saleKey,
+      currency: normalizeCurrency(sale?.currency || paymentAgg.currency || "K"),
+      subtotalBeforeDiscount,
+      saleDiscount,
+      total,
+      paid,
+      paymentDiscount,
+      discount: saleDiscount + paymentDiscount,
+      due: Math.max(0, netOwed - paid - paymentDiscount),
+      saleDate: sale?.sale_date || null,
+      createdAt: sale?.created_at || null,
+      sortTime: toSortTime(sale),
+      sortIndex: index
+    };
+  }).filter(Boolean);
+}
+function computePooledLaybyTotalsByCurrency(statement) {
+  const normalized = normalizeLaybyStatement(statement || {});
+  const saleFinancials = buildLaybySaleFinancials(normalized);
+  const totals = {};
+  const saleDiscountByCurrency = {};
+  saleFinancials.forEach((sale) => {
+    const code = sale.currency || "K";
+    if (!totals[code]) totals[code] = { total: 0, paid: 0, discount: 0, due: 0, saleDiscount: 0, paymentDiscount: 0 };
+    totals[code].total += toNumber2(sale.total);
+    totals[code].saleDiscount += toNumber2(sale.saleDiscount);
+    saleDiscountByCurrency[code] = toNumber2(saleDiscountByCurrency[code]) + toNumber2(sale.saleDiscount);
+  });
+  const paymentDiscountByCurrency = {};
+  (normalized.payments || []).forEach((payment) => {
+    const raw = String(payment?.currency || "").trim().toUpperCase();
+    const code = raw === "$" || raw === "USD" ? "USD" : "K";
+    if (!totals[code]) totals[code] = { total: 0, paid: 0, discount: 0, due: 0, saleDiscount: 0, paymentDiscount: 0 };
+    totals[code].paid += toNumber2(payment?.amount);
+    paymentDiscountByCurrency[code] = toNumber2(paymentDiscountByCurrency[code]) + toNumber2(payment?.discount_amount);
+  });
+  const finalized = {};
+  Object.entries(totals).forEach(([code, bucket]) => {
+    const paymentDiscount = toNumber2(paymentDiscountByCurrency[code]);
+    const built = buildLaybyCurrencyBucket({
+      contractTotal: roundLaybyMoney(bucket.total, code),
+      paid: roundLaybyMoney(bucket.paid, code),
+      saleDiscount: toNumber2(saleDiscountByCurrency[code]),
+      paymentDiscount
+    });
+    finalized[code] = built;
+  });
+  return finalized;
+}
+function sumPooledLaybyDue(statement) {
+  const totals = computePooledLaybyTotalsByCurrency(statement);
+  return Object.values(totals || {}).reduce((sum, bucket) => sum + toNumber2(bucket?.due), 0);
+}
+function filterStatementPaymentsToSaleScope(payments, saleIds) {
+  const allowed = saleIds instanceof Set ? saleIds : new Set(
+    (Array.isArray(saleIds) ? saleIds : []).map((id) => String(id ?? "").trim()).filter(Boolean)
+  );
+  return (payments || []).filter((payment) => {
+    const saleId = String(payment?.sale_id ?? "").trim();
+    if (!saleId) return true;
+    return allowed.has(saleId);
+  });
+}
+function getDisplayTotalsByCurrency(row, { isFahmeCustomer: isFahmeCustomer3 } = {}) {
+  const raw = row?.totalsByCurrency || {};
+  if (!isFahmeCustomer3) return raw;
+  return { USD: foldLaybyTotalsByCurrency(raw) };
+}
+function filterStatementToOutstandingSales(statement) {
+  const normalized = normalizeLaybyStatement(statement || {});
+  const pooledDue = sumPooledLaybyDue(normalized);
+  if (pooledDue <= 9e-3) {
+    return { sales: [], items: [], payments: [] };
+  }
+  const outstandingSaleIds = new Set(
+    buildLaybySaleFinancials(normalized).filter((sale) => toNumber2(sale.due) > 0).map((sale) => String(sale.saleId || "").trim()).filter(Boolean)
+  );
+  if (!outstandingSaleIds.size) {
+    return normalized;
+  }
+  return {
+    sales: (normalized.sales || []).filter((sale) => outstandingSaleIds.has(String(sale?.sale_id ?? sale?.id ?? "").trim())),
+    items: (normalized.items || []).filter((item) => outstandingSaleIds.has(String(item?.sale_id || "").trim())),
+    payments: normalized.payments || []
+  };
+}
+var normalizeCurrency, toNumber2, roundLaybyMoney, toSortTime;
+var init_laybyRollup = __esm({
+  "src/utils/laybyRollup.js"() {
+    init_laybyStatementNormalize();
+    init_quotationDisplay();
+    init_laybyColumnTotals();
+    normalizeCurrency = (cur) => cur === "$" || cur === "USD" ? "USD" : "K";
+    toNumber2 = (value) => {
+      const numeric = Number(value || 0);
+      return Number.isFinite(numeric) ? numeric : 0;
+    };
+    roundLaybyMoney = (value, currency = "K") => {
+      const n = toNumber2(value);
+      if (currency === "USD") return Math.round(n * 100) / 100;
+      return Math.round(n);
+    };
+    toSortTime = (sale) => {
+      const raw = sale?.sale_date || sale?.created_at || 0;
+      const time = new Date(raw).getTime();
+      return Number.isFinite(time) ? time : 0;
+    };
+  }
+});
+
 // server/lib/getDataClient.js
 var getDataClient_exports = {};
 __export(getDataClient_exports, {
@@ -15033,14 +15842,14 @@ function getStorageClient() {
 }
 async function uploadPdfAndGetUrl({
   bucket,
-  path: path4,
+  path: path3,
   buffer,
   contentType = "application/pdf",
   signedSeconds = 3600,
   downloadName = null
 }) {
   const storage = getStorageClient();
-  const { error: uploadErr } = await storage.from(bucket).upload(path4, buffer, {
+  const { error: uploadErr } = await storage.from(bucket).upload(path3, buffer, {
     upsert: true,
     contentType,
     cacheControl: "3600"
@@ -15048,12 +15857,12 @@ async function uploadPdfAndGetUrl({
   if (uploadErr) throw new Error(uploadErr.message || "Upload failed");
   let signedUrl = null;
   try {
-    const { data: signed, error: signedErr } = await storage.from(bucket).createSignedUrl(path4, signedSeconds, downloadName ? { download: downloadName } : void 0);
+    const { data: signed, error: signedErr } = await storage.from(bucket).createSignedUrl(path3, signedSeconds, downloadName ? { download: downloadName } : void 0);
     if (!signedErr) signedUrl = signed?.signedUrl || null;
   } catch {
   }
-  const { data: publicData } = storage.from(bucket).getPublicUrl(path4);
-  return signedUrl || publicData?.publicUrl || firebaseStoragePublicUrl(bucket, path4);
+  const { data: publicData } = storage.from(bucket).getPublicUrl(path3);
+  return signedUrl || publicData?.publicUrl || firebaseStoragePublicUrl(bucket, path3);
 }
 var import_firebase_admin4;
 var init_firebaseStorage = __esm({
@@ -15072,7 +15881,7 @@ async function resolveStoredLaybyPdfUrl(laybyId, customerId, filename = "layby-s
   const candidates = [
     `laybys/${String(laybyId || "").trim()}.pdf`,
     `laybys/${String(customerId || "").trim()}.pdf`
-  ].filter((path4) => path4 !== "laybys/.pdf");
+  ].filter((path3) => path3 !== "laybys/.pdf");
   try {
     const { getStorageClient: getStorageClient2 } = await Promise.resolve().then(() => (init_firebaseStorage(), firebaseStorage_exports));
     const storage = getStorageClient2();
@@ -15288,7 +16097,7 @@ function isFahmeCustomer(customerId) {
   if (!customerId) return false;
   return FAHME_CUSTOMER_IDS.has(String(customerId).trim().toLowerCase());
 }
-function normalizeCurrency(raw) {
+function normalizeCurrency2(raw) {
   const val = String(raw || "").trim().toUpperCase();
   if (val === "$" || val === "USD") return "USD";
   if (val === "K" || val === "ZMW") return "K";
@@ -15298,7 +16107,7 @@ function formatAmount(amount, currency) {
   const n = Number(amount || 0);
   const decimals = n % 1 !== 0;
   const fmt = Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: decimals ? 2 : 0, maximumFractionDigits: 2 }) : "0";
-  const label = normalizeCurrency(currency) === "USD" ? "$" : "K";
+  const label = normalizeCurrency2(currency) === "USD" ? "$" : "K";
   return `${label} ${fmt}`;
 }
 function normalizeBalanceDue(balanceDue, currency = "K") {
@@ -15367,7 +16176,7 @@ async function computeLaybyOutstanding(db, laybyId) {
       outstanding += Math.max(0, net - salePaid);
     }
   }
-  const currency = normalizeCurrency(sales[0]?.currency || "K");
+  const currency = normalizeCurrency2(sales[0]?.currency || "K");
   return {
     outstanding: normalizeBalanceDue(outstanding, currency),
     currency
@@ -15628,408 +16437,6 @@ var init_financials = __esm({
     init_dbSchema();
     init_saleFinancials();
     init_saleFinancials();
-  }
-});
-
-// src/utils/laybyStatementNormalize.js
-function normalizeLaybyStatement(statement) {
-  const sales = Array.isArray(statement?.sales) ? statement.sales.map((sale) => ({ ...sale })) : [];
-  const items = Array.isArray(statement?.items) ? statement.items.map((item) => ({ ...item })) : [];
-  const payments = Array.isArray(statement?.payments) ? statement.payments.map((payment) => ({ ...payment })) : [];
-  return { sales, items, payments };
-}
-var init_laybyStatementNormalize = __esm({
-  "src/utils/laybyStatementNormalize.js"() {
-  }
-});
-
-// src/utils/quotationDisplay.js
-function resolveQuoteLineQuantity(quantity, unitPrice = 0) {
-  if (quantity === "" || quantity === null || quantity === void 0) return 1;
-  const n = Number(quantity);
-  if (!Number.isFinite(n)) return 0;
-  if (n <= 0 && Number(unitPrice || 0) > 0) return 1;
-  return n;
-}
-function normalizeQuotationItemRow(row) {
-  if (!row) return row;
-  const unit_price = row.unit_price == null || row.unit_price === "" ? "" : row.unit_price;
-  let quantity = row.quantity == null || row.quantity === "" ? "" : row.quantity;
-  if (Number(quantity) === 0 && Number(unit_price || 0) > 0) {
-    quantity = 1;
-  }
-  const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
-  const fields = pickQuoteItemProductionFields({
-    ...row,
-    quantity,
-    unit_price,
-    metadata: meta
-  });
-  return {
-    ...row,
-    name: quoteLineOrderDisplayName(row),
-    description: row.description || "",
-    quantity,
-    unit_price,
-    leather_code: fields.leather_code ?? "",
-    dim_l_cm: fields.dim_l_cm ?? "",
-    dim_w_cm: fields.dim_w_cm ?? "",
-    dim_h_cm: fields.dim_h_cm ?? "",
-    dimension_sets: fields.dimension_sets,
-    dimensions_lwh: fields.dimensions_lwh ?? "",
-    color_code: fields.color_code ?? "",
-    wood: fields.wood ?? "",
-    foam_type: fields.foam_type ?? "",
-    aluminum_thickness_mm: fields.aluminum_thickness_mm ?? "",
-    accessories: fields.accessories ?? [],
-    accessory_picks: fields.accessory_picks ?? [],
-    accessory_subcategory_fields: fields.accessory_subcategory_fields ?? [],
-    line_image_url: row.line_image_url ?? meta.line_image_url ?? meta.floor2_image_url ?? "",
-    line_image_urls: Array.isArray(row.line_image_urls) ? row.line_image_urls : Array.isArray(meta.line_image_urls) ? meta.line_image_urls : [],
-    floor2_assembly_id: row.floor2_assembly_id ?? meta.floor2_assembly_id ?? fields.floor2_assembly_id ?? "",
-    floor2_image_url: row.floor2_image_url ?? meta.floor2_image_url ?? "",
-    floor2_wip_line: fields.floor2_wip_line === true || row.floor2_wip_line === true || meta.floor2_wip_line === true,
-    metadata: meta
-  };
-}
-function computeQuotationTotals({ subtotal = 0, discount = 0, vatApply = false, vatRate = 0.16 } = {}) {
-  const safeSubtotal = Number(subtotal || 0);
-  const safeDiscount = Number(discount || 0);
-  const afterDiscount = Math.max(safeSubtotal - safeDiscount, 0);
-  if (!vatApply) {
-    return {
-      subtotal: safeSubtotal,
-      discount: safeDiscount,
-      vatAmount: 0,
-      total: afterDiscount,
-      vatInclusive: false
-    };
-  }
-  const rateRaw = Number(vatRate) > 0 ? Number(vatRate) : 0.16;
-  const rate = rateRaw > 1 ? rateRaw / 100 : rateRaw;
-  const vatAmount = afterDiscount * rate;
-  return {
-    subtotal: safeSubtotal,
-    discount: safeDiscount,
-    vatAmount,
-    total: afterDiscount + vatAmount,
-    vatInclusive: false
-  };
-}
-function computeQuotationSubtotalFromItems(items = []) {
-  return (items || []).reduce((sum, it) => {
-    const price = Number(it.unit_price || 0);
-    const qty = resolveQuoteLineQuantity(it.quantity, price);
-    return sum + qty * price;
-  }, 0);
-}
-function computeQuotationDisplayTotal(quote, items = null) {
-  if (!quote) return 0;
-  const subtotalFromItems = Array.isArray(items) && items.length ? computeQuotationSubtotalFromItems(items) : 0;
-  const subtotal = Number(quote.subtotal);
-  const discount = Number(quote.discount || 0);
-  const storedTotal = Number(quote.total || 0);
-  let effectiveSubtotal = Number.isFinite(subtotal) && subtotal > 0 ? subtotal : storedTotal > 0 ? storedTotal : 0;
-  if (effectiveSubtotal <= 0 && subtotalFromItems > 0) {
-    effectiveSubtotal = subtotalFromItems;
-  }
-  const vatApply = resolveQuoteVatApply(quote, effectiveSubtotal, discount);
-  if (effectiveSubtotal > 0 || storedTotal > 0) {
-    return computeQuotationTotals({
-      subtotal: effectiveSubtotal,
-      discount,
-      vatApply,
-      vatRate: vatApply ? Number(quote.vat_rate) > 0 ? Number(quote.vat_rate) : 0.16 : 0
-    }).total;
-  }
-  return storedTotal;
-}
-function resolveQuoteVatApply(quote, subtotal, discount = 0) {
-  if (Boolean(quote?.vat_apply)) return true;
-  const afterDiscount = Math.max(0, Number(subtotal || 0) - Number(discount || 0));
-  const storedTotal = Number(quote?.total || 0);
-  const rate = Number(quote?.vat_rate) > 0 ? Number(quote.vat_rate) : 0.16;
-  if (afterDiscount > 0 && storedTotal > afterDiscount + 9e-3) {
-    const withVat = afterDiscount * (1 + rate);
-    if (Math.abs(storedTotal - withVat) < 1) return true;
-  }
-  return false;
-}
-function computeSaleLaybyTotalDue({ sale, fin, items, linkedQuote }) {
-  const itemSubtotal = (items || []).reduce(
-    (sum, item) => sum + Number(item?.quantity || 0) * Number(item?.unit_price || 0),
-    0
-  );
-  const subtotal = itemSubtotal > 0 ? itemSubtotal : Number(fin?.subtotal_before_discount || sale?.total_amount || linkedQuote?.subtotal || 0);
-  const discount = Number(sale?.discount ?? fin?.discount_amount ?? linkedQuote?.discount ?? 0);
-  if (linkedQuote) {
-    return computeQuotationDisplayTotal({
-      ...linkedQuote,
-      subtotal: subtotal > 0 ? subtotal : Number(linkedQuote.subtotal || 0),
-      discount
-    });
-  }
-  const vatInclusive = Boolean(sale?.vat_inclusive ?? linkedQuote?.vat_inclusive);
-  const vatApply = !vatInclusive && (Boolean(sale?.vat_apply) || resolveQuoteVatApply({
-    vat_apply: sale?.vat_apply,
-    vat_rate: sale?.vat_rate,
-    subtotal,
-    total: fin?.total_due ?? sale?.total_amount,
-    discount
-  }, subtotal, discount));
-  const rateRaw = vatApply ? Number(sale?.vat_rate) || 0.16 : 0;
-  const computed = computeQuotationTotals({
-    subtotal,
-    discount,
-    vatApply,
-    vatRate: rateRaw
-  }).total;
-  const reported = Number(fin?.total_due ?? sale?.total_amount ?? 0);
-  if (vatApply && computed > reported + 9e-3) return computed;
-  if (reported > 0 && Math.abs(reported - computed) < 1) return reported;
-  return computed > 0 ? computed : reported;
-}
-function parseQuoteNumberValue(quoteNumber) {
-  const match = String(quoteNumber || "").match(/^QT#(\d+)$/i);
-  return match ? Number.parseInt(match[1], 10) : 0;
-}
-function quotationSortStamp(row) {
-  const stamp = String(row?.updated_at || row?.created_at || "");
-  if (stamp) return stamp;
-  const num = parseQuoteNumberValue(row?.quote_number);
-  if (num > 0) {
-    return `9999-12-31T${String(num).padStart(8, "0")}`;
-  }
-  return "";
-}
-function sortQuotationRows(rows = []) {
-  return [...rows].sort((a, b) => {
-    const aStamp = quotationSortStamp(a);
-    const bStamp = quotationSortStamp(b);
-    const createdCmp = bStamp.localeCompare(aStamp);
-    if (createdCmp !== 0) return createdCmp;
-    const numCmp = parseQuoteNumberValue(b.quote_number) - parseQuoteNumberValue(a.quote_number);
-    if (numCmp !== 0) return numCmp;
-    return String(b.id || "").localeCompare(String(a.id || ""));
-  });
-}
-var init_quotationDisplay = __esm({
-  "src/utils/quotationDisplay.js"() {
-    init_quoteProductionItemFields();
-  }
-});
-
-// src/utils/laybyRollup.js
-function resolveNegotiatedGrossSubtotal({
-  itemSubtotal = 0,
-  subtotalBeforeDiscount = 0,
-  saleDiscount = 0,
-  canonicalTotal = 0
-} = {}) {
-  const item = toNumber2(itemSubtotal);
-  const discount = Math.max(0, toNumber2(saleDiscount));
-  const canonical = toNumber2(canonicalTotal);
-  let gross = toNumber2(subtotalBeforeDiscount);
-  if (gross <= 0 && item > 0) gross = item;
-  if (gross <= 0 && canonical > 0) {
-    gross = discount > 0 ? canonical + discount : canonical;
-  }
-  if (item > 0 && canonical > 0) {
-    const impliedGross = discount > 0 ? canonical + discount : canonical;
-    if (item > impliedGross + 0.5 && impliedGross > 0) {
-      gross = impliedGross;
-    } else if (item > canonical + 0.5 && gross > canonical + 0.5) {
-      gross = canonical;
-    }
-  } else if (canonical > 0 && gross > canonical + 0.5) {
-    gross = canonical;
-  }
-  return Math.max(0, gross);
-}
-function buildLaybySaleFinancials(statement) {
-  const normalized = normalizeLaybyStatement(statement || {});
-  const sales = Array.isArray(normalized?.sales) ? normalized.sales : [];
-  const items = Array.isArray(normalized?.items) ? normalized.items : [];
-  const payments = Array.isArray(normalized?.payments) ? normalized.payments : [];
-  const itemsSumBySale = /* @__PURE__ */ new Map();
-  items.forEach((item) => {
-    const saleKey = String(item?.sale_id || "").trim();
-    if (!saleKey) return;
-    const lineAmount = toNumber2(item?.unit_price) * toNumber2(item?.quantity);
-    itemsSumBySale.set(saleKey, toNumber2(itemsSumBySale.get(saleKey)) + lineAmount);
-  });
-  const paymentsBySale = /* @__PURE__ */ new Map();
-  payments.forEach((payment) => {
-    const saleKey = String(payment?.sale_id || "").trim();
-    if (!saleKey) return;
-    const previous = paymentsBySale.get(saleKey) || { paid: 0, paymentDiscount: 0, currency: null };
-    paymentsBySale.set(saleKey, {
-      paid: previous.paid + toNumber2(payment?.amount),
-      paymentDiscount: previous.paymentDiscount + toNumber2(payment?.discount_amount),
-      currency: normalizeCurrency2(payment?.currency || previous.currency || "K")
-    });
-  });
-  return sales.map((sale, index) => {
-    const rawSaleId = sale?.sale_id ?? sale?.id ?? null;
-    const saleKey = String(rawSaleId || "").trim();
-    if (!saleKey) return null;
-    const paymentAgg = paymentsBySale.get(saleKey) || { paid: 0, paymentDiscount: 0, currency: null };
-    const itemSubtotal = toNumber2(itemsSumBySale.get(saleKey));
-    const saleDiscountRaw = toNumber2(sale?.discount_amount);
-    const reportedTotal = Math.max(0, toNumber2(sale?.total_due || sale?.total_amount));
-    let subtotalBeforeDiscount = itemSubtotal > 0 ? itemSubtotal : toNumber2(sale?.subtotal_before_discount);
-    if (subtotalBeforeDiscount <= 0) {
-      const totalDue = toNumber2(sale?.total_due);
-      subtotalBeforeDiscount = totalDue > 0 ? totalDue + saleDiscountRaw : 0;
-    }
-    subtotalBeforeDiscount = resolveNegotiatedGrossSubtotal({
-      itemSubtotal,
-      subtotalBeforeDiscount,
-      saleDiscount: saleDiscountRaw,
-      canonicalTotal: toNumber2(sale?.total_amount ?? sale?.total_due)
-    });
-    const saleDiscount = Math.min(Math.max(0, saleDiscountRaw), Math.max(0, subtotalBeforeDiscount));
-    const derivedNet = Math.max(0, subtotalBeforeDiscount - saleDiscount);
-    const vatApply = Boolean(sale?.vat_apply) || resolveQuoteVatApply(sale, subtotalBeforeDiscount, saleDiscount);
-    const vatRate = Number(sale?.vat_rate) > 0 ? Number(sale?.vat_rate) : 0.16;
-    const vatInclusive = Boolean(sale?.vat_inclusive);
-    const derivedTotal = vatApply && !vatInclusive ? computeQuotationTotals({
-      subtotal: subtotalBeforeDiscount,
-      discount: saleDiscount,
-      vatApply: true,
-      vatRate
-    }).total : derivedNet;
-    let total = derivedTotal;
-    if (reportedTotal > 0) {
-      if (Math.abs(reportedTotal - derivedTotal) < 1) {
-        total = reportedTotal;
-      } else if (vatApply && reportedTotal < derivedTotal) {
-        total = derivedTotal;
-      } else if (!vatApply || reportedTotal >= derivedTotal) {
-        total = reportedTotal;
-      }
-    }
-    const totalLooksNet = Math.abs(total - derivedTotal) < 1;
-    if (total > 0 && totalLooksNet && subtotalBeforeDiscount < total + saleDiscount) {
-      subtotalBeforeDiscount = total + saleDiscount;
-    }
-    const paid = toNumber2(paymentAgg.paid);
-    const paymentDiscount = toNumber2(paymentAgg.paymentDiscount);
-    const netOwed = vatApply && !vatInclusive ? computeQuotationTotals({
-      subtotal: subtotalBeforeDiscount,
-      discount: saleDiscount,
-      vatApply: true,
-      vatRate
-    }).total : Math.max(0, subtotalBeforeDiscount - saleDiscount);
-    return {
-      saleId: rawSaleId,
-      saleKey,
-      currency: normalizeCurrency2(sale?.currency || paymentAgg.currency || "K"),
-      subtotalBeforeDiscount,
-      saleDiscount,
-      total,
-      paid,
-      paymentDiscount,
-      discount: saleDiscount + paymentDiscount,
-      due: Math.max(0, netOwed - paid - paymentDiscount),
-      saleDate: sale?.sale_date || null,
-      createdAt: sale?.created_at || null,
-      sortTime: toSortTime(sale),
-      sortIndex: index
-    };
-  }).filter(Boolean);
-}
-function computePooledLaybyTotalsByCurrency(statement) {
-  const normalized = normalizeLaybyStatement(statement || {});
-  const saleFinancials = buildLaybySaleFinancials(normalized);
-  const totals = {};
-  const saleDiscountByCurrency = {};
-  saleFinancials.forEach((sale) => {
-    const code = sale.currency || "K";
-    if (!totals[code]) totals[code] = { total: 0, paid: 0, discount: 0, due: 0, saleDiscount: 0, paymentDiscount: 0 };
-    totals[code].total += toNumber2(sale.total);
-    totals[code].saleDiscount += toNumber2(sale.saleDiscount);
-    saleDiscountByCurrency[code] = toNumber2(saleDiscountByCurrency[code]) + toNumber2(sale.saleDiscount);
-  });
-  const paymentDiscountByCurrency = {};
-  (normalized.payments || []).forEach((payment) => {
-    const raw = String(payment?.currency || "").trim().toUpperCase();
-    const code = raw === "$" || raw === "USD" ? "USD" : "K";
-    if (!totals[code]) totals[code] = { total: 0, paid: 0, discount: 0, due: 0, saleDiscount: 0, paymentDiscount: 0 };
-    totals[code].paid += toNumber2(payment?.amount);
-    paymentDiscountByCurrency[code] = toNumber2(paymentDiscountByCurrency[code]) + toNumber2(payment?.discount_amount);
-  });
-  const finalized = {};
-  Object.entries(totals).forEach(([code, bucket]) => {
-    const paymentDiscount = toNumber2(paymentDiscountByCurrency[code]);
-    const built = buildLaybyCurrencyBucket({
-      contractTotal: roundLaybyMoney(bucket.total, code),
-      paid: roundLaybyMoney(bucket.paid, code),
-      saleDiscount: toNumber2(saleDiscountByCurrency[code]),
-      paymentDiscount
-    });
-    finalized[code] = built;
-  });
-  return finalized;
-}
-function sumPooledLaybyDue(statement) {
-  const totals = computePooledLaybyTotalsByCurrency(statement);
-  return Object.values(totals || {}).reduce((sum, bucket) => sum + toNumber2(bucket?.due), 0);
-}
-function filterStatementPaymentsToSaleScope(payments, saleIds) {
-  const allowed = saleIds instanceof Set ? saleIds : new Set(
-    (Array.isArray(saleIds) ? saleIds : []).map((id) => String(id ?? "").trim()).filter(Boolean)
-  );
-  return (payments || []).filter((payment) => {
-    const saleId = String(payment?.sale_id ?? "").trim();
-    if (!saleId) return true;
-    return allowed.has(saleId);
-  });
-}
-function getDisplayTotalsByCurrency(row, { isFahmeCustomer: isFahmeCustomer3 } = {}) {
-  const raw = row?.totalsByCurrency || {};
-  if (!isFahmeCustomer3) return raw;
-  return { USD: foldLaybyTotalsByCurrency(raw) };
-}
-function filterStatementToOutstandingSales(statement) {
-  const normalized = normalizeLaybyStatement(statement || {});
-  const pooledDue = sumPooledLaybyDue(normalized);
-  if (pooledDue <= 9e-3) {
-    return { sales: [], items: [], payments: [] };
-  }
-  const outstandingSaleIds = new Set(
-    buildLaybySaleFinancials(normalized).filter((sale) => toNumber2(sale.due) > 0).map((sale) => String(sale.saleId || "").trim()).filter(Boolean)
-  );
-  if (!outstandingSaleIds.size) {
-    return normalized;
-  }
-  return {
-    sales: (normalized.sales || []).filter((sale) => outstandingSaleIds.has(String(sale?.sale_id ?? sale?.id ?? "").trim())),
-    items: (normalized.items || []).filter((item) => outstandingSaleIds.has(String(item?.sale_id || "").trim())),
-    payments: normalized.payments || []
-  };
-}
-var normalizeCurrency2, toNumber2, roundLaybyMoney, toSortTime;
-var init_laybyRollup = __esm({
-  "src/utils/laybyRollup.js"() {
-    init_laybyStatementNormalize();
-    init_quotationDisplay();
-    init_laybyColumnTotals();
-    normalizeCurrency2 = (cur) => cur === "$" || cur === "USD" ? "USD" : "K";
-    toNumber2 = (value) => {
-      const numeric = Number(value || 0);
-      return Number.isFinite(numeric) ? numeric : 0;
-    };
-    roundLaybyMoney = (value, currency = "K") => {
-      const n = toNumber2(value);
-      if (currency === "USD") return Math.round(n * 100) / 100;
-      return Math.round(n);
-    };
-    toSortTime = (sale) => {
-      const raw = sale?.sale_date || sale?.created_at || 0;
-      const time = new Date(raw).getTime();
-      return Number.isFinite(time) ? time : 0;
-    };
   }
 });
 
@@ -17473,6 +17880,7 @@ function parseWasenderKinds() {
       "production",
       "productionCarpentry",
       "productionAluminum",
+      "aluminumOrders",
       "factoryNew",
       "storeroomLowStock"
     ];
@@ -17825,6 +18233,51 @@ async function loadLaybySalesForNotify(db, layby, focusSaleId) {
   }
   return sales;
 }
+function mapNotifySalesForPooledTotals(sales) {
+  return (sales || []).map((sale) => ({
+    ...sale,
+    sale_id: sale?.sale_id ?? sale?.id,
+    total_due: sale?.total_due ?? sale?.total_amount,
+    discount_amount: sale?.discount_amount ?? sale?.discount
+  }));
+}
+function pickPooledWhatsAppTotals(totalsByCurrency, preferredCurrency, { foldUsd = false } = {}) {
+  const display = foldUsd ? { USD: foldLaybyTotalsByCurrency(totalsByCurrency || {}) } : totalsByCurrency || {};
+  const preferred = preferredCurrency === "$" || preferredCurrency === "USD" ? "USD" : String(preferredCurrency || "").trim();
+  if (preferred && display[preferred] && Number(display[preferred].total) > 0) {
+    return { currency: preferred, ...display[preferred] };
+  }
+  if (display.USD && Number(display.USD.total) > 0) return { currency: "USD", ...display.USD };
+  if (display.K) return { currency: "K", ...display.K };
+  const [code, bucket] = Object.entries(display)[0] || ["K", { total: 0, paid: 0, due: 0, discount: 0 }];
+  return { currency: code || "K", ...bucket || { total: 0, paid: 0, due: 0, discount: 0 } };
+}
+async function loadCustomerLaybyNotifyStatement(db, customerId) {
+  const cid = String(customerId || "").trim();
+  if (!cid) return { sales: [], items: [], payments: [] };
+  const [{ data: laybyRows }, { data: salesRows }] = await Promise.all([
+    db.from("laybys").select("id, sale_id").eq("customer_id", cid),
+    db.from("sales").select(`${LAYBY_SALE_SELECT}, layby_id, customer_id, status`).eq("customer_id", cid)
+  ]);
+  const laybyIds = new Set((laybyRows || []).map((row) => String(row.id || "")).filter(Boolean));
+  const laybySaleIds = new Set((laybyRows || []).map((row) => String(row.sale_id || "")).filter(Boolean));
+  const sales = (salesRows || []).filter((sale) => {
+    const status = String(sale.status || "").trim().toLowerCase();
+    return status === "layby" || laybyIds.has(String(sale.layby_id || "")) || laybySaleIds.has(String(sale.id));
+  });
+  const saleIds = sales.map((sale) => sale.id).filter((value) => value != null);
+  if (!saleIds.length) return { sales, items: [], payments: [] };
+  const [{ data: itemRows }, { data: payRows }, { data: laybyPayRows }] = await Promise.all([
+    db.from("sales_items").select("sale_id, display_name, product_id, quantity, unit_price, color").in("sale_id", saleIds),
+    db.from("sales_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds),
+    db.from("layby_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds)
+  ]);
+  return {
+    sales,
+    items: itemRows || [],
+    payments: dedupeLaybyPaymentRows2([...payRows || [], ...laybyPayRows || []])
+  };
+}
 function pickFocusSale(sales, focusSaleId) {
   const rows = Array.isArray(sales) ? sales.filter(Boolean) : [];
   if (!rows.length) return null;
@@ -18047,6 +18500,7 @@ function buildLaybyMessage({
   productLines,
   discountAmount,
   summaryTotal,
+  depositTotal,
   payments,
   balanceDue,
   currency,
@@ -18112,7 +18566,7 @@ ${PRODUCT_LINE_SEP}
   }
   lines.push("");
   lines.push(`\u{1F4CB} Summary: ${formatAmount3(summaryTotal, currency)}`);
-  const paidLine = eventType === "statement" ? "" : eventType === "sale" ? buildSalePaidLines(payments, currency) : buildPaidLine(payments, currency);
+  const paidLine = eventType === "statement" ? Number(depositTotal || 0) > 0 ? `\u{1F4B5} Total Deposit: ${formatAmount3(depositTotal, currency)}` : "" : eventType === "sale" ? buildSalePaidLines(payments, currency) : buildPaidLine(payments, currency);
   if (paidLine) lines.push(paidLine);
   const normalizedBalanceDue = normalizeBalanceDue2(balanceDue, currency);
   if (normalizedBalanceDue > 0) {
@@ -18393,10 +18847,10 @@ async function resolveWasenderDocumentUrl(link, filename = "document.pdf") {
   const { uploadPdfAndGetUrl: uploadPdfAndGetUrl2 } = await Promise.resolve().then(() => (init_firebaseStorage(), firebaseStorage_exports));
   const bucket = "labels";
   const safeName = String(filename || "document.pdf").replace(/[^\w.\-() ]+/g, "_") || "document.pdf";
-  const path4 = `whatsapp/${Date.now()}_${safeName}`;
+  const path3 = `whatsapp/${Date.now()}_${safeName}`;
   return uploadPdfAndGetUrl2({
     bucket,
-    path: path4,
+    path: path3,
     buffer,
     contentType: "application/pdf",
     signedSeconds: 3600,
@@ -18838,8 +19292,27 @@ async function handleWhatsAppLayby(body) {
   const pricingLocationId = focusSale?.location_id || sales[0]?.location_id || null;
   const locationPriceMap = await loadProductLocationPriceMap(db, items, pricingLocationId);
   const itemScopeSaleId = (eventType === "new_layby" || eventType === "quote_convert" || eventType === "layby_addition") && focusSale ? focusSale.id : null;
+  let statementSales = sales;
+  let statementItems = items;
+  let statementPayments = payments;
+  if (eventType === "statement" && layby.customer_id) {
+    const pooledStmt = await loadCustomerLaybyNotifyStatement(db, layby.customer_id);
+    if ((pooledStmt.sales || []).length) {
+      statementSales = pooledStmt.sales;
+      statementItems = pooledStmt.items;
+      statementPayments = pooledStmt.payments;
+    }
+  }
+  const pooledTotals = computePooledLaybyTotalsByCurrency({
+    sales: mapNotifySalesForPooledTotals(statementSales),
+    items: statementItems,
+    payments: statementPayments
+  });
+  const pooledBucket = pickPooledWhatsAppTotals(pooledTotals, currency, {
+    foldUsd: isFahmeCustomer2(layby.customer_id)
+  });
   const laybyTotal = Number(layby.total_amount || 0) > 0 ? Number(layby.total_amount || 0) : sales.reduce((sum, sale) => sum + Number(sale.total_amount || 0), 0);
-  const summaryTotal = eventType === "statement" ? laybyTotal : Number(focusSale?.total_amount || 0) > 0 ? Number(focusSale.total_amount) : laybyTotal;
+  const summaryTotal = eventType === "statement" ? Number(pooledBucket.total || 0) : Number(focusSale?.total_amount || 0) > 0 ? Number(focusSale.total_amount) : laybyTotal;
   const discountAmount = Number(focusSale?.discount || 0);
   const productLines = buildProductLines(items, currency, productMap, {
     saleId: itemScopeSaleId,
@@ -18851,7 +19324,7 @@ async function handleWhatsAppLayby(body) {
   const totalDiscount = payments.reduce((sum, payment) => sum + Number(payment.discount_amount || 0), 0);
   const paidOnFocus = focusSalePayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
   let previousDueBalance = null;
-  let balanceDue = Math.max(0, laybyTotal - totalPaid - totalDiscount);
+  let balanceDue = eventType === "statement" ? Number(pooledBucket.due || 0) : Math.max(0, laybyTotal - totalPaid - totalDiscount);
   if (eventType === "layby_addition" && focusSale) {
     const additionBalances = computeLaybyAdditionBalances(sales, payments, focusSale.id);
     previousDueBalance = additionBalances.previousDueBalance;
@@ -18921,9 +19394,10 @@ async function handleWhatsAppLayby(body) {
       productLines,
       discountAmount,
       summaryTotal,
+      depositTotal: eventType === "statement" ? Number(pooledBucket.paid || 0) : void 0,
       payments: eventPayments,
       balanceDue,
-      currency,
+      currency: eventType === "statement" && pooledBucket.currency ? pooledBucket.currency : currency,
       laybyClosed: effectiveLaybyClosed,
       editSummary,
       previousDueBalance,
@@ -19082,11 +19556,12 @@ async function handleWhatsAppProduction(body) {
   const whatsappKindRaw = String(body.whatsappKind || body.whatsapp_kind || "").trim();
   const presetGroup = String(body.presetGroup || body.preset_group || "").trim().toLowerCase();
   const carpentryFlow = kind.startsWith("carpentry") || whatsappKindRaw === "productionCarpentry" || presetGroup === "carpentry";
-  const workshopFlow = kind === "upholsteryFloor2Debit" || kind === "upholsteryOrderComplete" || kind === "carpentryFloor2Debit" || kind === "carpentryOrderComplete" || kind === "carpentrySentToPainting" || kind === "carpentryFloor2Credit" || kind === "floor2Debit" || kind === "floor2Credit" || kind === "orderComplete" || kind === "sentToPainting";
+  const aluminumFlow = kind.startsWith("aluminum") || whatsappKindRaw === "productionAluminum" || presetGroup === "aluminum";
+  const workshopFlow = kind === "upholsteryFloor2Debit" || kind === "upholsteryOrderComplete" || kind === "carpentryFloor2Debit" || kind === "carpentryOrderComplete" || kind === "carpentrySentToPainting" || kind === "carpentryFloor2Credit" || kind === "floor2Debit" || kind === "floor2Credit" || kind === "orderComplete" || kind === "aluminumOrderComplete" || kind === "sentToPainting";
   let message = String(body.message || "").trim();
   if (workshopFlow && !message) {
     const { buildWorkshopProductionWhatsAppText: buildWorkshopProductionWhatsAppText2 } = await Promise.resolve().then(() => (init_workshopProductionWhatsAppMessage(), workshopProductionWhatsAppMessage_exports));
-    const mappedKind = kind === "upholsteryOrderComplete" || kind === "carpentryOrderComplete" || kind === "orderComplete" ? "orderComplete" : kind === "carpentrySentToPainting" || kind === "sentToPainting" ? "sentToPainting" : kind === "carpentryFloor2Credit" || kind === "floor2Credit" ? "floor2Credit" : "floor2Debit";
+    const mappedKind = kind === "upholsteryOrderComplete" || kind === "carpentryOrderComplete" || kind === "aluminumOrderComplete" || kind === "orderComplete" ? "orderComplete" : kind === "carpentrySentToPainting" || kind === "sentToPainting" ? "sentToPainting" : kind === "carpentryFloor2Credit" || kind === "floor2Credit" ? "floor2Credit" : "floor2Debit";
     message = buildWorkshopProductionWhatsAppText2({
       kind: mappedKind,
       orderSource: body.orderSource || body.order_source,
@@ -19115,7 +19590,9 @@ async function handleWhatsAppProduction(body) {
     });
   }
   let routingKind = "production";
-  if (carpentryFlow) {
+  if (aluminumFlow) {
+    routingKind = "productionAluminum";
+  } else if (carpentryFlow) {
     routingKind = "productionCarpentry";
   }
   let routing = resolveDeliveryTargets(routingKind, null);
@@ -19218,7 +19695,7 @@ async function deliverWarehouseDeliveryGroupMessage(body) {
 }
 function resolveFactoryOrderWhatsAppKinds(route) {
   const r = String(route || "").trim().toLowerCase();
-  if (r === "aluminum") return ["productionAluminum"];
+  if (r === "aluminum") return ["aluminumOrders"];
   if (r === "carpentry") return ["factoryNew"];
   if (r === "upholstery") return ["factoryNew", "production"];
   return ["factoryNew"];
@@ -19730,6 +20207,7 @@ var init_notify = __esm({
   "api/notify.js"() {
     init_whatsappCustomerRules();
     init_startingDueBalance();
+    init_laybyRollup();
     WHATSAPP_TEXT_LIMIT3 = 4096;
     WHAPI_TIMEOUT_MS = Number(process.env.WHAPI_TIMEOUT_MS || 2e4);
     WASENDER_API_URL = String(process.env.WASENDER_API_URL || "https://www.wasenderapi.com/api/send-message").trim();
@@ -19765,6 +20243,7 @@ var init_notify = __esm({
       production: "WHATSAPP_PRODUCTION_GROUP_ID",
       productionCarpentry: "WHATSAPP_PRODUCTION_CARPENTRY_GROUP_ID",
       productionAluminum: "WHATSAPP_PRODUCTION_ALUMINUM_GROUP_ID",
+      aluminumOrders: "WHATSAPP_ALUMINUM_ORDERS_GROUP_ID",
       factoryNew: "WHATSAPP_FACTORY_NEW_GROUP_ID"
     };
     DOCUMENTED_WHATSAPP_GROUP_IDS = {
@@ -19779,7 +20258,8 @@ var init_notify = __esm({
       warehouseDelivery: "120363410583418058@g.us",
       production: "120363430993260511@g.us",
       productionCarpentry: "120363432968895012@g.us",
-      productionAluminum: "120363281191795439@g.us",
+      productionAluminum: "120363415103240368@g.us",
+      aluminumOrders: "120363432781462963@g.us",
       factoryNew: "120363201559496504@g.us"
     };
     normalizeCurrency5 = (raw) => {
@@ -19814,55 +20294,35 @@ var init_notify = __esm({
 });
 
 // src/utils/zambiaDateTime.js
-function parseInstantMs(value) {
-  if (value == null || value === "") return Date.now();
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "object" && value.seconds != null) {
-    return Number(value.seconds) * 1e3 + Math.floor(Number(value.nanoseconds || 0) / 1e6);
-  }
-  const s = String(value).trim();
-  if (!s) return Date.now();
-  if (/[zZ]$/.test(s) || /[+-]\d{2}:\d{2}$/.test(s)) {
-    const t2 = Date.parse(s);
-    return Number.isFinite(t2) ? t2 : Date.now();
-  }
-  const normalized = s.includes("T") ? s : s.replace(" ", "T");
-  const withOffset = normalized.length <= 10 ? `${normalized}T00:00:00${ZAMBIA_OFFSET}` : `${normalized}${ZAMBIA_OFFSET}`;
-  const t = Date.parse(withOffset);
-  return Number.isFinite(t) ? t : Date.now();
-}
-function formatWithTimeZone(ms, options) {
-  try {
-    return new Intl.DateTimeFormat("en-GB", { timeZone: ZAMBIA_TIME_ZONE, ...options }).format(ms);
-  } catch {
-    const z = new Date(ms + 2 * 60 * 60 * 1e3);
-    const pad = (n) => String(n).padStart(2, "0");
-    if (options.hour !== void 0 && options.minute !== void 0) {
-      return `${pad(z.getUTCHours())}:${pad(z.getUTCMinutes())}`;
-    }
-    return `${pad(z.getUTCDate())}/${pad(z.getUTCMonth() + 1)}/${z.getUTCFullYear()}`;
-  }
-}
 function formatZambiaDate(value) {
-  return formatWithTimeZone(parseInstantMs(value), {
+  if (!value) return "Unavailable";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Unavailable";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ,
     day: "2-digit",
     month: "2-digit",
     year: "numeric"
-  });
+  }).formatToParts(d);
+  const get = (t) => parts.find((p) => p.type === t)?.value || "";
+  return `${get("day")}/${get("month")}/${get("year")}`;
 }
 function formatZambiaTime(value) {
-  return formatWithTimeZone(parseInstantMs(value), {
+  if (!value) return "Unavailable";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Unavailable";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ,
     hour: "2-digit",
     minute: "2-digit",
-    hour12: false
-  });
+    second: "2-digit",
+    hourCycle: "h23"
+  }).format(d);
 }
-var ZAMBIA_TIME_ZONE, ZAMBIA_OFFSET;
+var TZ;
 var init_zambiaDateTime = __esm({
   "src/utils/zambiaDateTime.js"() {
-    ZAMBIA_TIME_ZONE = "Africa/Lusaka";
-    ZAMBIA_OFFSET = "+02:00";
+    TZ = "Africa/Lusaka";
   }
 });
 
@@ -19898,12 +20358,62 @@ function deliveryNoteTypeLabel(documentKind = "delivery") {
   if (kind === "order_delivery" || kind === "sold_delivery") return "Customer";
   return "Warehouse";
 }
-var DELIVERY_NOTE_DISCLAIMER;
+function deliveryNoteDestinationLabel(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  if (DESTINATION_LABELS[key]) return DESTINATION_LABELS[key];
+  return String(raw || "").trim();
+}
+function deliveryNoteRouteEndpoints({
+  documentKind = "delivery",
+  creditDestination = "",
+  fromLocationName = "",
+  toLocationName = ""
+} = {}) {
+  const kind = String(documentKind || "delivery").trim();
+  const destFromCredit = deliveryNoteDestinationLabel(creditDestination);
+  const fromOverride = String(fromLocationName || "").trim();
+  const toOverride = String(toLocationName || "").trim();
+  if (kind === "farm_return") {
+    return { from: fromOverride || "Farm", to: toOverride || destFromCredit || "Factory" };
+  }
+  if (kind === "farm_delivery") {
+    return { from: fromOverride || "Floor 2", to: toOverride || destFromCredit || "Farm" };
+  }
+  if (kind === "sold_delivery" || kind === "order_delivery") {
+    return { from: fromOverride || "Floor 1", to: toOverride || destFromCredit || "Customer" };
+  }
+  if (kind === "showroom_delivery") {
+    return { from: fromOverride || "Floor 1", to: toOverride || destFromCredit || "Showroom" };
+  }
+  if (kind === "repair_delivery") {
+    return { from: fromOverride || "Repair", to: toOverride || destFromCredit || "Floor 1" };
+  }
+  if (kind === "return_customer_delivery") {
+    return { from: fromOverride || "Return", to: toOverride || destFromCredit || "Customer" };
+  }
+  if (kind === "return" || kind === "return_shipment") {
+    return { from: fromOverride || "Return", to: toOverride || destFromCredit || "Kitwe" };
+  }
+  return { from: fromOverride || "Floor 1", to: toOverride || destFromCredit || "Kitwe" };
+}
+var DELIVERY_NOTE_DISCLAIMER, DESTINATION_LABELS;
 var init_buildDeliveryNotePrintHtml = __esm({
   "src/utils/buildDeliveryNotePrintHtml.js"() {
     init_zambiaDateTime();
     init_warehouseDeliveryPrintGroups();
     DELIVERY_NOTE_DISCLAIMER = "By signing this document, the driver and dispatcher named above confirm that the goods listed have been verified, loaded onto the vehicle for delivery, and accept responsibility for the accuracy and completeness of this shipment.";
+    DESTINATION_LABELS = {
+      factory: "Factory",
+      warehouse: "Factory",
+      kitwe: "Kitwe",
+      floor1: "Floor 1",
+      floor2: "Floor 2",
+      farm: "Farm",
+      customer: "Customer",
+      showroom: "Showroom",
+      repair: "Repair",
+      return: "Return"
+    };
   }
 });
 
@@ -20006,13 +20516,22 @@ function buildWarehouseDeliveryNotePdfBase64({
       } catch {
       }
     }
+    const route = deliveryNoteRouteEndpoints({
+      documentKind: kind,
+      creditDestination: meta.credit_destination,
+      fromLocationName: session?.from_location_name || meta.from_location_name,
+      toLocationName: session?.to_location_name || meta.to_location_name
+    });
     doc2.setFont("helvetica", "bold");
     doc2.setFontSize(16);
     doc2.text(deliveryNoteTitle(kind), pageW / 2, y + 6, { align: "center" });
+    doc2.setFontSize(12);
+    doc2.text(`From ${route.from}`, pageW / 2, y + 12, { align: "center" });
+    doc2.text(`To ${route.to}`, pageW / 2, y + 17.5, { align: "center" });
     doc2.setFontSize(10);
     doc2.setFont("helvetica", "normal");
-    doc2.text("Bestrest Furniture", pageW / 2, y + 12, { align: "center" });
-    y += 18;
+    doc2.text("Bestrest Furniture", pageW / 2, y + 23, { align: "center" });
+    y += 28;
     const typeBits = [deliveryNoteTypeLabel(kind)];
     if (meta.partial_delivery === true) typeBits.push("Partial delivery");
     doc2.text(`Type: ${typeBits.join(" \xB7 ")}`, pageW / 2, y, { align: "center" });
@@ -21945,7 +22464,8 @@ __export(customerOrderFloor1Temp_exports, {
   createAndCreditCustomerOrderTempFloor1: () => createAndCreditCustomerOrderTempFloor1,
   creditCustomerOrderTempFloor1: () => creditCustomerOrderTempFloor1,
   isCustomerOrderTempFloor1Meta: () => isCustomerOrderTempFloor1Meta,
-  retireCustomerOrderTempFloor1IfEmpty: () => retireCustomerOrderTempFloor1IfEmpty
+  retireCustomerOrderTempFloor1IfEmpty: () => retireCustomerOrderTempFloor1IfEmpty,
+  shouldCreditCustomerTempStock: () => shouldCreditCustomerTempStock
 });
 async function creditTempFloor1PacketUnits(sb, { packetId, qty, now: now2 }) {
   const pid = String(packetId || "").trim();
@@ -21964,6 +22484,11 @@ function isCustomerOrderTempFloor1Meta(meta) {
   const m = meta && typeof meta === "object" ? meta : {};
   return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
 }
+function shouldCreditCustomerTempStock(meta, assemblyId) {
+  if (meta?.customer_order === true) return true;
+  if (meta?.showroom_order === true && String(assemblyId || "").trim()) return false;
+  return !String(assemblyId || "").trim();
+}
 function quoteSkuToken(quoteNumber, quoteId) {
   const digits = String(quoteNumber || "").replace(/^qt[#\s-]*/i, "").replace(/[^a-z0-9]/gi, "").slice(0, 12).toUpperCase();
   const fallback = String(quoteId || "").replace(/-/g, "").slice(0, 8).toUpperCase();
@@ -21973,9 +22498,13 @@ async function findExistingCustomerOrderTempAssembly(sb, { quoteId, quotationIte
   const qid = String(quoteId || "").trim();
   if (!qid) return null;
   const itemId = String(quotationItemId || "").trim();
-  const { data, error } = await sb.from(ASSEMBLIES9).select("id, name, family_sku, metadata").filter("metadata->>quote_id", "eq", qid);
+  const { data, error } = await sb.from(ASSEMBLIES9).select("id, name, family_sku, metadata");
   if (error || !data?.length) return null;
-  const rows = data.filter((row) => isCustomerOrderTempFloor1Meta(row.metadata));
+  const rows = data.filter((row) => {
+    const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    if (String(meta.quote_id || "").trim() !== qid) return false;
+    return isCustomerOrderTempFloor1Meta(meta);
+  });
   if (!itemId) return rows[0] || null;
   const matched = rows.find((row) => {
     const m = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
@@ -22261,6 +22790,7 @@ __export(warehouseDeliveryAcceptStock_exports, {
   moveAssembliesForDeliveryReceive: () => moveAssembliesForDeliveryReceive,
   movePacketsForDeliveryReceive: () => movePacketsForDeliveryReceive,
   moveReturnShipmentAssembliesToKitwe: () => moveReturnShipmentAssembliesToKitwe,
+  restoreSourceStockForDeliveryLines: () => restoreSourceStockForDeliveryLines,
   restoreSourceStockOnDeliveryCancel: () => restoreSourceStockOnDeliveryCancel,
   syncWarehouseStockAfterDeliveryReceive: () => syncWarehouseStockAfterDeliveryReceive
 });
@@ -22366,17 +22896,21 @@ async function deductSourceStockOnDeliverySubmit(sb, entries, {
     await recomputeWarehouseLocationStockServer(sb, loc);
   }
 }
-async function restoreSourceStockOnDeliveryCancel(sb, entries, {
+async function restoreSourceStockForDeliveryLines(sb, entries, {
   fromLocationId = WAREHOUSE_FROM_LOCATION_ID
 } = {}) {
   const touchedPackets = /* @__PURE__ */ new Set();
   const locations = /* @__PURE__ */ new Set();
+  const credited = [];
   for (const line of entries || []) {
     if (!deliverySourceStockDeducted(line)) continue;
     if (line?.metadata?.received_at) continue;
+    if (line?.metadata?.returned_to_source_at) continue;
+    if (line?.metadata?.source_stock_restored_at) continue;
     if (line?.metadata?.delivery_admin_hold === true || line?.metadata?.admin_queue_delivery === true) {
       continue;
     }
+    if (line?.metadata?.source_stock_deduct_skipped === true) continue;
     const qty = Math.max(0, Number(line.quantity) || 0);
     if (qty < 1) continue;
     const meta = line.metadata || {};
@@ -22386,6 +22920,7 @@ async function restoreSourceStockOnDeliveryCancel(sb, entries, {
       await adjustPacketStock(sb, pid, fromLoc, qty);
       touchedPackets.add(pid);
       locations.add(fromLoc);
+      credited.push({ line, fromLoc, qty });
       continue;
     }
     if (deliveryEntryFinishedUnit2(line)) {
@@ -22393,6 +22928,7 @@ async function restoreSourceStockOnDeliveryCancel(sb, entries, {
       if (!aid) continue;
       await adjustAssemblyStock(sb, aid, fromLoc, qty);
       locations.add(fromLoc);
+      credited.push({ line, fromLoc, qty });
     }
   }
   for (const pid of touchedPackets) {
@@ -22403,6 +22939,12 @@ async function restoreSourceStockOnDeliveryCancel(sb, entries, {
   for (const loc of locations) {
     await recomputeWarehouseLocationStockServer(sb, loc);
   }
+  return credited;
+}
+async function restoreSourceStockOnDeliveryCancel(sb, entries, {
+  fromLocationId = WAREHOUSE_FROM_LOCATION_ID
+} = {}) {
+  await restoreSourceStockForDeliveryLines(sb, entries, { fromLocationId });
 }
 async function movePacketsForDeliveryReceive(sb, lines, {
   fromLocationId = WAREHOUSE_FROM_LOCATION_ID,
@@ -22417,7 +22959,7 @@ async function movePacketsForDeliveryReceive(sb, lines, {
     if (!deliverySourceStockDeducted(line)) {
       await applyPacketSourceDeduct(sb, pid, fromLoc, qty, { allowAlreadyGone: true });
     }
-    if (deliveryEntrySentToCustomer(line)) continue;
+    if (deliveryEntrySentToCustomer(line) || line?.metadata?.returned_to_source) continue;
     await adjustPacketStock(sb, pid, toLocationId, qty);
     moved.push({
       lineId: String(line.id),
@@ -22436,13 +22978,9 @@ async function moveAssembliesForDeliveryReceive(sb, lines, {
   for (const line of lines || []) {
     if (!deliveryEntryFinishedUnit2(line)) continue;
     const aid = String(line.metadata?.assembly_id || "").trim();
-    const meta = line.metadata || {};
-    const creditedUnits = Math.max(0, Number(meta.units) || 0);
     const qty = Math.max(
       0,
-      Number(
-        meta.kitwe_products_credit === true && creditedUnits > 0 ? creditedUnits : line.quantity
-      ) || 0
+      deliveryFinishedUnitsFromEntryMetadata(line, [], null) || Number(line.quantity) || 0
     );
     if (!aid || qty < 1) continue;
     if (line.metadata?.admin_queue_delivery === true) {
@@ -22452,7 +22990,7 @@ async function moveAssembliesForDeliveryReceive(sb, lines, {
     if (!deliverySourceStockDeducted(line)) {
       await applyAssemblySourceDeduct(sb, aid, fromLoc, qty, { allowAlreadyGone: true });
     }
-    const skipKitweAdd = line.metadata?.return_has_customer === true || deliveryEntrySentToCustomer(line);
+    const skipKitweAdd = line.metadata?.return_has_customer === true || deliveryEntrySentToCustomer(line) || line.metadata?.returned_to_source === true;
     if (!skipKitweAdd) {
       await adjustAssemblyStock(sb, aid, toLocationId, qty);
     }
@@ -22500,6 +23038,7 @@ var init_warehouseDeliveryAcceptStock = __esm({
     init_warehouseDeliveryStock();
     init_warehouseReturnStock();
     init_warehouseLocationStockRecompute();
+    init_warehouseDeliveryBoxUnits();
   }
 });
 
@@ -23312,9 +23851,9 @@ async function notifyProductionNewStorageSend(row) {
 }
 async function notifyProductionQuoteOrderSent({ route, quoteNumber, customerName, quoteId } = {}) {
   const r = String(route || "").trim().toLowerCase();
-  const targets = r === "carpentry" || r === "aluminum" ? ["carpentry"] : ["upholstery"];
+  const targets = r === "aluminum" ? ["aluminum"] : r === "carpentry" ? ["carpentry"] : ["upholstery"];
   const label = r === "carpentry" ? "Carpentry" : r === "aluminum" ? "Aluminum" : "Upholstery";
-  const screen = r === "carpentry" || r === "aluminum" ? "Quotes" : "UpholsteryQuotes";
+  const screen = r === "aluminum" ? "Jobs" : r === "carpentry" ? "Quotes" : "UpholsteryQuotes";
   return sendProductionOperatorPush({
     title: `New ${label} order`,
     body: `${quoteNumber || "Quote"}${customerName ? ` \u2014 ${customerName}` : ""}`.trim(),
@@ -23388,7 +23927,7 @@ var init_productionExpoPush = __esm({
   "server/lib/productionExpoPush.js"() {
     init_firestoreDb();
     TOKENS_COLLECTION = "warehouse_production_push_tokens";
-    VALID_APP_TARGETS = /* @__PURE__ */ new Set(["upholstery", "carpentry", "painting", "delivery"]);
+    VALID_APP_TARGETS = /* @__PURE__ */ new Set(["upholstery", "carpentry", "painting", "delivery", "aluminum"]);
   }
 });
 
@@ -25167,6 +25706,322 @@ var init_productionFloor1StockPolicy = __esm({
   }
 });
 
+// server/lib/storeroomScanOutEvents.js
+var storeroomScanOutEvents_exports = {};
+__export(storeroomScanOutEvents_exports, {
+  LEGACY_MATERIAL_USAGE: () => LEGACY_MATERIAL_USAGE,
+  STOREROOM_SCAN_OUT_EVENTS: () => STOREROOM_SCAN_OUT_EVENTS,
+  listStoreroomScanOutEvents: () => listStoreroomScanOutEvents,
+  listStoreroomScanOutEventsForExport: () => listStoreroomScanOutEventsForExport,
+  normalizeScanOutDepartment: () => normalizeScanOutDepartment,
+  recordStoreroomScanOutEvents: () => recordStoreroomScanOutEvents,
+  unavailableLabel: () => unavailableLabel
+});
+function normalizeScanOutDepartment(raw, fallback = "carpentry") {
+  const d = String(raw || "").trim().toLowerCase();
+  if (d === "aluminium") return "aluminum";
+  if (DEPT.has(d)) return d;
+  if (d === "quote") return fallback || "quote";
+  return fallback || "unknown";
+}
+function unavailableLabel(value) {
+  const s = String(value ?? "").trim();
+  return s || "Unavailable";
+}
+function userAliasFrom(user) {
+  return String(
+    user?.user_metadata?.full_name || user?.full_name || user?.displayName || user?.name || user?.email || ""
+  ).trim();
+}
+async function recordStoreroomScanOutEvents(sb, rows, context = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return [];
+  const now2 = String(context.scanned_at || (/* @__PURE__ */ new Date()).toISOString());
+  const department = normalizeScanOutDepartment(context.department, "carpentry");
+  const userId = String(context.user_id || context.user?.id || context.user?.uid || "").trim();
+  const userAlias = userAliasFrom(context.user) || String(context.user_alias || "").trim();
+  const userEmail = String(context.user_email || context.user?.email || "").trim();
+  const recorded = [];
+  for (const row of list) {
+    const qty = Number(row.quantity);
+    if (!(qty > 0)) continue;
+    const id = String(row.event_id || row.id || newUuid()).trim();
+    const idem = String(row.idempotency_key || id).trim();
+    const { data: existing } = await sb.from(STOREROOM_SCAN_OUT_EVENTS).select("id").eq("idempotency_key", idem).maybeSingle();
+    if (existing?.id) continue;
+    const doc2 = {
+      id,
+      idempotency_key: idem,
+      scanned_at: now2,
+      department,
+      material_assembly_id: String(row.material_assembly_id || "").trim() || null,
+      material_name: String(row.name || row.material_name || "").trim() || null,
+      sku: String(row.family_sku || row.sku || row.barcode || "").trim() || null,
+      barcode: String(row.barcode || row.family_sku || row.sku || "").trim() || null,
+      quantity: qty,
+      uom: String(row.uom || "").trim() || null,
+      uom_label: String(row.uom_label || "").trim() || null,
+      warehouse_location_id: String(row.warehouse_location_id || "").trim() || null,
+      warehouse_name: String(row.storeroom_label || row.warehouse_name || "").trim() || null,
+      user_id: userId || null,
+      user_alias: userAlias || null,
+      user_email: userEmail || null,
+      job_id: String(context.job_id || "").trim() || null,
+      job_kind: String(context.job_kind || "").trim() || null,
+      job_number: String(context.job_number || row.job_number || "").trim() || null,
+      work_order: String(context.work_order || row.work_order || "").trim() || null,
+      transaction_ref: String(context.transaction_ref || row.transaction_ref || "").trim() || null,
+      remarks: String(context.remarks || row.remarks || "").trim() || null,
+      material_category: String(row.material_category || context.material_category || "").trim() || null,
+      qty_before: row.qty_before != null ? Number(row.qty_before) : null,
+      qty_after: row.qty_after != null ? Number(row.qty_after) : null,
+      reversed: false,
+      created_at: now2
+    };
+    const { error } = await sb.from(STOREROOM_SCAN_OUT_EVENTS).insert(doc2);
+    if (error) {
+      console.warn("[storeroom-scan-out] insert failed:", error.message || error);
+      continue;
+    }
+    recorded.push(doc2);
+  }
+  return recorded;
+}
+function inLusakaRange(iso, startMs, endMs) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return false;
+  if (startMs != null && t < startMs) return false;
+  if (endMs != null && t > endMs) return false;
+  return true;
+}
+function parseLusakaBound(dateStr, timeStr, endOfDay) {
+  const d = String(dateStr || "").trim();
+  if (!d) return null;
+  const t = String(timeStr || "").trim() || (endOfDay ? "23:59:59" : "00:00:00");
+  const isoGuess = `${d}T${t.length === 5 ? `${t}:00` : t}`;
+  const asLusaka = Date.parse(`${isoGuess}+02:00`);
+  if (!Number.isNaN(asLusaka)) return asLusaka;
+  const n = Date.parse(isoGuess);
+  return Number.isNaN(n) ? null : n;
+}
+function haystack(row) {
+  return [
+    row.material_name,
+    row.sku,
+    row.barcode,
+    row.warehouse_name,
+    row.user_alias,
+    row.job_number,
+    row.work_order,
+    row.department,
+    row.uom,
+    row.transaction_id,
+    row.material_category,
+    row.remarks
+  ].join(" ").toLowerCase();
+}
+function mapEventRow(row, { historical = false } = {}) {
+  const scannedAt = row.scanned_at || row.created_at || null;
+  return {
+    transaction_id: row.id,
+    scanned_at: scannedAt,
+    timestamp_available: Boolean(scannedAt) && !historical,
+    historical,
+    department: normalizeScanOutDepartment(row.department, "unknown"),
+    material_name: unavailableLabel(row.material_name || row.name),
+    sku: unavailableLabel(row.sku || row.family_sku || row.barcode),
+    barcode: unavailableLabel(row.barcode || row.sku),
+    quantity: Number(row.quantity) || 0,
+    uom: unavailableLabel(row.uom_label || row.uom),
+    warehouse: unavailableLabel(row.warehouse_name),
+    warehouse_location_id: row.warehouse_location_id || null,
+    user_alias: unavailableLabel(row.user_alias),
+    job_number: unavailableLabel(row.job_number),
+    work_order: unavailableLabel(row.work_order),
+    remarks: row.remarks || "",
+    qty_before: row.qty_before == null ? null : Number(row.qty_before),
+    qty_after: row.qty_after == null ? null : Number(row.qty_after),
+    material_category: unavailableLabel(row.material_category),
+    related_job: unavailableLabel(row.job_id),
+    reversed: row.reversed === true
+  };
+}
+function matchesFilters(row, f) {
+  if (f.department && f.department !== "all" && row.department !== f.department) return false;
+  if (f.warehouse) {
+    const w = String(f.warehouse).toLowerCase();
+    if (!String(row.warehouse || "").toLowerCase().includes(w)) return false;
+  }
+  if (f.user_alias) {
+    const u = String(f.user_alias).toLowerCase();
+    if (!String(row.user_alias || "").toLowerCase().includes(u)) return false;
+  }
+  if (f.material_name) {
+    const m = String(f.material_name).toLowerCase();
+    if (!String(row.material_name || "").toLowerCase().includes(m)) return false;
+  }
+  if (f.material_category) {
+    const c = String(f.material_category).toLowerCase();
+    if (!String(row.material_category || "").toLowerCase().includes(c)) return false;
+  }
+  if (f.sku) {
+    const s = String(f.sku).toLowerCase();
+    if (!`${row.sku} ${row.barcode}`.toLowerCase().includes(s)) return false;
+  }
+  if (f.uom) {
+    const u = String(f.uom).toLowerCase();
+    if (!String(row.uom || "").toLowerCase().includes(u)) return false;
+  }
+  if (f.job_number) {
+    const j = String(f.job_number).toLowerCase();
+    if (!String(row.job_number || "").toLowerCase().includes(j)) return false;
+  }
+  if (f.work_order) {
+    const w = String(f.work_order).toLowerCase();
+    if (!String(row.work_order || "").toLowerCase().includes(w)) return false;
+  }
+  if (f.q) {
+    const q = String(f.q).toLowerCase();
+    if (!haystack(row).includes(q)) return false;
+  }
+  const startMs = parseLusakaBound(f.start_date, f.start_time, false);
+  const endMs = parseLusakaBound(f.end_date, f.end_time, true);
+  if ((startMs != null || endMs != null) && row.scanned_at) {
+    if (!inLusakaRange(row.scanned_at, startMs, endMs)) return false;
+  } else if ((startMs != null || endMs != null) && !row.scanned_at) {
+    return false;
+  }
+  return true;
+}
+function summarize(rows) {
+  const now2 = /* @__PURE__ */ new Date();
+  const lusakaYmd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Lusaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(now2);
+  const depts = /* @__PURE__ */ new Set();
+  const warehouses = /* @__PURE__ */ new Set();
+  const users = /* @__PURE__ */ new Set();
+  const materials = /* @__PURE__ */ new Set();
+  const byDept = {
+    upholstery: 0,
+    carpentry: 0,
+    painting: 0,
+    aluminum: 0,
+    repair: 0,
+    quote: 0,
+    unknown: 0
+  };
+  let today = 0;
+  const qtyByUom = {};
+  for (const r of rows) {
+    depts.add(r.department);
+    if (r.warehouse && r.warehouse !== "Unavailable") warehouses.add(r.warehouse);
+    if (r.user_alias && r.user_alias !== "Unavailable") users.add(r.user_alias);
+    if (r.sku && r.sku !== "Unavailable") materials.add(r.sku);
+    else if (r.material_name && r.material_name !== "Unavailable") materials.add(r.material_name);
+    if (byDept[r.department] != null) byDept[r.department] += 1;
+    else byDept.unknown += 1;
+    if (r.scanned_at) {
+      const ymd = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Africa/Lusaka",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date(r.scanned_at));
+      if (ymd === lusakaYmd) today += 1;
+    }
+    const uom = r.uom && r.uom !== "Unavailable" ? r.uom : "unspecified";
+    qtyByUom[uom] = (qtyByUom[uom] || 0) + (Number(r.quantity) || 0);
+  }
+  return {
+    total_transactions: rows.length,
+    total_today: today,
+    unique_materials: materials.size,
+    active_departments: depts.size,
+    active_warehouses: warehouses.size,
+    unique_users: users.size,
+    by_department: byDept,
+    quantity_by_uom: qtyByUom
+  };
+}
+async function loadLegacyUsage(sb) {
+  const { data, error } = await sb.from(LEGACY_MATERIAL_USAGE).select("id, run_id, material_assembly_id, warehouse_location_id, quantity, uom, created_at").order("created_at", { ascending: false }).limit(2e3);
+  if (error) return [];
+  return (data || []).map((row) => mapEventRow({
+    id: `legacy-usage-${row.id}`,
+    scanned_at: row.created_at || null,
+    department: "carpentry",
+    material_assembly_id: row.material_assembly_id,
+    material_name: "",
+    sku: "",
+    quantity: row.quantity,
+    uom: row.uom,
+    warehouse_location_id: row.warehouse_location_id,
+    warehouse_name: "",
+    user_alias: "",
+    job_number: "",
+    work_order: row.run_id || "",
+    remarks: "Historical production usage (timestamp is usage row created_at)",
+    qty_before: null,
+    qty_after: null
+  }, { historical: !row.created_at }));
+}
+async function listStoreroomScanOutEvents(sb, filters = {}) {
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = Math.min(100, Math.max(10, Number(filters.page_size) || 50));
+  const sort = String(filters.sort || "scanned_at").trim();
+  const dir = String(filters.dir || "desc").toLowerCase() === "asc" ? 1 : -1;
+  const { data, error } = await sb.from(STOREROOM_SCAN_OUT_EVENTS).select("*").order("scanned_at", { ascending: false }).limit(5e3);
+  if (error) throw new Error(error.message || "Failed to load scan-out events");
+  let rows = (data || []).map((r) => mapEventRow(r));
+  const includeLegacy = filters.include_legacy !== false;
+  if (includeLegacy) {
+    const legacy = await loadLegacyUsage(sb);
+    const seen = new Set(rows.map((r) => r.transaction_id));
+    for (const row of legacy) {
+      if (seen.has(row.transaction_id)) continue;
+      rows.push(row);
+    }
+  }
+  rows = rows.filter((r) => matchesFilters(r, filters));
+  rows.sort((a, b) => {
+    const av = a[sort] ?? a.scanned_at ?? "";
+    const bv = b[sort] ?? b.scanned_at ?? "";
+    if (av < bv) return -1 * dir;
+    if (av > bv) return 1 * dir;
+    return 0;
+  });
+  const summary = summarize(rows);
+  const total = rows.length;
+  const start = (page - 1) * pageSize;
+  const pageRows = rows.slice(start, start + pageSize);
+  return {
+    rows: pageRows,
+    total,
+    page,
+    page_size: pageSize,
+    summary
+  };
+}
+async function listStoreroomScanOutEventsForExport(sb, filters = {}) {
+  const payload = await listStoreroomScanOutEvents(sb, { ...filters, page: 1, page_size: 100 });
+  if (payload.total <= 100) return payload.rows;
+  const all = await listStoreroomScanOutEvents(sb, { ...filters, page: 1, page_size: Math.min(5e3, payload.total) });
+  return all.rows;
+}
+var STOREROOM_SCAN_OUT_EVENTS, LEGACY_MATERIAL_USAGE, DEPT;
+var init_storeroomScanOutEvents = __esm({
+  "server/lib/storeroomScanOutEvents.js"() {
+    init_uuid();
+    STOREROOM_SCAN_OUT_EVENTS = "storeroom_scan_out_events";
+    LEGACY_MATERIAL_USAGE = "carpentry_production_material_usage";
+    DEPT = /* @__PURE__ */ new Set(["upholstery", "carpentry", "painting", "aluminum", "repair", "quote"]);
+  }
+});
+
 // server/lib/storeroomBomDeduction.js
 var storeroomBomDeduction_exports = {};
 __export(storeroomBomDeduction_exports, {
@@ -25254,17 +26109,28 @@ async function deductStoreroomBomMaterials(sb, materials, productQty, storeroomL
     const byLoc = new Map(order.map((locId) => [locId, qtyMap.get(`${mid}:${locId}`) ?? 0]));
     const moves = allocateAcrossWarehouses(need, byLoc, order);
     for (const move of moves) {
+      const before = Number(qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0);
       await adjustAssemblyInventory(sb, mid, move.warehouse_location_id, -move.quantity);
-      qtyMap.set(
-        `${mid}:${move.warehouse_location_id}`,
-        Math.max(0, (qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0) - move.quantity)
-      );
+      const after = Math.max(0, before - move.quantity);
+      qtyMap.set(`${mid}:${move.warehouse_location_id}`, after);
       usageRows.push({
         material_assembly_id: mid,
         warehouse_location_id: move.warehouse_location_id,
         quantity: move.quantity,
-        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0)
+        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0),
+        name: String(line.name || line.material_name || "").trim(),
+        family_sku: String(line.family_sku || line.sku || "").trim(),
+        qty_before: before,
+        qty_after: after
       });
+    }
+  }
+  if (options.scanOut) {
+    try {
+      const { recordStoreroomScanOutEvents: recordStoreroomScanOutEvents2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
+      await recordStoreroomScanOutEvents2(sb, usageRows, options.scanOut);
+    } catch (err) {
+      console.warn("[storeroom-scan-out] after BOM deduct:", err?.message || err);
     }
   }
   try {
@@ -25566,11 +26432,11 @@ async function registerQuoteOrderAwaitingDriver(sb, {
     metadata: {
       ...prev,
       quote_number: resolvedQuoteNumber || prev.quote_number || null,
+      finish_destination: "delivery",
       ...floor1Fulfill ? {
         floor1_order_fulfillment: true,
         pending_floor1_credit: null,
-        floor1_awaiting_hassan: false,
-        finish_destination: "delivery"
+        floor1_awaiting_hassan: false
       } : {},
       ...customerName ? { customer_name: customerName, customer_phone: customerPhone } : {},
       ...showroomOrder ? { showroom_order: true, customer_order: false } : {},
@@ -26393,6 +27259,321 @@ var init_warehouseDeliveryAdminQueue2 = __esm({
   }
 });
 
+// server/lib/deliveryFollowUp.js
+var deliveryFollowUp_exports = {};
+__export(deliveryFollowUp_exports, {
+  FOLLOWUP_ACTIVITIES: () => FOLLOWUP_ACTIVITIES,
+  FOLLOWUP_CASES: () => FOLLOWUP_CASES,
+  FOLLOWUP_STATUSES: () => FOLLOWUP_STATUSES,
+  canAccessFollowUp: () => canAccessFollowUp,
+  ensureFollowUpCasesForReturnedDeliveryLines: () => ensureFollowUpCasesForReturnedDeliveryLines,
+  ensureFollowUpCasesForWarehouseReturns: () => ensureFollowUpCasesForWarehouseReturns,
+  listDeliveryFollowUp: () => listDeliveryFollowUp,
+  updateDeliveryFollowUp: () => updateDeliveryFollowUp
+});
+function canAccessFollowUp(user) {
+  if (!user) return false;
+  if (isHassanAwadUser(user)) return true;
+  return canManageCatalog(user);
+}
+function aliasFromUser(user) {
+  return String(
+    user?.user_metadata?.full_name || user?.full_name || user?.displayName || user?.name || (isHassanAwadUser(user) ? HASSAN_AWAD.displayName : "") || user?.email || ""
+  ).trim();
+}
+function normalizeStatus(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
+  if (s === "in-progress" || s === "inprogress") return "in_progress";
+  if (FOLLOWUP_STATUSES.includes(s)) return s;
+  return "pending";
+}
+function caseIdForSource(source, sourceId) {
+  return `fu_${source}_${String(sourceId || "").trim()}`.slice(0, 120);
+}
+async function loadActivities(sb, caseId) {
+  const { data } = await sb.from(FOLLOWUP_ACTIVITIES).select("*").eq("case_id", caseId).order("created_at", { ascending: false }).limit(200);
+  return data || [];
+}
+async function appendActivity(sb, caseId, {
+  action,
+  status,
+  note,
+  user
+}) {
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const row = {
+    id: newUuid(),
+    case_id: caseId,
+    action: String(action || "note").trim(),
+    status: normalizeStatus(status),
+    note: String(note || "").trim() || null,
+    user_id: user?.id || user?.uid || null,
+    user_alias: aliasFromUser(user) || null,
+    user_email: user?.email || null,
+    created_at: now2
+  };
+  await sb.from(FOLLOWUP_ACTIVITIES).insert(row);
+  return row;
+}
+async function upsertCase(sb, payload) {
+  const id = payload.id;
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", id).maybeSingle();
+  if (existing?.id) {
+    const next = {
+      ...existing,
+      ...payload,
+      followup_status: existing.followup_status || "pending",
+      updated_at: now2
+    };
+    await sb.from(FOLLOWUP_CASES).update(next).eq("id", id);
+    return next;
+  }
+  const row = {
+    followup_status: "pending",
+    followup_notes: "",
+    created_at: now2,
+    updated_at: now2,
+    ...payload,
+    id
+  };
+  await sb.from(FOLLOWUP_CASES).insert(row);
+  return row;
+}
+async function ensureFollowUpCasesForReturnedDeliveryLines(sb, session, lines, user) {
+  const cards = [];
+  for (const line of lines || []) {
+    if (!deliveryEntryReturnedToSource(line)) continue;
+    const sourceId = String(line.id);
+    const id = caseIdForSource("delivery_line", sourceId);
+    const meta = line.metadata && typeof line.metadata === "object" ? line.metadata : {};
+    const sessMeta = session?.metadata && typeof session.metadata === "object" ? session.metadata : {};
+    const row = await upsertCase(sb, {
+      id,
+      source: "delivery_return",
+      source_id: sourceId,
+      session_id: session?.id || null,
+      delivery_number: session?.delivery_number || null,
+      driver_name: sessMeta.driver_name || session?.driver_name || null,
+      driver_alias: sessMeta.driver_alias || null,
+      driver_phone: sessMeta.driver_phone || sessMeta.customer_driver_phone || null,
+      customer_name: sessMeta.customer_name || sessMeta.quote_customer_name || null,
+      customer_phone: sessMeta.customer_phone || sessMeta.quote_customer_phone || null,
+      delivery_location: sessMeta.delivery_location || sessMeta.destination_label || session?.to_location_name || "Kitwe",
+      product_name: line.name || meta.quote_order_name || meta.assembly_name || meta.quote_product_name || null,
+      sku: meta.family_sku || meta.sku || line.sku || null,
+      quantity: Number(line.edited_quantity ?? line.quantity ?? 0) || 0,
+      uom: meta.uom || meta.uom_label || null,
+      return_reason: meta.return_reason || "Returned to factory from delivery receive",
+      original_delivered_at: session?.submitted_at || session?.created_at || null,
+      returned_at: meta.returned_to_source_at || meta.received_at || null,
+      recorded_by: meta.returned_to_source_by_email || user?.email || null
+    });
+    cards.push(row);
+  }
+  return cards;
+}
+async function ensureFollowUpCasesForWarehouseReturns(sb, returnOrders) {
+  const out = [];
+  for (const order of returnOrders || []) {
+    const sourceId = String(order.id);
+    const id = caseIdForSource("warehouse_return", sourceId);
+    const row = await upsertCase(sb, {
+      id,
+      source: "warehouse_return",
+      source_id: sourceId,
+      session_id: order.delivery_session_id || null,
+      delivery_number: order.return_number || order.delivery_number || null,
+      driver_name: order.driver_name || null,
+      driver_alias: null,
+      driver_phone: order.driver_phone || null,
+      customer_name: order.customer_name || null,
+      customer_phone: order.customer_phone || null,
+      delivery_location: "Kitwe return",
+      product_name: order.assembly_name || order.product_name || null,
+      sku: order.assembly_sku || order.sku || null,
+      quantity: Number(order.quantity) || 1,
+      uom: order.unit_label || "ea",
+      return_reason: order.reason || order.reason_group || null,
+      original_delivered_at: order.sale_date || null,
+      returned_at: order.created_at || null,
+      recorded_by: order.created_by_name || order.created_by_email || null
+    });
+    out.push(row);
+  }
+  return out;
+}
+async function hydrateCases(sb, cases) {
+  const out = [];
+  for (const row of cases || []) {
+    const activities = await loadActivities(sb, row.id);
+    out.push({
+      ...row,
+      followup_status: normalizeStatus(row.followup_status),
+      activities
+    });
+  }
+  return out;
+}
+function groupByDelivery(cases) {
+  const map = /* @__PURE__ */ new Map();
+  for (const row of cases || []) {
+    const key = String(row.delivery_number || row.session_id || row.id);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  const groups = [];
+  for (const [key, products] of map.entries()) {
+    const first = products[0];
+    const returnedAt = products.map((p) => Date.parse(p.returned_at || p.created_at || 0)).reduce((a, b) => Math.max(a, b), 0);
+    groups.push({
+      group_key: key,
+      delivery_number: first.delivery_number,
+      driver_name: first.driver_name,
+      driver_alias: first.driver_alias,
+      driver_phone: first.driver_phone,
+      customer_name: first.customer_name,
+      customer_phone: first.customer_phone,
+      delivery_location: first.delivery_location,
+      original_delivered_at: first.original_delivered_at,
+      returned_at: first.returned_at,
+      recorded_by: first.recorded_by,
+      products,
+      newest_ms: returnedAt
+    });
+  }
+  groups.sort((a, b) => b.newest_ms - a.newest_ms);
+  return groups;
+}
+function matchGroup(group, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const status = String(filters.status || "").trim().toLowerCase();
+  const start = filters.start_date ? Date.parse(`${filters.start_date}T00:00:00+02:00`) : null;
+  const end = filters.end_date ? Date.parse(`${filters.end_date}T23:59:59+02:00`) : null;
+  const products = group.products.filter((p) => {
+    if (status && status !== "all" && normalizeStatus(p.followup_status) !== normalizeStatus(status)) {
+      return false;
+    }
+    if (start != null && p.returned_at && Date.parse(p.returned_at) < start) return false;
+    if (end != null && p.returned_at && Date.parse(p.returned_at) > end) return false;
+    if (q) {
+      const hay = [
+        group.delivery_number,
+        group.driver_name,
+        group.driver_alias,
+        group.customer_name,
+        p.product_name,
+        p.sku,
+        p.return_reason
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (filters.delivery_number) {
+      if (!String(group.delivery_number || "").toLowerCase().includes(String(filters.delivery_number).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.driver) {
+      const d = String(filters.driver).toLowerCase();
+      if (!`${group.driver_name || ""} ${group.driver_alias || ""}`.toLowerCase().includes(d)) return false;
+    }
+    if (filters.customer) {
+      if (!String(group.customer_name || "").toLowerCase().includes(String(filters.customer).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.product_name) {
+      if (!String(p.product_name || "").toLowerCase().includes(String(filters.product_name).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.sku) {
+      if (!String(p.sku || "").toLowerCase().includes(String(filters.sku).toLowerCase())) return false;
+    }
+    return true;
+  });
+  if (!products.length) return null;
+  return { ...group, products };
+}
+async function listDeliveryFollowUp(sb, filters = {}) {
+  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
+  let cases = existing || [];
+  const { data: returnedLines } = await sb.from("warehouse_delivery_entries").select("*").eq("returned_to_source", true).limit(2e3);
+  const lines = returnedLines || [];
+  const sessionIds = [...new Set(lines.map((l) => String(l.session_id || "")).filter(Boolean))];
+  const sessionsById = /* @__PURE__ */ new Map();
+  for (const sid of sessionIds) {
+    const { data: session } = await sb.from("warehouse_delivery_sessions").select("*").eq("id", sid).maybeSingle();
+    if (session) sessionsById.set(sid, session);
+  }
+  const bySession = /* @__PURE__ */ new Map();
+  for (const line of lines) {
+    const sid = String(line.session_id || "");
+    if (!bySession.has(sid)) bySession.set(sid, []);
+    bySession.get(sid).push(line);
+  }
+  for (const [sid, sessLines] of bySession.entries()) {
+    await ensureFollowUpCasesForReturnedDeliveryLines(sb, sessionsById.get(sid) || { id: sid }, sessLines, null);
+  }
+  try {
+    const payload = await listWarehouseReturnOrders(sb, { hassanOnly: false, limit: 400 });
+    const orders = payload?.return_orders || payload?.repairs || [];
+    await ensureFollowUpCasesForWarehouseReturns(sb, orders);
+  } catch (err) {
+    console.warn("[follow-up] warehouse returns list failed:", err?.message || err);
+  }
+  const { data: refreshed } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
+  cases = refreshed || cases;
+  const hydrated = await hydrateCases(sb, cases);
+  let groups = groupByDelivery(hydrated).map((g) => matchGroup(g, filters)).filter(Boolean);
+  const allProducts = groups.flatMap((g) => g.products);
+  const summary = {
+    total_returned_deliveries: groups.length,
+    total_returned_qty: allProducts.reduce((n, p) => n + (Number(p.quantity) || 0), 0),
+    pending: allProducts.filter((p) => normalizeStatus(p.followup_status) === "pending").length,
+    in_progress: allProducts.filter((p) => normalizeStatus(p.followup_status) === "in_progress").length,
+    resolved: allProducts.filter((p) => normalizeStatus(p.followup_status) === "resolved").length
+  };
+  return { groups, summary };
+}
+async function updateDeliveryFollowUp(sb, body, user) {
+  const caseId = String(body.case_id || body.id || "").trim();
+  if (!caseId) throw new Error("case_id is required");
+  const { data: row } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
+  if (!row) throw new Error("Follow-up case not found.");
+  const nextStatus = body.followup_status != null ? normalizeStatus(body.followup_status) : normalizeStatus(row.followup_status);
+  const note = String(body.note || body.followup_notes || "").trim();
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const patch = {
+    followup_status: nextStatus,
+    updated_at: now2
+  };
+  if (note) patch.followup_notes = note;
+  await sb.from(FOLLOWUP_CASES).update(patch).eq("id", caseId);
+  const action = body.followup_status != null && nextStatus !== normalizeStatus(row.followup_status) ? "status" : "note";
+  await appendActivity(sb, caseId, {
+    action,
+    status: nextStatus,
+    note,
+    user
+  });
+  const { data: updated } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
+  const activities = await loadActivities(sb, caseId);
+  return { case: { ...updated, activities } };
+}
+var FOLLOWUP_CASES, FOLLOWUP_ACTIVITIES, FOLLOWUP_STATUSES;
+var init_deliveryFollowUp = __esm({
+  "server/lib/deliveryFollowUp.js"() {
+    init_uuid();
+    init_accessControl();
+    init_warehouseDelivery();
+    init_warehouseReturnOrders();
+    FOLLOWUP_CASES = "delivery_followup_cases";
+    FOLLOWUP_ACTIVITIES = "delivery_followup_activities";
+    FOLLOWUP_STATUSES = Object.freeze(["pending", "in_progress", "resolved"]);
+  }
+});
+
 // server/lib/warehouseReturnCustomerLabelPrint.js
 var warehouseReturnCustomerLabelPrint_exports = {};
 __export(warehouseReturnCustomerLabelPrint_exports, {
@@ -26754,6 +27935,12 @@ async function createWarehouseReturnOrder(sb, body, user) {
     }
     throw err;
   }
+  try {
+    const { ensureFollowUpCasesForWarehouseReturns: ensureFollowUpCasesForWarehouseReturns2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
+    await ensureFollowUpCasesForWarehouseReturns2(sb, inserted);
+  } catch (err) {
+    console.warn("[follow-up] warehouse return cases:", err?.message || err);
+  }
   return {
     return_number: returnNumber,
     return_orders: inserted,
@@ -26876,6 +28063,12 @@ async function createWarehouseReturnOrdersFromReceipt(sb, body, user) {
       }
     }
     throw err;
+  }
+  try {
+    const { ensureFollowUpCasesForWarehouseReturns: ensureFollowUpCasesForWarehouseReturns2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
+    await ensureFollowUpCasesForWarehouseReturns2(sb, inserted);
+  } catch (err) {
+    console.warn("[follow-up] warehouse return receipt cases:", err?.message || err);
   }
   return {
     return_number: returnNumber,
@@ -27794,9 +28987,6 @@ function assemblyUnitsFullyReceived(sessionLines) {
     const kitweLines = asmLines.filter(lineEligibleForKitweRetailCatalog);
     if (!kitweLines.length) continue;
     const qty = kitweLines.reduce((sum, line) => {
-      const meta = line?.metadata || {};
-      const storedUnits = Math.max(0, Math.floor(Number(meta.units) || 0));
-      if (meta.kitwe_products_credit === true && storedUnits > 0) return sum + storedUnits;
       return sum + deliveryFinishedUnitsFromEntryMetadata(line, [], null);
     }, 0);
     units.set(aid, Math.max(1, qty));
@@ -28212,6 +29402,43 @@ var init_warehouseDeliveryAccept = __esm({
   }
 });
 
+// server/lib/dejavuSansFontPath.js
+function bundledFontFromImportMeta() {
+  try {
+    const meta = typeof import_meta?.url === "string" ? import_meta.url.trim() : "";
+    if (!meta) return "";
+    if (/^[a-z][a-z0-9+.-]*:/i.test(meta)) {
+      return (0, import_url.fileURLToPath)(new URL("./fonts/DejaVuSans.ttf", meta));
+    }
+    return import_path2.default.join(import_path2.default.dirname(meta), "fonts", "DejaVuSans.ttf");
+  } catch {
+    return "";
+  }
+}
+function dejavuSansFontPath() {
+  const candidates = [
+    bundledFontFromImportMeta(),
+    import_path2.default.join(process.cwd(), "server", "lib", "fonts", "DejaVuSans.ttf"),
+    import_path2.default.join(process.cwd(), "node_modules", "dejavu-fonts-ttf", "ttf", "DejaVuSans.ttf")
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      if (import_fs2.default.existsSync(file)) return file;
+    } catch {
+    }
+  }
+  return candidates[0] || "";
+}
+var import_fs2, import_path2, import_url, import_meta;
+var init_dejavuSansFontPath = __esm({
+  "server/lib/dejavuSansFontPath.js"() {
+    import_fs2 = __toESM(require("fs"));
+    import_path2 = __toESM(require("path"));
+    import_url = require("url");
+    import_meta = {};
+  }
+});
+
 // server/lib/sendWarehouseProductionWhatsApp.js
 var sendWarehouseProductionWhatsApp_exports = {};
 __export(sendWarehouseProductionWhatsApp_exports, {
@@ -28475,6 +29702,48 @@ var init_quoteProductionLineSet = __esm({
   }
 });
 
+// src/utils/quoteOrderCustomerContact.js
+function trimStr(v) {
+  return String(v || "").trim();
+}
+function canonicalName(v) {
+  return trimStr(v).toLowerCase().replace(/\s+/g, " ");
+}
+async function firstPhoneByName(sb, table, name) {
+  const key = canonicalName(name);
+  if (!key) return "";
+  const { data: exact } = await sb.from(table).select("name, phone").eq("name", name).limit(20);
+  const exactHit = (exact || []).find((row) => trimStr(row?.phone));
+  if (exactHit) return trimStr(exactHit.phone);
+  const { data: listed } = await sb.from(table).select("name, phone").limit(800);
+  const fuzzy = (listed || []).find((row) => canonicalName(row?.name) === key && trimStr(row?.phone));
+  return fuzzy ? trimStr(fuzzy.phone) : "";
+}
+async function resolveQuoteOrderCustomerContact(sb, quoteRow, routingMeta = {}) {
+  const cid = trimStr(quoteRow?.customer_id);
+  let name = "";
+  let phone = "";
+  if (cid) {
+    const [{ data: cust }, { data: qc }] = await Promise.all([
+      sb.from("customers").select("name, phone").eq("id", cid).maybeSingle(),
+      sb.from("quote_customers").select("name, phone").eq("id", cid).maybeSingle()
+    ]);
+    name = trimStr(cust?.name || qc?.name);
+    phone = trimStr(cust?.phone) || trimStr(qc?.phone);
+  }
+  const meta = routingMeta && typeof routingMeta === "object" ? routingMeta : {};
+  if (!phone) phone = trimStr(meta.customer_phone || quoteRow?.customer_phone);
+  if (!name) name = trimStr(meta.customer_name || quoteRow?.customer_name);
+  if (!phone && name) {
+    phone = await firstPhoneByName(sb, "quote_customers", name) || await firstPhoneByName(sb, "customers", name);
+  }
+  return { name, phone };
+}
+var init_quoteOrderCustomerContact = __esm({
+  "src/utils/quoteOrderCustomerContact.js"() {
+  }
+});
+
 // server/lib/warehouseProductionDeliveryStaging.js
 async function resolveWarehouseFloor2LocationId2(sb) {
   const { data: locRows, error } = await sb.from("locations").select("id, name");
@@ -28594,7 +29863,9 @@ async function deductFloor2ForQuoteLineReady(sb, rawItem, requestedQty) {
     return { deducted: 0, ready_qty: want, already_debited: true };
   }
   const aid = quoteLineFloor2AssemblyId(rawItem);
-  if (!aid) throw new Error("Floor 2 product is missing assembly id on this line.");
+  if (!aid) {
+    return { deducted: 0, ready_qty: want };
+  }
   const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
   if (!floor2Id) {
     throw new Error("Warehouse Floor 2 location is not configured \u2014 stock cannot be checked.");
@@ -28623,7 +29894,7 @@ async function floor2AvailableForQuoteLine(sb, rawItem) {
 async function creditFloor2ForQuoteLineHandoff(sb, assemblyId, qty) {
   const aid = String(assemblyId || "").trim();
   const n = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error("assembly_id required for Floor 2 credit.");
+  if (!aid) return { assembly_id: "", credited: 0, remaining: 0, skipped: true };
   const floor2Id = await resolveWarehouseFloor2LocationId2(sb);
   if (!floor2Id) throw new Error("Warehouse Floor 2 location is not configured.");
   await adjustAssemblyInventory2(sb, aid, floor2Id, n);
@@ -28848,6 +30119,18 @@ async function createShowroomQuoteAndSend(sb, body, user) {
       }).eq("quote_id", quoteId);
       if (routeDebitErr) throw new Error(routeDebitErr.message || "Failed to stamp Floor 2 debit on routing");
     }
+    const shouldSend = body?.send !== false;
+    if (!shouldSend) {
+      return {
+        quote_id: quoteId,
+        quote_number,
+        route: workshopRoute,
+        sent_to_production_at: null,
+        showroom_order: true,
+        factory_location: WAREHOUSE_FACTORY_LOCATION_ID,
+        floor2_debited: Boolean(floor2Debit?.debited?.length)
+      };
+    }
     const sendResult = await sendQuoteToProduction(sb, quoteId, user?.id);
     return {
       ...sendResult,
@@ -29057,6 +30340,7 @@ function allowedFinishDestinationsForRoute(route) {
   if (r === PRODUCTION_ROUTE.CARPENTRY) return [...CARPENTRY_ALLOWED];
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) return [...UPHOLSTERY_ALLOWED];
   if (r === PRODUCTION_ROUTE.PAINTING) return [...PAINTING_ALLOWED];
+  if (r === PRODUCTION_ROUTE.ALUMINUM) return [...ALUMINUM_ALLOWED];
   return [];
 }
 function isProductionFinishDestinationAllowed(route, destination, options = {}) {
@@ -29065,6 +30349,7 @@ function isProductionFinishDestinationAllowed(route, destination, options = {}) 
   if (r === PRODUCTION_ROUTE.CARPENTRY) return CARPENTRY_ALLOWED.has(dest);
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) return UPHOLSTERY_ALLOWED.has(dest);
   if (r === PRODUCTION_ROUTE.PAINTING) return PAINTING_ALLOWED.has(dest);
+  if (r === PRODUCTION_ROUTE.ALUMINUM) return ALUMINUM_ALLOWED.has(dest);
   return false;
 }
 function assertProductionFinishDestinationAllowed(route, destination, options = {}) {
@@ -29091,9 +30376,13 @@ function assertProductionHandoffTargetAllowed(route, target) {
     if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;
     throw new Error("Painting completions may only go to Floor 1 or Delivery Queue.");
   }
+  if (r === PRODUCTION_ROUTE.ALUMINUM) {
+    if (t === FINISH_DESTINATION.DELIVERY) return t;
+    throw new Error("Aluminum completions may only go to Delivery Queue.");
+  }
   throw new Error("Invalid production handoff for this workshop.");
 }
-var PRODUCTION_ROUTE, FINISH_DESTINATION, CARPENTRY_ALLOWED, UPHOLSTERY_ALLOWED, PAINTING_ALLOWED;
+var PRODUCTION_ROUTE, FINISH_DESTINATION, CARPENTRY_ALLOWED, UPHOLSTERY_ALLOWED, PAINTING_ALLOWED, ALUMINUM_ALLOWED;
 var init_productionFinishDestination = __esm({
   "src/utils/productionFinishDestination.js"() {
     PRODUCTION_ROUTE = Object.freeze({
@@ -29112,6 +30401,7 @@ var init_productionFinishDestination = __esm({
     CARPENTRY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.PAINTING, FINISH_DESTINATION.DELIVERY, FINISH_DESTINATION.LABELS]);
     UPHOLSTERY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
     PAINTING_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
+    ALUMINUM_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.DELIVERY]);
   }
 });
 
@@ -29166,7 +30456,7 @@ function assertSecondApprover(pending, user) {
 async function applyApprovedFloor1Credit(sb, pending) {
   const aid = String(pending?.assembly_id || "").trim();
   const qty = Math.max(1, Math.floor(Number(pending?.qty) || 1));
-  if (!aid) throw new Error("pending Floor 1 credit is missing assembly_id");
+  if (!aid) return { skipped: true, assembly_id: "", qty: 0 };
   const { creditQuoteAssemblyUnitsToFloor1: creditQuoteAssemblyUnitsToFloor12 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
   return creditQuoteAssemblyUnitsToFloor12(sb, { assemblyId: aid, qty });
 }
@@ -29274,6 +30564,7 @@ var paintingProductionJobs_exports = {};
 __export(paintingProductionJobs_exports, {
   PAINTING_PHASE: () => PAINTING_PHASE,
   cancelPaintingProductionJob: () => cancelPaintingProductionJob,
+  dedupeActivePaintingJobsByQuoteProduct: () => dedupeActivePaintingJobsByQuoteProduct,
   findActivePaintingJobsByProduct: () => findActivePaintingJobsByProduct,
   finishPaintingProductionJob: () => finishPaintingProductionJob,
   listPaintingProductionJobs: () => listPaintingProductionJobs,
@@ -29357,10 +30648,12 @@ async function loadCarpentryQuoteDisplayBundle(sb, quoteId) {
       customer_phone = customer_phone || String(qc?.phone || "").trim();
     }
   }
+  const summaryLines = list.map((it) => buildProductionLineSummaryRow(it, routingMeta));
   return {
     quote_number: quote.quote_number || null,
     product_title: formatCarpentryQuoteProductTitle(list, { quoteNumber: quote.quote_number }),
     line_image_url: firstQuoteLineImageUrl(list),
+    lines: summaryLines,
     customer_name,
     customer_phone,
     showroom_order: showroom,
@@ -29421,15 +30714,20 @@ async function enrichPaintingJobsFromCarpentryQuotes(sb, jobs) {
     const bundle = bundles.get(qid);
     if (!bundle) return job;
     const storedTitle = String(job.product_name || "").trim();
+    const lineId = String(job.quote_line_id || job.metadata?.quote_line_id || "").trim();
+    const lines = Array.isArray(bundle.lines) ? bundle.lines : [];
+    const quoteLine = lineId && lines.find((ln) => String(ln.id) === lineId) || (lines.length === 1 ? lines[0] : null) || null;
+    const orderedQty = quoteLine ? quoteLineOrderedQty(quoteLine) : Math.max(0, Number(job.ordered_qty) || 0);
     const quoteImg = String(
-      job.quote_line_image_url || job.metadata?.quote_line_image_url || bundle.line_image_url || ""
+      job.quote_line_image_url || job.metadata?.quote_line_image_url || quoteLine?.line_image_url || bundle.line_image_url || ""
     ).trim();
-    const photo = quoteImg || job.image_url || job.floor2_image_url || "";
     return {
       ...job,
-      product_name: storedTitle || bundle.product_title || "",
+      product_name: storedTitle || quoteLine?.name || bundle.product_title || "",
       quote_number: bundle.quote_number || job.quote_number || null,
       quote_line_image_url: quoteImg || null,
+      quote_line: quoteLine || job.quote_line || null,
+      ordered_qty: orderedQty || null,
       image_url: quoteImg ? quoteImg : job.image_url,
       floor2_image_url: quoteImg ? quoteImg : job.floor2_image_url,
       customer_name: job.customer_name || bundle.customer_name || "",
@@ -29469,6 +30767,30 @@ function stripUndefinedDeep(value) {
     out[key] = stripUndefinedDeep(val);
   }
   return out;
+}
+function paintingJobInboxKey(job) {
+  const meta = job?.metadata && typeof job.metadata === "object" ? job.metadata : {};
+  const q = String(
+    job?.quote_number || meta.quote_number || job?.carpentry_quote_id || meta.carpentry_quote_id || job?.quote_id || meta.quote_id || ""
+  ).trim().toLowerCase();
+  const name = String(job?.product_name || "").trim().toLowerCase();
+  if (q && name) return `${q}::${name}`;
+  return `id:${job?.job_id || job?.id || ""}`;
+}
+function paintingJobInboxRank(job) {
+  const st = normalizeJobStatus(job?.status);
+  const statusRank = st === "running" ? 3 : st === "paused" ? 2 : st === "ready" ? 1 : 0;
+  const t = Date.parse(job?.started_at || job?.created_at || 0) || 0;
+  return statusRank * 1e15 + t;
+}
+function dedupeActivePaintingJobsByQuoteProduct(jobs) {
+  const map = /* @__PURE__ */ new Map();
+  for (const job of jobs || []) {
+    const key = paintingJobInboxKey(job);
+    const prev = map.get(key);
+    if (!prev || paintingJobInboxRank(job) >= paintingJobInboxRank(prev)) map.set(key, job);
+  }
+  return [...map.values()];
 }
 function paintingJobQuoteId(job) {
   const meta = job?.metadata && typeof job.metadata === "object" ? job.metadata : {};
@@ -29605,6 +30927,8 @@ function serializeJob(job) {
     quote_number: String(job.metadata?.quote_number || "").trim() || null,
     quote_line_image_url: String(job.metadata?.quote_line_image_url || "").trim() || null,
     quote_line_id: String(job.metadata?.quote_line_id || job.metadata?.quotation_item_id || "").trim() || null,
+    quote_line: job.quote_line || job.metadata?.quote_line || null,
+    ordered_qty: Math.max(0, Math.floor(Number(job.ordered_qty ?? job.metadata?.ordered_qty) || 0)) || null,
     painting_phase: normalizePaintingPhase(job.metadata?.painting_phase) || PAINTING_PHASE.FOUNDATION,
     painting_accepted_by_alias: String(job.metadata?.painting_accepted_by_alias || "").trim() || null,
     inventory_source: job.metadata?.inventory_source || null,
@@ -29817,6 +31141,7 @@ async function sendCarpentryQuoteToPaintingDepartment(sb, {
         quote_number: quoteDisplay?.quote_number || null,
         quote_line_id: iid || null,
         quote_line_image_url: quoteItemLineImageUrl2(item) || quoteDisplay?.line_image_url || null,
+        ordered_qty: lineQty,
         showroom_new_product: item.showroom_new_product === true || item.metadata?.showroom_new_product === true,
         ...quoteCustomerMeta(quoteDisplay),
         inventory_source,
@@ -29872,7 +31197,8 @@ async function sendPartialCarpentryQuoteLineToPainting(sb, {
   quoteId,
   itemId,
   productQty = null,
-  userId = null
+  userId = null,
+  productionLineSet = null
 } = {}) {
   const qid = String(quoteId || "").trim();
   const iid = String(itemId || "").trim();
@@ -29889,42 +31215,50 @@ async function sendPartialCarpentryQuoteLineToPainting(sb, {
   const progress = meta.line_progress?.[iid];
   if (!progress) throw new Error("Mark items ready before sending to painting");
   const sliceQty = productQty != null ? Math.max(1, Math.floor(Number(productQty))) : Math.max(1, Number(progress.slices?.[progress.slices.length - 1]?.qty) || 0);
-  const { data: runs } = await sb.from(RUNS3).select("*").eq("quote_id", qid).eq("source", "quote_order").is("completed_at", null).order("created_at", { ascending: false }).limit(1);
-  const run = (runs || [])[0];
-  if (!run?.assembly_id) throw new Error("No active production run for this quote");
-  const { data: lineRow } = await sb.from("quotation_items").select("name_override, name, quote_product_id").eq("id", iid).maybeSingle();
-  let lineName = "";
-  if (lineRow?.quote_product_id) {
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  const { readQuoteItemFloor2AssemblyId: readQuoteItemFloor2AssemblyId2 } = await Promise.resolve().then(() => (init_quoteShowroomOrder(), quoteShowroomOrder_exports));
+  const run2 = await ensureActiveQuoteRun2(sb, {
+    quoteId: qid,
+    route: "carpentry",
+    userId,
+    productionLineSet
+  });
+  const { data: lineRow } = await sb.from("quotation_items").select("*").eq("id", iid).maybeSingle();
+  let lineName = quoteLineOrderDisplayName(lineRow) || String(lineRow?.name_override || lineRow?.name || "").trim();
+  if (!lineName && lineRow?.quote_product_id) {
     const { data: qp } = await sb.from("quotation_products").select("name").eq("id", lineRow.quote_product_id).maybeSingle();
-    lineName = String(lineRow?.name_override || lineRow?.name || qp?.name || "").trim();
-  } else {
-    lineName = String(lineRow?.name_override || lineRow?.name || "").trim();
+    lineName = String(qp?.name || "").trim();
   }
-  const assemblyId = String(run.assembly_id);
+  const assemblyId = String(
+    readQuoteItemFloor2AssemblyId2(lineRow) || run2?.assembly_id || routing.metadata?.primary_assembly_id || ""
+  ).trim();
   const qty = sliceQty;
   const { floor2LocationId, floor1LocationId } = await resolveFloor2AndFactoryIds(sb);
   let inventory_source = "virtual_hold";
-  const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
-  if (floor2Have >= qty) {
-    inventory_source = "floor2";
-    await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
-    await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
-  } else {
-    const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
-    if (floor1Have >= qty) {
-      inventory_source = "floor1";
-      await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
-      await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+  let ctx = { productId: assemblyId || null, assembly: { family_sku: "", name: "" } };
+  if (assemblyId) {
+    const floor2Have = await loadAssemblyInventoryQty(sb, assemblyId, floor2LocationId);
+    if (floor2Have >= qty) {
+      inventory_source = "floor2";
+      await adjustAssemblyInventory(sb, assemblyId, floor2LocationId, -qty);
+      await recomputeWarehouseLocationStockServer(sb, floor2LocationId);
+    } else {
+      const floor1Have = await loadAssemblyInventoryQty(sb, assemblyId, floor1LocationId);
+      if (floor1Have >= qty) {
+        inventory_source = "floor1";
+        await adjustAssemblyInventory(sb, assemblyId, floor1LocationId, -qty);
+        await recomputeWarehouseLocationStockServer(sb, floor1LocationId);
+      }
     }
+    ctx = await loadPaintingProductContext(sb, assemblyId);
   }
-  const ctx = await loadPaintingProductContext(sb, assemblyId);
   const quoteDisplay = await loadCarpentryQuoteDisplayBundle(sb, qid);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const sentByName = await paintingSenderNameForUserId(userId);
   const jobId = newUuid();
   const row = stripUndefinedDeep({
     id: jobId,
-    assembly_id: ctx.productId,
+    assembly_id: ctx.productId || void 0,
     product_name: lineName || String(ctx.assembly.name || "").trim(),
     product_sku: String(ctx.assembly.family_sku || "").trim(),
     product_qty: qty,
@@ -29941,6 +31275,7 @@ async function sendPartialCarpentryQuoteLineToPainting(sb, {
       quote_number: quoteDisplay?.quote_number || null,
       quote_line_id: iid,
       partial_quote_line: true,
+      ordered_qty: Math.max(qty, Math.max(0, Number(progress.ordered_qty) || 0)),
       ...quoteCustomerMeta(quoteDisplay),
       inventory_source,
       floor2_deducted_qty: inventory_source === "floor2" ? qty : 0,
@@ -30074,7 +31409,7 @@ async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 
     }).eq("id", row.id);
   }));
   const withSenders = await attachPaintingSenderAliases(withQuoteDisplay);
-  return { jobs: withSenders };
+  return { jobs: dedupeActivePaintingJobsByQuoteProduct(withSenders) };
 }
 async function pausePaintingProductionJob(sb, { jobId, userId }) {
   void userId;
@@ -30484,6 +31819,7 @@ var init_paintingProductionJobs = __esm({
     init_warehouseFloor2WipImage();
     init_warehouseMobileDisplayName();
     init_quoteProductionItemFields();
+    init_quoteProductionLineProgress();
     init_quoteOrderDisplayName2();
     init_loginAccess();
     init_jobHandoffTrail();
@@ -30503,6 +31839,7 @@ var init_paintingProductionJobs = __esm({
 var quoteProductionPartialComplete_exports = {};
 __export(quoteProductionPartialComplete_exports, {
   assertQuoteReadyForFullComplete: () => assertQuoteReadyForFullComplete,
+  fillUnspecifiedQuoteLineQtyOnEnd: () => fillUnspecifiedQuoteLineQtyOnEnd,
   handoffQuoteLinePartialToDelivery: () => handoffQuoteLinePartialToDelivery,
   handoffQuoteLinePartialToFloor1: () => handoffQuoteLinePartialToFloor1,
   handoffQuoteLinePartialToPainting: () => handoffQuoteLinePartialToPainting,
@@ -30517,10 +31854,6 @@ async function loadQuoteItems(sb, quoteId) {
 function findQuoteLine(items, itemId) {
   const id = String(itemId || "").trim();
   return (items || []).find((it) => String(it.id) === id) || null;
-}
-async function findActiveQuoteRun(sb, quoteId, productionLineSet = null) {
-  const { findActiveQuoteRun: findRun } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
-  return findRun(sb, quoteId, productionLineSet);
 }
 async function markQuoteLinePartialReady(sb, {
   quoteId,
@@ -30538,8 +31871,13 @@ async function markQuoteLinePartialReady(sb, {
   if (!routing?.sent_to_production_at) throw new Error("Quote has not been sent to production");
   if (routing.route !== normalizedRoute) throw new Error("Quote route mismatch");
   if (routing.completed_at) throw new Error("Quote production already completed");
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error("No active production run for this quote");
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  await ensureActiveQuoteRun2(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+    productionLineSet
+  });
   const items = await loadQuoteItems(sb, qid);
   const raw = findQuoteLine(items, itemId);
   if (!raw) throw new Error("Quote line not found");
@@ -30638,8 +31976,13 @@ async function setQuoteLineCompletedCount(sb, {
   if (!routing?.sent_to_production_at) throw new Error("Quote has not been sent to production");
   if (routing.route !== normalizedRoute) throw new Error("Quote route mismatch");
   if (routing.completed_at) throw new Error("Quote production already completed");
-  const run = await findActiveQuoteRun(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error("No active production run for this quote");
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  await ensureActiveQuoteRun2(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId,
+    productionLineSet
+  });
   const items = await loadQuoteItems(sb, qid);
   const raw = findQuoteLine(items, itemId);
   if (!raw) throw new Error("Quote line not found");
@@ -30741,7 +32084,16 @@ async function completeQuoteOrderIfAllLinesDone(sb, {
   if (!allQuoteLinesFullyCompleted(lines, metadata)) {
     return null;
   }
-  const { completeQuoteProductionOrder: completeQuoteProductionOrder2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  const routing = await getQuoteProductionRouting(sb, quoteId);
+  if (routing?.completed_at) {
+    return { already_completed: true, quote_id: quoteId };
+  }
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2, completeQuoteProductionOrder: completeQuoteProductionOrder2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  await ensureActiveQuoteRun2(sb, {
+    quoteId,
+    route: routing?.route,
+    userId
+  });
   return completeQuoteProductionOrder2(sb, {
     quoteId,
     userId,
@@ -30782,6 +32134,12 @@ async function handoffQuoteLinePartialToFloor1(sb, {
   const entry = meta.line_progress?.[String(itemId)];
   if (!entry) throw new Error("No completed qty on this line yet");
   const sliceQty = qty != null ? Math.max(1, Math.floor(Number(qty))) : Math.max(1, Number(entry.slices?.[entry.slices.length - 1]?.qty) || 0);
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  const floor1Run = await ensureActiveQuoteRun2(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId
+  });
   let nextMeta = tagLastLineSliceDisposition(meta, itemId, "floor1");
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const orderComplete = await completeQuoteOrderIfAllLinesDone(sb, {
@@ -30809,7 +32167,8 @@ async function handoffQuoteLinePartialToFloor1(sb, {
   const slice = entry.slices?.[entry.slices.length - 1];
   const sliceKey = slice?.completed_at || now2;
   const dept = String(route || routing.route || "upholstery").toLowerCase();
-  const isCustomerOrder = meta.customer_order === true;
+  const linkedAssembly = floor1Run?.assembly_id || meta.primary_assembly_id || null;
+  const isCustomerOrder = shouldCreditCustomerTempStock(meta, linkedAssembly);
   if (isCustomerOrder) {
     const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
     const { data: quoteRow } = await sb.from("quotations").select("quote_number").eq("id", qid).maybeSingle();
@@ -30886,9 +32245,26 @@ async function handoffQuoteLinePartialToFloor1(sb, {
   } catch (labelErr) {
     console.warn("[handoffQuoteLinePartialToFloor1] label print failed:", labelErr?.message || labelErr);
   }
-  const run = await findActiveQuoteRun(sb, qid);
-  const assemblyId = run?.assembly_id || meta.primary_assembly_id || null;
-  if (!assemblyId) throw new Error("No assembly linked for Floor 1 stock");
+  let assemblyId = floor1Run?.assembly_id || meta.primary_assembly_id || null;
+  if (!assemblyId) {
+    const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+    const { data: quoteRow } = await sb.from("quotations").select("quote_number").eq("id", qid).maybeSingle();
+    const temp = await creditCustomerOrderTempFloor12(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: lineName || meta.quote_number || "Customer order",
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: "Floor 1 stock",
+      originDepartment: dept,
+      idempotencyKey: `temp_floor1:partial_fallback:${qid}:${itemId}:${sliceKey}:${sliceQty}`,
+      routingMetadata: nextMeta
+    });
+    assemblyId = temp.assembly_id;
+  }
   nextMeta = {
     ...labelLedgerMeta,
     ...nextMeta,
@@ -30964,10 +32340,15 @@ async function handoffQuoteLinePartialToDelivery(sb, {
       ...orderComplete
     };
   }
-  const run = await findActiveQuoteRun(sb, qid);
-  let assemblyId = run?.assembly_id || meta.primary_assembly_id || meta.floor1_temp_assembly_id || null;
+  const { ensureActiveQuoteRun: ensureActiveQuoteRun2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  const run2 = await ensureActiveQuoteRun2(sb, {
+    quoteId: qid,
+    route: normalizedRoute,
+    userId
+  });
+  let assemblyId = run2?.assembly_id || meta.primary_assembly_id || meta.floor1_temp_assembly_id || null;
   let tempSku = String(meta.floor1_temp_family_sku || "").trim();
-  if (meta.customer_order === true) {
+  if (shouldCreditCustomerTempStock(meta, assemblyId)) {
     const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
     const temp = await creditCustomerOrderTempFloor12(sb, {
       quoteId: qid,
@@ -30986,11 +32367,11 @@ async function handoffQuoteLinePartialToDelivery(sb, {
     });
     assemblyId = temp.assembly_id;
     tempSku = String(temp.family_sku || "").trim();
-    if (run?.id) {
+    if (run2?.id) {
       await sb.from("carpentry_production_runs").update({
         assembly_id: assemblyId,
         updated_at: now2
-      }).eq("id", run.id);
+      }).eq("id", run2.id);
     }
     nextMetaTagged.floor1_temp_assembly_id = assemblyId;
     nextMetaTagged.floor1_temp_family_sku = tempSku;
@@ -31001,7 +32382,26 @@ async function handoffQuoteLinePartialToDelivery(sb, {
       });
     }
   }
-  if (!assemblyId) throw new Error("No assembly linked for delivery handoff");
+  if (!assemblyId) {
+    const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+    const temp = await creditCustomerOrderTempFloor12(sb, {
+      quoteId: qid,
+      quoteNumber: quoteRow?.quote_number || meta.quote_number,
+      name: name || meta.quote_number || "Customer order",
+      qty: sliceQty,
+      customerName: meta.customer_name,
+      customerPhone: meta.customer_phone,
+      quotationItemId: String(itemId),
+      quoteProductId: summary?.quote_product_id,
+      printedBy: "Delivery queue",
+      originDepartment: String(route || routing.route || "upholstery").toLowerCase(),
+      idempotencyKey: `temp_floor1:partial_delivery_fallback:${qid}:${itemId}:${sliceQty}`,
+      routingMetadata: nextMetaTagged,
+      printLabels: false
+    });
+    assemblyId = temp.assembly_id;
+    tempSku = String(temp.family_sku || "").trim();
+  }
   const holdId = newUuid();
   const orderedQty = quoteLineOrderedQty(summary);
   const hold = {
@@ -31075,7 +32475,8 @@ async function handoffQuoteLinePartialToPainting(sb, {
   quoteId,
   itemId,
   qty = null,
-  userId = null
+  userId = null,
+  productionLineSet = null
 } = {}) {
   const qid = String(quoteId || "").trim();
   const { assertProductionHandoffTargetAllowed: assertProductionHandoffTargetAllowed2 } = await Promise.resolve().then(() => (init_productionFinishDestination(), productionFinishDestination_exports));
@@ -31093,7 +32494,8 @@ async function handoffQuoteLinePartialToPainting(sb, {
     quoteId: qid,
     itemId,
     productQty: sliceQty,
-    userId
+    userId,
+    productionLineSet
   });
   const { error } = await sb.from(ROUTING2).update({
     metadata: nextMeta,
@@ -31102,13 +32504,51 @@ async function handoffQuoteLinePartialToPainting(sb, {
   if (error) throw new Error(error.message || "Failed to save painting handoff");
   return { ...painted, metadata: nextMeta };
 }
+function sliceDispositionForFinishDest(destination) {
+  const dest = String(destination || "").trim().toLowerCase();
+  if (dest === "floor1" || dest === "painting" || dest === "delivery" || dest === "floor2" || dest === "labels") {
+    return dest;
+  }
+  return "delivery";
+}
+async function fillUnspecifiedQuoteLineQtyOnEnd(sb, quoteId, {
+  productionLineSet = null,
+  userId = null,
+  destination = "delivery"
+} = {}) {
+  const qid = String(quoteId || "").trim();
+  if (!qid) throw new Error("quote_id required");
+  const routing = await getQuoteProductionRouting(sb, qid);
+  if (!routing) throw new Error("Quote routing not found");
+  const items = await loadQuoteItems(sb, qid);
+  let meta = routing.metadata && typeof routing.metadata === "object" ? { ...routing.metadata } : {};
+  let lines = items.map((it) => buildProductionLineSummaryRow(it, meta));
+  const lineSet = normalizeProductionLineSet(productionLineSet);
+  if (lineSet) lines = filterLinesForProductionLineSet(lines, lineSet);
+  if (!lines.length) return meta;
+  const disposition = sliceDispositionForFinishDest(destination);
+  let changed = false;
+  for (const line of lines) {
+    const remaining = lineRemainingQty(line, meta);
+    if (remaining <= 0) continue;
+    const id = String(line?.id || "").trim();
+    if (!id) continue;
+    meta = applyPartialLineProgressPatch(meta, id, remaining, { userId });
+    meta = tagLastLineSliceDisposition(meta, id, disposition);
+    changed = true;
+  }
+  if (!changed) return meta;
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const { error } = await sb.from(ROUTING2).update({
+    metadata: meta,
+    updated_at: now2
+  }).eq("quote_id", qid);
+  if (error) throw new Error(error.message || "Failed to fill remaining quote qty");
+  return meta;
+}
 async function assertQuoteReadyForFullComplete(sb, quoteId, { productionLineSet = null } = {}) {
   const routing = await getQuoteProductionRouting(sb, quoteId);
   const meta = routing?.metadata || {};
-  const progress = meta.line_progress && typeof meta.line_progress === "object" ? meta.line_progress : {};
-  if (!Object.keys(progress).length) {
-    return;
-  }
   const items = await loadQuoteItems(sb, quoteId);
   let lines = items.map((it) => buildProductionLineSummaryRow(it, meta));
   const lineSet = normalizeProductionLineSet(productionLineSet);
@@ -31129,7 +32569,40 @@ var init_quoteProductionPartialComplete = __esm({
     init_quoteProductionLineSet();
     init_warehouseDeliveryAdminQueue();
     init_quoteProductionRouting();
+    init_customerOrderFloor1Temp();
     ROUTING2 = "quote_production_routing";
+  }
+});
+
+// server/lib/aluminumProductionWhatsAppNotify.js
+var aluminumProductionWhatsAppNotify_exports = {};
+__export(aluminumProductionWhatsAppNotify_exports, {
+  hassanOrderSourceFromMeta: () => hassanOrderSourceFromMeta,
+  queueAluminumProductionWhatsApp: () => queueAluminumProductionWhatsApp,
+  resolveAluminumWhatsAppAlias: () => resolveUpholsteryWhatsAppAlias
+});
+function queueAluminumProductionWhatsApp(input = {}) {
+  try {
+    const kind = input.kind === "orderComplete" ? "orderComplete" : "orderComplete";
+    const message = buildWorkshopProductionWhatsAppText({ ...input, kind });
+    if (!message) return;
+    sendWarehouseProductionWhatsApp({
+      kind: "aluminumOrderComplete",
+      message,
+      whatsappKind: "productionAluminum",
+      presetGroup: "aluminum"
+    }).catch((err) => {
+      console.warn("[aluminum-whatsapp]", err?.message || err);
+    });
+  } catch (err) {
+    console.warn("[aluminum-whatsapp] build failed:", err?.message || err);
+  }
+}
+var init_aluminumProductionWhatsAppNotify = __esm({
+  "server/lib/aluminumProductionWhatsAppNotify.js"() {
+    init_workshopProductionWhatsAppMessage();
+    init_sendWarehouseProductionWhatsApp();
+    init_upholsteryProductionWhatsAppNotify();
   }
 });
 
@@ -31141,7 +32614,8 @@ __export(quoteProductionRouting_exports, {
   completeQuoteProductionOrder: () => completeQuoteProductionOrder,
   creditQuoteAssemblyUnitsToFloor1: () => creditQuoteAssemblyUnitsToFloor1,
   enrichQuotationItemsForProductionSend: () => enrichQuotationItemsForProductionSend,
-  findActiveQuoteRun: () => findActiveQuoteRun2,
+  ensureActiveQuoteRun: () => ensureActiveQuoteRun,
+  findActiveQuoteRun: () => findActiveQuoteRun,
   findLatestQuoteOrderRun: () => findLatestQuoteOrderRun,
   getQuoteProductionRouting: () => getQuoteProductionRouting,
   listProductionQuotesForRoute: () => listProductionQuotesForRoute,
@@ -31356,13 +32830,8 @@ async function loadQuoteBundle(sb, quoteId) {
   if (!quote) throw new Error("Quote not found");
   return { quote, items: items || [], routing };
 }
-async function resolveCustomerContact(sb, customerId) {
-  const cid = String(customerId || "").trim();
-  if (!cid) return { name: "", phone: "" };
-  const { data: cust } = await sb.from("customers").select("name, phone").eq("id", cid).maybeSingle();
-  if (cust?.name) return { name: cust.name, phone: cust.phone || "" };
-  const { data: qc } = await sb.from("quote_customers").select("name, phone").eq("id", cid).maybeSingle();
-  return { name: qc?.name || "", phone: qc?.phone || "" };
+async function resolveCustomerContact(sb, quote, routingMeta = {}) {
+  return resolveQuoteOrderCustomerContact(sb, quote, routingMeta);
 }
 async function resolvePrimaryAssemblyId(sb, items, routingMeta = null) {
   void sb;
@@ -31402,7 +32871,7 @@ async function sendQuoteToProduction(sb, quoteId, userId) {
   const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
   const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
   const isShowroom = routing.metadata?.showroom_order === true;
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing.metadata);
   const customerName = isShowroom ? "" : String(customer.name || "").trim();
   const customerPhone = isShowroom ? "" : assertCustomerOrderZambiaPhone(customer.phone);
   assertHassanProductionSendPayload({
@@ -31455,7 +32924,7 @@ async function sendQuoteToProduction(sb, quoteId, userId) {
   return { quote_id: quoteId, route: routing.route, sent_to_production_at: now2 };
 }
 async function pushProductionQuoteNotification(sb, quoteId, quote, routing) {
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing?.metadata);
   const { notifyProductionQuoteOrderSent: notifyProductionQuoteOrderSent2 } = await Promise.resolve().then(() => (init_productionExpoPush(), productionExpoPush_exports));
   await notifyProductionQuoteOrderSent2({
     route: routing.route,
@@ -31476,7 +32945,7 @@ async function resendQuoteToProduction(sb, quoteId, userId) {
   const enrichedItems = await enrichQuotationItemsForProductionSend(sb, items);
   const lineSummary = enrichedItems.map((it) => buildProductionLineSummaryRow(it));
   const isShowroom = routing.metadata?.showroom_order === true;
-  const customer = await resolveCustomerContact(sb, quote.customer_id);
+  const customer = await resolveCustomerContact(sb, quote, routing.metadata);
   const customerName = isShowroom ? "" : String(customer.name || "").trim();
   const customerPhone = isShowroom ? "" : assertCustomerOrderZambiaPhone(customer.phone);
   assertHassanProductionSendPayload({
@@ -31609,12 +33078,12 @@ async function listProductionQuotesForRoute(sb, route, { limit = 100 } = {}) {
     const sets = split ? [QUOTE_LINE_SET_FLOOR2, QUOTE_LINE_SET_CATALOG] : [null];
     for (const lineSet of sets) {
       const cardLines = lineSet ? filterLinesForProductionLineSet(rawItems, lineSet) : rawItems;
-      const run = pickRunForLineSet(quoteRuns, lineSet);
-      const timerFields = quoteRunListFields(run);
+      const run2 = pickRunForLineSet(quoteRuns, lineSet);
+      const timerFields = quoteRunListFields(run2);
       const floor2Gate = lineSet === QUOTE_LINE_SET_CATALOG ? { floor2_wip_required: false, floor2_ready: true, floor2_shortfalls: [] } : await computeFloor2ShortfallForQuoteLines2(sb, cardLines);
       const segmentDone = lineSet ? segmentCompletedAt(meta, lineSet) : null;
       const completedAt = segmentDone || !split && r.completed_at || null;
-      const acceptedAt = run?.started_at || (!split ? r.accepted_at : null) || null;
+      const acceptedAt = run2?.started_at || (!split ? r.accepted_at : null) || null;
       const isShowroom = meta.showroom_order === true;
       const contact = q?.customer_id ? contactByCustomerId.get(String(q.customer_id)) : null;
       pushListRow({
@@ -31634,9 +33103,9 @@ async function listProductionQuotesForRoute(sb, route, { limit = 100 } = {}) {
         sent_to_production: Boolean(r.sent_to_production_at),
         accepted_at: acceptedAt,
         completed_at: completedAt,
-        run_id: run?.id || null,
-        run_started_at: run?.started_at || null,
-        run_completed_at: run?.completed_at || null,
+        run_id: run2?.id || null,
+        run_started_at: run2?.started_at || null,
+        run_completed_at: run2?.completed_at || null,
         ...timerFields,
         lines: cardLines.length ? cardLines : lineSet ? [] : meta.lines || [],
         floor2_wip_required: floor2Gate.floor2_wip_required,
@@ -31653,21 +33122,29 @@ async function listProductionQuotesForRoute(sb, route, { limit = 100 } = {}) {
   const complete = rows.filter((row) => hassanProductionListRowComplete(row));
   return { rows: complete };
 }
-function runMatchesProductionLineSet(run, lineSet) {
+function runMatchesProductionLineSet(run2, lineSet) {
   const normalized = normalizeProductionLineSet(lineSet);
   if (!normalized) return true;
-  const meta = quoteRunMeta(run);
+  const meta = quoteRunMeta(run2);
   const onRun = normalizeProductionLineSet(meta.production_line_set);
   if (!onRun) return normalized === QUOTE_LINE_SET_CATALOG;
   return onRun === normalized;
 }
-async function findActiveQuoteRun2(sb, quoteId, productionLineSet = null) {
+async function findActiveQuoteRun(sb, quoteId, productionLineSet = null) {
   const lineSet = normalizeProductionLineSet(productionLineSet);
   const { data, error } = await sb.from(RUNS4).select("*").eq("quote_id", String(quoteId)).eq("source", "quote_order").is("completed_at", null).order("created_at", { ascending: false });
   if (error) throw new Error(error.message || "Failed to load production run");
   const runs = data || [];
   if (!lineSet) return runs[0] || null;
   return runs.find((row) => runMatchesProductionLineSet(row, lineSet)) || null;
+}
+async function ensureActiveQuoteRun(sb, { quoteId, route, userId = null, productionLineSet = null } = {}) {
+  const existing = await findActiveQuoteRun(sb, quoteId, productionLineSet);
+  if (existing && !existing.completed_at) return existing;
+  await acceptQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet });
+  const started = await findActiveQuoteRun(sb, quoteId, productionLineSet);
+  if (!started || started.completed_at) throw new Error("No active production run for this quote");
+  return started;
 }
 async function findLatestQuoteOrderRun(sb, quoteId, productionLineSet = null) {
   const lineSet = normalizeProductionLineSet(productionLineSet);
@@ -31677,32 +33154,32 @@ async function findLatestQuoteOrderRun(sb, quoteId, productionLineSet = null) {
   if (!lineSet) return runs[0] || null;
   return runs.find((row) => runMatchesProductionLineSet(row, lineSet)) || runs[0] || null;
 }
-function quoteRunMeta(run) {
-  return run?.metadata && typeof run.metadata === "object" ? run.metadata : {};
+function quoteRunMeta(run2) {
+  return run2?.metadata && typeof run2.metadata === "object" ? run2.metadata : {};
 }
-function computeQuoteRunElapsedMs(run, nowMs = Date.now()) {
-  if (!run || run.completed_at) return 0;
-  const meta = quoteRunMeta(run);
+function computeQuoteRunElapsedMs(run2, nowMs = Date.now()) {
+  if (!run2 || run2.completed_at) return 0;
+  const meta = quoteRunMeta(run2);
   let ms = Math.max(0, Number(meta.accumulated_ms) || 0);
   const paused = String(meta.timer_status || "").toLowerCase() === "paused" || Boolean(meta.paused_at);
-  if (!paused && run.started_at) {
-    const started = new Date(run.started_at).getTime();
+  if (!paused && run2.started_at) {
+    const started = new Date(run2.started_at).getTime();
     if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
   }
   return ms;
 }
-function quoteRunListFields(run) {
-  if (!run) {
+function quoteRunListFields(run2) {
+  if (!run2) {
     return {
       timer_status: null,
       run_paused_at: null,
       accumulated_ms: 0
     };
   }
-  const meta = quoteRunMeta(run);
+  const meta = quoteRunMeta(run2);
   const paused = String(meta.timer_status || "").toLowerCase() === "paused" || Boolean(meta.paused_at);
   return {
-    timer_status: paused ? "paused" : run.completed_at ? "completed" : "running",
+    timer_status: paused ? "paused" : run2.completed_at ? "completed" : "running",
     run_paused_at: meta.paused_at || null,
     accumulated_ms: Math.max(0, Number(meta.accumulated_ms) || 0)
   };
@@ -31742,7 +33219,7 @@ async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, producti
     const { assertFloor2StockForQuoteItems: assertFloor2StockForQuoteItems2 } = await Promise.resolve().then(() => (init_showroomQuoteOrder(), showroomQuoteOrder_exports));
     await assertFloor2StockForQuoteItems2(sb, items);
   }
-  const existingRun = await findActiveQuoteRun2(sb, qid, lineSet);
+  const existingRun = await findActiveQuoteRun(sb, qid, lineSet);
   if (existingRun && !existingRun.completed_at) {
     if (!split && !routing.accepted_at) {
       await sb.from(ROUTING3).update({ accepted_at: existingRun.started_at || (/* @__PURE__ */ new Date()).toISOString() }).eq("quote_id", qid);
@@ -31787,17 +33264,14 @@ async function acceptQuoteProductionOrder(sb, { quoteId, route, userId, producti
   return { run_id: runId, started_at: now2, production_line_set: lineSet || null };
 }
 async function pauseQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet = null } = {}) {
-  void userId;
-  void route;
   const qid = String(quoteId || "").trim();
   if (!qid) throw new Error("quote_id required");
-  const run = await findActiveQuoteRun2(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error("No active production run for this quote");
-  const meta = { ...quoteRunMeta(run) };
+  const run2 = await ensureActiveQuoteRun(sb, { quoteId: qid, route, userId, productionLineSet });
+  const meta = { ...quoteRunMeta(run2) };
   if (String(meta.timer_status || "").toLowerCase() === "paused") {
-    return { run_id: run.id, already_paused: true, accumulated_ms: computeQuoteRunElapsedMs(run) };
+    return { run_id: run2.id, already_paused: true, accumulated_ms: computeQuoteRunElapsedMs(run2) };
   }
-  const accumulated = computeQuoteRunElapsedMs(run);
+  const accumulated = computeQuoteRunElapsedMs(run2);
   const pausedAt = (/* @__PURE__ */ new Date()).toISOString();
   const { error } = await sb.from(RUNS4).update({
     metadata: {
@@ -31806,20 +33280,17 @@ async function pauseQuoteProductionOrder(sb, { quoteId, route, userId, productio
       paused_at: pausedAt,
       accumulated_ms: accumulated
     }
-  }).eq("id", run.id);
+  }).eq("id", run2.id);
   if (error) throw new Error(error.message || "Failed to pause order");
-  return { run_id: run.id, paused_at: pausedAt, accumulated_ms: accumulated };
+  return { run_id: run2.id, paused_at: pausedAt, accumulated_ms: accumulated };
 }
 async function resumeQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet = null } = {}) {
-  void userId;
-  void route;
   const qid = String(quoteId || "").trim();
   if (!qid) throw new Error("quote_id required");
-  const run = await findActiveQuoteRun2(sb, qid, productionLineSet);
-  if (!run || run.completed_at) throw new Error("No active production run for this quote");
-  const meta = { ...quoteRunMeta(run) };
+  const run2 = await ensureActiveQuoteRun(sb, { quoteId: qid, route, userId, productionLineSet });
+  const meta = { ...quoteRunMeta(run2) };
   if (String(meta.timer_status || "").toLowerCase() !== "paused") {
-    return { run_id: run.id, already_running: true };
+    return { run_id: run2.id, already_running: true };
   }
   const accumulated = Math.max(0, Number(meta.accumulated_ms) || 0);
   const resumedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -31831,14 +33302,14 @@ async function resumeQuoteProductionOrder(sb, { quoteId, route, userId, producti
       paused_at: null,
       accumulated_ms: accumulated
     }
-  }).eq("id", run.id);
+  }).eq("id", run2.id);
   if (error) throw new Error(error.message || "Failed to resume order");
-  return { run_id: run.id, resumed_at: resumedAt, accumulated_ms: accumulated };
+  return { run_id: run2.id, resumed_at: resumedAt, accumulated_ms: accumulated };
 }
 async function creditQuoteAssemblyUnitsToFloor1(sb, { assemblyId, qty } = {}) {
   const aid = String(assemblyId || "").trim();
   const n = Math.max(1, Math.floor(Number(qty) || 1));
-  if (!aid) throw new Error("assembly_id required for Floor 1 stock");
+  if (!aid) return { assembly_id: "", qty: 0, skipped: true };
   await adjustAssemblyInventory3(sb, aid, WAREHOUSE_FACTORY_LOCATION_ID, n);
   await recomputeWarehouseLocationStockServer(sb, WAREHOUSE_FACTORY_LOCATION_ID);
   return { assembly_id: aid, qty: n, floor1_location_id: WAREHOUSE_FACTORY_LOCATION_ID };
@@ -31858,11 +33329,29 @@ async function completeQuoteProductionOrder(sb, {
   const { data: routingForDest } = await sb.from(ROUTING3).select("route").eq("quote_id", qid).maybeSingle();
   assertCarpentryQuoteFinishDestination(routingForDest?.route, dest);
   const skipDeliveryQueue = Boolean(deferDeliveryQueue) || dest === "floor1" || dest === "labels" || dest === "painting";
-  const { assertQuoteReadyForFullComplete: assertQuoteReadyForFullComplete2 } = await Promise.resolve().then(() => (init_quoteProductionPartialComplete(), quoteProductionPartialComplete_exports));
+  const { assertQuoteReadyForFullComplete: assertQuoteReadyForFullComplete2, fillUnspecifiedQuoteLineQtyOnEnd: fillUnspecifiedQuoteLineQtyOnEnd2 } = await Promise.resolve().then(() => (init_quoteProductionPartialComplete(), quoteProductionPartialComplete_exports));
+  await fillUnspecifiedQuoteLineQtyOnEnd2(sb, qid, {
+    productionLineSet: lineSet,
+    userId,
+    destination: dest
+  });
   await assertQuoteReadyForFullComplete2(sb, qid, { productionLineSet: lineSet });
-  const run = await findActiveQuoteRun2(sb, qid, lineSet);
-  if (!run) throw new Error("No active production run for this quote");
-  if (run.completed_at) {
+  let run2 = await findActiveQuoteRun(sb, qid, lineSet);
+  if (!run2) {
+    const latest = await findLatestQuoteOrderRun(sb, qid, lineSet);
+    if (latest?.completed_at) {
+      run2 = latest;
+    } else {
+      run2 = await ensureActiveQuoteRun(sb, {
+        quoteId: qid,
+        route: routingForDest?.route,
+        userId,
+        productionLineSet: lineSet
+      });
+    }
+  }
+  if (!run2) throw new Error("No active production run for this quote");
+  if (run2.completed_at) {
     if (!skipDeliveryQueue) {
       const { data: quoteRow2 } = await sb.from("quotations").select("id, quote_number").eq("id", qid).maybeSingle();
       const { data: routingRow2 } = await sb.from(ROUTING3).select("route, metadata").eq("quote_id", qid).maybeSingle();
@@ -31871,23 +33360,23 @@ async function completeQuoteProductionOrder(sb, {
         const { registerQuoteOrderAwaitingDriver: registerQuoteOrderAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
         await registerQuoteOrderAwaitingDriver2(sb, {
           quoteId: qid,
-          assemblyId: run.assembly_id,
-          qty: Math.max(1, Number(run.product_qty) || 1),
-          route: routingRow2?.route || run.metadata?.route || "upholstery",
+          assemblyId: run2.assembly_id,
+          qty: Math.max(1, Number(run2.product_qty) || 1),
+          route: routingRow2?.route || run2.metadata?.route || "upholstery",
           quoteNumber: quoteRow2?.quote_number || null,
           userId,
           queuedByAlias: producedBy
         });
       }
     }
-    return { run_id: run.id, already_completed: true };
+    return { run_id: run2.id, already_completed: true };
   }
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { error: runErr } = await sb.from(RUNS4).update({ completed_at: now2 }).eq("id", run.id);
+  const { error: runErr } = await sb.from(RUNS4).update({ completed_at: now2 }).eq("id", run2.id);
   if (runErr) throw new Error(runErr.message || "Failed to complete run");
   const { data: quoteRow } = await sb.from("quotations").select("id, quote_number").eq("id", qid).maybeSingle();
   const { data: routingRow } = await sb.from(ROUTING3).select("route, metadata, quote_id").eq("quote_id", qid).maybeSingle();
-  assertCarpentryQuoteFinishDestination(routingRow?.route || run.metadata?.route, dest);
+  assertCarpentryQuoteFinishDestination(routingRow?.route || run2.metadata?.route, dest);
   const routeMeta = routingRow?.metadata && typeof routingRow.metadata === "object" ? { ...routingRow.metadata } : {};
   const { items: completeItems } = await loadQuoteBundle(sb, qid);
   const summaryLines = (completeItems || []).map((it) => buildProductionLineSummaryRow(it, routeMeta));
@@ -31907,19 +33396,25 @@ async function completeQuoteProductionOrder(sb, {
     routePatch.completed_at = now2;
     routePatch.metadata = { ...routeMeta, production_locked: true };
   }
+  if (routePatch.metadata) {
+    routePatch.metadata = { ...routePatch.metadata, finish_destination: dest };
+  }
   const { error: routeDoneErr } = await sb.from(ROUTING3).update(routePatch).eq("quote_id", qid);
   if (routeDoneErr) throw new Error(routeDoneErr.message || "Failed to update routing completion");
   let floor1Credited = false;
   let floor1PendingApproval = false;
-  const finishQty = Math.max(1, Number(run.product_qty) || 1);
+  const orderedLineQty = summaryLines.reduce((n, line) => n + quoteLineOrderedQty(line), 0);
+  const finishQty = Math.max(1, orderedLineQty || Number(run2.product_qty) || 1);
   const isCustomerOrder = routeMeta.customer_order === true;
+  const { shouldCreditCustomerTempStock: shouldCreditCustomerTempStock2 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
+  const needsTempStock = shouldCreditCustomerTempStock2(routeMeta, run2.assembly_id);
   let floor1TempPrinted = false;
-  if (dest === "floor1" && isCustomerOrder) {
+  if (dest === "floor1" && (isCustomerOrder || needsTempStock)) {
     const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
     const lineName = String(
       summaryLines.find((l) => String(l?.name || "").trim())?.name || routeMeta.lines?.[0]?.name || quoteRow?.quote_number || "Customer order"
     ).trim();
-    const routeName2 = String(routingRow?.route || run.metadata?.route || "").toLowerCase();
+    const routeName2 = String(routingRow?.route || run2.metadata?.route || "").toLowerCase();
     const temp = await creditCustomerOrderTempFloor12(sb, {
       quoteId: qid,
       quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
@@ -31936,8 +33431,8 @@ async function completeQuoteProductionOrder(sb, {
     });
     floor1TempPrinted = true;
     floor1Credited = true;
-    await sb.from(RUNS4).update({ assembly_id: temp.assembly_id, updated_at: now2 }).eq("id", run.id);
-    run.assembly_id = temp.assembly_id;
+    await sb.from(RUNS4).update({ assembly_id: temp.assembly_id, updated_at: now2 }).eq("id", run2.id);
+    run2.assembly_id = temp.assembly_id;
     const prevMeta = temp.ledger_metadata && typeof temp.ledger_metadata === "object" ? temp.ledger_metadata : routingRow?.metadata && typeof routingRow.metadata === "object" ? routingRow.metadata : {};
     await sb.from(ROUTING3).update({
       metadata: {
@@ -31953,7 +33448,7 @@ async function completeQuoteProductionOrder(sb, {
       },
       updated_at: now2
     }).eq("quote_id", qid);
-  } else if (dest === "floor1" && run.assembly_id) {
+  } else if (dest === "floor1" && run2.assembly_id) {
     const { buildPendingFloor1Credit: buildPendingFloor1Credit2 } = await Promise.resolve().then(() => (init_floor1CreditApproval(), floor1CreditApproval_exports));
     const prevMeta = routingRow?.metadata && typeof routingRow.metadata === "object" ? routingRow.metadata : {};
     await sb.from(ROUTING3).update({
@@ -31964,7 +33459,7 @@ async function completeQuoteProductionOrder(sb, {
         floor1_awaiting_hassan: true,
         production_locked: true,
         pending_floor1_credit: buildPendingFloor1Credit2({
-          assemblyId: run.assembly_id,
+          assemblyId: run2.assembly_id,
           qty: finishQty,
           requestedBy: userId,
           source: "quote_complete"
@@ -31973,16 +33468,12 @@ async function completeQuoteProductionOrder(sb, {
       updated_at: now2
     }).eq("quote_id", qid);
     floor1PendingApproval = true;
-  } else if (dest === "floor1") {
-    throw new Error(
-      "This order has no warehouse product to credit on Floor 1. Send it to Delivery or Painting instead."
-    );
-  } else if (dest === "delivery" && isCustomerOrder) {
+  } else if (dest === "delivery" && (isCustomerOrder || needsTempStock)) {
     const { creditCustomerOrderTempFloor1: creditCustomerOrderTempFloor12 } = await Promise.resolve().then(() => (init_customerOrderFloor1Temp(), customerOrderFloor1Temp_exports));
     const lineName = String(
       summaryLines.find((l) => String(l?.name || "").trim())?.name || routeMeta.lines?.[0]?.name || quoteRow?.quote_number || "Customer order"
     ).trim();
-    const routeNameDelivery = String(routingRow?.route || run.metadata?.route || "").toLowerCase();
+    const routeNameDelivery = String(routingRow?.route || run2.metadata?.route || "").toLowerCase();
     const temp = await creditCustomerOrderTempFloor12(sb, {
       quoteId: qid,
       quoteNumber: quoteRow?.quote_number || routeMeta.quote_number,
@@ -31998,8 +33489,8 @@ async function completeQuoteProductionOrder(sb, {
       routingMetadata: routeMeta,
       printLabels: false
     });
-    await sb.from(RUNS4).update({ assembly_id: temp.assembly_id, updated_at: now2 }).eq("id", run.id);
-    run.assembly_id = temp.assembly_id;
+    await sb.from(RUNS4).update({ assembly_id: temp.assembly_id, updated_at: now2 }).eq("id", run2.id);
+    run2.assembly_id = temp.assembly_id;
     Object.assign(routeMeta, temp.ledger_metadata && typeof temp.ledger_metadata === "object" ? temp.ledger_metadata : {}, {
       finish_destination: "delivery",
       floor1_temp_assembly_id: temp.assembly_id,
@@ -32016,9 +33507,9 @@ async function completeQuoteProductionOrder(sb, {
     const { registerQuoteOrderAwaitingDriver: registerQuoteOrderAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
     await registerQuoteOrderAwaitingDriver2(sb, {
       quoteId: qid,
-      assemblyId: run.assembly_id,
+      assemblyId: run2.assembly_id,
       qty: finishQty,
-      route: routingRow?.route || run.metadata?.route || "upholstery",
+      route: routingRow?.route || run2.metadata?.route || "upholstery",
       quoteNumber: quoteRow?.quote_number || null,
       now: now2,
       userId,
@@ -32026,7 +33517,7 @@ async function completeQuoteProductionOrder(sb, {
     });
   }
   let labelJobId = null;
-  const routeName = String(routingRow?.route || run.metadata?.route || "").toLowerCase();
+  const routeName = String(routingRow?.route || run2.metadata?.route || "").toLowerCase();
   const progressMap = routeMeta.line_progress && typeof routeMeta.line_progress === "object" ? routeMeta.line_progress : {};
   const hadLineSlices = Object.values(progressMap).some((entry) => Array.isArray(entry?.slices) && entry.slices.length);
   const skipLabelsForPaintingHandoff = skipDeliveryQueue && dest === "delivery";
@@ -32036,7 +33527,7 @@ async function completeQuoteProductionOrder(sb, {
       const sourceLines = (summaryLines || []).length ? summaryLines : metaLines;
       const labelLines = sourceLines.map((line) => {
         const unlabeled = quoteLineUnlabeledQty(line, routeMeta);
-        const qty = unlabeled > 0 ? unlabeled : String(routingRow?.route || run.metadata?.route || "").toLowerCase() === "carpentry" ? quoteLineOrderedQty(line) : 0;
+        const qty = unlabeled > 0 ? unlabeled : String(routingRow?.route || run2.metadata?.route || "").toLowerCase() === "carpentry" ? quoteLineOrderedQty(line) : 0;
         return { ...line, quantity: qty, qty };
       }).filter((line) => Math.max(0, Math.floor(Number(line.quantity) || 0)) > 0);
       if (labelLines.length) {
@@ -32072,7 +33563,7 @@ async function completeQuoteProductionOrder(sb, {
       console.warn("[completeQuoteProductionOrder] label print failed:", labelErr?.message || labelErr);
     }
   }
-  if ((routeName === "upholstery" || routeName === "carpentry") && !hadLineSlices) {
+  if ((routeName === "upholstery" || routeName === "carpentry" || routeName === "aluminum") && !hadLineSlices) {
     try {
       const alias = producedBy || await (async () => {
         const { resolveUpholsteryWhatsAppAlias: resolveUpholsteryWhatsAppAlias2 } = await Promise.resolve().then(() => (init_upholsteryProductionWhatsAppNotify(), upholsteryProductionWhatsAppNotify_exports));
@@ -32097,6 +33588,12 @@ async function completeQuoteProductionOrder(sb, {
           ...payload,
           orderSource: hassanOrderSourceFromMeta2(routeMeta)
         });
+      } else if (routeName === "aluminum") {
+        const { queueAluminumProductionWhatsApp: queueAluminumProductionWhatsApp2, hassanOrderSourceFromMeta: hassanOrderSourceFromMeta2 } = await Promise.resolve().then(() => (init_aluminumProductionWhatsAppNotify(), aluminumProductionWhatsAppNotify_exports));
+        queueAluminumProductionWhatsApp2({
+          ...payload,
+          orderSource: hassanOrderSourceFromMeta2(routeMeta)
+        });
       } else {
         const { queueUpholsteryProductionWhatsApp: queueUpholsteryProductionWhatsApp2, hassanOrderSourceFromMeta: hassanOrderSourceFromMeta2 } = await Promise.resolve().then(() => (init_upholsteryProductionWhatsAppNotify(), upholsteryProductionWhatsAppNotify_exports));
         queueUpholsteryProductionWhatsApp2({
@@ -32109,7 +33606,7 @@ async function completeQuoteProductionOrder(sb, {
     }
   }
   return {
-    run_id: run.id,
+    run_id: run2.id,
     completed_at: now2,
     deferred_delivery_queue: skipDeliveryQueue,
     finish_destination: dest,
@@ -32133,10 +33630,10 @@ async function reopenQuoteProductionOrder(sb, {
   }
   const { routing } = await loadQuoteBundle(sb, qid);
   if (!routing?.sent_to_production_at) throw new Error("Quote has not been sent to production");
-  const run = await findLatestQuoteOrderRun(sb, qid);
-  if (!run) throw new Error("No production run for this quote");
+  const run2 = await findLatestQuoteOrderRun(sb, qid);
+  if (!run2) throw new Error("No production run for this quote");
   const routingOpen = !routing.completed_at && !routing.metadata?.delivery_admin?.stage;
-  if (routingOpen && !run.completed_at) {
+  if (routingOpen && !run2.completed_at) {
     return { quote_id: qid, already_open: true };
   }
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -32165,11 +33662,11 @@ async function reopenQuoteProductionOrder(sb, {
     updated_at: now2
   }).eq("quote_id", qid);
   if (routeErr) throw new Error(routeErr.message || "Failed to reopen routing");
-  const runMeta = quoteRunMeta(run);
+  const runMeta = quoteRunMeta(run2);
   let accumulated = Math.max(0, Number(runMeta.accumulated_ms) || 0);
-  if (run.completed_at && run.started_at) {
-    const a = new Date(run.started_at).getTime();
-    const b = new Date(run.completed_at).getTime();
+  if (run2.completed_at && run2.started_at) {
+    const a = new Date(run2.started_at).getTime();
+    const b = new Date(run2.completed_at).getTime();
     if (Number.isFinite(a) && Number.isFinite(b) && b >= a) {
       accumulated = Math.max(accumulated, b - a);
     }
@@ -32184,11 +33681,11 @@ async function reopenQuoteProductionOrder(sb, {
       production_reopened_at: now2
     },
     updated_at: now2
-  }).eq("id", run.id);
+  }).eq("id", run2.id);
   if (runErr) throw new Error(runErr.message || "Failed to reopen production run");
   return {
     quote_id: qid,
-    run_id: run.id,
+    run_id: run2.id,
     reopened_at: now2,
     accumulated_ms: accumulated,
     delivery_admin_cleared: Boolean(prevAdmin)
@@ -32238,11 +33735,11 @@ async function scanQuoteProductionMaterial(sb, {
   if (!routing?.sent_to_production_at) throw new Error("Quote not sent to production");
   if (routing.route !== normalized) throw new Error("Route mismatch");
   if (routing.completed_at) throw new Error("Quote already completed");
-  let run = await findActiveQuoteRun2(sb, qid);
-  if (!run || run.completed_at) {
+  let run2 = await findActiveQuoteRun(sb, qid);
+  if (!run2 || run2.completed_at) {
     const started = await acceptQuoteProductionOrder(sb, { quoteId: qid, route: normalized, userId });
-    run = await findActiveQuoteRun2(sb, qid);
-    if (!run) throw new Error(started?.run_id ? "Run created but not found" : "Could not start run");
+    run2 = await findActiveQuoteRun(sb, qid);
+    if (!run2) throw new Error(started?.run_id ? "Run created but not found" : "Could not start run");
   }
   const materialAssemblyId = await resolveMaterialAssemblyFromScan(sb, scan);
   const usageRows = [];
@@ -32306,7 +33803,7 @@ async function scanQuoteProductionMaterial(sb, {
   for (const row of usageRows) {
     const { error: uErr } = await sb.from(USAGE2).insert({
       id: newUuid(),
-      run_id: run.id,
+      run_id: run2.id,
       material_assembly_id: row.material_assembly_id,
       warehouse_location_id: row.warehouse_location_id,
       quantity: row.quantity,
@@ -32316,7 +33813,7 @@ async function scanQuoteProductionMaterial(sb, {
     if (uErr) throw new Error(uErr.message || "Failed to record material usage");
   }
   return {
-    run_id: run.id,
+    run_id: run2.id,
     material_assembly_id: materialAssemblyId,
     lines: usageRows.length
   };
@@ -32337,6 +33834,7 @@ var init_quoteProductionRouting = __esm({
     init_quoteShowroomOrder();
     init_quoteProductionLineProgress();
     init_quoteSendOrderValidate();
+    init_quoteOrderCustomerContact();
     init_hassanOrderProductionSend();
     ROUTING3 = "quote_production_routing";
     RUNS4 = "carpentry_production_runs";
@@ -32471,6 +33969,8 @@ function mergeMaterialsByFamilySku(rows) {
       else locById.set(id, { ...loc });
     }
     prev.locations = [...locById.values()];
+    const packetSkus = new Set([...prev.packet_skus || [], ...row.packet_skus || []].filter(Boolean));
+    prev.packet_skus = [...packetSkus];
     if ((Number(row.quantity) || 0) > (Number(prev._canonicalQty) || 0)) {
       prev.assembly_id = row.assembly_id;
       prev.id = row.id;
@@ -32605,10 +34105,14 @@ async function listProductionStoreroomMaterials(sb, { includeFloor1Finished = fa
   }
   const floor1Id = String(WAREHOUSE_FACTORY_LOCATION_ID);
   const locIds = storeroomLocs.map((l) => String(l.id));
-  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, uomRows] = await Promise.all([
+  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, uomRows, { data: packets }] = await Promise.all([
     sb.from(ASSEMBLIES12).select("id, name, family_sku, metadata"),
     sb.from(ASSEMBLY_INVENTORY10).select("assembly_id, location_id, quantity").in("location_id", locIds),
-    listMaterialUoms(sb).catch(() => [])
+    listMaterialUoms(sb).catch(() => []),
+    sb.from("warehouse_packets").select("assembly_id, sku").then(
+      (r) => r && !r.error ? r : { data: [] },
+      () => ({ data: [] })
+    )
   ]);
   const uomLabelByCode = new Map((uomRows || []).map((r) => [String(r.code), String(r.label || r.code)]));
   if (aErr) throw new Error(aErr.message || "Failed to load materials");
@@ -32618,6 +34122,15 @@ async function listProductionStoreroomMaterials(sb, { includeFloor1Finished = fa
     const key = `${String(r.assembly_id)}:${String(r.location_id)}`;
     qtyByAidLoc.set(key, Math.max(0, Number(r.quantity) || 0));
   });
+  const packetSkusByAid = /* @__PURE__ */ new Map();
+  for (const pkt of packets || []) {
+    const aid = String(pkt?.assembly_id || "").trim();
+    const sku = String(pkt?.sku || "").trim();
+    if (!aid || !sku) continue;
+    const list = packetSkusByAid.get(aid) || [];
+    if (!list.includes(sku)) list.push(sku);
+    packetSkusByAid.set(aid, list);
+  }
   const byAid = /* @__PURE__ */ new Map();
   for (const asm of assemblies || []) {
     if (!asm?.id) continue;
@@ -32639,6 +34152,7 @@ async function listProductionStoreroomMaterials(sb, { includeFloor1Finished = fa
       assembly_id: aid,
       name: String(asm.name || aid).trim(),
       family_sku: String(asm.family_sku || "").trim(),
+      packet_skus: packetSkusByAid.get(aid) || [],
       uom: uomCode,
       uom_label: displayStoreroomMaterialUomLabel(uomCode, uomLabelByCode),
       quantity: totalQty,
@@ -32701,21 +34215,29 @@ async function listProductionStoreroomMaterials(sb, { includeFloor1Finished = fa
 async function resolveStoreroomMaterialFromScan(sb, scan) {
   const cleaned = String(scan || "").trim();
   if (!cleaned) throw new Error("Scan value required");
-  const keys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(cleaned));
-  const probeLower = cleaned.toLowerCase();
   const { data: assemblies, error } = await sb.from(ASSEMBLIES12).select("id, name, family_sku, metadata");
   if (error) throw new Error(error.message || "Failed to load catalog");
-  for (const row of assemblies || []) {
-    if (!row?.id) continue;
-    const sku = String(row.family_sku || "");
-    if (sku && sku.toLowerCase() === probeLower) return String(row.id);
-    const stored = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(sku));
-    for (const k of keys) {
-      if (k && stored.has(k)) return String(row.id);
-    }
-    const name = String(row.name || "").toLowerCase();
-    if (name.includes(probeLower)) return String(row.id);
+  const { data: packets } = await sb.from("warehouse_packets").select("assembly_id, sku").then(
+    (r) => r && !r.error ? r : { data: [] },
+    () => ({ data: [] })
+  );
+  const packetSkusByAid = /* @__PURE__ */ new Map();
+  for (const pkt of packets || []) {
+    const aid = String(pkt?.assembly_id || "").trim();
+    const sku = String(pkt?.sku || "").trim();
+    if (!aid || !sku) continue;
+    const list = packetSkusByAid.get(aid) || [];
+    if (!list.includes(sku)) list.push(sku);
+    packetSkusByAid.set(aid, list);
   }
+  const catalog = (assemblies || []).filter((row) => row?.id && isStoreroomMaterialAssembly2(row)).map((row) => ({
+    id: String(row.id),
+    name: String(row.name || ""),
+    family_sku: String(row.family_sku || ""),
+    packet_skus: packetSkusByAid.get(String(row.id)) || []
+  }));
+  const matched = matchWarehouseCatalogRowByScan(catalog, cleaned);
+  if (matched?.id) return String(matched.id);
   throw new Error("No storeroom material matches this scan");
 }
 async function loadJobRow(sb, kind, jobId) {
@@ -32762,7 +34284,9 @@ async function saveProductionJobMaterials(sb, {
   returnOrderId = null,
   productionRoute = null,
   materialLines = [],
-  preferredStoreroomLocationId = null
+  preferredStoreroomLocationId = null,
+  department = null,
+  user = null
 }) {
   const kind = String(jobKind || "").trim().toLowerCase();
   const quoteRoute = kind === "quote" ? normalizeProductionRoute(productionRoute) : "";
@@ -32861,7 +34385,10 @@ async function saveProductionJobMaterials(sb, {
           family_sku: String(lineMeta?.family_sku || "").trim(),
           uom_label: String(lineMeta?.uom_label || "").trim(),
           storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 1",
-          source: "floor1_finished"
+          source: "floor1_finished",
+          qty_before: have,
+          qty_after: have - delta,
+          event_id: newUuid()
         });
         continue;
       }
@@ -32879,7 +34406,10 @@ async function saveProductionJobMaterials(sb, {
           name: String(lineMeta?.name || "").trim(),
           family_sku: String(lineMeta?.family_sku || "").trim(),
           uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 2"
+          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 2",
+          qty_before: have,
+          qty_after: have - delta,
+          event_id: newUuid()
         });
         continue;
       }
@@ -32900,7 +34430,9 @@ async function saveProductionJobMaterials(sb, {
       }
       const moves = allocateAcrossWarehouses3(delta, byLoc, order);
       for (const move of moves) {
+        const before = Number(byLoc.get(move.warehouse_location_id) || 0);
         await adjustAssemblyInventory(sb, aid, move.warehouse_location_id, -move.quantity);
+        byLoc.set(move.warehouse_location_id, Math.max(0, before - move.quantity));
         usageRows.push({
           material_assembly_id: aid,
           warehouse_location_id: move.warehouse_location_id,
@@ -32909,7 +34441,10 @@ async function saveProductionJobMaterials(sb, {
           name: String(lineMeta?.name || "").trim(),
           family_sku: String(lineMeta?.family_sku || "").trim(),
           uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs)
+          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs),
+          qty_before: before,
+          qty_after: Math.max(0, before - move.quantity),
+          event_id: newUuid()
         });
       }
     } else {
@@ -32968,6 +34503,28 @@ async function saveProductionJobMaterials(sb, {
     await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
   } else {
     await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
+  }
+  try {
+    const { recordStoreroomScanOutEvents: recordStoreroomScanOutEvents2, normalizeScanOutDepartment: normalizeScanOutDepartment2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
+    const dept = normalizeScanOutDepartment2(
+      department || (kind === "quote" ? quoteRoute : kind),
+      kind === "quote" ? quoteRoute || "quote" : kind
+    );
+    const jobNumber = String(
+      entity?.job_number || entity?.document_number || meta.job_number || meta.production_job_number || jobId || ""
+    ).trim();
+    await recordStoreroomScanOutEvents2(sb, usageRows.filter((r) => r.quantity > 0), {
+      department: dept,
+      user,
+      job_id: jobId,
+      job_kind: kind,
+      job_number: jobNumber,
+      work_order: String(meta.work_order || meta.quote_number || "").trim() || null,
+      transaction_ref: `production-job-materials-save:${kind}:${jobId}`,
+      remarks: "Job materials scan-out"
+    });
+  } catch (err) {
+    console.warn("[storeroom-scan-out] job materials:", err?.message || err);
   }
   for (const loc of storeroomLocs) {
     await recomputeWarehouseLocationStockServer(sb, loc.id);
@@ -33590,7 +35147,17 @@ async function completeCarpentryCatalogManufacture(sb, {
       throw new Error("Storerooms not configured \u2014 run seedCarpentryWarehouseLocations.js");
     }
     materialUsageRows = await deductStoreroomBomMaterials(sb, bomMaterials, qty, storeroomLocs, {
-      preferredStoreroomLocationId
+      preferredStoreroomLocationId,
+      scanOut: {
+        department: "carpentry",
+        user_id: userId,
+        user_alias: producedBy,
+        job_id: carpentryJobId || null,
+        job_kind: "carpentry",
+        job_number: carpentryJobId || null,
+        transaction_ref: "carpentry_catalog_manufacture",
+        remarks: "Catalog manufacture BOM deduct"
+      }
     });
   }
   await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
@@ -33717,9 +35284,9 @@ async function listCarpentryFloorRunsEnriched(sb, { limit = 200 } = {}) {
     tableMissing: false,
     floor2_location_id: floor2LocationId || null,
     floor2Stock,
-    rows: (runs || []).map((run) => ({
-      ...run,
-      materials: usageByRun.get(String(run.id)) || []
+    rows: (runs || []).map((run2) => ({
+      ...run2,
+      materials: usageByRun.get(String(run2.id)) || []
     }))
   };
 }
@@ -33779,11 +35346,14 @@ async function addFloor2ProductToFloor1(sb, {
 async function addFloor1ProductToFloor2(sb, {
   assemblyId,
   productQty = 1,
-  userId = null
-}) {
+  userId = null,
+  ensureInventoryRow = false,
+  skipCarpentrySelect = false
+} = {}) {
   const productId = String(assemblyId || "").trim();
-  const qty = Math.max(1, Math.floor(Number(productQty) || 1));
+  const qty = Math.max(0, Math.floor(Number(productQty) || 0));
   if (!productId) throw new Error("assembly_id required");
+  if (qty < 1 && !ensureInventoryRow) throw new Error("product_qty required");
   const [{ data: assembly, error: aErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from(ASSEMBLIES14).select("id, name, family_sku, metadata, item_kind").eq("id", productId).maybeSingle(),
     sb.from(LOCATIONS7).select("id, name")
@@ -33794,7 +35364,7 @@ async function addFloor1ProductToFloor2(sb, {
   const floor2Loc = resolveWarehouseFloor2Location(locRows || []);
   const outputLocationId = floor2Loc?.id ? String(floor2Loc.id) : WAREHOUSE_FACTORY_LOCATION_ID;
   const prevMeta = parseCarpentryMeta(assembly);
-  if (!prevMeta.selected) {
+  if (!skipCarpentrySelect && !prevMeta.selected) {
     await sb.from(ASSEMBLIES14).update({
       metadata: {
         ...assembly.metadata || {},
@@ -33806,22 +35376,38 @@ async function addFloor1ProductToFloor2(sb, {
       updated_at: (/* @__PURE__ */ new Date()).toISOString()
     }).eq("id", productId);
   }
-  await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const runId = newUuid();
-  const { error: runErr } = await sb.from(RUNS6).insert({
-    id: runId,
-    source: "manual_floor1",
-    quote_id: null,
-    assembly_id: productId,
-    product_qty: qty,
-    started_at: now2,
-    completed_at: now2,
-    accepted_by: userId,
-    metadata: { channel: "warehouse_floor2_portal", manual_from_floor1: true },
-    created_at: now2
-  });
-  if (runErr) throw new Error(runErr.message || "Failed to save Floor 2 entry");
+  if (qty > 0) {
+    await adjustAssemblyInventory(sb, productId, outputLocationId, qty);
+  } else {
+    const { data: invRow, error: invReadErr } = await sb.from("warehouse_assembly_inventory").select("quantity").eq("assembly_id", productId).eq("location_id", outputLocationId).maybeSingle();
+    if (invReadErr) throw new Error(invReadErr.message || "Failed to read Floor 2 stock");
+    const current = Math.max(0, Math.floor(Number(invRow?.quantity) || 0));
+    const { error: upsertErr } = await sb.from("warehouse_assembly_inventory").upsert({
+      assembly_id: productId,
+      location_id: outputLocationId,
+      quantity: current,
+      updated_at: now2
+    }, { onConflict: "assembly_id,location_id" });
+    if (upsertErr) throw new Error(upsertErr.message || "Failed to save Floor 2 quantity");
+  }
+  let runId = null;
+  if (qty > 0) {
+    runId = newUuid();
+    const { error: runErr } = await sb.from(RUNS6).insert({
+      id: runId,
+      source: "manual_floor1",
+      quote_id: null,
+      assembly_id: productId,
+      product_qty: qty,
+      started_at: now2,
+      completed_at: now2,
+      accepted_by: userId,
+      metadata: { channel: "warehouse_floor2_portal", manual_from_floor1: true },
+      created_at: now2
+    });
+    if (runErr) throw new Error(runErr.message || "Failed to save Floor 2 entry");
+  }
   await recomputeWarehouseLocationStockServer(sb, outputLocationId);
   return {
     run_id: runId,
@@ -34081,12 +35667,12 @@ function resolveProductionPortalChannel(clientSource, explicit) {
 }
 function resolveFloor2SeedQuantity(body, initialQty = 0) {
   const raw = body?.floor2_quantity ?? body?.floor2_product_qty ?? body?.raw_wip_qty ?? body?.initial_quantity ?? body?.initialQuantity ?? initialQty;
-  return Math.max(1, Math.floor(Number(raw) || 0));
+  return Math.max(0, Math.floor(Number(raw) || 0));
 }
 async function creditCarpentryFloor2SeedIfNeeded(sb, assemblyId, seedQty, userId = null) {
   const id = String(assemblyId || "").trim();
   const targetQty = Math.max(0, Math.floor(Number(seedQty) || 0));
-  if (!id || targetQty < 1) return { credited: false, quantity: 0 };
+  if (!id) return { credited: false, quantity: 0 };
   const { requireWarehouseFloor2Location: requireWarehouseFloor2Location2 } = await Promise.resolve().then(() => (init_productionFloor1StockPolicy(), productionFloor1StockPolicy_exports));
   const { data: locRows, error: locErr } = await sb.from("locations").select("id, name");
   if (locErr) throw new Error(locErr.message || "Failed to load locations");
@@ -34094,15 +35680,24 @@ async function creditCarpentryFloor2SeedIfNeeded(sb, assemblyId, seedQty, userId
   const { data: inv, error: invErr } = await sb.from("warehouse_assembly_inventory").select("quantity").eq("assembly_id", id).eq("location_id", floor2Id).maybeSingle();
   if (invErr) throw new Error(invErr.message || "Failed to read Floor 2 stock");
   const current = Math.max(0, Math.floor(Number(inv?.quantity) || 0));
+  const { addFloor1ProductToFloor2: addFloor1ProductToFloor22 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+  if (!inv) {
+    await addFloor1ProductToFloor22(sb, {
+      assemblyId: id,
+      productQty: 0,
+      userId,
+      ensureInventoryRow: true
+    });
+  }
   if (current >= targetQty) {
     return { credited: false, quantity: current, floor2_location_id: floor2Id };
   }
-  const { addFloor1ProductToFloor2: addFloor1ProductToFloor22 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
   const delta = targetQty - current;
   await addFloor1ProductToFloor22(sb, {
     assemblyId: id,
     productQty: delta,
-    userId
+    userId,
+    ensureInventoryRow: true
   });
   return { credited: true, quantity: targetQty, floor2_location_id: floor2Id, floor2_product_qty: targetQty };
 }
@@ -34129,25 +35724,20 @@ async function autoSelectProductionPortalCatalog(sb, assemblyId, {
       await addFloor1ProductToFloor2(sb, {
         assemblyId: id,
         productQty: qty,
-        userId
+        userId,
+        ensureInventoryRow: true
       });
       floor2_added = true;
     } catch (err) {
       throw new Error(err?.message || "Failed to save Floor 2 quantity on the web portal.");
     }
-    if (clientSource === "carpentry_workshop_app") {
-      try {
-        const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
-        await addFloor2ProductToFloor12(sb, {
-          assemblyId: id,
-          productQty: qty,
-          userId,
-          ensureInventoryRow: true
-        });
-      } catch (mirrorErr) {
-        console.warn("[productionPortalAutoSelect] Floor 1 mirror failed:", mirrorErr?.message || mirrorErr);
-      }
-    }
+    const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+    await addFloor2ProductToFloor12(sb, {
+      assemblyId: id,
+      productQty: 0,
+      userId,
+      ensureInventoryRow: true
+    });
     return {
       applied: "carpentry",
       floor2_added,
@@ -34168,12 +35758,21 @@ async function autoSelectProductionPortalCatalog(sb, assemblyId, {
       await addFloor1ProductToFloor2(sb, {
         assemblyId: id,
         productQty: qty,
-        userId
+        userId,
+        ensureInventoryRow: true,
+        skipCarpentrySelect: true
       });
       floor2_added = true;
     } catch (err) {
       throw new Error(err?.message || "Failed to save Floor 2 quantity on the web portal.");
     }
+    const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+    await addFloor2ProductToFloor12(sb, {
+      assemblyId: id,
+      productQty: 0,
+      userId,
+      ensureInventoryRow: true
+    });
     return {
       applied: "upholstery",
       floor2_added,
@@ -34862,48 +36461,6 @@ var init_quoteFactoryOrderPdf = __esm({
   }
 });
 
-// src/utils/quoteOrderCustomerContact.js
-function trimStr(v) {
-  return String(v || "").trim();
-}
-function canonicalName(v) {
-  return trimStr(v).toLowerCase().replace(/\s+/g, " ");
-}
-async function firstPhoneByName(sb, table, name) {
-  const key = canonicalName(name);
-  if (!key) return "";
-  const { data: exact } = await sb.from(table).select("name, phone").eq("name", name).limit(20);
-  const exactHit = (exact || []).find((row) => trimStr(row?.phone));
-  if (exactHit) return trimStr(exactHit.phone);
-  const { data: listed } = await sb.from(table).select("name, phone").limit(800);
-  const fuzzy = (listed || []).find((row) => canonicalName(row?.name) === key && trimStr(row?.phone));
-  return fuzzy ? trimStr(fuzzy.phone) : "";
-}
-async function resolveQuoteOrderCustomerContact(sb, quoteRow, routingMeta = {}) {
-  const cid = trimStr(quoteRow?.customer_id);
-  let name = "";
-  let phone = "";
-  if (cid) {
-    const [{ data: cust }, { data: qc }] = await Promise.all([
-      sb.from("customers").select("name, phone").eq("id", cid).maybeSingle(),
-      sb.from("quote_customers").select("name, phone").eq("id", cid).maybeSingle()
-    ]);
-    name = trimStr(cust?.name || qc?.name);
-    phone = trimStr(cust?.phone) || trimStr(qc?.phone);
-  }
-  const meta = routingMeta && typeof routingMeta === "object" ? routingMeta : {};
-  if (!phone) phone = trimStr(meta.customer_phone || quoteRow?.customer_phone);
-  if (!name) name = trimStr(meta.customer_name || quoteRow?.customer_name);
-  if (!phone && name) {
-    phone = await firstPhoneByName(sb, "quote_customers", name) || await firstPhoneByName(sb, "customers", name);
-  }
-  return { name, phone };
-}
-var init_quoteOrderCustomerContact = __esm({
-  "src/utils/quoteOrderCustomerContact.js"() {
-  }
-});
-
 // server/lib/quoteFactoryOrderWhatsApp.js
 var quoteFactoryOrderWhatsApp_exports = {};
 __export(quoteFactoryOrderWhatsApp_exports, {
@@ -34984,6 +36541,7 @@ function computeProductionFlowStatus(department, job) {
     if (dept === "carpentry") return "In Carpentry";
     if (dept === "upholstery") return "In Upholstery";
     if (dept === "painting") return "In Painting";
+    if (dept === "aluminum") return "In Aluminum";
     return "In production";
   }
   if (status === "completed") {
@@ -35007,12 +36565,14 @@ var init_productionJobFlowStatus = __esm({
     DEPARTMENT_LABELS = Object.freeze({
       upholstery: "Upholstery",
       carpentry: "Carpentry",
-      painting: "Painting"
+      painting: "Painting",
+      aluminum: "Aluminum"
     });
     PRODUCTION_FLOW_STATUS_COLORS = Object.freeze({
       painting: "#7c3aed",
       carpentry: "#ea580c",
       upholstery: "#0d9488",
+      aluminum: "#0369a1",
       ready: "#16a34a",
       driver: "#d97706",
       delivered: "#16a34a",
@@ -35136,12 +36696,14 @@ var init_productionTrackingListUi = __esm({
       { value: "all", label: "All departments" },
       { value: "carpentry", label: "Carpentry" },
       { value: "upholstery", label: "Upholstery" },
-      { value: "painting", label: "Painting" }
+      { value: "painting", label: "Painting" },
+      { value: "aluminum", label: "Aluminum" }
     ]);
     PRODUCTION_TRACKING_DEPARTMENT_ORDER = Object.freeze([
       "carpentry",
       "upholstery",
-      "painting"
+      "painting",
+      "aluminum"
     ]);
     PRODUCTION_TRACKING_KINDS = Object.freeze([
       { value: "all", label: "All types" },
@@ -35172,7 +36734,7 @@ __export(productionJobsTracking_exports, {
 function normalizeDepartmentFilter(raw) {
   const d = String(raw || "").trim().toLowerCase();
   if (!d || d === "all") return null;
-  if (d === "upholstery" || d === "carpentry" || d === "painting") return d;
+  if (d === "upholstery" || d === "carpentry" || d === "painting" || d === "aluminum") return d;
   return null;
 }
 function computeElapsedMs3(job, nowMs = Date.now()) {
@@ -35193,7 +36755,7 @@ function deliveryAdminStage2(meta) {
   const admin5 = meta?.delivery_admin && typeof meta.delivery_admin === "object" ? meta.delivery_admin : {};
   return String(admin5.stage || "").trim().toLowerCase();
 }
-function quoteOrderFlowStatus(routing, run) {
+function quoteOrderFlowStatus(routing, run2) {
   const meta = routing?.metadata && typeof routing.metadata === "object" ? routing.metadata : {};
   const deptWord = productionDepartmentLabel(routing?.route);
   const stage = deliveryAdminStage2(meta);
@@ -35207,8 +36769,8 @@ function quoteOrderFlowStatus(routing, run) {
     }
     return "Production complete";
   }
-  if (routing?.accepted_at || run?.started_at) {
-    const runMeta = run?.metadata && typeof run.metadata === "object" ? run.metadata : {};
+  if (routing?.accepted_at || run2?.started_at) {
+    const runMeta = run2?.metadata && typeof run2.metadata === "object" ? run2.metadata : {};
     const paused = String(runMeta.timer_status || "").toLowerCase() === "paused" || Boolean(runMeta.paused_at) || String(meta.timer_status || "").toLowerCase() === "paused";
     if (paused) return `In ${deptWord} (paused)`;
     return `In ${deptWord}`;
@@ -35305,8 +36867,8 @@ async function listQuoteOrdersForTracking(sb) {
   for (const routing of routes || []) {
     const qid = String(routing.quote_id);
     const meta = routing.metadata && typeof routing.metadata === "object" ? routing.metadata : {};
-    const run = runByQuote.get(qid) || null;
-    const runMeta = run?.metadata && typeof run.metadata === "object" ? run.metadata : {};
+    const run2 = runByQuote.get(qid) || null;
+    const runMeta = run2?.metadata && typeof run2.metadata === "object" ? run2.metadata : {};
     const route = String(routing.route || "upholstery").toLowerCase();
     const lines = Array.isArray(meta.lines) ? meta.lines : [];
     const firstLine = lines[0] || {};
@@ -35318,11 +36880,11 @@ async function listQuoteOrdersForTracking(sb) {
     const showroom = meta.showroom_order === true;
     const customerName = showroom ? "" : String(meta.customer_name || "").trim();
     let timerStatus = "ready";
-    if (routing.completed_at || run?.completed_at) {
+    if (routing.completed_at || run2?.completed_at) {
       timerStatus = "completed";
-    } else if (run) {
+    } else if (run2) {
       if (runMeta.paused_at || String(runMeta.timer_status || "").toLowerCase() === "paused") timerStatus = "paused";
-      else if (run.started_at) timerStatus = "running";
+      else if (run2.started_at) timerStatus = "running";
     } else if (routing.accepted_at) {
       const paused = String(meta.timer_status || "").toLowerCase() === "paused" || Boolean(meta.paused_at);
       timerStatus = paused ? "paused" : "running";
@@ -35340,23 +36902,23 @@ async function listQuoteOrdersForTracking(sb) {
       customer_order: !showroom && (meta.customer_order === true || Boolean(customerName)),
       customer_name: customerName || null,
       customer_phone: showroom ? null : String(meta.customer_phone || "").trim() || null,
-      production_job_id: run?.id || null,
+      production_job_id: run2?.id || null,
       department: route,
       department_label: productionDepartmentLabel(route),
       product_name: productName,
       product_sku: "",
       product_qty: Math.max(1, Number(firstLine.quantity) || 1),
       timer_status: timerStatus,
-      flow_status: quoteOrderFlowStatus(routing, run),
+      flow_status: quoteOrderFlowStatus(routing, run2),
       accumulated_ms: accumulated,
-      elapsed_ms: run ? computeElapsedMs3({
+      elapsed_ms: run2 ? computeElapsedMs3({
         accumulated_ms: accumulated,
         status: timerStatus,
-        timer_started_at: run.started_at
+        timer_started_at: run2.started_at
       }) : 0,
-      timer_started_at: run?.started_at || null,
-      started_at: routing.accepted_at || run?.started_at || routing.sent_to_production_at,
-      completed_at: routing.completed_at || run?.completed_at || null,
+      timer_started_at: run2?.started_at || null,
+      started_at: routing.accepted_at || run2?.started_at || routing.sent_to_production_at,
+      completed_at: routing.completed_at || run2?.completed_at || null,
       pending_floor1_credit: Boolean(meta.pending_floor1_credit?.assembly_id) && meta.floor1_order_fulfillment !== true,
       floor1_awaiting_hassan: meta.floor1_awaiting_hassan === true && meta.floor1_order_fulfillment !== true,
       production_locked: meta.production_locked === true || Boolean(routing.completed_at),
@@ -35511,7 +37073,7 @@ async function listProductionJobsForTracking(sb, {
   const sorted = collapseProductionTrackingDisplayRows(sortProductionTrackingJobs(merged));
   return {
     jobs: sorted.slice(0, cap),
-    departments: ["upholstery", "carpentry", "painting"]
+    departments: ["upholstery", "carpentry", "painting", "aluminum"]
   };
 }
 var TABLES, DELIVERY_FLOW_RANK;
@@ -35574,15 +37136,14 @@ async function makeQrPng2(text, sizePx) {
   });
   return (0, import_sharp6.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
 }
-function dejavuSansFontPath2() {
-  return import_path3.default.join(process.cwd(), "node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf");
-}
 function rasterizeLabelSvg2(textSvg) {
+  const fontFile = dejavuSansFontPath();
+  const fontFiles = fontFile ? [fontFile] : [];
   const resvg = new import_resvg_js2.Resvg(textSvg, {
     fitTo: { mode: "width", value: W2 },
     font: {
-      fontFiles: [dejavuSansFontPath2()],
-      loadSystemFonts: false,
+      fontFiles,
+      loadSystemFonts: true,
       defaultFontFamily: "DejaVu Sans"
     }
   });
@@ -35708,13 +37269,13 @@ async function buildWarehouseStorageSaleLabelPngBase64(opts) {
   const buf = await buildWarehouseStorageSaleLabelPngBuffer(opts);
   return buf.toString("base64");
 }
-var import_resvg_js2, import_bwip_js2, import_path3, import_sharp6, PX_PER_MM2, W2, H2, BORDER2, LABEL_COL_MM2, ROW_FONT_PX2, COMPANY_FONT_PX2, STORAGE_SALE_LABEL_SAMPLE;
+var import_resvg_js2, import_bwip_js2, import_sharp6, PX_PER_MM2, W2, H2, BORDER2, LABEL_COL_MM2, ROW_FONT_PX2, COMPANY_FONT_PX2, STORAGE_SALE_LABEL_SAMPLE;
 var init_warehouseStorageSaleLabelImage = __esm({
   "server/lib/warehouseStorageSaleLabelImage.js"() {
     import_resvg_js2 = require("@resvg/resvg-js");
     import_bwip_js2 = __toESM(require("bwip-js"));
-    import_path3 = __toESM(require("path"));
     import_sharp6 = __toESM(require("sharp"));
+    init_dejavuSansFontPath();
     init_productPhotoBySku();
     init_warehouseProductionLabelLayout();
     init_warehouseProductionLabelCatTime();
@@ -36471,11 +38032,11 @@ async function duplicateFarmCatalogProduct(sb, { assemblyId }) {
   if (!aid) throw new Error("assembly_id is required.");
   const pending = farmDuplicateServerInFlight.get(aid);
   if (pending) return pending;
-  const run = duplicateFarmCatalogProductOnce(sb, aid).finally(() => {
+  const run2 = duplicateFarmCatalogProductOnce(sb, aid).finally(() => {
     farmDuplicateServerInFlight.delete(aid);
   });
-  farmDuplicateServerInFlight.set(aid, run);
-  return run;
+  farmDuplicateServerInFlight.set(aid, run2);
+  return run2;
 }
 async function duplicateFarmCatalogProductOnce(sb, aid) {
   const { data: source, error } = await sb.from("warehouse_assemblies").select("*").eq("id", aid).maybeSingle();
@@ -36538,7 +38099,10 @@ async function creditFarmStockFromDeliveryEntries(sb, entries, farmId) {
   for (const line of entries || []) {
     const meta = line.metadata || {};
     const aid = String(meta.assembly_id || "").trim();
-    const units = Math.max(0, Number(meta.units ?? line.quantity) || 0);
+    const units = Math.max(
+      0,
+      deliveryFinishedUnitsFromEntryMetadata(line, [], null) || Number(meta.units ?? line.quantity) || 0
+    );
     if (!aid || units < 1) continue;
     credited.set(aid, Math.max(credited.get(aid) || 0, units));
   }
@@ -36678,9 +38242,12 @@ async function submitFarmDeliverySimple(sb, body, user) {
   for (const line of lines) {
     const src = skuAssemblies.find((row) => String(row.id) === String(line.assembly_id));
     const sku = line.sku || src?.family_sku || "";
-    const have = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, floor2Id);
-    if (have < line.quantity) {
-      throw new Error(`Insufficient Floor 2 stock for ${line.name || line.assembly_id} (need ${line.quantity}, have ${have}).`);
+    const split = farmDeliveryBoxesAndPieces(src, line.quantity, skuAssemblies);
+    const need = split.pieces;
+    const haveStored = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, floor2Id);
+    const have = farmInventoryFinishedUnits(haveStored, split.unitsPerCarton);
+    if (have < need) {
+      throw new Error(`Insufficient Floor 2 stock for ${line.name || line.assembly_id} (need ${need}, have ${have}).`);
     }
   }
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -36688,12 +38255,15 @@ async function submitFarmDeliverySimple(sb, body, user) {
   let totalQty = 0;
   const printGroups = [];
   for (const line of lines) {
-    const { data: floor2Asm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, image_url, category_id").eq("id", line.assembly_id).maybeSingle();
+    const { data: floor2Asm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, image_url, category_id, units_per_carton").eq("id", line.assembly_id).maybeSingle();
+    const split = farmDeliveryBoxesAndPieces(floor2Asm, line.quantity, skuAssemblies);
+    const boxed = split.unitsPerCarton > 1;
+    const moveQty = boxed ? split.pieces : line.quantity;
     await debitMatchingSkuAtLocation(sb, {
       assemblies: skuAssemblies,
       sku: line.sku || floor2Asm?.family_sku,
       locationId: floor2Id,
-      quantity: line.quantity,
+      quantity: moveQty,
       preferAssemblyId: line.assembly_id,
       label: line.name || floor2Asm?.name
     });
@@ -36701,10 +38271,10 @@ async function submitFarmDeliverySimple(sb, body, user) {
       sourceAsm: floor2Asm,
       line,
       locationId: farmId,
-      quantity: line.quantity,
+      quantity: moveQty,
       farmCatalog: true
     });
-    totalQty += line.quantity;
+    totalQty += moveQty;
     const entryId = newUuid();
     entries.push({
       id: entryId,
@@ -36712,12 +38282,17 @@ async function submitFarmDeliverySimple(sb, body, user) {
       kind: "finished",
       name: line.name || farmAsm.name || line.assembly_id,
       sku: line.sku || farmAsm.family_sku || "",
-      quantity: line.quantity,
+      quantity: moveQty,
       metadata: farmFirestoreMetadata({
         assembly_id: farmAsm.id,
         source_assembly_id: line.assembly_id,
         finished_unit: true,
-        units: line.quantity,
+        units: moveQty,
+        ...boxed ? {
+          truck_boxes: split.boxes,
+          farm_boxes: split.boxes,
+          units_per_carton: split.unitsPerCarton
+        } : {},
         driver_checked: true,
         driver_checked_at: now2,
         received_at: now2,
@@ -37012,6 +38587,47 @@ function stripUndefinedDeep3(value) {
   }
   return value;
 }
+async function enqueueFarmSendWarehouseLabels(sb, {
+  destKey,
+  lines,
+  skuAssemblies,
+  dispatchedBy,
+  now: now2
+}) {
+  const { enqueueWarehouseProductionLabelJob: enqueueWarehouseProductionLabelJob2 } = await Promise.resolve().then(() => (init_productionLabelPrint(), productionLabelPrint_exports));
+  const banner = destKey === "floor2" ? "FLOOR 2" : destKey === "floor1" ? "FLOOR 1" : "FACTORY";
+  const source = destKey === "floor2" ? "farm_to_floor2" : destKey === "floor1" ? "farm_to_floor1" : "farm_to_factory";
+  const photoFloor = destKey === "floor2" ? "floor2" : "floor1";
+  const jobIds = [];
+  for (const line of lines) {
+    const asm = (skuAssemblies || []).find((row) => String(row.id) === String(line.assembly_id));
+    const sku = String(line.sku || asm?.family_sku || "").trim();
+    const name = String(line.name || asm?.name || sku).trim();
+    if (!sku || !name) continue;
+    const split = farmDeliveryBoxesAndPieces(asm || line, line.quantity, skuAssemblies);
+    const copies = split.unitsPerCarton > 1 ? Math.max(1, Math.floor(Number(split.boxes) || 0)) : Math.max(1, Math.floor(Number(split.pieces) || 0));
+    try {
+      const id = await enqueueWarehouseProductionLabelJob2(sb, {
+        name,
+        sku,
+        qty: copies,
+        printedBy: dispatchedBy || "Farm delivery",
+        source,
+        printedAt: now2,
+        destinationBanner: banner,
+        photoFloor,
+        boxUnitsPerCarton: split.unitsPerCarton > 1 ? split.unitsPerCarton : void 0,
+        dimLength: asm?.dim_length,
+        dimWidth: asm?.dim_width,
+        dimHeight: asm?.dim_height
+      });
+      if (id) jobIds.push(id);
+    } catch (labelErr) {
+      console.warn("[farmWarehouseDelivery] warehouse label failed:", destKey, labelErr?.message || labelErr);
+    }
+  }
+  return jobIds;
+}
 function farmFirestoreMetadata(meta, { kitweCredit = false } = {}) {
   const next = stripUndefinedDeep3(meta && typeof meta === "object" ? { ...meta } : {}) || {};
   delete next.kitwe_products_credit;
@@ -37076,7 +38692,7 @@ async function submitFarmReturnDelivery(sb, body, user) {
     const { data: routeAsm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, metadata, units_per_carton").eq("id", line.assembly_id).maybeSingle();
     const sku = line.sku || routeAsm?.family_sku || "";
     const split = farmDeliveryBoxesAndPieces(routeAsm, line.quantity, skuAssemblies);
-    const need = toKitwe ? split.pieces : line.quantity;
+    const need = split.pieces;
     const haveStored = await sumSkuQtyAtLocation(sb, skuAssemblies, sku, farmId);
     const have = farmInventoryFinishedUnits(haveStored, split.unitsPerCarton);
     if (have < need) {
@@ -37115,15 +38731,15 @@ async function submitFarmReturnDelivery(sb, body, user) {
     for (const line of lines) {
       const { data: farmAsm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, image_url, thumbnail_url, category_id, units_per_carton, dim_length, dim_width, dim_height").eq("id", line.assembly_id).maybeSingle();
       const split = farmDeliveryBoxesAndPieces(farmAsm, line.quantity, skuAssemblies);
-      const kitwePieces = toKitwe && split.unitsPerCarton > 1;
-      const moveQty = kitwePieces ? split.pieces : line.quantity;
+      const boxed = split.unitsPerCarton > 1;
+      const moveQty = boxed ? split.pieces : line.quantity;
       const haveStored = await sumSkuQtyAtLocation(
         sb,
         skuAssemblies,
         line.sku || farmAsm?.family_sku,
         farmId
       );
-      const storedAsBoxes = kitwePieces && haveStored > 0 && haveStored % split.unitsPerCarton !== 0;
+      const storedAsBoxes = boxed && haveStored > 0 && haveStored % split.unitsPerCarton !== 0;
       const debitQty = storedAsBoxes ? split.boxes : moveQty;
       const taken = await debitMatchingSkuAtLocation(sb, {
         assemblies: skuAssemblies,
@@ -37182,7 +38798,7 @@ async function submitFarmReturnDelivery(sb, body, user) {
       }
       totalQty += moveQty;
       const entryId = newUuid();
-      const kitweBoxMeta = kitwePieces ? {
+      const kitweBoxMeta = boxed ? {
         truck_boxes: split.boxes,
         farm_boxes: split.boxes,
         units_per_carton: split.unitsPerCarton
@@ -37267,28 +38883,14 @@ async function submitFarmReturnDelivery(sb, body, user) {
     await rollbackFarmReturnStock();
     throw new Error(farmReturnSubmitUserMessage(err));
   }
-  let labelJobIds = [];
-  if (toWarehouse) {
-    const { enqueueWarehouseProductionLabelJob: enqueueWarehouseProductionLabelJob2 } = await Promise.resolve().then(() => (init_productionLabelPrint(), productionLabelPrint_exports));
-    for (const line of lines) {
-      const sku = String(line.sku || "").trim();
-      const name = String(line.name || sku).trim();
-      if (!sku || !name) continue;
-      try {
-        const id = await enqueueWarehouseProductionLabelJob2(sb, {
-          name,
-          sku,
-          qty: line.quantity,
-          printedBy: dispatchedBy || "Farm delivery",
-          source: "farm_to_factory",
-          printedAt: now2
-        });
-        if (id) labelJobIds.push(id);
-      } catch (labelErr) {
-        console.warn("[farmWarehouseDelivery] Factory label failed:", labelErr?.message || labelErr);
-      }
-    }
-  }
+  const printWarehouseLabels = toWarehouse || toFloor1 || toFloor2;
+  const labelJobIds = printWarehouseLabels ? await enqueueFarmSendWarehouseLabels(sb, {
+    destKey,
+    lines,
+    skuAssemblies,
+    dispatchedBy,
+    now: now2
+  }) : [];
   return {
     session_id: sessionId,
     transfer_ref: session.delivery_number,
@@ -37302,7 +38904,7 @@ async function submitFarmReturnDelivery(sb, body, user) {
     document_kind: "farm_return",
     credit_destination: destKey,
     label_job_ids: labelJobIds,
-    labels_printed: toWarehouse
+    labels_printed: printWarehouseLabels
   };
 }
 async function adjustFarmStock(sb, { assemblyId, delta, quantity, locationId }) {
@@ -37351,6 +38953,7 @@ var init_farmWarehouseDelivery = __esm({
     init_farmBoxStock();
     init_ensureFarmWarehouseLocation();
     init_warehouseShowroomLocations();
+    init_warehouseDeliveryBoxUnits();
     init_carpentryWarehouses();
     init_farmBoardCatalogNumber();
     init_farmDeliveryRoutes();
@@ -38404,7 +40007,15 @@ async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
       sb,
       upholsteryMaterials,
       qty,
-      storeroomLocsForRecompute
+      storeroomLocsForRecompute,
+      {
+        scanOut: {
+          department: "upholstery",
+          job_kind: "upholstery",
+          transaction_ref: "upholstery_manufacture_bom",
+          remarks: "Upholstery manufacture BOM deduct"
+        }
+      }
     );
   }
   return { qty, materialUsageRows, storeroomLocsForRecompute };
@@ -39179,10 +40790,11 @@ function readCompletionConfirmText(body = {}) {
   ).trim();
 }
 function isValidCompletionConfirmText(text) {
-  return String(text || "").trim() === "OK";
+  return /^ok$/i.test(String(text || "").trim());
 }
-function assertProductionCompletionConfirmText(body) {
+function assertProductionCompletionConfirmText(body, { optional = false } = {}) {
   const text = readCompletionConfirmText(body);
+  if (!text && optional) return "";
   if (!isValidCompletionConfirmText(text)) {
     throw new Error("Type OK to confirm this completion.");
   }
@@ -39705,13 +41317,12 @@ function assertArabicTranslationsForPhrases2(phrases, serverMap = {}) {
     if (!raw) continue;
     if (phraseNeedsServerArabic(raw, serverMap)) failures.push(raw);
   }
-  if (failures.length) {
-    const err = new Error(
-      `Arabic translation is not ready yet (${failures.length} phrase(s)). Wait a few seconds and send the order again.`
+  if (!failures.length) return;
+  if (typeof console !== "undefined" && console.warn) {
+    console.warn(
+      `[factory-order-arabic] ${failures.length} phrase(s) still English`,
+      failures.slice(0, 8)
     );
-    err.code = "arabic_incomplete";
-    err.phrases = failures.slice(0, 8);
-    throw err;
   }
 }
 function collectFactoryOrderArabicCheckPhrases2(items = []) {
@@ -40122,6 +41733,541 @@ var init_warehouseSetPartialDelivery2 = __esm({
     init_warehouseReturnStock();
     init_warehouseDeliveryStock();
     init_warehouseLocationStockRecompute();
+  }
+});
+
+// src/utils/aluminumMeasurementCalc.js
+function normalizeMeasurementUnit(raw, fallback = "mm") {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "mm" || v === "cm" || v === "m") return v;
+  return fallback;
+}
+function toMillimeters(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error("Dimension must be a positive finite number.");
+  }
+  const u = normalizeMeasurementUnit(unit);
+  return n * UNIT_TO_MM[u];
+}
+function rectangleAreaM2(width, widthUnit, height, heightUnit) {
+  const widthMm = toMillimeters(width, widthUnit);
+  const heightMm = toMillimeters(height, heightUnit);
+  return widthMm * heightMm / 1e6;
+}
+function sectionTotalM2({
+  width,
+  widthUnit,
+  height,
+  heightUnit,
+  quantity = 1,
+  deductionAreaM2 = 0
+} = {}) {
+  const qty = Math.floor(Number(quantity) || 0);
+  if (!Number.isFinite(qty) || qty < 1) {
+    throw new Error("Section quantity must be a positive integer.");
+  }
+  const gross = rectangleAreaM2(width, widthUnit, height, heightUnit);
+  const deduct = Math.max(0, Number(deductionAreaM2) || 0);
+  const net = gross - deduct;
+  if (net < 0) throw new Error("Net area cannot be negative.");
+  return {
+    grossAreaM2: gross,
+    deductionAreaM2: deduct,
+    netAreaM2: net,
+    sectionTotalM2: net * qty,
+    quantity: qty
+  };
+}
+var UNIT_TO_MM, MEASUREMENT_UNITS;
+var init_aluminumMeasurementCalc = __esm({
+  "src/utils/aluminumMeasurementCalc.js"() {
+    UNIT_TO_MM = Object.freeze({ mm: 1, cm: 10, m: 1e3 });
+    MEASUREMENT_UNITS = Object.freeze(["mm", "cm", "m"]);
+  }
+});
+
+// src/utils/aluminumCatalogView.js
+function parseAluminumMeta(assembly) {
+  const meta = assembly?.metadata || {};
+  const aluminum = meta.aluminum && typeof meta.aluminum === "object" ? meta.aluminum : {};
+  return {
+    selected: aluminum.selected === true
+  };
+}
+function isAluminumCatalogSelected(assembly) {
+  return parseAluminumMeta(assembly).selected === true;
+}
+function aluminumCatalogSourceKind(assembly) {
+  if (isStoreroomMaterialAssembly(assembly)) return "storeroom";
+  return "warehouse";
+}
+function aluminumCatalogUom(assembly) {
+  if (isStoreroomMaterialAssembly(assembly)) {
+    return parseStoreroomMaterialMeta(assembly).default_uom || "unit";
+  }
+  return assembly?.units_per_carton ? "carton" : "unit";
+}
+function aluminumCatalogImageUrl(assembly) {
+  return String(
+    assembly?.image_url || assembly?.thumbnail_url || assembly?.cover_image_url || assembly?.photo_url || ""
+  ).trim();
+}
+function qtyForAluminumAssembly(assembly, inventory, locations) {
+  const locs = resolveProductionPortalLocations(locations || []);
+  const allowed = new Set([
+    WAREHOUSE_FACTORY_LOCATION_ID,
+    locs.floor1LocationId,
+    locs.floor2LocationId,
+    ...locs.storeroomLocationIds || []
+  ].filter(Boolean).map(String));
+  const aid = String(assembly?.id || "");
+  let sum = 0;
+  for (const row of inventory || []) {
+    if (String(row.assembly_id) !== aid) continue;
+    if (!allowed.has(String(row.location_id))) continue;
+    const q = Number(row.quantity) || 0;
+    if (q > 0) sum += q;
+  }
+  return sum;
+}
+var init_aluminumCatalogView = __esm({
+  "src/utils/aluminumCatalogView.js"() {
+    init_warehouseCatalogHierarchy();
+    init_warehouseCatalogProductCompleteness();
+    init_productionPortalCatalog();
+    init_warehouseShowroomLocations();
+  }
+});
+
+// server/lib/aluminumJobCompletionNumber.js
+function formatAluminumJobDocumentNumber(seq) {
+  const n = Math.max(1, Number(seq) || 1);
+  return `${PREFIX7}${String(n).padStart(10, "0")}`;
+}
+async function allocateAluminumJobDocumentNumber() {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  return db.runTransaction(async (tx) => {
+    const seqRef = db.collection("_sequences").doc(SEQ_DOC6);
+    const seqSnap = await tx.get(seqRef);
+    let value = 0;
+    if (seqSnap.exists) {
+      value = Number(seqSnap.data()?.value);
+      if (!Number.isFinite(value)) value = 0;
+    }
+    const next = value + 1;
+    tx.set(seqRef, { value: next, updated_at: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
+    return formatAluminumJobDocumentNumber(next);
+  });
+}
+var SEQ_DOC6, PREFIX7;
+var init_aluminumJobCompletionNumber = __esm({
+  "server/lib/aluminumJobCompletionNumber.js"() {
+    init_firestoreDb();
+    SEQ_DOC6 = "aluminum_job_completion_number";
+    PREFIX7 = "WALM";
+  }
+});
+
+// server/lib/aluminumWorkshopOps.js
+var aluminumWorkshopOps_exports = {};
+__export(aluminumWorkshopOps_exports, {
+  completeAluminumQuoteWithAck: () => completeAluminumQuoteWithAck,
+  getAluminumMeasurementSession: () => getAluminumMeasurementSession,
+  listAluminumMeasurementSessions: () => listAluminumMeasurementSessions,
+  listAluminumWarehouseStock: () => listAluminumWarehouseStock,
+  submitAluminumMeasurementSession: () => submitAluminumMeasurementSession,
+  uploadAluminumMeasurementPhoto: () => uploadAluminumMeasurementPhoto,
+  upsertAluminumMeasurementSession: () => upsertAluminumMeasurementSession
+});
+function stripPrices(row) {
+  if (!row || typeof row !== "object") return row;
+  const out = {};
+  for (const [k, v] of Object.entries(row)) {
+    if (PRICE_KEYS.has(String(k).toLowerCase())) continue;
+    if (k === "metadata" && v && typeof v === "object") {
+      const meta = { ...v };
+      PRICE_KEYS.forEach((pk) => {
+        delete meta[pk];
+      });
+      out.metadata = meta;
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+function qtyFromAssembly(row) {
+  const n = Number(row?.warehouse_qty ?? row?.qty_on_hand ?? row?.quantity ?? row?.packet_count ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+async function listAluminumWarehouseStock(sb) {
+  const catalog = await fetchCatalogForMobile(sb, { packetLoad: "linked", includeColors: false });
+  const assemblies = catalog.assemblies || catalog.products || [];
+  const selected = assemblies.filter((row) => isAluminumCatalogSelected(row));
+  const inventory = catalog.assemblyInventory || catalog.inventory || [];
+  const locations = catalog.locations || [];
+  const items = selected.map((row) => {
+    const clean2 = stripPrices(row);
+    const qty = qtyForAluminumAssembly(clean2, inventory, locations);
+    const fallback = qtyFromAssembly(clean2);
+    return {
+      id: clean2.id,
+      name: clean2.name || clean2.turkish_name || "\u2014",
+      sku: clean2.family_sku || clean2.sku || "",
+      image_url: aluminumCatalogImageUrl(clean2),
+      qty: qty > 0 ? qty : fallback,
+      uom: aluminumCatalogUom(clean2),
+      source_kind: aluminumCatalogSourceKind(clean2),
+      location_id: WAREHOUSE_FACTORY_LOCATION_ID
+    };
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  return { items, location_id: WAREHOUSE_FACTORY_LOCATION_ID };
+}
+function sanitizeMeasurementImages(images) {
+  return (images || []).map((img) => {
+    const url = String(img?.url || img?.originalImageReference || "").trim();
+    const isRemote = /^https?:\/\//i.test(url);
+    return {
+      id: img?.id || img?.image_id,
+      url: isRemote ? url : "",
+      originalImageReference: isRemote ? url : "",
+      annotations: Array.isArray(img?.annotations) ? img.annotations : [],
+      quantity: Math.max(1, Number(img?.quantity) || 1)
+    };
+  }).filter((img) => img.url);
+}
+async function uploadAluminumMeasurementPhoto(user, body) {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  const sessionId = String(body.id || body.session_id || body.sessionId || "").trim();
+  if (!sessionId) throw new Error("session_id required");
+  const imageBase64 = String(body.image_base64 || body.imageBase64 || "").trim();
+  if (!imageBase64) throw new Error("Photo is required.");
+  if (imageBase64.length > 32e5) {
+    throw new Error("Photo is too large. Retake closer to the opening.");
+  }
+  const ref2 = db.collection(SESSIONS).doc(sessionId);
+  const snap = await ref2.get();
+  if (!snap.exists) throw new Error("Measurement session not found.");
+  if (snap.data()?.status === "submitted") throw new Error("Measurement session already submitted.");
+  const { jpegBufferFromCatalogDirectUpload: jpegBufferFromCatalogDirectUpload2 } = await Promise.resolve().then(() => (init_catalogDirectPhotoUpload(), catalogDirectPhotoUpload_exports));
+  const { firebaseStoragePublicUrl: firebaseStoragePublicUrl2, uploadBufferToFirebaseStorage: uploadBufferToFirebaseStorage2 } = await Promise.resolve().then(() => (init_firebaseStorage(), firebaseStorage_exports));
+  const jpeg = await jpegBufferFromCatalogDirectUpload2(imageBase64);
+  const imageId = newUuid();
+  const objectPath = `aluminum-measurements/${sessionId}/${imageId}.jpg`;
+  await uploadBufferToFirebaseStorage2({
+    bucketFolder: "productimages",
+    objectPath,
+    buffer: jpeg,
+    contentType: "image/jpeg",
+    cacheControl: "86400"
+  });
+  const publicUrl = firebaseStoragePublicUrl2("productimages", objectPath);
+  if (!publicUrl) throw new Error("Failed to resolve public image URL.");
+  return { image_id: imageId, image_url: publicUrl, session_id: sessionId };
+}
+function recalcSession(session) {
+  const sections = Array.isArray(session.sections) ? session.sections : [];
+  const computed = sections.map((sec) => {
+    const row = sectionTotalM2({
+      width: sec.width,
+      widthUnit: sec.width_unit || sec.widthUnit,
+      height: sec.height,
+      heightUnit: sec.height_unit || sec.heightUnit,
+      quantity: sec.quantity,
+      deductionAreaM2: sec.deduction_area_m2 || sec.deductionAreaM2 || 0
+    });
+    return {
+      ...sec,
+      shape: "RECTANGLE",
+      gross_area_m2: row.grossAreaM2,
+      deduction_area_m2: row.deductionAreaM2,
+      net_area_m2: row.netAreaM2,
+      section_total_m2: row.sectionTotalM2,
+      quantity: row.quantity
+    };
+  });
+  return {
+    ...session,
+    sections: computed,
+    total_area_m2: computed.reduce((sum, s) => sum + Number(s.section_total_m2 || 0), 0)
+  };
+}
+async function upsertAluminumMeasurementSession(user, body) {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  const id = String(body.id || body.session_id || "").trim() || newUuid();
+  const ref2 = db.collection(SESSIONS).doc(id);
+  const existing = await ref2.get();
+  if (existing.exists && existing.data()?.status === "submitted") {
+    throw new Error("Measurement session already submitted.");
+  }
+  const record = await getLoginAccessRecord(user?.id).catch(() => null);
+  const alias = record?.mobile_display_name || record?.display_name || user?.full_name || user?.email || "";
+  const draft = recalcSession({
+    id,
+    title: String(body.title || body.project_reference || body.projectReference || "").trim() || "Measurements",
+    project_reference: String(body.project_reference || body.projectReference || body.title || "").trim(),
+    notes: String(body.notes != null ? body.notes : (existing.exists ? existing.data()?.notes : "") || "").slice(0, 8e3),
+    quote_id: String(body.quote_id || body.quoteId || "").trim(),
+    order_reference: String(body.order_reference || "").trim(),
+    images: sanitizeMeasurementImages(Array.isArray(body.images) ? body.images : []),
+    sections: Array.isArray(body.sections) ? body.sections : [],
+    workshop: String(body.workshop || (existing.exists ? existing.data()?.workshop : "") || "aluminum").toLowerCase() === "carpentry" ? "carpentry" : "aluminum",
+    status: "draft",
+    created_by_user_id: user?.id || user?.uid || null,
+    created_by_alias: alias,
+    created_at: existing.exists ? existing.data()?.created_at : (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  });
+  await ref2.set(draft, { merge: true });
+  return { session: draft };
+}
+async function submitAluminumMeasurementSession(user, body) {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  const id = String(body.id || body.session_id || "").trim();
+  if (!id) throw new Error("session_id required");
+  const ref2 = db.collection(SESSIONS).doc(id);
+  const snap = await ref2.get();
+  if (!snap.exists) throw new Error("Measurement session not found.");
+  const current = snap.data() || {};
+  if (current.status === "submitted") {
+    return { session: current, already_submitted: true };
+  }
+  const merged = recalcSession({
+    ...current,
+    notes: body.notes != null ? String(body.notes).slice(0, 8e3) : current.notes,
+    images: Array.isArray(body.images) ? sanitizeMeasurementImages(body.images) : current.images,
+    sections: Array.isArray(body.sections) ? body.sections : current.sections
+  });
+  if (!merged.sections.length) throw new Error("Add at least one measured section.");
+  if (!(merged.images || []).length) throw new Error("Add at least one photograph.");
+  const submitted = {
+    ...merged,
+    status: "submitted",
+    submitted_at: (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  await ref2.set(submitted, { merge: true });
+  return { session: submitted };
+}
+async function listAluminumMeasurementSessions({ submittedOnly = true, limit = 100 } = {}) {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  let query3 = db.collection(SESSIONS);
+  if (submittedOnly) query3 = query3.where("status", "==", "submitted");
+  const snap = await query3.limit(Math.min(300, Math.max(1, Number(limit) || 100))).get();
+  const rows = [];
+  snap.forEach((doc2) => rows.push({ id: doc2.id, ...doc2.data() }));
+  rows.sort((a, b) => String(b.submitted_at || b.created_at || "").localeCompare(String(a.submitted_at || a.created_at || "")));
+  return { sessions: rows };
+}
+async function getAluminumMeasurementSession(id) {
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  const snap = await db.collection(SESSIONS).doc(String(id || "").trim()).get();
+  if (!snap.exists) throw new Error("Measurement session not found.");
+  return { session: { id: snap.id, ...snap.data() } };
+}
+async function completeAluminumQuoteWithAck(sb, {
+  quoteId,
+  user,
+  customerFullName,
+  customerPhone,
+  signaturePngBase64,
+  producedBy = ""
+} = {}) {
+  const qid = String(quoteId || "").trim();
+  if (!qid) throw new Error("quote_id required");
+  const name = String(customerFullName || "").trim();
+  const phone = String(customerPhone || "").trim();
+  const sig = String(signaturePngBase64 || "").trim();
+  if (!name) throw new Error("Customer full name is required.");
+  if (!phone) throw new Error("Customer phone number is required.");
+  if (!sig || sig.length < 80) throw new Error("Customer signature is required.");
+  const db = getFirestore();
+  if (!db) throw new Error("Firebase admin not configured");
+  const existingSnap = await db.collection(COMPLETIONS).where("quote_id", "==", qid).limit(1).get();
+  let walm = "";
+  let already = false;
+  if (!existingSnap.empty) {
+    already = true;
+    walm = String(existingSnap.docs[0].data()?.walm_number || "");
+  }
+  const { completeQuoteProductionOrder: completeQuoteProductionOrder2 } = await Promise.resolve().then(() => (init_quoteProductionRouting(), quoteProductionRouting_exports));
+  const result = await completeQuoteProductionOrder2(sb, {
+    quoteId: qid,
+    userId: user?.id || user?.uid,
+    producedBy,
+    destination: "delivery"
+  });
+  if (!walm) {
+    walm = await allocateAluminumJobDocumentNumber();
+  }
+  const { data: quoteRow } = await sb.from("quotations").select("id, quote_number").eq("id", qid).maybeSingle();
+  const { data: routingRow } = await sb.from("quote_production_routing").select("metadata, route").eq("quote_id", qid).maybeSingle();
+  const lines = Array.isArray(routingRow?.metadata?.lines) ? routingRow.metadata.lines : [];
+  const pdfBase64 = await buildAluminumCompletionPdfBase64({
+    walm,
+    quoteNumber: quoteRow?.quote_number || "",
+    customerName: name,
+    customerPhone: phone,
+    generatedBy: producedBy,
+    lines,
+    signaturePngBase64: sig,
+    completedAt: result.completed_at || (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const completion = {
+    quote_id: qid,
+    walm_number: walm,
+    customer_full_name: name,
+    customer_phone: phone,
+    signature_png_base64: sig.slice(0, 9e5),
+    generated_by_alias: producedBy,
+    generated_by_user_id: user?.id || user?.uid || null,
+    pdf_base64: pdfBase64,
+    created_at: (/* @__PURE__ */ new Date()).toISOString(),
+    already_completed: already || result.already_completed === true
+  };
+  await db.collection(COMPLETIONS).doc(walm).set(completion, { merge: true });
+  try {
+    const { deliverFactoryOrderGroupMessage: deliverFactoryOrderGroupMessage2 } = await Promise.resolve().then(() => (init_notify(), notify_exports));
+    await deliverFactoryOrderGroupMessage2({
+      message: `INFINITY HOME
+Aluminum production order
+Document: ${walm}
+Quote: ${quoteRow?.quote_number || qid}
+Customer: ${name}`,
+      pdfBase64,
+      pdfFilename: `${walm}.pdf`,
+      route: "aluminum",
+      quote_id: qid,
+      targetKinds: ["productionAluminum"],
+      skipIllustration: true
+    });
+  } catch (waErr) {
+    console.warn("[aluminum-complete] WhatsApp PDF failed:", waErr?.message || waErr);
+  }
+  return {
+    ...result,
+    walm_number: walm,
+    pdf_filename: `${walm}.pdf`
+  };
+}
+async function buildAluminumCompletionPdfBase64({
+  walm,
+  quoteNumber,
+  customerName,
+  customerPhone,
+  generatedBy,
+  lines,
+  signaturePngBase64,
+  completedAt
+}) {
+  const { jsPDF: jsPDF5 } = await import("jspdf");
+  const doc2 = new jsPDF5("p", "mm", "a4");
+  let y = 18;
+  doc2.setFont("helvetica", "bold");
+  doc2.setFontSize(16);
+  doc2.text("ALUMINUM JOB COMPLETION", 105, y, { align: "center" });
+  y += 10;
+  doc2.setFontSize(11);
+  doc2.setFont("helvetica", "normal");
+  doc2.text("From: Aluminum Department", 20, y);
+  y += 6;
+  doc2.text(`To: ${customerName}`, 20, y);
+  y += 10;
+  doc2.text(`Document Reference: ${walm}`, 20, y);
+  y += 6;
+  doc2.text(`Order Reference: ${quoteNumber || "\u2014"}`, 20, y);
+  y += 6;
+  doc2.text(`Completion Date: ${String(completedAt || "").slice(0, 10)}`, 20, y);
+  y += 10;
+  doc2.setFont("helvetica", "bold");
+  doc2.text("CUSTOMER INFORMATION", 20, y);
+  y += 6;
+  doc2.setFont("helvetica", "normal");
+  doc2.text(`Customer Name: ${customerName}`, 20, y);
+  y += 6;
+  doc2.text(`Phone Number: ${customerPhone}`, 20, y);
+  y += 10;
+  doc2.setFont("helvetica", "bold");
+  doc2.text("DEPARTMENT INFORMATION", 20, y);
+  y += 6;
+  doc2.setFont("helvetica", "normal");
+  doc2.text("Department: Aluminum Department", 20, y);
+  y += 6;
+  doc2.text(`Generated By: ${generatedBy || "\u2014"}`, 20, y);
+  y += 10;
+  doc2.setFont("helvetica", "bold");
+  doc2.text("COMPLETED WORK", 20, y);
+  y += 6;
+  doc2.setFont("helvetica", "normal");
+  const items = (lines || []).slice(0, 20);
+  if (!items.length) {
+    doc2.text("See original aluminum order.", 20, y);
+    y += 6;
+  }
+  items.forEach((line, idx) => {
+    const nm = String(line.name || line.product_name || "Item").trim();
+    const qty = Math.max(1, Math.floor(Number(line.quantity || line.qty) || 1));
+    doc2.text(`${idx + 1}. ${nm}    Quantity: ${qty}`, 20, y);
+    y += 6;
+    if (y > 250) {
+      doc2.addPage();
+      y = 20;
+    }
+  });
+  y += 6;
+  doc2.setFont("helvetica", "bold");
+  doc2.text("CUSTOMER ACKNOWLEDGMENT", 20, y);
+  y += 6;
+  doc2.setFont("helvetica", "normal");
+  doc2.text("I acknowledge that the work described above has been completed.", 20, y);
+  y += 8;
+  doc2.text(`Customer Name: ${customerName}`, 20, y);
+  y += 8;
+  const raw = String(signaturePngBase64 || "");
+  const dataUri = raw.startsWith("data:") ? raw : `data:image/png;base64,${raw}`;
+  try {
+    doc2.addImage(dataUri, "PNG", 20, y, 70, 28);
+    y += 32;
+  } catch {
+    doc2.text("[Signature on file]", 20, y);
+    y += 8;
+  }
+  doc2.text(`Date: ${String(completedAt || "").slice(0, 10)}`, 20, y);
+  const b64 = doc2.output("datauristring").split(",")[1] || "";
+  return b64;
+}
+var SESSIONS, COMPLETIONS, PRICE_KEYS;
+var init_aluminumWorkshopOps = __esm({
+  "server/lib/aluminumWorkshopOps.js"() {
+    init_firestoreDb();
+    init_uuid();
+    init_aluminumMeasurementCalc();
+    init_warehouseCatalogMobile();
+    init_warehouseShowroomLocations();
+    init_aluminumCatalogView();
+    init_aluminumJobCompletionNumber();
+    init_loginAccess();
+    SESSIONS = "aluminum_measurement_sessions";
+    COMPLETIONS = "aluminum_job_completions";
+    PRICE_KEYS = /* @__PURE__ */ new Set([
+      "price",
+      "cost",
+      "cost_price",
+      "sell_price",
+      "selling_price",
+      "purchase_price",
+      "unit_price",
+      "wholesale_price",
+      "margin",
+      "vat"
+    ]);
   }
 });
 
@@ -41013,7 +43159,7 @@ init_productionItemName();
 async function suggestUniqueProductionBaseName(isNameTaken, preset = "", isBaseTaken = null) {
   const p = String(preset || "").trim();
   const tryBases = [];
-  for (let i = 0; i < 40; i += 1) {
+  for (let i = 0; i < 80; i += 1) {
     tryBases.push(pickRandomProductionBaseName());
   }
   for (const base of tryBases) {
@@ -41281,8 +43427,8 @@ init_storageImageUrl();
 // server/lib/warehouseProductionLabelImage.js
 var import_resvg_js = require("@resvg/resvg-js");
 var import_bwip_js = __toESM(require("bwip-js"));
-var import_path2 = __toESM(require("path"));
 var import_sharp5 = __toESM(require("sharp"));
+init_dejavuSansFontPath();
 init_productPhotoBySku();
 init_warehouseProductionLabelLayout();
 init_zebraProductionLabelZpl();
@@ -41401,15 +43547,14 @@ async function makeQrPng(text, sizePx) {
   });
   return (0, import_sharp5.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
 }
-function dejavuSansFontPath() {
-  return import_path2.default.join(process.cwd(), "node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf");
-}
 function rasterizeLabelSvg(textSvg) {
+  const fontFile = dejavuSansFontPath();
+  const fontFiles = fontFile ? [fontFile] : [];
   const resvg = new import_resvg_js.Resvg(textSvg, {
     fitTo: { mode: "width", value: W },
     font: {
-      fontFiles: [dejavuSansFontPath()],
-      loadSystemFonts: false,
+      fontFiles,
+      loadSystemFonts: true,
       defaultFontFamily: "DejaVu Sans"
     }
   });
@@ -41734,7 +43879,7 @@ async function runPendingPortalSetup(sb, body, user, assembly) {
   const initialQty = Math.max(0, Math.floor(
     Number(pending.initial_quantity ?? pending.initialQuantity ?? pending.floor2_product_qty) || 0
   ));
-  const floor2SeedForPortal = Math.max(floor2SeedQty, initialQty, 1);
+  const floor2SeedForPortal = Math.max(floor2SeedQty, initialQty, 0);
   if (warehouseLocationId && initialQty > 0 && resolvedPortalCatalog !== "carpentry" && resolvedPortalCatalog !== "upholstery") {
     await upsertFinishedAssemblyInventoryQuantity(sb, {
       assemblyId,
@@ -42213,6 +44358,15 @@ async function assertPaintingWorkshopUser(user) {
   err.status = 403;
   throw err;
 }
+async function assertAluminumWorkshopUser(user) {
+  const grant = await mobileAccessGrantForUser(user);
+  if (evaluateAluminumWorkshopAppAccess(grant, user?.email)) {
+    return grant;
+  }
+  const err = new Error("You do not have access to the aluminum workshop app.");
+  err.status = 403;
+  throw err;
+}
 async function assertWarehouseLabelPrintUser(user) {
   if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
     return;
@@ -42273,6 +44427,15 @@ async function opPaintingAccessSelf(user) {
     grant
   };
 }
+async function opAluminumAccessSelf(user) {
+  const grant = await mobileAccessGrantForUser(user);
+  const record = await getLoginAccessRecord(user?.id);
+  return {
+    allowed: evaluateAluminumWorkshopAppAccess(grant, user?.email),
+    display_name: record?.mobile_display_name || record?.display_name || user?.full_name || user?.email || null,
+    grant
+  };
+}
 async function opDeliveryAccessSelf(user) {
   const grant = await mobileAccessGrantForUser(user);
   const record = await getLoginAccessRecord(user?.id);
@@ -42284,8 +44447,8 @@ async function opDeliveryAccessSelf(user) {
 }
 async function opOrdersAccessSelf2(user) {
   const grant = await mobileAccessGrantForUser(user);
-  const { opOrdersAccessSelf: run } = await Promise.resolve().then(() => (init_ordersAppMobile(), ordersAppMobile_exports));
-  return run(user, grant);
+  const { opOrdersAccessSelf: run2 } = await Promise.resolve().then(() => (init_ordersAppMobile(), ordersAppMobile_exports));
+  return run2(user, grant);
 }
 async function withOrdersApp(user, fn) {
   const grant = await mobileAccessGrantForUser(user);
@@ -42572,9 +44735,11 @@ async function opCatalogFloor2StockIncrease(body, user, { carpentryWorkshop = fa
     quantity: nextQty
   });
 }
-async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = false } = {}) {
+async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = false, upholsteryWorkshop = false } = {}) {
   if (carpentryWorkshop) {
     await assertCarpentryWorkshopUser(user);
+  } else if (upholsteryWorkshop) {
+    await assertProductionKioskUser2(user);
   } else {
     const grant = await assertCatalogScreenViewUser(user, "warehouse_floor_2");
     if (!isWarehouseFloor2CreateProductAllowed(grant, user?.email) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
@@ -42619,7 +44784,13 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
   const imageBase64 = String(body.image_base64 || body.imageBase64 || "").trim();
   const deferProductPhoto = body.defer_product_photo === true || body.deferProductPhoto === true;
   const deferPortalSetup = deferProductPhoto && !imageBase64 && carpentryWorkshop;
-  await saveCarpentryProductSelection2(sb, assemblyId, true);
+  if (upholsteryWorkshop) {
+    const { saveUpholsteryProductSelection: saveUpholsteryProductSelection2, saveUpholsteryRawAssemblyLink: saveUpholsteryRawAssemblyLink2 } = await Promise.resolve().then(() => (init_upholsteryCatalog(), upholsteryCatalog_exports));
+    await saveUpholsteryProductSelection2(sb, assemblyId, true);
+    await saveUpholsteryRawAssemblyLink2(sb, assemblyId, assemblyId);
+  } else {
+    await saveCarpentryProductSelection2(sb, assemblyId, true);
+  }
   if (imageBase64) {
     const { saveAssemblyFloor2WipPhotoFromBase64: saveAssemblyFloor2WipPhotoFromBase642 } = await Promise.resolve().then(() => (init_assemblyFloor2WipPhoto(), assemblyFloor2WipPhoto_exports));
     const wipResult = await saveAssemblyFloor2WipPhotoFromBase642(sb, {
@@ -42641,14 +44812,14 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
     const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
     await addFloor2ProductToFloor12(sb, {
       assemblyId,
-      productQty: initialQty,
+      productQty: 0,
       userId: user?.id || user?.uid || null,
       ensureInventoryRow: true
     });
   } catch (mirrorErr) {
-    console.warn("[catalog-floor2-create-product] Floor 1 mirror failed:", mirrorErr?.message || mirrorErr);
+    throw new Error(mirrorErr?.message || "Failed to add this product to Floor 1 with qty 0.");
   }
-  const clientSource = carpentryWorkshop ? "carpentry_workshop_app" : "warehouse_floor_2";
+  const clientSource = carpentryWorkshop ? "carpentry_workshop_app" : upholsteryWorkshop ? "warehouse_production_app" : "warehouse_floor_2";
   const labelSku = normalizeWarehousePacketScan(familySku) || familySku;
   let labelCopies = Math.max(0, Math.floor(Number(initialQty) || 0));
   let labelJobId = null;
@@ -42656,6 +44827,8 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
   let deferLabels = false;
   let preview = { label: null, label_preview_png_base64: null };
   if (carpentryWorkshop) {
+    labelCopies = 0;
+  } else if (upholsteryWorkshop) {
     labelCopies = 0;
   } else {
     deferLabels = Boolean(deferProductPhoto && labelCopies > 0);
@@ -42889,9 +45062,11 @@ async function opCatalogFloor2CreateSet(body, user) {
     image_url: uploadedCoverUrl
   };
 }
-async function opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop = false } = {}) {
+async function opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop = false, upholsteryWorkshop = false } = {}) {
   if (carpentryWorkshop) {
     await assertCarpentryWorkshopUser(user);
+  } else if (upholsteryWorkshop) {
+    await assertProductionKioskUser2(user);
   } else {
     const grant = await assertCatalogScreenViewUser(user, "warehouse_floor_2");
     if (!isCatalogLocationPhotoUploadAllowed(grant, "warehouse_floor_2", user?.email) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
@@ -43729,7 +45904,7 @@ async function opPaintingJobFinish(body, user) {
   const jobId = String(body.job_id || body.jobId || "").trim();
   if (!jobId) throw new Error("job_id required");
   const { assertProductionCompletionConfirmText: assertProductionCompletionConfirmText2 } = await Promise.resolve().then(() => (init_productionCompletionConfirm(), productionCompletionConfirm_exports));
-  assertProductionCompletionConfirmText2(body);
+  assertProductionCompletionConfirmText2(body, { optional: true });
   const sb = createFirestoreServerClient();
   const { finishPaintingProductionJob: finishPaintingProductionJob2 } = await Promise.resolve().then(() => (init_paintingProductionJobs(), paintingProductionJobs_exports));
   const destinationRaw = String(body.destination || body.finish_destination || body.finishDestination || "delivery").trim().toLowerCase();
@@ -43766,6 +45941,16 @@ async function assertQuoteRouteUser(user, route) {
       }
     }
     return "carpentry";
+  }
+  if (normalized === "aluminum") {
+    try {
+      await assertAluminumWorkshopUser(user);
+    } catch (workshopErr) {
+      if (!canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+        throw workshopErr;
+      }
+    }
+    return "aluminum";
   }
   try {
     await assertProductionKioskUser2(user);
@@ -44017,6 +46202,7 @@ async function opProductionQuoteLineHandoff(body, user) {
   const itemId = String(body.item_id || body.itemId || "").trim();
   const target = String(body.handoff || body.target || "").trim().toLowerCase();
   const qty = body.qty ?? body.quantity ?? null;
+  const productionLineSet = body.production_line_set ?? body.productionLineSet ?? null;
   if (!quoteId || !itemId) throw new Error("quote_id and item_id required");
   const { assertProductionHandoffTargetAllowed: assertProductionHandoffTargetAllowed2 } = await Promise.resolve().then(() => (init_productionFinishDestination(), productionFinishDestination_exports));
   const { assertProductionCompletionConfirmText: assertProductionCompletionConfirmText2 } = await Promise.resolve().then(() => (init_productionCompletionConfirm(), productionCompletionConfirm_exports));
@@ -44042,7 +46228,8 @@ async function opProductionQuoteLineHandoff(body, user) {
       quoteId,
       itemId,
       qty,
-      userId: user?.id || user?.uid
+      userId: user?.id || user?.uid,
+      productionLineSet
     });
   }
   return handoffQuoteLinePartialToDelivery2(sb, {
@@ -44243,23 +46430,18 @@ async function opProductionPacketCreate(body, user) {
       console.warn("[warehouse-mobile] production create log failed:", logErr?.message || logErr);
     }
     let portalCatalog = null;
-    if (!deferPortalCatalog) {
-      try {
-        const { autoSelectProductionPortalCatalog: autoSelectProductionPortalCatalog2 } = await Promise.resolve().then(() => (init_productionPortalAutoSelect(), productionPortalAutoSelect_exports));
-        portalCatalog = await autoSelectProductionPortalCatalog2(sb, assemblyId, {
-          clientSource,
-          portal_catalog: body.portal_catalog,
-          auto_portal_catalog: body.auto_portal_catalog,
-          initialQuantity: floor2SeedQty,
-          floor2_product_qty: floor2SeedQty,
-          userId: user?.id || user?.uid || null
-        });
-      } catch (portalErr) {
-        console.warn("[warehouse-mobile] portal catalog auto-select failed:", portalErr?.message || portalErr);
-        portalCatalog = {
-          applied: null,
-          error: portalErr?.message || String(portalErr)
-        };
+    if (portalChannel === "upholstery" || portalChannel === "carpentry") {
+      const { autoSelectProductionPortalCatalog: autoSelectProductionPortalCatalog2 } = await Promise.resolve().then(() => (init_productionPortalAutoSelect(), productionPortalAutoSelect_exports));
+      portalCatalog = await autoSelectProductionPortalCatalog2(sb, assemblyId, {
+        clientSource,
+        portal_catalog: portalExplicit,
+        auto_portal_catalog: body.auto_portal_catalog,
+        initialQuantity: floor2SeedQty,
+        floor2_product_qty: floor2SeedQty,
+        userId: user?.id || user?.uid || null
+      });
+      if (!portalCatalog?.floor2_added) {
+        throw new Error("Failed to add this product to Warehouse Floor 2.");
       }
     }
     const labelSku = normalizeWarehousePacketScan(familySku) || familySku;
@@ -46399,7 +48581,8 @@ async function opDeliverySentDetail(body, user) {
       driver_signature_url: signatureUrl,
       customer_name: String(meta.customer_name || routingMeta.customer_name || "").trim(),
       customer_phone: String(meta.customer_phone || routingMeta.customer_phone || "").trim(),
-      partial_delivery: meta.partial_delivery === true
+      partial_delivery: meta.partial_delivery === true,
+      credit_destination: String(meta.credit_destination || "").trim()
     },
     print_groups: printGroups,
     customer_sent_lines: customerSentLines,
@@ -46917,6 +49100,66 @@ async function handler2(req, res) {
       case "painting-access-self":
         result = await opPaintingAccessSelf(user);
         break;
+      case "aluminum-access-self":
+        result = await opAluminumAccessSelf(user);
+        break;
+      case "aluminum-stock-list": {
+        await assertAluminumWorkshopUser(user);
+        const { listAluminumWarehouseStock: listAluminumWarehouseStock2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await listAluminumWarehouseStock2(getService2());
+        break;
+      }
+      case "aluminum-measurement-upsert": {
+        await assertAluminumWorkshopUser(user);
+        const { upsertAluminumMeasurementSession: upsertAluminumMeasurementSession2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await upsertAluminumMeasurementSession2(user, body);
+        break;
+      }
+      case "aluminum-measurement-photo-upload": {
+        await assertAluminumWorkshopUser(user);
+        const { uploadAluminumMeasurementPhoto: uploadAluminumMeasurementPhoto2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await uploadAluminumMeasurementPhoto2(user, body);
+        break;
+      }
+      case "aluminum-measurement-submit": {
+        await assertAluminumWorkshopUser(user);
+        const { submitAluminumMeasurementSession: submitAluminumMeasurementSession2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await submitAluminumMeasurementSession2(user, body);
+        break;
+      }
+      case "aluminum-measurement-list": {
+        if (!isHassanAwadUser(user) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+          await assertAluminumWorkshopUser(user);
+        }
+        const { listAluminumMeasurementSessions: listAluminumMeasurementSessions2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await listAluminumMeasurementSessions2({
+          submittedOnly: body.submitted_only !== false,
+          limit: body.limit
+        });
+        break;
+      }
+      case "aluminum-measurement-get": {
+        if (!isHassanAwadUser(user) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+          await assertAluminumWorkshopUser(user);
+        }
+        const { getAluminumMeasurementSession: getAluminumMeasurementSession2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        result = await getAluminumMeasurementSession2(body.id || body.session_id);
+        break;
+      }
+      case "aluminum-quote-complete-ack": {
+        await assertAluminumWorkshopUser(user);
+        const { completeAluminumQuoteWithAck: completeAluminumQuoteWithAck2 } = await Promise.resolve().then(() => (init_aluminumWorkshopOps(), aluminumWorkshopOps_exports));
+        const record = await getLoginAccessRecord(user?.id);
+        result = await completeAluminumQuoteWithAck2(getService2(), {
+          quoteId: body.quote_id || body.quoteId,
+          user,
+          customerFullName: body.customer_full_name || body.customerFullName,
+          customerPhone: body.customer_phone || body.customerPhone,
+          signaturePngBase64: body.signature_png_base64 || body.signaturePngBase64,
+          producedBy: record?.mobile_display_name || record?.display_name || user?.email || ""
+        });
+        break;
+      }
       case "delivery-access-self":
         result = await opDeliveryAccessSelf(user);
         break;
@@ -47142,6 +49385,9 @@ async function handler2(req, res) {
       case "catalog-floor2-create-product":
         result = await opCatalogFloor2CreateProduct(body, user);
         break;
+      case "upholstery-floor2-create-product":
+        result = await opCatalogFloor2CreateProduct(body, user, { upholsteryWorkshop: true });
+        break;
       case "catalog-floor2-create-set":
         result = await opCatalogFloor2CreateSet(body, user);
         break;
@@ -47250,6 +49496,9 @@ async function handler2(req, res) {
         break;
       case "carpentry-floor2-create-product":
         result = await opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop: true });
+        break;
+      case "upholstery-floor2-photo-upload":
+        result = await opCatalogFloor2PhotoUpload(body, user, { upholsteryWorkshop: true });
         break;
       case "carpentry-floor2-photo-upload":
         result = await opCatalogFloor2PhotoUpload(body, user, { carpentryWorkshop: true });
