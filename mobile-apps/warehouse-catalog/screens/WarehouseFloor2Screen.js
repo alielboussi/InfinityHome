@@ -38,9 +38,11 @@ import {
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
+import { formatWarehouseDimensionQtyLine } from '../shared/warehouseSkuDimensionVariants';
 import { theme } from '../shared/theme';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import ProductionProductListRow, { productionProductRowPressableStyle } from '../shared/components/ProductionProductListRow';
+import { assemblyUnitsPerCarton, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
 
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
@@ -93,23 +95,28 @@ function productCardImageUrl(item) {
   return resolveProductImageUrl(wip) || '';
 }
 
-/** One Floor 2 card per product (no family merge or shared cover). */
+/** One Floor 2 card per product SKU; sizes share the SKU with their own qty. */
 function floor2ProductsAsFlatCards(products) {
-  return (products || [])
-    .map((item) => {
-      const id = String(item.assembly_id || item.id || '').trim();
-      if (!id) return null;
-      const name = String(item.raw_name || item.name || id).trim();
-      return {
-        key: id,
-        displayName: name,
-        items: [item],
-        totalFloor2: floor2Qty(item),
+  const map = new Map();
+  (products || []).forEach((item) => {
+    const id = String(item.assembly_id || item.id || '').trim();
+    if (!id) return;
+    const sku = String(item.family_sku || '').trim().toLowerCase() || `id:${id}`;
+    if (!map.has(sku)) {
+      map.set(sku, {
+        key: sku,
+        displayName: String(item.raw_name || item.name || id).trim(),
+        items: [],
+        totalFloor2: 0,
         imageUrl: productCardImageUrl(item),
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+      });
+    }
+    const group = map.get(sku);
+    group.items.push(item);
+    group.totalFloor2 += floor2Qty(item);
+    if (!group.imageUrl) group.imageUrl = productCardImageUrl(item);
+  });
+  return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 const Floor2GroupListRow = memo(function Floor2GroupListRow({
@@ -142,8 +149,15 @@ const Floor2GroupListRow = memo(function Floor2GroupListRow({
           name={group.displayName}
           sku={sku}
           dimensions={dimensions}
+          dimLines={(group.items || []).map((it) => ({
+            text: formatWarehouseDimensionQtyLine(it, floor2Qty(it)),
+          }))}
           volume={volume}
-          subtitle={`On hand: ${group.totalFloor2}`}
+          subtitle={
+            assemblyUnitsPerCarton(product) > 1
+              ? formatWarehouseBoxAndUnitStock(group.totalFloor2, assemblyUnitsPerCarton(product)).text
+              : `On hand: ${group.totalFloor2}`
+          }
           busy={cardBusy}
         />
       </Pressable>
@@ -630,7 +644,11 @@ export default function WarehouseFloor2Screen() {
                             disabled={Boolean(busyId || photoBusyId)}
                           />
                         ) : null}
-                        <Text style={styles.inlayQtyRight}>On hand: {qty}</Text>
+                        <Text style={styles.inlayQtyRight}>
+                          {assemblyUnitsPerCarton(item) > 1
+                            ? formatWarehouseBoxAndUnitStock(qty, assemblyUnitsPerCarton(item)).text
+                            : `On hand: ${qty}`}
+                        </Text>
                       </View>
                     </View>
                   </View>

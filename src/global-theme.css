@@ -6673,6 +6673,37 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__title-l
   color: #0f172a;
   flex-shrink: 0;
 }
+.warehouse-inline-spec__dim-qty-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+.warehouse-inline-spec__dim-qty-line {
+  display: block;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+.warehouse-size-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 10px 0;
+}
+.warehouse-size-row__qty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.warehouse-size-row__qty input {
+  width: 88px;
+  min-height: 36px;
+  padding: 6px 8px;
+}
 .warehouse-products-page .warehouse-inline-spec__value {
   color: #475569;
 }
@@ -6899,7 +6930,7 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__categor
   font-size: 1.35rem;
   color: #334155;
   line-height: 1.2;
-  white-space: nowrap;
+  white-space: pre-line;
 }
 .warehouse-products-page .warehouse-assembly-card__stock-qty--positive {
   color: #15803d;

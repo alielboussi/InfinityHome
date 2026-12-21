@@ -42,7 +42,11 @@ import {
 } from './constants/farmWarehouseLocations';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import { buildFarmWarehouseCandidates } from './utils/farmWarehouseCatalogView';
-import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
+import {
+  dimensionQtyLinesForVariants,
+  groupStockRowsByProductSku,
+  sumVariantQty,
+} from './utils/warehouseSkuDimensionVariants';
 import {
   getCachedProductionPortalSnapshot,
   invalidateProductionPortalSnapshotCache,
@@ -334,7 +338,7 @@ export default function FarmWarehouse1Page({
   }, [categories]);
 
   const stockFamilyGroups = useMemo(
-    () => floor2StockAsFlatGroups(farmStockRows, assemblyById),
+    () => groupStockRowsByProductSku(farmStockRows, assemblyById),
     [farmStockRows, assemblyById],
   );
 
@@ -1375,8 +1379,19 @@ export default function FarmWarehouse1Page({
               const imageAsm = resolveSkuFamilyFloor2ImageAssembly(asm, farmPeers) || displayAsm;
               const wipPreviewUrl = warehouseSkuFamilyFloor2ImageUrl(asm, farmPeers);
               const sku = displayAsm?.family_sku || asm?.family_sku || '—';
-              const locQty = locationQtyByAssembly.get(aid)
-                ?? qtyAtLocation(source, activeWarehouse.id);
+              const skuVariantAsms = (group.assemblyIds || [])
+                .map((id) => assemblyById.get(String(id)))
+                .filter(Boolean);
+              const locQtyOf = (a) => {
+                const id = String(a.id);
+                const src = rows.find((r) => String(r.assembly_id || r.id) === id);
+                return locationQtyByAssembly.get(id) ?? qtyAtLocation(src || source, activeWarehouse.id);
+              };
+              const locQty = sumVariantQty(skuVariantAsms.length ? skuVariantAsms : [displayAsm || source], locQtyOf);
+              const skuDimQtyLines = dimensionQtyLinesForVariants(
+                skuVariantAsms.length ? skuVariantAsms : [displayAsm || source],
+                locQtyOf,
+              );
               const perBox = resolveFarmUnitsPerCarton(displayAsm || source, farmPeers);
               const volumeQty = farmDimensionVolumeQty(displayAsm || source, locQty, farmPeers);
               const boxed = perBox > 1;
@@ -1475,7 +1490,8 @@ export default function FarmWarehouse1Page({
                       assembly={displayAsm || { id: aid, ...(source || {}) }}
                       stockQty={volumeQty}
                       volumeQtyUnit={boxed ? 'boxes' : 'in stock'}
-                      canEdit={canIncreaseFarmStock}
+                      canEdit={canIncreaseFarmStock && skuDimQtyLines.length < 2}
+                      dimensionQtyLines={skuDimQtyLines}
                       showDimFieldLabels
                       onUpdated={handleAssemblyDimsUpdated}
                       onError={(msg) => setError(msg || 'Failed to save dimensions')}

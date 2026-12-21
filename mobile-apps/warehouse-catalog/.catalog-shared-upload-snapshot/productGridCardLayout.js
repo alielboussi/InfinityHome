@@ -30,7 +30,7 @@ export const productGridCatalogCardStyle = {
   flexBasis: 0,
   maxWidth: '48%',
   minWidth: 0,
-  overflow: 'hidden',
+  overflow: 'visible',
 };
 
 export const productGridDeliveryRowStyle = {

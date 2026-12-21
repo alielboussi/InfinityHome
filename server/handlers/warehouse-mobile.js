@@ -20,6 +20,10 @@ import {
   normalizeWarehouseProductSku,
   resolvePacketFromScan,
 } from '../../src/utils/warehouseScanResolver.js';
+import {
+  warehouseAssemblyDimensionKey,
+  warehouseSkuDimensionClash,
+} from '../../src/utils/warehouseSkuDimensionVariants.js';
 import { buildPacketsByAssembly } from '../../src/utils/warehouseAssemblyPacketPool.js';
 import {
   createCategoryForMobile,
@@ -237,12 +241,21 @@ async function mobileAccessGrantForUser(user) {
   return normalizeMobileAccessGrant(record?.mobile_access || {}, user?.email);
 }
 
-async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId, farmCatalog = false } = {}) {
+async function assertUniqueSku(sb, sku, {
+  excludeAssemblyId,
+  excludePacketId,
+  farmCatalog = false,
+  uniqueSkuOnly = false,
+  dim_length,
+  dim_width,
+  dim_height,
+} = {}) {
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error('SKU is required');
+  const dimKey = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
 
   const [{ data: assemblies }, { data: packets }, { data: products }] = await Promise.all([
-    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata'),
+    sb.from('warehouse_assemblies').select('id, name, family_sku, metadata, dim_length, dim_width, dim_height'),
     sb.from('warehouse_packets').select('id, name, sku'),
     sb.from('products').select('id, name, sku'),
   ]);
@@ -253,14 +266,21 @@ async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId, fa
   };
   const productClash = (assemblies || []).find((r) => {
     if (farmCatalog ? !isFarmMeta(r) : isFarmMeta(r)) return false;
-    return normalizeWarehouseSkuKey(r.family_sku) === key
-      && String(r.id) !== String(excludeAssemblyId || '');
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey(r.family_sku) === key
+        && String(r.id) !== String(excludeAssemblyId || '');
+    }
+    return warehouseSkuDimensionClash(r, { skuKey: key, dimKey, excludeAssemblyId });
   });
   if (productClash) {
     throw new Error(
-      farmCatalog
-        ? `SKU already used by farm product "${productClash.name}".`
-        : `SKU already used by warehouse product "${productClash.name}".`,
+      uniqueSkuOnly
+        ? (farmCatalog
+          ? `SKU already used by farm product "${productClash.name}".`
+          : `SKU already used by warehouse product "${productClash.name}".`)
+        : (farmCatalog
+          ? `SKU already used by farm product "${productClash.name}" with the same dimensions.`
+          : `SKU already used by warehouse product "${productClash.name}" with the same dimensions.`),
     );
   }
   if (!farmCatalog) {
@@ -288,6 +308,7 @@ async function opGenerateUniqueSku(body) {
     excludeAssemblyId: body.exclude_assembly_id || body.excludeAssemblyId,
     excludePacketId: body.exclude_packet_id || body.excludePacketId,
     farmCatalog,
+    uniqueSkuOnly: true,
   };
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const sku = generateRandomWarehouseSku16();
@@ -2732,6 +2753,8 @@ async function opProductionJobMaterialsSave(body, user) {
     productionRoute: jobKind === 'quote' ? productionRoute : null,
     materialLines,
     preferredStoreroomLocationId,
+    department: String(body.department || '').trim() || null,
+    user,
   });
 }
 
@@ -2791,7 +2814,7 @@ async function opProductionPacketCreate(body, user) {
   if (nameClash) {
     throw new Error(`"${nameClash.name}" is already in the warehouse. Choose a different name.`);
   }
-  await assertUniqueSku(sb, familySku);
+  await assertUniqueSku(sb, familySku, { uniqueSkuOnly: true });
 
   const presetLabel = String(body.preset || body.product_preset || '').trim();
   const categoryId = presetLabel
@@ -3611,7 +3634,7 @@ async function opPacketCreate(body, user) {
   if (!Number.isFinite(packetNumber) || packetNumber < 1) {
     throw new Error('packet_number must be at least 1.');
   }
-  await assertUniqueSku(sb, sku, { excludePacketId: body.id });
+  await assertUniqueSku(sb, sku, { excludePacketId: body.id, uniqueSkuOnly: true });
   await assertUniquePacketName(sb, name);
 
   const now = new Date().toISOString();
@@ -3669,7 +3692,11 @@ async function opAssemblyCreate(body, user) {
   if (!Number.isFinite(packetCount) || packetCount < 1) {
     throw new Error('packet_count is required.');
   }
-  await assertUniqueSku(sb, familySku);
+  await assertUniqueSku(sb, familySku, {
+    dim_length: body.dim_length,
+    dim_width: body.dim_width,
+    dim_height: body.dim_height,
+  });
 
   const now = new Date().toISOString();
   const id = newUuid();
@@ -5580,6 +5607,47 @@ async function opDeliveryAccept(body, user) {
   return result;
 }
 
+async function opFollowUpList(body, user) {
+  const { canAccessFollowUp, listDeliveryFollowUp } = await import('../lib/deliveryFollowUp.js');
+  if (!canAccessFollowUp(user)) {
+    const err = new Error('Follow Up is limited to Admin and Hassan Awad.');
+    err.status = 403;
+    throw err;
+  }
+  return listDeliveryFollowUp(getService(), body || {});
+}
+
+async function opFollowUpUpdate(body, user) {
+  const { canAccessFollowUp, updateDeliveryFollowUp } = await import('../lib/deliveryFollowUp.js');
+  if (!canAccessFollowUp(user)) {
+    const err = new Error('Follow Up is limited to Admin and Hassan Awad.');
+    err.status = 403;
+    throw err;
+  }
+  return updateDeliveryFollowUp(getService(), body || {}, user);
+}
+
+function assertStocksOutAdmin(user) {
+  if (!canManageCatalog(user) || isHassanAwadUser(user)) {
+    const err = new Error('Stocks Out is limited to Admin.');
+    err.status = 403;
+    throw err;
+  }
+}
+
+async function opStocksOutList(body, user) {
+  assertStocksOutAdmin(user);
+  const { listStoreroomScanOutEvents } = await import('../lib/storeroomScanOutEvents.js');
+  return listStoreroomScanOutEvents(getService(), body || {});
+}
+
+async function opStocksOutExport(body, user) {
+  assertStocksOutAdmin(user);
+  const { listStoreroomScanOutEventsForExport } = await import('../lib/storeroomScanOutEvents.js');
+  const rows = await listStoreroomScanOutEventsForExport(getService(), body || {});
+  return { rows };
+}
+
 async function opDeliveryReceiverReturn(body, user) {
   if (!canWarehouseDeliveryReceiverActions(user)) {
     const err = new Error('Only Hassan can return delivery items to factory stock.');
@@ -5914,6 +5982,22 @@ export default async function handler(req, res) {
         break;
       case 'delivery-receiver-return':
         result = await opDeliveryReceiverReturn(body, user);
+        break;
+      case 'returns-board-list':
+      case 'follow-up-list':
+        result = await opFollowUpList(body, user);
+        break;
+      case 'returns-board-update':
+      case 'follow-up-update':
+        result = await opFollowUpUpdate(body, user);
+        break;
+      case 'stock-out-list':
+      case 'stocks-out-list':
+        result = await opStocksOutList(body, user);
+        break;
+      case 'stock-out-export':
+      case 'stocks-out-export':
+        result = await opStocksOutExport(body, user);
         break;
       case 'delivery-quote-order-names':
         result = await opDeliveryQuoteOrderNames(body, user);

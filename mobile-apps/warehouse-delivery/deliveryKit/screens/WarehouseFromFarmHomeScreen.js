@@ -619,6 +619,22 @@ export default function WarehouseFromFarmHomeScreen({ navigation, route }) {
         getImageUrl={gridImageUrl}
         getQtyLabel={gridQtyLabel}
         getSku={gridSku}
+        getDimLines={(p) => {
+          const sku = String(p?.family_sku || '').trim().toLowerCase();
+          if (!sku) return [];
+          return gridProducts
+            .filter((row) => String(row?.family_sku || '').trim().toLowerCase() === sku)
+            .map((row) => {
+              const dims = [row?.dim_length, row?.dim_width, row?.dim_height].some(
+                (v) => v != null && v !== '' && Number.isFinite(Number(v)),
+              )
+                ? [row?.dim_length, row?.dim_width, row?.dim_height]
+                  .map((v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? '—' : String(Number(v))))
+                  .join(' × ') + ' cm'
+                : '—';
+              return `${dims} - Qty - ${remainingQty(row)}`;
+            });
+        }}
         isItemDisabled={gridDisabled}
         extraData={cartQtyById}
         ListHeaderComponent={listHeader}

@@ -1,0 +1,8 @@
+-- NOT USED on Infinity Home.
+-- Catalog data is Firebase Firestore (see src/dataClient.js).
+-- There is no Postgres / Supabase database to run this against.
+--
+-- Same SKU + different L×W×H is allowed in application code:
+--   assertUniqueWarehouseSku in src/services/warehouseCatalog.js
+--   (and the matching checks in warehouseCatalogMobile.js / warehouse-mobile.js)
+-- Firestore has no unique index on family_sku, so no SQL migration is required.

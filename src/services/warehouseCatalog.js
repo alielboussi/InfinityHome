@@ -51,6 +51,10 @@ import {
   assembliesWithMatchingSkuFromList,
   pickSkuFamilyIdentitySource,
 } from '../utils/warehouseSkuFamilyIdentity.js';
+import {
+  warehouseAssemblyDimensionKey,
+  warehouseSkuDimensionClash,
+} from '../utils/warehouseSkuDimensionVariants.js';
 
 const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v3';
 
@@ -235,19 +239,24 @@ export async function assertUniqueWarehouseSku(sku, {
   linkedAssemblyId,
   linkedPacketIds,
   farmCatalog = false,
+  uniqueSkuOnly = false,
+  dim_length,
+  dim_width,
+  dim_height,
 } = {}) {
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error('SKU is required');
 
   const familySku = normalizeWarehouseProductSku(sku);
   const packetSku = normalizeWarehousePacketScan(sku);
+  const dimKey = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
   const [
     { data: assemblies, error: aErr },
     { data: packets, error: pErr },
     { data: legacyProducts, error: lErr },
   ] = await Promise.all([
     familySku
-      ? db.from(ASSEMBLIES).select('id, name, family_sku, metadata').eq('family_sku', familySku)
+      ? db.from(ASSEMBLIES).select('id, name, family_sku, metadata, dim_length, dim_width, dim_height').eq('family_sku', familySku)
       : Promise.resolve({ data: [], error: null }),
     packetSku
       ? db.from(PACKETS).select('id, name, sku').eq('sku', packetSku)
@@ -266,8 +275,15 @@ export async function assertUniqueWarehouseSku(sku, {
   };
   const productClash = (assemblies || []).find((row) => {
     if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
-    return normalizeWarehouseSkuKey(row.family_sku) === key
-      && String(row.id) !== String(excludeAssemblyId || '');
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey(row.family_sku) === key
+        && String(row.id) !== String(excludeAssemblyId || '');
+    }
+    return warehouseSkuDimensionClash(row, {
+      skuKey: key,
+      dimKey,
+      excludeAssemblyId,
+    });
   });
   if (productClash) {
     const linkedOk = linkedAssemblyId
@@ -275,9 +291,13 @@ export async function assertUniqueWarehouseSku(sku, {
       && normalizeWarehouseSkuKey(productClash.family_sku) === key;
     if (!linkedOk) {
       throw new Error(
-        farmCatalog
-          ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".`
-          : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`,
+        uniqueSkuOnly
+          ? (farmCatalog
+            ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".`
+            : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`)
+          : (farmCatalog
+            ? `SKU already used by farm product "${productClash.name || productClash.family_sku}" with the same dimensions.`
+            : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}" with the same dimensions.`),
       );
     }
   }
@@ -444,7 +464,7 @@ export async function generateUniqueWarehouseSku(options = {}) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const sku = generateRandomWarehouseSku16();
     try {
-      await assertUniqueWarehouseSku(sku, options);
+      await assertUniqueWarehouseSku(sku, { ...options, uniqueSkuOnly: true });
       return sku;
     } catch (err) {
       const msg = String(err?.message || '');
@@ -854,6 +874,9 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     linkedPacketIds: [...linkedPacketIds, ...existingLinkedPacketIds],
     excludePacketId,
     farmCatalog: isFarmPortal,
+    dim_length: payload?.dim_length ?? payload?.dimLength,
+    dim_width: payload?.dim_width ?? payload?.dimWidth,
+    dim_height: payload?.dim_height ?? payload?.dimHeight,
   });
 
   let farmFloor2Match = null;
@@ -921,11 +944,15 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
       ),
     } : {}),
   };
-  if (isFarmPortal) {
+  if (!isSet) {
     row.dim_length = dimLength;
     row.dim_width = dimWidth;
     row.dim_height = dimHeight;
   }
+  const copyImageUrl = String(payload?.image_url || '').trim();
+  if (copyImageUrl) row.image_url = copyImageUrl;
+  const copyThumbUrl = String(payload?.thumbnail_url || '').trim();
+  if (copyThumbUrl) row.thumbnail_url = copyThumbUrl;
   const farmDimFieldProvided = (field) => (
     String(payload?.[field] ?? '').trim() !== ''
   );
@@ -1737,7 +1764,17 @@ export async function patchWarehouseAssemblyFields(assemblyId, fields) {
   if (Object.prototype.hasOwnProperty.call(fields || {}, 'family_sku')) {
     const familySku = normalizeWarehouseProductSku(fields.family_sku);
     if (!familySku) throw new Error('SKU is required');
-    await assertUniqueWarehouseSku(familySku, { excludeAssemblyId: id });
+    const { data: current } = await db
+      .from(ASSEMBLIES)
+      .select('dim_length, dim_width, dim_height')
+      .eq('id', id)
+      .maybeSingle();
+    await assertUniqueWarehouseSku(familySku, {
+      excludeAssemblyId: id,
+      dim_length: current?.dim_length,
+      dim_width: current?.dim_width,
+      dim_height: current?.dim_height,
+    });
     patch.family_sku = familySku;
   }
 
@@ -1778,6 +1815,24 @@ export async function patchWarehouseAssemblyFields(assemblyId, fields) {
     }
     patch[key] = n;
   });
+  if (
+    INLINE_ASSEMBLY_NUMERIC_FIELDS.has('dim_length')
+    && ['dim_length', 'dim_width', 'dim_height'].some((k) => Object.prototype.hasOwnProperty.call(patch, k))
+  ) {
+    const { data: current } = await db
+      .from(ASSEMBLIES)
+      .select('family_sku, dim_length, dim_width, dim_height, metadata')
+      .eq('id', id)
+      .maybeSingle();
+    const meta = current?.metadata && typeof current.metadata === 'object' ? current.metadata : {};
+    await assertUniqueWarehouseSku(current?.family_sku || patch.family_sku, {
+      excludeAssemblyId: id,
+      farmCatalog: meta.farm_catalog === true || meta.farm_warehouse_product === true,
+      dim_length: patch.dim_length !== undefined ? patch.dim_length : current?.dim_length,
+      dim_width: patch.dim_width !== undefined ? patch.dim_width : current?.dim_width,
+      dim_height: patch.dim_height !== undefined ? patch.dim_height : current?.dim_height,
+    });
+  }
   if (Object.keys(patch).length <= 1) return { id };
   const { error } = await db.from(ASSEMBLIES).update(patch).eq('id', id);
   if (error) throw new Error(error.message || 'Failed to update product');

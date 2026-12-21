@@ -61,6 +61,7 @@ export default function WarehouseAssemblyInlineSpecs({
   resolveSetComponent = null,
   volumePeers = [],
   showDimFieldLabels = false,
+  dimensionQtyLines = null,
 }) {
   const [dimL, setDimL] = useState(() => numOrEmpty(assembly?.dim_length));
   const [dimW, setDimW] = useState(() => numOrEmpty(assembly?.dim_width));
@@ -130,6 +131,34 @@ export default function WarehouseAssemblyInlineSpecs({
     volumePeers,
     volumeQtyUnit,
   ]);
+
+  const qtyLines = Array.isArray(dimensionQtyLines) && dimensionQtyLines.length > 1
+    ? dimensionQtyLines
+    : null;
+  if (qtyLines) {
+    return (
+      <div className="warehouse-assembly-card__specs">
+        <div className="warehouse-inline-spec warehouse-inline-spec--locked">
+          <span className="warehouse-inline-spec__label">Dimension</span>
+          <span className="warehouse-inline-spec__dim-qty-lines">
+            {qtyLines.map((line) => (
+              <span key={line.assemblyId || line.text} className="warehouse-inline-spec__dim-qty-line">
+                {line.text}
+              </span>
+            ))}
+          </span>
+        </div>
+        <div className="warehouse-inline-spec warehouse-inline-spec--locked">
+          <span className="warehouse-inline-spec__label">
+            {assemblyStockQty(stockQty) > 0 ? 'Total m³:' : 'Unit m³:'}
+          </span>
+          <span className="warehouse-inline-spec__value">
+            <VolumeM3Value assembly={assembly} dimL={dimL} dimW={dimW} dimH={dimH} stockQty={stockQty} />
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   if (setDerived) {
     const setVolDisplay = formatWarehouseSetTotalVolumeAmount(

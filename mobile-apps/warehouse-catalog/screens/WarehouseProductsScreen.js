@@ -72,6 +72,11 @@ import {
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
 import ProductGridSpecLines from '../shared/ProductGridSpecLines';
+import {
+  collapseWarehouseAssembliesBySku,
+  dimensionQtyLinesForVariants,
+  sumVariantQty,
+} from '../shared/warehouseSkuDimensionVariants';
 import { firstLinkedPacketWithDims } from '../shared/warehousePacketDimensions';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -123,6 +128,7 @@ function CardSpecLines({
   assembly,
   stockQty,
   dimHost,
+  dimLines,
   setRecipeLines,
   resolveSetComponent,
   volumePeers,
@@ -153,6 +159,7 @@ function CardSpecLines({
       title={title}
       sku={sku}
       dimText={dims}
+      dimLines={dimLines}
       volText={vol}
       extra={catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
     />
@@ -463,7 +470,19 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       const nameB = b.listKind === 'set' ? b.entry.setAssembly.name : b.assembly.name;
       return String(nameA || '').localeCompare(String(nameB || ''), undefined, { sensitivity: 'base' });
     });
-    return base;
+    if (catalogMode !== 'complete') return base;
+    const products = base.filter((row) => row.listKind === 'product').map((row) => row.assembly);
+    const collapsed = collapseWarehouseAssembliesBySku(products);
+    const sets = base.filter((row) => row.listKind !== 'product');
+    return [
+      ...collapsed.map((g) => ({
+        listKind: 'product',
+        id: g.key,
+        assembly: g.assembly,
+        variants: g.variants,
+      })),
+      ...sets,
+    ];
   }, [
     catalogSetEntries,
     productAssemblies,
@@ -768,7 +787,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     if (item.listKind === 'set') {
       return renderSetCard(item.entry, paneFloor);
     }
-    return renderProductCard(item.assembly, paneFloor);
+    return renderProductCard(item.assembly, paneFloor, item.variants);
   };
 
   const renderSetCard = (entry, paneFloor = floorFilter) => {
@@ -929,12 +948,21 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     );
   };
 
-  const renderProductCard = (assembly, paneFloor = floorFilter) => {
+  const renderProductCard = (assembly, paneFloor = floorFilter, variants) => {
+    const skuVariants = (variants?.length ? variants : [assembly]);
     const id = String(assembly.id);
     const expandKey = expandKeyProduct(id);
     const isOpen = expanded.has(expandKey);
     const pktList = packetsByAssembly.get(id) || [];
-    const finishedQty = assemblyWarehouseQty[id] ?? 0;
+    const qtyFloor1Of = (a) => assemblyWarehouseQty[String(a.id)] ?? 0;
+    const qtyFloor2Of = (a) => assemblyFloor2Qty[String(a.id)] ?? 0;
+    const skuFloor1Qty = sumVariantQty(skuVariants, qtyFloor1Of);
+    const skuFloor2Qty = sumVariantQty(skuVariants, qtyFloor2Of);
+    const dimQtyOf = (a) => (
+      paneFloor === 'floor2' ? qtyFloor2Of(a) : paneFloor === 'floor1' ? qtyFloor1Of(a) : qtyFloor1Of(a) + qtyFloor2Of(a)
+    );
+    const skuDimQtyLines = dimensionQtyLinesForVariants(skuVariants, dimQtyOf);
+    const finishedQty = skuFloor1Qty;
     const displayQty = catalogMode === 'incomplete' ? 0 : finishedQty;
     const bom = analyzeAssemblyPacketBom(assembly.packet_count, pktList);
     const bomHint = catalogMode === 'incomplete'
@@ -999,13 +1027,14 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             sku={assembly.family_sku}
             assembly={assembly}
             dimHost={catalogMode === 'incomplete' ? firstLinkedPacketWithDims(pktList) : assembly}
+            dimLines={skuDimQtyLines}
             stockQty={
               catalogMode === 'incomplete'
                 ? pktList.reduce(
                   (sum, packet) => sum + Math.max(0, Math.floor(Number(packetWarehouseQty[String(packet.id)]) || 0)),
                   0,
                 )
-                : finishedQty
+                : (paneFloor === 'floor2' ? skuFloor2Qty : paneFloor === 'floor1' ? skuFloor1Qty : skuFloor1Qty + skuFloor2Qty)
             }
           />
           <View style={[styles.colorSlot, paneFloor ? styles.colorSlotFiltered : null]}>
@@ -1025,7 +1054,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Text>
             ) : (
               <>
-                {renderFloorQtyLines(displayQty, assemblyFloor2Qty[id] ?? 0, assembly)}
+                {renderFloorQtyLines(skuFloor1Qty, skuFloor2Qty, assembly)}
               </>
             )}
           </View>
@@ -1643,7 +1672,7 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
   },
   cardBody: {
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   cardPress: {
     padding: 4,

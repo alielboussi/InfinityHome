@@ -48,6 +48,7 @@ import {
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
 import ProductGridSpecLines from '../shared/ProductGridSpecLines';
+import { formatWarehouseDimensionQtyLine } from '../shared/warehouseSkuDimensionVariants';
 import {
   leftoverQtyForFarmProduct,
   setQtyForFarmProduct,
@@ -134,24 +135,33 @@ function productCardImageUrl(item) {
   return resolveProductImageUrl(wip) || resolveProductImageUrl(catalog) || '';
 }
 
-/** One Floor 2 card per product (no family merge or shared cover). */
+/** One farm card per product SKU; sizes share the SKU with their own qty. */
 function floor2ProductsAsFlatCards(products) {
-  return (products || [])
-    .map((item) => {
-      const id = String(item.assembly_id || item.id || '').trim();
-      if (!id) return null;
-      const name = String(item.raw_name || item.name || id).trim();
-      return {
-        key: id,
-        displayName: name,
-        items: [item],
-        totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
-        qtyByLocation: item.qty_by_location || {},
+  const map = new Map();
+  (products || []).forEach((item) => {
+    const id = String(item.assembly_id || item.id || '').trim();
+    if (!id) return;
+    const sku = String(item.family_sku || '').trim().toLowerCase() || `id:${id}`;
+    if (!map.has(sku)) {
+      map.set(sku, {
+        key: sku,
+        displayName: String(item.raw_name || item.name || id).trim(),
+        items: [],
+        totalFarm: 0,
+        qtyByLocation: {},
         imageUrl: productCardImageUrl(item),
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+      });
+    }
+    const group = map.get(sku);
+    group.items.push(item);
+    group.totalFarm += Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0));
+    const byLoc = item.qty_by_location && typeof item.qty_by_location === 'object' ? item.qty_by_location : {};
+    Object.keys(byLoc).forEach((lid) => {
+      group.qtyByLocation[lid] = (group.qtyByLocation[lid] || 0) + Math.max(0, Math.floor(Number(byLoc[lid]) || 0));
+    });
+    if (!group.imageUrl) group.imageUrl = productCardImageUrl(item);
+  });
+  return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 function formatQty(value) {
@@ -306,6 +316,14 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
             title={group.displayName}
             sku={sku}
             assembly={product}
+            dimLines={(group.items || []).map((it) => ({
+              text: formatWarehouseDimensionQtyLine(
+                it,
+                locationFilterId
+                  ? qtyForWarehouseSlot({ ...it, qty_by_location: it.qty_by_location || {} }, rooms[0], farmLocationId)
+                  : Math.max(0, Math.floor(Number(it.grand_qty ?? it.farm_qty ?? it.quantity) || 0)),
+              ),
+            }))}
             stockQty={warehouseDimensionVolumeQty(
               product,
               locationFilterId ? (rooms[0] ? qtyForWarehouseSlot(productWithQty, rooms[0], farmLocationId) : 0) : grand,

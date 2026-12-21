@@ -1,0 +1,107 @@
+import { formatAssemblyDimensions } from './warehouseAssemblySpecs';
+import { isWarehouseSetAssembly } from './repoSrc/utils/warehouseCatalogHierarchy.js';
+import { normalizeWarehouseProductSku, normalizeWarehouseSkuKey } from './warehouseScanResolver';
+
+export function warehouseAssemblyDimensionKey(assembly) {
+  const n = (v) => {
+    if (v == null || v === '') return '';
+    const num = Number(v);
+    return Number.isFinite(num) ? String(num) : '';
+  };
+  return `${n(assembly?.dim_length)}|${n(assembly?.dim_width)}|${n(assembly?.dim_height)}`;
+}
+
+export function formatWarehouseDimensionQtyLine(assembly, qty) {
+  const dim = formatAssemblyDimensions(assembly) || '—';
+  const n = Math.max(0, Math.floor(Number(qty) || 0));
+  return `${dim} - Qty - ${n}`;
+}
+
+export function collapseWarehouseAssembliesBySku(assemblies, { keepSeparate } = {}) {
+  const list = assemblies || [];
+  const seen = new Set();
+  const out = [];
+  list.forEach((assembly) => {
+    if (!assembly?.id) return;
+    if (typeof keepSeparate === 'function' && keepSeparate(assembly)) {
+      out.push({ key: `id:${assembly.id}`, assembly, variants: [assembly] });
+      return;
+    }
+    if (isWarehouseSetAssembly(assembly)) {
+      out.push({ key: `set:${assembly.id}`, assembly, variants: [assembly] });
+      return;
+    }
+    const skuKey = normalizeWarehouseSkuKey(assembly.family_sku);
+    if (!skuKey) {
+      out.push({ key: `id:${assembly.id}`, assembly, variants: [assembly] });
+      return;
+    }
+    if (seen.has(skuKey)) return;
+    seen.add(skuKey);
+    const variants = list.filter(
+      (row) => !isWarehouseSetAssembly(row)
+        && normalizeWarehouseSkuKey(row.family_sku) === skuKey,
+    );
+    out.push({
+      key: `sku:${skuKey}`,
+      assembly,
+      variants: variants.length ? variants : [assembly],
+    });
+  });
+  return out;
+}
+
+export function dimensionQtyLinesForVariants(variants, qtyFor) {
+  return (variants || []).map((assembly) => {
+    const qty = typeof qtyFor === 'function' ? qtyFor(assembly) : 0;
+    return {
+      assemblyId: String(assembly.id || ''),
+      assembly,
+      qty: Math.max(0, Math.floor(Number(qty) || 0)),
+      text: formatWarehouseDimensionQtyLine(assembly, qty),
+    };
+  });
+}
+
+export function sumVariantQty(variants, qtyFor) {
+  return (variants || []).reduce((sum, assembly) => {
+    const qty = typeof qtyFor === 'function' ? qtyFor(assembly) : 0;
+    return sum + Math.max(0, Math.floor(Number(qty) || 0));
+  }, 0);
+}
+
+export function groupStockRowsByProductSku(stockRows, assemblyById) {
+  const map = new Map();
+  (stockRows || []).forEach((row) => {
+    const aid = String(row.assembly_id || row.id || '').trim();
+    if (!aid) return;
+    const asm = assemblyById?.get?.(aid);
+    const sku = normalizeWarehouseProductSku(asm?.family_sku || row.family_sku || '');
+    const key = sku ? normalizeWarehouseSkuKey(sku) : `id:${aid}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        familySku: sku || '',
+        familyBase: String(asm?.name || row.name || sku || aid).trim(),
+        assemblyIds: [],
+        rows: [],
+        totalQty: 0,
+      });
+    }
+    const group = map.get(key);
+    group.rows.push({ ...row, assembly_id: aid });
+    group.assemblyIds.push(aid);
+    group.totalQty += Math.max(0, Number(row.quantity) || 0);
+  });
+  return [...map.values()]
+    .map((g) => ({
+      ...g,
+      assemblyIds: [...new Set(g.assemblyIds)],
+      rows: g.rows.sort((a, b) => {
+        const ka = warehouseAssemblyDimensionKey(assemblyById?.get?.(a.assembly_id));
+        const kb = warehouseAssemblyDimensionKey(assemblyById?.get?.(b.assembly_id));
+        return ka.localeCompare(kb);
+      }),
+    }))
+    .sort((a, b) => String(a.familyBase || '').localeCompare(String(b.familyBase || '')));
+}

@@ -8,7 +8,11 @@ import { deleteWarehouseAssembly, duplicateWarehouseCatalogAssembly } from './se
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
 import { overlaySkuFamilyIdentity } from './utils/warehouseSkuFamilyIdentity';
-import { floor2StockAsFlatGroups } from './utils/warehouseFloor2StockGroups';
+import {
+  dimensionQtyLinesForVariants,
+  groupStockRowsByProductSku,
+  sumVariantQty,
+} from './utils/warehouseSkuDimensionVariants';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import {
   fetchCarpentryCatalog,
@@ -29,6 +33,12 @@ import { buildPacketsByAssembly } from './utils/warehouseAssemblyPacketPool';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
 import WarehouseAssemblyCategoryDialog from './components/WarehouseAssemblyCategoryDialog';
 import { isWarehouseAccessorySubcategory } from './utils/warehouseAccessoryCatalog';
+import {
+  assemblyUnitsPerCarton,
+  boxCountFromFinishedUnits,
+  finishedUnitsFromBoxCount,
+} from './utils/warehouseUnitsPerCarton';
+import WarehouseBoxedStockPanel from './components/WarehouseBoxedStockPanel';
 
 const UNCATEGORIZED_FILTER = '__uncategorized__';
 
@@ -220,7 +230,7 @@ export default function WarehouseFloor2Page({
   }, [floor2Stock, floor2StockPhysicalOnly]);
 
   const stockFamilyGroups = useMemo(
-    () => floor2StockAsFlatGroups(displayFloor2Stock, assemblyById)
+    () => groupStockRowsByProductSku(displayFloor2Stock, assemblyById)
       .filter((group) => {
         const asm = assemblyById.get(String(group.assemblyIds?.[0] || ''));
         if (isWarehouseAccessorySubcategory(asm)) return false;
@@ -253,34 +263,34 @@ export default function WarehouseFloor2Page({
   }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName]);
 
   const renderStockEditor = (aid, rowQty) => {
-    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : rowQty;
-    const isSaving = busyId === `stock-${aid}`;
     const asm = assemblyById.get(aid);
+    const per = assemblyUnitsPerCarton(asm);
+    const boxDisplay = per > 1 ? boxCountFromFinishedUnits(rowQty, per) : rowQty;
+    const draftVal = stockEditById[aid] !== undefined ? stockEditById[aid] : boxDisplay;
+    const isSaving = busyId === `stock-${aid}`;
     return (
-      <div className="floor2-stock-editor">
-        <input
-          type="number"
-          min="0"
-          step="1"
-          className="kitwe-cell-input"
-          style={{ width: 84, textAlign: 'center' }}
-          value={draftVal}
-          disabled={isSaving}
-          onChange={(e) => setStockEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') handleSaveStockOnHand(aid);
-          }}
-          aria-label={`Stock on hand for ${asm?.name || aid}`}
-        />
-        <button
-          type="button"
-          className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-          disabled={isSaving}
-          onClick={() => handleSaveStockOnHand(aid)}
-        >
-          {isSaving ? 'Saving…' : 'Save'}
-        </button>
-      </div>
+      <WarehouseBoxedStockPanel
+        storedQty={rowQty}
+        unitsPerBox={per}
+        editable
+        inputValue={draftVal}
+        disabled={isSaving}
+        ariaLabel={`Stock on hand for ${asm?.name || aid}`}
+        onInputChange={(e) => setStockEditById((prev) => ({ ...prev, [aid]: e.target.value }))}
+        onInputKeyDown={(e) => {
+          if (e.key === 'Enter') handleSaveStockOnHand(aid);
+        }}
+        saveButton={(
+          <button
+            type="button"
+            className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
+            disabled={isSaving}
+            onClick={() => handleSaveStockOnHand(aid)}
+          >
+            {isSaving ? 'Saving…' : 'Save'}
+          </button>
+        )}
+      />
     );
   };
 
@@ -356,8 +366,13 @@ export default function WarehouseFloor2Page({
     const id = String(assemblyId || '').trim();
     if (!id) return;
     const current = floor2QtyByAssembly.get(id) ?? 0;
-    const raw = stockEditById[id] !== undefined ? stockEditById[id] : current;
-    const nextQty = Math.max(0, Math.floor(Number(raw) || 0));
+    const asm = assemblyById.get(id);
+    const per = assemblyUnitsPerCarton(asm);
+    const raw = stockEditById[id] !== undefined
+      ? stockEditById[id]
+      : (per > 1 ? boxCountFromFinishedUnits(current, per) : current);
+    const nextBoxes = Math.max(0, Math.floor(Number(raw) || 0));
+    const nextQty = per > 1 ? finishedUnitsFromBoxCount(nextBoxes, per) : nextBoxes;
     setBusyId(`stock-${id}`);
     setError('');
     try {
@@ -552,7 +567,18 @@ export default function WarehouseFloor2Page({
                 [...assemblyById.values()],
               );
               const sku = asm?.family_sku || '—';
-              const stockQty = Math.max(0, Number(row.quantity) || 0);
+              const skuVariantAsms = (group.assemblyIds || [])
+                .map((id) => overlaySkuFamilyIdentity(assemblyById.get(String(id)), [...assemblyById.values()]))
+                .filter(Boolean);
+              const qtyOf = (a) => Math.max(0, Number(floor2QtyByAssembly.get(String(a.id)) ?? 0));
+              const stockQty = skuVariantAsms.length
+                ? sumVariantQty(skuVariantAsms, qtyOf)
+                : Math.max(0, Number(row.quantity) || 0);
+              const skuDimQtyLines = dimensionQtyLinesForVariants(
+                skuVariantAsms.length ? skuVariantAsms : [asm],
+                qtyOf,
+              );
+              const unitsPerBox = assemblyUnitsPerCarton(asm);
               const displayName = floor2ProductDisplayName(asm, group.familyBase);
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
@@ -624,7 +650,8 @@ export default function WarehouseFloor2Page({
                     <WarehouseAssemblyInlineSpecs
                       assembly={asm || { id: aid }}
                       stockQty={stockQty}
-                      canEdit={canManage}
+                      canEdit={canManage && skuDimQtyLines.length < 2}
+                      dimensionQtyLines={skuDimQtyLines}
                       showDimFieldLabels
                       onUpdated={handleAssemblyFieldsUpdated}
                       onError={(msg) => setError(msg || 'Failed to save dimensions')}
@@ -650,9 +677,10 @@ export default function WarehouseFloor2Page({
                   </div>
                   <div className="kitwe-catalog-product-row__meta kitwe-catalog-product-row__stock-qty">
                     {readOnly ? (
-                      <span className="kitwe-catalog-product-row__stock-readonly">
-                        {Math.max(0, Number(row.quantity) || 0)}
-                      </span>
+                      <WarehouseBoxedStockPanel
+                        storedQty={stockQty}
+                        unitsPerBox={unitsPerBox}
+                      />
                     ) : (
                       renderStockEditor(aid, row.quantity)
                     )}
@@ -698,7 +726,12 @@ export default function WarehouseFloor2Page({
                           </>
                         ) : !canPrintLabels ? (
                           <span style={{ fontSize: 13, color: 'var(--kitwe-muted, #64748b)' }}>
-                            Qty: {Math.max(0, Number(row.quantity) || 0)}
+                            {unitsPerBox > 1 ? (
+                              <WarehouseBoxedStockPanel
+                                storedQty={stockQty}
+                                unitsPerBox={unitsPerBox}
+                              />
+                            ) : `Qty: ${stockQty}`}
                           </span>
                         ) : null}
                       </div>

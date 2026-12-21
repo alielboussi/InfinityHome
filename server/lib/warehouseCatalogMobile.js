@@ -33,6 +33,10 @@ import {
   assembliesWithMatchingSkuFromList,
   pickSkuFamilyIdentitySource,
 } from '../../src/utils/warehouseSkuFamilyIdentity.js';
+import {
+  warehouseAssemblyDimensionKey,
+  warehouseSkuDimensionClash,
+} from '../../src/utils/warehouseSkuDimensionVariants.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
 import { farmProductHasFloor1Route } from '../../src/utils/farmDeliveryRoutes.js';
 import {
@@ -396,12 +400,20 @@ export async function findOrCreateWarehouseColorServer(sb, displayName) {
   return created;
 }
 
-async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPacketIds, farmCatalog = false } = {}) {
+async function assertUniqueWarehouseSku(sb, sku, {
+  excludeAssemblyId,
+  linkedPacketIds,
+  farmCatalog = false,
+  uniqueSkuOnly = false,
+  dim_length,
+  dim_width,
+  dim_height,
+} = {}) {
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error('SKU is required');
-
+  const dimKey = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
   const [{ data: assemblies }, { data: packets }, { data: legacyProducts }] = await Promise.all([
-    sb.from(ASSEMBLIES).select('id, name, family_sku, metadata'),
+    sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, dim_length, dim_width, dim_height'),
     sb.from(PACKETS).select('id, name, sku'),
     sb.from('products').select('id, name, sku'),
   ]);
@@ -412,14 +424,25 @@ async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPack
   };
   const productClash = (assemblies || []).find((row) => {
     if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
-    return normalizeWarehouseSkuKey(row.family_sku) === key
-      && String(row.id) !== String(excludeAssemblyId || '');
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey(row.family_sku) === key
+        && String(row.id) !== String(excludeAssemblyId || '');
+    }
+    return warehouseSkuDimensionClash(row, {
+      skuKey: key,
+      dimKey,
+      excludeAssemblyId,
+    });
   });
   if (productClash) {
     throw new Error(
-      farmCatalog
-        ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".`
-        : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`,
+      uniqueSkuOnly
+        ? (farmCatalog
+          ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".`
+          : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`)
+        : (farmCatalog
+          ? `SKU already used by farm product "${productClash.name || productClash.family_sku}" with the same dimensions.`
+          : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}" with the same dimensions.`),
     );
   }
 
@@ -602,6 +625,9 @@ async function updateAssemblyPacketBomForMobile(sb, payload) {
   await assertUniqueWarehouseSku(sb, assembly.family_sku, {
     excludeAssemblyId: assemblyId,
     linkedPacketIds,
+    dim_length: assembly.dim_length,
+    dim_width: assembly.dim_width,
+    dim_height: assembly.dim_height,
   });
 
   const now = new Date().toISOString();
@@ -711,7 +737,7 @@ async function saveSetAssemblyForMobile(sb, payload, createPortal) {
     throw new Error('Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.');
   }
 
-  await assertUniqueWarehouseSku(sb, familySku, {});
+  await assertUniqueWarehouseSku(sb, familySku, { uniqueSkuOnly: true });
 
   const now = new Date().toISOString();
   const id = newUuid();
@@ -842,7 +868,13 @@ export async function saveAssemblyForMobile(sb, payload) {
 
   const packetLinkRows = normalizePacketLinks(packetLinks);
   const linkedPacketIds = packetLinkRows.map((link) => link.packet_id);
-  await assertUniqueWarehouseSku(sb, familySku, { linkedPacketIds, farmCatalog: isFarmPortal });
+  await assertUniqueWarehouseSku(sb, familySku, {
+    linkedPacketIds,
+    farmCatalog: isFarmPortal,
+    dim_length: dimLength,
+    dim_width: dimWidth,
+    dim_height: dimHeight,
+  });
 
   const now = new Date().toISOString();
   const id = newUuid();
@@ -986,6 +1018,7 @@ export async function savePacketForMobile(sb, body) {
   await assertUniqueWarehouseSku(sb, sku, {
     excludeAssemblyId: assemblyId,
     linkedPacketIds: [packetId],
+    uniqueSkuOnly: true,
   });
 
   if (assemblyId) {

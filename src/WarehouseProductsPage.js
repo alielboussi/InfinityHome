@@ -46,6 +46,7 @@ import {
   finishedUnitsFromBoxCount,
   formatWarehouseBoxAndUnitStock,
 } from './utils/warehouseUnitsPerCarton';
+import WarehouseBoxedStockPanel from './components/WarehouseBoxedStockPanel';
 import {
   expandWarehouseSkuMatchKeys,
   normalizeWarehouseCatalogSearchQuery,
@@ -105,7 +106,21 @@ import {
   assembliesWithMatchingSkuFromList,
   overlaySkuFamilyIdentity,
 } from './utils/warehouseSkuFamilyIdentity';
+import {
+  collapseWarehouseAssembliesBySku,
+  dimensionQtyLinesForVariants,
+  sumVariantQty,
+} from './utils/warehouseSkuDimensionVariants';
 import WarehouseSetRecipeExpandPanel from './components/WarehouseSetRecipeExpandPanel';
+
+function BoxedStockLines({ label, qty, per, className }) {
+  return (
+    <div className={className}>
+      {label ? <div className="warehouse-boxed-stock__loc">{label}</div> : null}
+      <WarehouseBoxedStockPanel storedQty={qty} unitsPerBox={per} />
+    </div>
+  );
+}
 
 export default function WarehouseProductsPage({ embedInHub = false, initialFloorFilter = 'floor1' } = {}) {
   const queryClient = useQueryClient();
@@ -677,9 +692,26 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     qtyZeroActive,
   ]);
 
+  const catalogListRows = useMemo(() => {
+    if (isIncompleteView || isUncategorizedView || isSalesStorageView || isSetsView) {
+      return (filteredAssemblies || []).map((assembly) => ({
+        key: String(assembly.id),
+        assembly,
+        variants: [assembly],
+      }));
+    }
+    return collapseWarehouseAssembliesBySku(filteredAssemblies);
+  }, [
+    filteredAssemblies,
+    isIncompleteView,
+    isUncategorizedView,
+    isSalesStorageView,
+    isSetsView,
+  ]);
+
   const catalogPagination = useMemo(
-    () => paginateList(filteredAssemblies, listPage, WAREHOUSE_CATALOG_PAGE_SIZE),
-    [filteredAssemblies, listPage],
+    () => paginateList(catalogListRows, listPage, WAREHOUSE_CATALOG_PAGE_SIZE),
+    [catalogListRows, listPage],
   );
 
   const toggleExpanded = (assemblyId) => {
@@ -1252,7 +1284,21 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
           ) : null}
 
           <div className="warehouse-assembly-card-list">
-            {catalogPagination.items.map((assembly) => {
+            {catalogPagination.items.map((listRow) => {
+              const assembly = listRow.assembly;
+              const skuVariants = listRow.variants?.length ? listRow.variants : [assembly];
+              const qtyFloor1Of = (a) => warehouseSetStockContext.qtyById.get(String(a.id)) ?? 0;
+              const qtyFloor2Of = (a) => floor2QtyById.get(String(a.id)) ?? 0;
+              const skuFloor1Qty = sumVariantQty(skuVariants, qtyFloor1Of);
+              const skuFloor2Qty = sumVariantQty(skuVariants, qtyFloor2Of);
+              const dimQtyOf = (a) => (
+                floorFilter === 'floor2'
+                  ? qtyFloor2Of(a)
+                  : floorFilter === 'floor1'
+                    ? qtyFloor1Of(a)
+                    : qtyFloor1Of(a) + qtyFloor2Of(a)
+              );
+              const skuDimQtyLines = dimensionQtyLinesForVariants(skuVariants, dimQtyOf);
               const pktList = packetsByAssembly.get(String(assembly.id)) || [];
               const stockByLoc = catalogDisplayStockByAssembly.get(String(assembly.id)) || new Map();
               const complete = stockByLoc.get(String(warehouseLocationId)) ?? 0;
@@ -1313,7 +1359,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                 ? (factorySetLinesBySetId.get(String(assembly.id)) || [])
                 : [];
               return (
-                <div key={assembly.id} className="warehouse-assembly-card">
+                <div key={listRow.key} className="warehouse-assembly-card">
                   <div
                     className={`warehouse-assembly-card__header${
                       canPrintLabels ? ' warehouse-assembly-card__header--bulk' : ''
@@ -1406,8 +1452,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       </div>
                       <WarehouseAssemblyInlineSpecs
                         assembly={displayAsm}
-                        stockQty={complete}
-                        canEdit={canManage && !isSetRow}
+                        stockQty={skuVariants.length > 1
+                          ? (floorFilter === 'floor2' ? skuFloor2Qty : skuFloor1Qty)
+                          : complete}
+                        canEdit={canManage && !isSetRow && skuVariants.length < 2}
+                        dimensionQtyLines={skuDimQtyLines}
                         setRecipeLines={isSetRow && factorySetLines.length ? factorySetLines : null}
                         resolveSetComponent={isSetRow ? resolveCatalogAssembly : null}
                         volumePeers={warehouseCatalogProducts}
@@ -1426,12 +1475,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                       {!isIncompleteView && !isUncategorizedView && !isSetsView && !isSetRow ? (
                         <div className="farm-warehouse-qty-lines">
                           {floorFilter !== 'floor2'
-                            && ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
+                            && (                              skuFloor1Qty > 0
                               || farmProductHasFloor1Route(assembly)
                               || floorFilter === 'floor1') ? (
                             <div
                               className={`farm-warehouse-qty-line${
-                              (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0) > 0
+                              skuFloor1Qty > 0
                                 ? ' is-positive'
                                 : ' is-zero'
                             }`}
@@ -1441,30 +1490,42 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                                   : undefined
                               }
                             >
-                              Floor 1 Qty {warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0}
+                              <BoxedStockLines
+                                label="Floor 1"
+                                qty={skuFloor1Qty}
+                                per={unitsPerBox}
+                                className=""
+                              />
                             </div>
                           ) : null}
                           {floorFilter === 'floor2'
-                            || (floor2QtyById.get(String(assembly.id)) ?? 0) > 0
+                            || skuFloor2Qty > 0
                             || warehouseProductListedOnFloor2AtZero(assembly, assemblies)
                             || assemblyListsOnFloorsWhenZero(assembly) ? (
                             <div className={`farm-warehouse-qty-line${
-                              (floor2QtyById.get(String(assembly.id)) ?? 0) > 0 ? ' is-positive' : ' is-zero'
+                              skuFloor2Qty > 0 ? ' is-positive' : ' is-zero'
                             }`}
                             >
-                              Floor 2 Qty {floor2QtyById.get(String(assembly.id)) ?? 0}
+                              <BoxedStockLines
+                                label="Floor 2"
+                                qty={skuFloor2Qty}
+                                per={unitsPerBox}
+                                className=""
+                              />
                             </div>
                           ) : null}
                           {allFloorsTab ? (
                           <div className={`farm-warehouse-qty-line farm-warehouse-qty-total${
-                            ((warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
-                              + (floor2QtyById.get(String(assembly.id)) ?? 0)) > 0
+                            (skuFloor1Qty + skuFloor2Qty) > 0
                               ? ' is-positive'
                               : ' is-zero'
                           }`}
                           >
-                            Total {(warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
-                              + (floor2QtyById.get(String(assembly.id)) ?? 0)}
+                            <BoxedStockLines
+                              label="Total"
+                              qty={skuFloor1Qty + skuFloor2Qty}
+                              per={unitsPerBox}
+                            />
                           </div>
                           ) : null}
                         </div>
@@ -1476,45 +1537,54 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                             : (isSetRow && floorFilter === 'floor1' ? '' : '')
                         }`}
                       >
-                        {stockDisplay}
+                        {unitsPerBox > 1 && !usePacketStock
+                          ? (
+                            <BoxedStockLines
+                              qty={isSetRow
+                                ? (warehouseSetStockContext.qtyById.get(String(assembly.id)) ?? 0)
+                                : complete}
+                              per={unitsPerBox}
+                            />
+                          )
+                          : stockDisplay}
                       </strong>
                       )}
                       {canManage && !usePacketStock && !useFinishedBoxReceiving && warehouseLocationId ? (
                         stockEditAssemblyId === String(assembly.id) ? (
                           <div className="floor2-stock-editor" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
-                            <input
-                              type="number"
-                              min="0"
-                              step="1"
-                              className="kitwe-cell-input"
-                              style={{ width: 84, textAlign: 'center' }}
-                              value={stockQtyDraftById[String(assembly.id)] ?? ''}
+                            <WarehouseBoxedStockPanel
+                              storedQty={complete}
+                              unitsPerBox={unitsPerBox}
+                              editable
+                              inputValue={stockQtyDraftById[String(assembly.id)] ?? ''}
                               disabled={saving}
-                              onChange={(e) => setStockQtyDraftById((prev) => ({
+                              ariaLabel={`Set qty for ${assembly.name}`}
+                              onInputChange={(e) => setStockQtyDraftById((prev) => ({
                                 ...prev,
                                 [String(assembly.id)]: e.target.value,
                               }))}
-                              onKeyDown={(e) => {
+                              onInputKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                   handleSaveFinishedAssemblyQty(assembly, {
-                                    warehouseBoxEntry,
+                                    warehouseBoxEntry: unitsPerBox > 1,
                                     unitsPerBox,
                                   });
                                 }
                               }}
-                              aria-label={`Set qty for ${assembly.name}`}
+                              saveButton={(
+                                <button
+                                  type="button"
+                                  className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
+                                  disabled={saving}
+                                  onClick={() => handleSaveFinishedAssemblyQty(assembly, {
+                                    warehouseBoxEntry: unitsPerBox > 1,
+                                    unitsPerBox,
+                                  })}
+                                >
+                                  Save
+                                </button>
+                              )}
                             />
-                            <button
-                              type="button"
-                              className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-                              disabled={saving}
-                              onClick={() => handleSaveFinishedAssemblyQty(assembly, {
-                                warehouseBoxEntry,
-                                unitsPerBox,
-                              })}
-                            >
-                              Save
-                            </button>
                             <button
                               type="button"
                               className="kitwe-btn kitwe-btn-secondary kitwe-btn-compact"
@@ -1713,42 +1783,42 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                           <td style={{ textAlign: 'right' }}>
                             {canManage ? (
                               <div className="floor2-stock-editor" style={{ justifyContent: 'flex-end' }}>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  step="1"
-                                  className="kitwe-cell-input"
-                                  style={{ width: 84, textAlign: 'center' }}
-                                  value={
+                                <WarehouseBoxedStockPanel
+                                  storedQty={warehouseOnHand}
+                                  unitsPerBox={unitsPerBox}
+                                  editable
+                                  inputValue={
                                     stockQtyDraftById[String(assembly.id)]
                                     ?? String(warehouseBoxEntry ? warehouseDisplayQty : warehouseOnHand)
                                   }
                                   disabled={saving}
-                                  onChange={(e) => setStockQtyDraftById((prev) => ({
+                                  ariaLabel={`Finished on hand for ${assembly.name}`}
+                                  onInputChange={(e) => setStockQtyDraftById((prev) => ({
                                     ...prev,
                                     [String(assembly.id)]: e.target.value,
                                   }))}
-                                  onKeyDown={(e) => {
+                                  onInputKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                       handleSaveFinishedAssemblyQty(assembly, {
-                                        warehouseBoxEntry,
+                                        warehouseBoxEntry: unitsPerBox > 1,
                                         unitsPerBox,
                                       });
                                     }
                                   }}
-                                  aria-label={`Finished on hand for ${assembly.name}`}
+                                  saveButton={(
+                                    <button
+                                      type="button"
+                                      className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
+                                      disabled={saving}
+                                      onClick={() => handleSaveFinishedAssemblyQty(assembly, {
+                                        warehouseBoxEntry: unitsPerBox > 1,
+                                        unitsPerBox,
+                                      })}
+                                    >
+                                      Save
+                                    </button>
+                                  )}
                                 />
-                                <button
-                                  type="button"
-                                  className="kitwe-btn kitwe-btn-primary kitwe-btn-compact"
-                                  disabled={saving}
-                                  onClick={() => handleSaveFinishedAssemblyQty(assembly, {
-                                    warehouseBoxEntry,
-                                    unitsPerBox,
-                                  })}
-                                >
-                                  Save
-                                </button>
                               </div>
                             ) : (
                               <strong
@@ -1757,7 +1827,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                                 }`}
                               >
                                 {warehouseBoxEntry
-                                  ? `${warehouseDisplayQty} boxes (${warehouseOnHand} units)`
+                                  ? (
+                                    <WarehouseBoxedStockPanel
+                                      storedQty={warehouseOnHand}
+                                      unitsPerBox={unitsPerBox}
+                                    />
+                                  )
                                   : isWarehouseSetAssembly(assembly)
                                     ? formatWarehouseSetStockCount(warehouseOnHand)
                                     : warehouseOnHand}

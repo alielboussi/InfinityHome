@@ -10,7 +10,7 @@ function Field({ label, value }) {
   return (
     <>
       <Text style={styles.head}>{label}</Text>
-      <Text style={styles.value} numberOfLines={1}>{value || '—'}</Text>
+      <Text style={styles.value}>{value || '—'}</Text>
     </>
   );
 }
@@ -33,10 +33,14 @@ function ProductGridSpecLines({
   stockQty,
   dimHost,
   dimText,
+  dimLines,
   volText,
   extra,
 }) {
   const host = dimHost || assembly;
+  const lines = Array.isArray(dimLines)
+    ? dimLines.map((line) => String(line?.text || line || '').trim()).filter(Boolean)
+    : [];
   const dims = dimText != null
     ? (String(dimText || '').trim() || '—')
     : (host ? (formatAssemblyDimensions(host) || '—') : '—');
@@ -47,7 +51,16 @@ function ProductGridSpecLines({
         <Text style={styles.title} numberOfLines={2}>{String(title).trim()}</Text>
       ) : null}
       <Field label="Sku" value={String(sku || '').trim() || '—'} />
-      <Field label="Dimension" value={dims} />
+      {lines.length > 1 ? (
+        <>
+          <Text style={styles.head}>Dimension</Text>
+          {lines.map((text) => (
+            <Text key={text} style={styles.value}>{text}</Text>
+          ))}
+        </>
+      ) : (
+        <Field label="Dimension" value={lines[0] || dims} />
+      )}
       <Field label="Total m³" value={vol} />
       {extra}
     </View>

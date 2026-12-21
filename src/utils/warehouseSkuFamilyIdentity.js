@@ -7,9 +7,6 @@ import { warehouseAssemblyFloor2WipImageUrl } from './warehouseFloor2WipImage.js
 export const WAREHOUSE_SKU_FAMILY_IDENTITY_KEYS = Object.freeze([
   'name',
   'category_id',
-  'dim_length',
-  'dim_width',
-  'dim_height',
   'units_per_carton',
 ]);
 
@@ -64,16 +61,18 @@ export function overlaySkuFamilyIdentity(assembly, allAssemblies) {
   if (!assembly?.id) return assembly;
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly.family_sku);
   if (peers.length <= 1) return assembly;
-  const source = pickSkuFamilyIdentitySource(peers);
+  const sameCatalog = peers.filter(
+    (row) => isFarmCatalogAssembly(row) === isFarmCatalogAssembly(assembly),
+  );
+  const source = pickSkuFamilyIdentitySource(sameCatalog.length ? sameCatalog : peers);
   if (!source) return assembly;
   return {
     ...assembly,
     name: source.name ?? assembly.name,
     category_id: source.category_id ?? assembly.category_id,
-    dim_length: source.dim_length ?? assembly.dim_length,
-    dim_width: source.dim_width ?? assembly.dim_width,
-    dim_height: source.dim_height ?? assembly.dim_height,
     units_per_carton: source.units_per_carton ?? assembly.units_per_carton,
+    image_url: source.image_url || assembly.image_url,
+    thumbnail_url: source.thumbnail_url || assembly.thumbnail_url,
   };
 }
 
