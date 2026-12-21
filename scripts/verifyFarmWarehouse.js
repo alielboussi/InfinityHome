@@ -233,6 +233,11 @@ assert(farmCreatePage.includes('wh-farm-dim-l'), 'farm create form includes leng
 assert(farmCreatePage.includes('wh-farm-catalog-number'), 'farm create form includes Cat. #');
 assert(farmCreatePage.includes('wh-farm-wip-photo'), 'farm create form allows optional product photo');
 assert(farmCreatePage.includes('wh-farm-qty'), 'farm product form includes stock qty');
+assert(farmCreatePage.includes('WarehouseBoxedStockPanel'), 'create stock shows Box Qty / Unit / Box / Total Qty');
+assert(
+  farmCreatePage.includes('does not change stock on hand'),
+  'qty per box must not rewrite stock on hand',
+);
 assert(farmCreatePage.includes('Save & print labels'), 'farm create can print labels using stock qty');
 assert(farmCreatePage.includes('openLabelPrintForSavedProduct'), 'farm create opens label dialog after save');
 assert(farmCreatePage.includes('uploadWarehouseFloor2WipImage'), 'farm create uploads WIP photo after save');
@@ -294,13 +299,23 @@ assert(catalogFloor1Ui.includes('isWarehouseFloorProductListed'), 'catalog floor
 assert(catalogFloor1Ui.includes("label: 'Floor 1'"), 'catalog floors chips include Floor 1');
 assert(catalogFloor1Ui.includes("label: 'Floor 2'"), 'catalog floors chips include Floor 2');
 assert(
-  catalogFloor1Ui.includes('height: 348') || catalogFloor1Ui.includes('CARD_BODY_HEIGHT'),
-  'catalog floor cards match warehouse card height',
+  catalogFloor1Ui.includes('productGridCatalogCardStyle') && catalogFarmUi.includes('productGridCatalogCardStyle'),
+  'catalog Floor 1 and Farm product grids share productGridCatalogCardStyle',
+);
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/shared/productGridCardLayout.js'), 'utf8')
+    .includes('PRODUCT_GRID_CARD_HEIGHT = 420'),
+  'catalog product grids lock a shared card height',
+);
+assert(
+  catalogFloor1Ui.includes('PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT')
+  && catalogFarmUi.includes('PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT'),
+  'catalog floor and farm qty footers reserve Box Qty / Unit / Box / Total Qty height',
 );
 assert(fs.readFileSync(path.join(root, 'src/WarehouseProductsPage.js'), 'utf8').includes('isWarehouseFloorProductListed'), 'web Floor 1 uses floor list filter');
 assert(fs.readFileSync(path.join(root, 'src/WarehouseFloor2Page.js'), 'utf8').includes('group.totalQty'), 'web Floor 2 hides zero qty');
 assert(catalogFarmUi.includes('warehouseDimensionVolumeQty'), 'catalog farm volume uses box qty');
-assert(catalogFarmUi.includes('farmBoxStockLabel'), 'catalog farm cards show box · unit qty when boxed');
+assert(catalogFarmUi.includes('formatWarehouseLocationBoxQty'), 'catalog farm cards show Box Qty / Unit / Box / Total Qty');
 assert(catalogFarmUi.includes('cardVol'), 'catalog farm cards reserve volume line height');
 const catalogFloor2Ui = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/screens/WarehouseFloor2Screen.js'), 'utf8');
 assert(catalogFloor2Ui.includes('formatAssemblyVolumeLine'), 'catalog Floor 2 rows show m³');
@@ -311,14 +326,21 @@ const solar = { family_sku: '6973081440031', name: 'Solar Panels', dim_length: 2
 assert(catalogSpecs.warehouseDimensionVolumeQty(solar, 48) === 48);
 assert(Math.abs(catalogSpecs.assemblyVolumeM3(solar, 48) - 137.2272) < 0.001);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 2).pieces === 72);
-assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 36 }, 72).pieces === 72);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 2 }, 2).pieces === 4);
 assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 3 }, 2).pieces === 6);
-assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 3 }, 6).pieces === 6);
+assert(farmBox.farmDeliveryBoxesAndPieces({ units_per_carton: 3 }, 6).pieces === 18);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 2 }, 2, [], 10).creditUnits === 4);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 2 }, 2, [], 10).debitQty === 4);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 2 }, 2, [], 10).boxes === 2);
 assert(farmDel.includes('kitwe_products_credit'), 'farm→Kitwe waits for Hassan accept');
 assert(farmDel.includes('units_per_carton: split.unitsPerCarton'), 'farm send stores pieces/box for accept');
-assert(farmDel.includes('const moveQty = boxed ? split.pieces : line.quantity'), 'farm send credits finished units at Kitwe, Factory, Floor 1, Floor 2, and Farm');
-assert((farmDel.match(/const moveQty = boxed \? split\.pieces : line\.quantity/g) || []).length >= 2, 'Floor 2→Farm and Farm→warehouse both credit finished units');
+assert(farmDel.includes('farmSourceDebitDestinationCredit'), 'farm send debits source boxes and credits dest Box Qty × Unit / Box');
+assert((farmDel.match(/farmSourceDebitDestinationCredit/g) || []).length >= 2, 'Floor 2→Farm and Farm→warehouse both use boxed debit/credit');
 assert(!farmDel.includes('toKitwe ? split.pieces'), 'farm send must not convert box×units only for Kitwe');
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 3 }, 2, [], 6).creditUnits === 6);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 3 }, 2, [], 6).debitQty === 6);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 3 }, 2, [], 2).debitQty === 2);
+assert(farmBox.farmSourceDebitDestinationCredit({ units_per_carton: 3 }, 2, [], 2).creditUnits === 6);
 const farmSendUi = fs.readFileSync(path.join(root, 'mobile-apps/warehouse-delivery/deliveryKit/screens/WarehouseFromFarmHomeScreen.js'), 'utf8');
 assert(farmSendUi.includes('formatWarehouseBoxAndUnitStock'), 'farm delivery shows boxes · pieces');
 assert(

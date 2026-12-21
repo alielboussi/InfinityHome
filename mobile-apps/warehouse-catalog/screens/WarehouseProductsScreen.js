@@ -52,6 +52,7 @@ import {
 import {
   assemblyUnitsPerCarton,
   formatWarehouseBoxAndUnitStock,
+  formatWarehouseLocationBoxQty,
 } from '../shared/warehouseUnitsPerCarton';
 import { theme } from '../shared/theme';
 import {
@@ -94,8 +95,15 @@ import { buildWarehouseFloorLeftoverByScope } from '../shared/warehouseFloorLeft
 import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
 
+import {
+  CATALOG_GRID_CARD_HEIGHT,
+  PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
+  productGridCatalogCardStyle,
+  productGridCatalogRowStyle,
+} from '../shared/catalogGridCardHeight';
+
 const UNCATEGORIZED_CATEGORY_KEY = '__none__';
-const CARD_BODY_HEIGHT = 348;
+const CARD_BODY_HEIGHT = CATALOG_GRID_CARD_HEIGHT;
 
 function assemblyCategoryKey(assembly, categoryIndex) {
   const raw = assembly?.category_id;
@@ -636,20 +644,25 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return String(Math.max(0, Math.floor(n)));
   };
 
-  const renderFloorQtyLines = (floor1Qty, floor2Qty) => {
+  const renderFloorQtyLines = (floor1Qty, floor2Qty, assembly) => {
     const f1 = Math.max(0, Math.floor(Number(floor1Qty) || 0));
     const f2 = Math.max(0, Math.floor(Number(floor2Qty) || 0));
     const total = f1 + f2;
+    const per = assemblyUnitsPerCarton(assembly);
     return (
       <>
         {f1 > 0 ? (
-          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]}>Floor 1 Qty {formatQty(f1)}</Text>
+          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={4}>
+            {formatWarehouseLocationBoxQty('Floor 1', f1, per)}
+          </Text>
         ) : null}
         {f2 > 0 ? (
-          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]}>Floor 2 Qty {formatQty(f2)}</Text>
+          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={4}>
+            {formatWarehouseLocationBoxQty('Floor 2', f2, per)}
+          </Text>
         ) : null}
-        <Text style={[styles.floorQtyLine, total > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
-          Total {formatQty(total)}
+        <Text style={[styles.floorQtyLine, total > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
+          {formatWarehouseLocationBoxQty('Total', total, per)}
         </Text>
       </>
     );
@@ -1002,7 +1015,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             {catalogMode === 'incomplete' ? (
               <Text
                 style={[styles.qtyValue, qtyStyle]}
-                numberOfLines={1}
+                numberOfLines={4}
               >
                 {qtyDisplayText}
               </Text>
@@ -1012,7 +1025,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Text>
             ) : (
               <>
-                {renderFloorQtyLines(displayQty, assemblyFloor2Qty[id] ?? 0)}
+                {renderFloorQtyLines(displayQty, assemblyFloor2Qty[id] ?? 0, assembly)}
               </>
             )}
           </View>
@@ -1333,21 +1346,21 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                     <View style={styles.roomRow}>
                       <View style={styles.roomHead}>
                         <Text style={styles.roomName}>Floor 1</Text>
-                        <Text style={[styles.roomQty, f1 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
-                          {formatQty(f1)}
+                        <Text style={[styles.roomQty, f1 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
+                          {formatWarehouseLocationBoxQty('', f1, assemblyUnitsPerCarton(inlayLive))}
                         </Text>
                       </View>
                     </View>
                     <View style={styles.roomRow}>
                       <View style={styles.roomHead}>
                         <Text style={styles.roomName}>Floor 2</Text>
-                        <Text style={[styles.roomQty, f2 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
-                          {formatQty(f2)}
+                        <Text style={[styles.roomQty, f2 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
+                          {formatWarehouseLocationBoxQty('', f2, assemblyUnitsPerCarton(inlayLive))}
                         </Text>
                       </View>
                     </View>
-                    <Text style={[styles.roomQty, styles.inlayTotal, (f1 + f2) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]}>
-                      Total {formatQty(f1 + f2)}
+                    <Text style={[styles.roomQty, styles.inlayTotal, (f1 + f2) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
+                      {formatWarehouseLocationBoxQty('Total', f1 + f2, assemblyUnitsPerCarton(inlayLive))}
                     </Text>
                   </View>
                 );
@@ -1621,18 +1634,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   listContent: { paddingHorizontal: 10, paddingBottom: 24 },
-  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridRow: productGridCatalogRowStyle,
   gridCard: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    maxWidth: '48%',
-    minWidth: 0,
+    ...productGridCatalogCardStyle,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    overflow: 'visible',
   },
   cardBody: {
     height: CARD_BODY_HEIGHT,
@@ -1684,6 +1692,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingTop: 4,
     paddingBottom: 2,
+    minHeight: PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
     flexShrink: 0,
     zIndex: 2,
     borderTopWidth: StyleSheet.hairlineWidth,

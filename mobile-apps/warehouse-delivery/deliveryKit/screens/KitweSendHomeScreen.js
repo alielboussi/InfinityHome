@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import DeliveryKioskVirtualList from '../components/DeliveryKioskVirtualList';
-import { DeliveryWarehouseGridCard, deliveryWarehouseGridKey } from '../components/DeliveryWarehouseProductGrid';
+import DeliveryWarehouseProductGrid from '../components/DeliveryWarehouseProductGrid';
 import ProductionKioskTopBar from '../components/ProductionKioskTopBar';
 import DeliveryFarmQtyAddModal from '../components/DeliveryFarmQtyAddModal';
 import DeliveryProductPickModal from '../components/DeliveryProductPickModal';
@@ -64,7 +64,7 @@ const KITWE_SEND_SCROLL_STUB = [{ id: '__kitwe_send_scroll__' }];
 import { tUi } from '../lib/productionKioskI18n';
 import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import { pickManufactureFloor2ImageUrl } from '../shared/manufactureFloor2Image';
-import { assemblyUnitsPerCarton, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
+import { assemblyUnitsPerCarton, formatWarehouseLocationBoxQty } from '../shared/warehouseUnitsPerCarton';
 import { buildPacketsByAssembly } from '../shared/warehousePacketGrouping';
 import { fetchWarehouseCatalogCached, loadPersistedWarehouseCatalog } from '../shared/warehouseCatalogStore';
 import { mapFarmWarehouseSetupError, warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -403,7 +403,9 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
 
   const openFarmQtyModal = useCallback((assembly, extra = {}) => {
     if (!assembly?.id) return;
-    const maxQty = farmSendFloor2Qty(catalog, assembly);
+    const finishedOnHand = farmSendFloor2Qty(catalog, assembly);
+    const per = assemblyUnitsPerCarton(assembly);
+    const maxQty = per > 1 ? Math.floor(finishedOnHand / per) : finishedOnHand;
     if (farmSendFloor2DebitDisabled(catalog, assembly) || maxQty < 1) {
       Alert.alert(
         tUi('deliveryFarmAlertInsufficient', locale),
@@ -415,6 +417,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
     setFarmQtyModal({
       assembly,
       maxQty,
+      unitsPerCarton: per,
       packet: extra.packet || null,
     });
   }, [catalog, locale]);
@@ -1139,10 +1142,11 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   );
 
   const farmGridQtyLabel = useCallback(
-    (a) => formatWarehouseBoxAndUnitStock(
+    (a) => formatWarehouseLocationBoxQty(
+      'Floor 2',
       farmSendFloor2Qty(catalog, a),
       assemblyUnitsPerCarton(a),
-    ).text,
+    ),
     [catalog],
   );
 
@@ -1154,21 +1158,6 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   const onFarmGridSelect = useCallback((a) => {
     openFarmQtyModal(a);
   }, [openFarmQtyModal]);
-
-  const renderFarmGridItem = useCallback(({ item }) => {
-    const id = deliveryWarehouseGridKey(item);
-    const selected = draftAssemblyId && id === String(draftAssemblyId);
-    return (
-      <DeliveryWarehouseGridCard
-        item={item}
-        selected={selected}
-        disabled={farmGridDisabled(item)}
-        onSelect={onFarmGridSelect}
-        getImageUrl={farmGridImageUrl}
-        getQtyLabel={farmGridQtyLabel}
-      />
-    );
-  }, [draftAssemblyId, farmGridDisabled, farmGridImageUrl, farmGridQtyLabel, onFarmGridSelect]);
 
   const kitweListHeader = (
           <>
@@ -1644,12 +1633,13 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
   return (
     <>
       {isFarmFlow ? (
-        <DeliveryKioskVirtualList
-          data={farmGridData}
-          renderItem={renderFarmGridItem}
-          keyExtractor={deliveryWarehouseGridKey}
-          numColumns={2}
-          columnWrapperStyle={styles.farmGridRow}
+        <DeliveryWarehouseProductGrid
+          items={farmGridData}
+          selectedId={draftAssemblyId}
+          onSelect={onFarmGridSelect}
+          getImageUrl={farmGridImageUrl}
+          getQtyLabel={farmGridQtyLabel}
+          isItemDisabled={farmGridDisabled}
           extraData={`${draftAssemblyId}:${filtered.length}`}
           contentContainerStyle={[styles.wrap, { paddingBottom: listBottomPad }]}
           ListHeaderComponent={kitweListHeader}
@@ -1712,6 +1702,7 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
         productName={farmQtyModal?.assembly?.name || ''}
         productSku={farmQtyModal?.assembly?.family_sku || ''}
         maxQty={Math.max(0, Number(farmQtyModal?.maxQty) || 0)}
+        unitsPerCarton={Math.max(1, Number(farmQtyModal?.unitsPerCarton) || 1)}
         onClose={() => setFarmQtyModal(null)}
         onConfirm={confirmFarmQtyAdd}
       />
@@ -1742,7 +1733,6 @@ const styles = StyleSheet.create({
   },
   setChipOn: { borderColor: theme.primary, backgroundColor: '#0c4a6e' },
   setChipText: { fontSize: 12, fontWeight: '600', color: theme.text },
-  farmGridRow: { gap: 8, marginBottom: 8, alignItems: 'flex-start' },
   searchRowCard: {
     flexDirection: 'row',
     alignItems: 'center',

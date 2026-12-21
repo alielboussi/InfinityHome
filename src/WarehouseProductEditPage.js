@@ -69,6 +69,7 @@ import {
 import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
 import WarehouseProductionLabelPrintDialog from './components/WarehouseProductionLabelPrintDialog';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
+import WarehouseBoxedStockPanel from './components/WarehouseBoxedStockPanel';
 
 const emptyProductForm = {
   name: '',
@@ -784,6 +785,14 @@ export default function WarehouseProductEditPage() {
         farmStockLocationId = farmLoc.id;
         farmStockQty = Math.max(0, Math.floor(Number(productForm.farm_qty) || 0));
       }
+      const typedUnitsPerBox = finishedOnly
+        ? assemblyUnitsPerCarton({ units_per_carton: productForm.units_per_carton })
+        : 1;
+      const floorStockFromBoxes = (raw) => {
+        const boxes = Math.max(0, Math.floor(Number(raw) || 0));
+        if (typedUnitsPerBox <= 1) return boxes;
+        return finishedUnitsFromBoxCount(boxes, typedUnitsPerBox);
+      };
       const productPayload = {
         ...productForm,
         category_id: resolvedCategoryId || productForm.category_id,
@@ -805,6 +814,8 @@ export default function WarehouseProductEditPage() {
       const saved = await saveWarehouseAssembly(
         {
           ...productPayload,
+          floor1_qty: floorStockFromBoxes(productPayload.floor1_qty),
+          floor2_wip_qty: floorStockFromBoxes(productPayload.floor2_wip_qty),
           create_portal: createPortal,
           location_ids: savingSet ? (productPayload.location_ids || []) : [],
           warehouse_location_id: farmStockLocationId || warehouseLocationId,
@@ -963,6 +974,56 @@ export default function WarehouseProductEditPage() {
 
   const productFormFinishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
   const isSetForm = productForm.catalog_kind === 'set';
+  const createFormUnitsPerBox = productFormFinishedOnly
+    ? assemblyUnitsPerCarton({ units_per_carton: productForm.units_per_carton })
+    : 1;
+
+  const renderCreateOnHandQtyField = ({
+    id,
+    label,
+    value,
+    onChange,
+    hint,
+    required = false,
+    placeholder = 'On-hand units',
+    farmStored = false,
+  }) => {
+    const boxed = createFormUnitsPerBox > 1;
+    return (
+      <div className="warehouse-field">
+        <label htmlFor={id}>{label}</label>
+        {boxed ? (
+          <WarehouseBoxedStockPanel
+            storedQty={farmStored
+              ? (Number(value) || 0)
+              : finishedUnitsFromBoxCount(value, createFormUnitsPerBox)}
+            unitsPerBox={createFormUnitsPerBox}
+            farmStored={farmStored}
+            editable
+            inputValue={value}
+            onInputChange={onChange}
+            ariaLabel={label}
+          />
+        ) : (
+          <input
+            id={id}
+            type="number"
+            min="0"
+            step="1"
+            required={required}
+            placeholder={placeholder}
+            value={value}
+            onChange={onChange}
+          />
+        )}
+        <p className="warehouse-field-hint">
+          {boxed
+            ? 'Stock on hand is Box Qty. Qty per box does not change it. Total Qty = Box Qty × Unit / Box.'
+            : hint}
+        </p>
+      </div>
+    );
+  };
 
   const farmWipImageAssembly = useMemo(() => {
     if (!isFarmPortal || isNew || isSetForm) return null;
@@ -1314,27 +1375,17 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isFarmPortal && !isSetForm ? (
-            <div className="warehouse-field">
-              <label htmlFor="wh-farm-qty">
-                {`Stock at ${warehouseLocationName || 'selected warehouse'}`}
-              </label>
-              <input
-                id="wh-farm-qty"
-                type="number"
-                min="0"
-                step="1"
-                placeholder={`On-hand at ${warehouseLocationName || 'warehouse'}`}
-                value={productForm.farm_qty}
-                onChange={(e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value }))}
-              />
-              <p className="warehouse-field-hint">
-                {isNew
-                  ? `Initial quantity at ${warehouseLocationName || 'the warehouse you selected on the list'}. SKU may match Floor 2 — farm catalogs stay separate.`
-                  : `On-hand units at ${warehouseLocationName || 'this warehouse'}. Saved when you save the product.`}
-              </p>
-            </div>
-          ) : null}
+          {isFarmPortal && !isSetForm ? renderCreateOnHandQtyField({
+            id: 'wh-farm-qty',
+            label: `Stock at ${warehouseLocationName || 'selected warehouse'}`,
+            value: productForm.farm_qty,
+            onChange: (e) => setProductForm((f) => ({ ...f, farm_qty: e.target.value })),
+            placeholder: `On-hand at ${warehouseLocationName || 'warehouse'}`,
+            farmStored: true,
+            hint: isNew
+              ? `Initial quantity at ${warehouseLocationName || 'the warehouse you selected on the list'}. SKU may match Floor 2 — farm catalogs stay separate.`
+              : `On-hand units at ${warehouseLocationName || 'this warehouse'}. Saved when you save the product.`,
+          }) : null}
           {isFarmPortal && !isSetForm && isNew ? (
             <div className="warehouse-field warehouse-field--span-full">
               <label htmlFor="wh-farm-wip-photo">Product photo (optional)</label>
@@ -1384,25 +1435,15 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isNew && (isFloor1Portal || createPortal === 'warehouse-products') && !isSetForm ? (
-            <div className="warehouse-field">
-              <label htmlFor="wh-floor1-qty">{isFloor1Portal ? 'Floor 1 quantity' : 'Location quantity'}</label>
-              <input
-                id="wh-floor1-qty"
-                type="number"
-                min="0"
-                step="1"
-                placeholder="On-hand units"
-                value={productForm.floor1_qty}
-                onChange={(e) => setProductForm((f) => ({ ...f, floor1_qty: e.target.value }))}
-              />
-              <p className="warehouse-field-hint">
-                {isFloor1Portal
-                  ? 'Saved as Floor 1 stock. Floor 2 is created at 0 unless you add it later.'
-                  : 'Saved at this catalog location. Floor 1 and Floor 2 rows are created at 0 when empty.'}
-              </p>
-            </div>
-          ) : null}
+          {isNew && (isFloor1Portal || createPortal === 'warehouse-products') && !isSetForm ? renderCreateOnHandQtyField({
+            id: 'wh-floor1-qty',
+            label: isFloor1Portal ? 'Floor 1 quantity' : 'Location quantity',
+            value: productForm.floor1_qty,
+            onChange: (e) => setProductForm((f) => ({ ...f, floor1_qty: e.target.value })),
+            hint: isFloor1Portal
+              ? 'Saved as Floor 1 stock. Floor 2 is created at 0 unless you add it later.'
+              : 'Saved at this catalog location. Floor 1 and Floor 2 rows are created at 0 when empty.',
+          }) : null}
           {isNew && !isFarmPortal && !isSetForm ? (
             <div className="warehouse-field warehouse-field--span-full">
               <label htmlFor="wh-create-photo">Product photo (optional)</label>
@@ -1424,24 +1465,15 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isNew && createPortal === 'warehouse-floor-2' && !isSetForm ? (
-            <div className="warehouse-field">
-              <label htmlFor="wh-floor2-wip-qty">Floor 2 quantity</label>
-              <input
-                id="wh-floor2-wip-qty"
-                type="number"
-                min="0"
-                step="1"
-                required
-                placeholder="On-hand WIP units"
-                value={productForm.floor2_wip_qty}
-                onChange={(e) => setProductForm((f) => ({ ...f, floor2_wip_qty: e.target.value }))}
-              />
-              <p className="warehouse-field-hint">
-                Saved as this product&apos;s Floor 2 WIP stock. Floor 1 stays 0 unless you add it later.
-              </p>
-            </div>
-          ) : null}
+          {isNew && createPortal === 'warehouse-floor-2' && !isSetForm ? renderCreateOnHandQtyField({
+            id: 'wh-floor2-wip-qty',
+            label: 'Floor 2 quantity',
+            value: productForm.floor2_wip_qty,
+            onChange: (e) => setProductForm((f) => ({ ...f, floor2_wip_qty: e.target.value })),
+            required: true,
+            placeholder: 'On-hand WIP units',
+            hint: "Saved as this product's Floor 2 WIP stock. Floor 1 stays 0 unless you add it later.",
+          }) : null}
           <div className="warehouse-field">
             <label htmlFor="wh-product-category">Category</label>
             <select
@@ -1560,7 +1592,7 @@ export default function WarehouseProductEditPage() {
                 }))}
               />
               <p className="warehouse-field-hint">
-                Example: 2 dining chairs in one box → enter <strong>2</strong>. Stock shows boxes and units (e.g. 3 boxes · 6 units). Link exactly one box packet with qty/product = 1.
+                Example: 2 dining chairs in one box → enter <strong>2</strong>. This does not change stock on hand. Total Qty is Box Qty × this number.
               </p>
             </div>
           )}

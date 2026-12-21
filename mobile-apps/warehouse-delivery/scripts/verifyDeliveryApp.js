@@ -172,8 +172,8 @@ try {
     'Factory to Farm cards must use Floor 2 images only',
   );
   assert(
-    kitweHome.includes('farmGridQtyLabel') && kitweHome.includes('formatWarehouseBoxAndUnitStock'),
-    'Factory to Farm cards must show Floor 2 box · unit qty',
+    kitweHome.includes('farmGridQtyLabel') && kitweHome.includes('formatWarehouseLocationBoxQty'),
+    'Factory to Farm cards must show Floor 2 Box Qty / Unit / Box / Total Qty',
   );
   assert(
     kitweHome.includes('farmSendFloor2DebitDisabled'),
@@ -518,6 +518,21 @@ try {
     'utf8',
   );
   assert(farmGrid.includes('Cat. #'), 'Farm product cards must show Cat. #');
+  assert(farmGrid.includes('productGridCardLayout'), 'delivery product grid uses shared card layout');
+  assert(farmGrid.includes('PRODUCT_GRID_CAPTION_MIN_HEIGHT'), 'delivery card captions reserve the same text block');
+  assert(farmGrid.includes('PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT'), 'delivery qty badge reserves boxed qty lines');
+  assert(
+    kitweHome.includes('<DeliveryWarehouseProductGrid') && kitweHome.includes('farmGridQtyLabel'),
+    'Factory to Farm uses the same DeliveryWarehouseProductGrid as Farm send',
+  );
+  const farmSendHome = fs.readFileSync(
+    path.join(appRoot, 'deliveryKit', 'screens', 'WarehouseFromFarmHomeScreen.js'),
+    'utf8',
+  );
+  assert(
+    farmSendHome.includes('DeliveryWarehouseProductGrid') && farmSendHome.includes('formatWarehouseLocationBoxQty'),
+    'Farm to warehouse delivery uses the same product grid and boxed qty labels',
+  );
 
   const deliveryOnlyI18nKeys = [
     'dashFloor1Deliveries',

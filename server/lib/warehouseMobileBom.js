@@ -1,6 +1,7 @@
 import { analyzeAssemblyPacketBom } from '../../src/utils/warehouseAssemblyMath.js';
 import {
   assemblyUsesFinishedInventory,
+  isCustomerOrderTempFloor1Assembly,
   isFinishedProductWithoutPacketBom,
 } from '../../src/utils/warehouseCatalogProductCompleteness.js';
 
@@ -11,6 +12,7 @@ import {
 export function isAssemblyDeliveryFinishedUnits(assembly, packetRows) {
   if (!assembly) return false;
   const list = packetRows || [];
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (list.length > 0) return false;
   if (isFinishedProductWithoutPacketBom(assembly, list)) return true;
   if (assemblyUsesFinishedInventory(assembly)) return true;

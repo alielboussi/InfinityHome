@@ -53,6 +53,7 @@ export function analyzeAssemblyPacketBom(packetCount, packets) {
 
 /** Finished qty from packet on-hand when BOM complete (not single-box finished receiving). */
 export function assemblyDerivesWarehouseStockFromPackets(assembly, pktList) {
+  if (assemblyUsesFinishedInventory(assembly)) return false;
   const bom = analyzeAssemblyPacketBom(assembly?.packet_count, pktList);
   if (!bom.isComplete || !(pktList || []).length) return false;
   if (assemblyUsesFinishedBoxReceiving(assembly, pktList)) return false;
@@ -84,9 +85,15 @@ export function isCompleteCatalogProduct(assembly, pktList) {
 }
 
 /** Production “Add stock” — finished units only, no carton/packet BOM. */
+export function isCustomerOrderTempFloor1Assembly(assembly) {
+  const m = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
+}
+
 export function isFinishedProductWithoutPacketBom(assembly, pktList) {
   if (!assembly || isSetAssembly(assembly)) return false;
   if (isStoreroomMaterialAssembly(assembly)) return false;
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (!assemblyUsesFinishedInventory(assembly)) return false;
   if ((pktList || []).length > 0) return false;
   const packetCount = Number(assembly.packet_count);

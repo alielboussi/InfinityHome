@@ -46,7 +46,14 @@ import {
   sumFarmProductsStockVolumeM3,
   warehouseUtilizationPercent,
 } from '../shared/farmWarehouseFootprint';
-import { farmBoxStockLabel, resolveFarmUnitsPerCarton } from '../shared/farmBoxStock';
+import { farmInventoryFinishedUnits, resolveFarmUnitsPerCarton } from '../shared/farmBoxStock';
+import { formatWarehouseLocationBoxQty } from '../shared/warehouseUnitsPerCarton';
+import {
+  PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
+  productGridCatalogCardStyle,
+  productGridCatalogRowStyle,
+} from '../shared/catalogGridCardHeight';
+
 const CARD_MIN_SIZE = PixelRatio.roundToNearestPixel((8 * 160) / 2.54 / PixelRatio.get());
 const CARD_GAP = 12;
 const UNCATEGORIZED_KEY = '__uncategorized__';
@@ -138,10 +145,10 @@ function formatQty(value) {
   return String(Math.max(0, Math.floor(n)));
 }
 
-function farmSlotStockText(product, qty) {
+function farmSlotStockText(product, qty, locationLabel = '') {
   const per = resolveFarmUnitsPerCarton(product);
-  if (per <= 1) return formatQty(qty);
-  return farmBoxStockLabel(qty, per).text;
+  const units = farmInventoryFinishedUnits(qty, per);
+  return formatWarehouseLocationBoxQty(locationLabel, units, per);
 }
 
 function qtyLineStyle(qty) {
@@ -302,14 +309,14 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
             const qty = qtyForWarehouseSlot(productWithQty, wh, farmLocationId);
             if (qty <= 0) return null;
             return (
-              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]} numberOfLines={2}>
-                {wh.label} {farmSlotStockText(productWithQty, qty)}
+              <Text key={wh.id} style={[farmCardStyles.qtyLine, qtyLineStyle(qty)]} numberOfLines={4}>
+                {farmSlotStockText(productWithQty, qty, wh.label)}
               </Text>
             );
           })}
           {!locationFilterId ? (
-            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={2}>
-              Total {farmSlotStockText(productWithQty, grand)}
+            <Text style={[farmCardStyles.qtyLine, farmCardStyles.qtyTotal, qtyLineStyle(grand)]} numberOfLines={4}>
+              {farmSlotStockText(productWithQty, grand, 'Total')}
             </Text>
           ) : null}
         </View>
@@ -321,13 +328,7 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
 
 const farmCardStyles = StyleSheet.create({
   gridCard: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    maxWidth: '48%',
-    minWidth: 0,
-    height: 348,
-    overflow: 'hidden',
+    ...productGridCatalogCardStyle,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -348,6 +349,7 @@ const farmCardStyles = StyleSheet.create({
   qtyFooter: {
     marginTop: 4,
     paddingTop: 4,
+    minHeight: PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
     alignItems: 'center',
@@ -1039,7 +1041,9 @@ export default function FarmWarehouseScreen() {
                           <View key={wh.id} style={styles.roomCell}>
                             <View style={styles.roomHead}>
                               <Text style={styles.roomName}>{wh.label}</Text>
-                              <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{farmSlotStockText(item, qty)}</Text>
+                              <Text style={[styles.roomQty, qtyLineStyle(qty)]} numberOfLines={4}>
+                                {farmSlotStockText(item, qty)}
+                              </Text>
                             </View>
                           </View>
                         );
@@ -1311,7 +1315,7 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   listEmpty: { flexGrow: 1, justifyContent: 'center' },
   gridContent: { paddingHorizontal: 10, paddingBottom: 24 },
-  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridRow: productGridCatalogRowStyle,
   emptyText: {
     color: theme.textMuted,
     textAlign: 'center',

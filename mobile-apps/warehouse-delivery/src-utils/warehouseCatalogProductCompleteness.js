@@ -76,10 +76,17 @@ export function isUncategorizedWarehouseProduct(assembly, categories) {
   return !known;
 }
 
+/** Quote customer-order Floor 1 holding SKU (synthetic packet #1 is not a carton BOM). */
+export function isCustomerOrderTempFloor1Assembly(assembly) {
+  const m = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
+}
+
 /** Production “Add stock” — finished units only, no carton/packet BOM. */
 export function isFinishedProductWithoutPacketBom(assembly, pktList) {
   if (!assembly || isSetAssembly(assembly)) return false;
   if (isStoreroomMaterialAssembly(assembly)) return false;
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (!assemblyUsesFinishedInventory(assembly)) return false;
   if ((pktList || []).length > 0) return false;
   const packetCount = Number(assembly.packet_count);

@@ -2,11 +2,20 @@ import { useCallback } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { DELIVERY_LIST_PERF } from '../lib/deliveryListPerf';
+import {
+  PRODUCT_GRID_CAPTION_MIN_HEIGHT,
+  PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT,
+  PRODUCT_GRID_QTY_LINES,
+  productGridDeliveryCellStyle,
+  productGridDeliveryRowStyle,
+} from '../shared/productGridCardLayout';
 import { theme } from '../shared/theme';
 
 export function deliveryWarehouseGridKey(item) {
   return String(item?.assembly_id || item?.id || item?.name || 'row');
 }
+
+export const deliveryWarehouseGridCellStyle = productGridDeliveryCellStyle;
 
 export function DeliveryWarehouseGridCard({
   item,
@@ -59,7 +68,7 @@ export function DeliveryWarehouseGridCard({
         )}
         {qtyText ? (
           <View style={styles.qtyBadge}>
-            <Text style={styles.qtyText} numberOfLines={2}>{qtyText}</Text>
+            <Text style={styles.qtyText} numberOfLines={PRODUCT_GRID_QTY_LINES}>{qtyText}</Text>
           </View>
         ) : null}
       </View>
@@ -80,11 +89,7 @@ export function DeliveryWarehouseGridCard({
 }
 
 const styles = StyleSheet.create({
-  cell: {
-    width: '50%',
-    paddingHorizontal: 4,
-    marginBottom: 8,
-  },
+  cell: productGridDeliveryCellStyle,
   card: {
     flex: 1,
     minHeight: 268,
@@ -115,6 +120,8 @@ const styles = StyleSheet.create({
     right: 6,
     bottom: 6,
     maxWidth: '88%',
+    minHeight: PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT,
+    justifyContent: 'center',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
@@ -125,7 +132,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingTop: 8,
     paddingBottom: 10,
-    minHeight: 92,
+    minHeight: PRODUCT_GRID_CAPTION_MIN_HEIGHT,
   },
   name: {
     height: 36,
@@ -148,7 +155,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: theme.textMuted,
   },
-  row: { marginHorizontal: -4, alignItems: 'stretch' },
+  row: productGridDeliveryRowStyle,
 });
 
 export default function DeliveryWarehouseProductGrid({
@@ -169,7 +176,7 @@ export default function DeliveryWarehouseProductGrid({
     const selected = selectedId && key === String(selectedId);
     const disabled = typeof isItemDisabled === 'function' ? isItemDisabled(item) : false;
     return (
-      <View style={styles.cell}>
+      <View style={deliveryWarehouseGridCellStyle}>
         <DeliveryWarehouseGridCard
           item={item}
           selected={selected}

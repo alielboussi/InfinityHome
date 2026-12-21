@@ -1,6 +1,7 @@
 import { analyzeAssemblyPacketBom } from './warehouseAssemblyMath';
 import {
   assemblyUsesFinishedInventory,
+  isCustomerOrderTempFloor1Assembly,
   isFinishedProductWithoutPacketBom,
 } from './warehouseCatalogProductCompleteness';
 import { resolveSetComponentsForDelivery } from './warehouseSetDeliveryRecipe.js';
@@ -8,6 +9,7 @@ import { resolveSetComponentsForDelivery } from './warehouseSetDeliveryRecipe.js
 /** Same rules as server `isAssemblyDeliveryFinishedUnits`. */
 export function isFulfillmentDeliveryFinishedOnly(assembly, packetRows) {
   const list = packetRows || [];
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (list.length > 0) return false;
   if (isFinishedProductWithoutPacketBom(assembly, list)) return true;
   if (assemblyUsesFinishedInventory(assembly)) return true;

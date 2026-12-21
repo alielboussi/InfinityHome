@@ -609,9 +609,9 @@ export default function ProductFormScreen({ route, navigation }) {
     }
     const unitsPerBox = Math.max(1, Math.floor(Number(finishedQtyPrompt.unitsPerBox) || 1));
     const entered = Math.max(0, Math.floor(Number(finishedQtyValue) || 0));
-    const qty = unitsPerBox > 1
-      ? finishedUnitsFromBoxCount(entered, unitsPerBox)
-      : entered;
+    const qty = isFarmPortal || unitsPerBox <= 1
+      ? entered
+      : finishedUnitsFromBoxCount(entered, unitsPerBox);
     setFinishedQtySaving(true);
     setError('');
     const assemblyKey = String(finishedQtyPrompt.assemblyId);

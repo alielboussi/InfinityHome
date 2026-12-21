@@ -15,6 +15,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import { isCatalogPageLabelPrintAllowed } from '../shared/mobileAccessManifest';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
+import {
+  productGridCatalogCardStyle,
+  productGridCatalogRowStyle,
+} from '../shared/catalogGridCardHeight';
 import { buildPacketAssemblyAssignments } from '../shared/warehousePacketGrouping';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
 import { useWarehouseCatalog } from '../shared/WarehouseCatalogContext';
@@ -498,15 +502,9 @@ const styles = StyleSheet.create({
   addBtnText: { color: '#e2e8f0', fontSize: 26, fontWeight: '300', marginTop: -2 },
   listContent: { paddingHorizontal: 10, paddingBottom: 24 },
   listEmpty: { flexGrow: 1, paddingHorizontal: 10, paddingBottom: 24 },
-  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridRow: productGridCatalogRowStyle,
   gridCard: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    maxWidth: '48%',
-    minWidth: 0,
-    height: 348,
-    overflow: 'hidden',
+    ...productGridCatalogCardStyle,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,

@@ -28,6 +28,10 @@ import { resolveProductImageUrl } from '../shared/lusakaStock/formatPrice';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { theme } from '../shared/theme';
+import {
+  productGridCatalogCardStyle,
+  productGridCatalogRowStyle,
+} from '../shared/catalogGridCardHeight';
 import { CATALOG_LIST_PERF } from '../shared/catalogListPerf';
 import { CatalogKeepAlivePane, useCatalogKeepAliveIds } from '../shared/CatalogKeepAlivePane';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
@@ -865,7 +869,7 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   listEmpty: { flexGrow: 1, justifyContent: 'center' },
   gridContent: { paddingHorizontal: 10, paddingBottom: 24 },
-  gridRow: { gap: 8, marginBottom: 8, alignItems: 'stretch' },
+  gridRow: productGridCatalogRowStyle,
   locationChipScroll: {
     flexGrow: 0,
     flexShrink: 0,
@@ -898,13 +902,7 @@ const styles = StyleSheet.create({
     color: '#e0f2fe',
   },
   gridCard: {
-    flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: 0,
-    maxWidth: '48%',
-    minWidth: 0,
-    height: 348,
-    overflow: 'hidden',
+    ...productGridCatalogCardStyle,
     backgroundColor: theme.surface,
     borderRadius: theme.radius,
     borderWidth: 1,

@@ -1532,9 +1532,14 @@ function isCompleteCatalogProduct(assembly, pktList) {
   if (hasIncompletePacketCartonBom(assembly, pktList)) return false;
   return true;
 }
+function isCustomerOrderTempFloor1Assembly(assembly) {
+  const m = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
+}
 function isFinishedProductWithoutPacketBom(assembly, pktList) {
   if (!assembly || isSetAssembly(assembly)) return false;
   if (isStoreroomMaterialAssembly(assembly)) return false;
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (!assemblyUsesFinishedInventory(assembly)) return false;
   if ((pktList || []).length > 0) return false;
   const packetCount = Number(assembly.packet_count);
@@ -5850,6 +5855,22 @@ function farmDimensionVolumeQty(assembly, storedQty, peers = []) {
   if (per > 1) return farmInventoryBoxCount(qty, per);
   return qty;
 }
+function farmSourceDebitDestinationCredit(assembly, cartQty, peers, storedQty) {
+  const split = farmDeliveryBoxesAndPieces(assembly, cartQty, peers);
+  const boxed = split.unitsPerCarton > 1;
+  const creditUnits = boxed ? split.pieces : split.pieces;
+  const have = Math.max(0, Math.floor(Number(storedQty) || 0));
+  const storedAsBoxes = boxed && have > 0 && have % split.unitsPerCarton !== 0;
+  const debitQty = boxed ? storedAsBoxes ? split.boxes : creditUnits : Math.max(0, Math.floor(Number(cartQty) || 0));
+  return {
+    split,
+    boxed,
+    boxes: split.boxes,
+    unitsPerCarton: split.unitsPerCarton,
+    debitQty,
+    creditUnits
+  };
+}
 function farmBoxesToFinishedUnits(boxCount, unitsPerCarton) {
   return finishedUnitsFromBoxCount(boxCount, unitsPerCarton);
 }
@@ -5858,9 +5879,6 @@ function farmDeliveryBoxesAndPieces(assembly, cartQty, peers = []) {
   const q = Math.max(0, Math.floor(Number(cartQty) || 0));
   if (per <= 1 || q < 1) {
     return { unitsPerCarton: Math.max(1, per), boxes: q, pieces: q };
-  }
-  if (q % per === 0) {
-    return { unitsPerCarton: per, boxes: q / per, pieces: q };
   }
   return {
     unitsPerCarton: per,
@@ -29235,7 +29253,7 @@ async function finalizeWarehouseDeliverySession(sb, session, {
   if (lineErr) throw new Error(lineErr.message || "Failed to load delivery lines");
   const lines = refreshedLines || [];
   const receivedAssemblyIds = [...new Set(
-    lines.filter(entryReceived2).filter((line) => !deliveryEntrySentToCustomer(line)).filter((line) => !deliveryEntrySkipKitweRetailCatalog(line, session)).map((line) => String(line.metadata?.assembly_id || "").trim()).filter(Boolean)
+    lines.filter(entryReceived2).filter((line) => !deliveryEntrySentToCustomer(line)).filter((line) => !deliveryEntryReturnedToSource(line)).filter((line) => !deliveryEntrySkipKitweRetailCatalog(line, session)).map((line) => String(line.metadata?.assembly_id || "").trim()).filter(Boolean)
   )];
   const kitweQtyBefore = kitweQtyBeforeStockAccept instanceof Map ? kitweQtyBeforeStockAccept : await readKitweAssemblyInventoryQtyMap(sb, receivedAssemblyIds);
   await markKitweFactoryDeliveryFlags(sb, receivedAssemblyIds, now2);
@@ -29318,7 +29336,7 @@ async function acceptWarehouseDeliveryServer(sb, sessionId, { acceptedBy, accept
   if (!lines.length) throw new Error("Delivery has no lines.");
   const receivable = lines.filter(entryReceivable);
   const toReceive = receivable.filter(
-    (e) => entryReceiverChecked(e) && !entryReceived2(e)
+    (e) => entryReceiverChecked(e) && !entryReceived2(e) && !deliveryEntryReturnedToSource(e)
   );
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const assemblyIdsTouchedThisAccept = () => [...new Set(
@@ -29389,6 +29407,70 @@ async function acceptWarehouseDeliveryServer(sb, sessionId, { acceptedBy, accept
     await finalizeReturnShipmentOnKitweAccept(sb, session, { acceptedAt: now2 });
   }
   return finalizeResult;
+}
+async function returnWarehouseDeliveryCheckedLinesToSource(sb, sessionId, {
+  acceptedBy,
+  acceptedByEmail
+} = {}) {
+  const sid = String(sessionId || "").trim();
+  if (!sid) throw new Error("session_id is required");
+  const { data: session } = await sb.from("warehouse_delivery_sessions").select("*").eq("id", sid).maybeSingle();
+  if (!session) throw new Error("Delivery session not found.");
+  const status = String(session.status || "").toLowerCase();
+  if (status !== "submitted" && status !== "pending" && status !== "partially_received") {
+    throw new Error("Delivery is not awaiting acceptance.");
+  }
+  if (session.metadata?.is_return_shipment === true) {
+    throw new Error("Return-to-Kitwe shipments cannot be sent back to factory from this screen.");
+  }
+  const { data: entries, error: entErr } = await sb.from("warehouse_delivery_entries").select("*").eq("session_id", sid);
+  if (entErr) throw new Error(entErr.message || "Failed to load delivery lines");
+  const lines = entries || [];
+  const toReturn = lines.filter(
+    (e) => entryReceivable(e) && entryReceiverChecked(e) && !entryReceived2(e) && !deliveryEntryReturnedToSource(e)
+  );
+  if (!toReturn.length) {
+    throw new Error("Tick at least one item to return to the factory, then tap Return.");
+  }
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const fromLocationId = session.from_location || WAREHOUSE_FROM_LOCATION_ID;
+  await restoreSourceStockForDeliveryLines(sb, toReturn, { fromLocationId });
+  for (const line of toReturn) {
+    const fromLoc = String(line.metadata?.stock_deduct_location_id || fromLocationId).trim() || fromLocationId;
+    const metadata = {
+      ...line.metadata || {},
+      returned_to_source: true,
+      returned_to_source_at: now2,
+      returned_to_source_by_email: acceptedByEmail || null,
+      return_credit_location_id: fromLoc,
+      source_stock_restored_at: now2,
+      received_at: now2,
+      received_by_email: acceptedByEmail || null,
+      received_as_factory_return: true
+    };
+    await sb.from("warehouse_delivery_entries").update({
+      metadata,
+      returned_to_source: true
+    }).eq("id", line.id);
+    line.metadata = metadata;
+    line.returned_to_source = true;
+  }
+  try {
+    const { ensureFollowUpCasesForReturnedDeliveryLines: ensureFollowUpCasesForReturnedDeliveryLines2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
+    await ensureFollowUpCasesForReturnedDeliveryLines2(sb, session, toReturn, {
+      email: acceptedByEmail,
+      id: acceptedBy
+    });
+  } catch (err) {
+    console.warn("[follow-up] delivery return cases:", err?.message || err);
+  }
+  return finalizeWarehouseDeliverySession(sb, session, {
+    acceptedBy,
+    acceptedByEmail,
+    now: now2,
+    receivedLineCount: 0,
+    finalizedOnly: true
+  });
 }
 var init_warehouseDeliveryAccept = __esm({
   "server/lib/warehouseDeliveryAccept.js"() {
@@ -38256,14 +38338,21 @@ async function submitFarmDeliverySimple(sb, body, user) {
   const printGroups = [];
   for (const line of lines) {
     const { data: floor2Asm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, image_url, category_id, units_per_carton").eq("id", line.assembly_id).maybeSingle();
-    const split = farmDeliveryBoxesAndPieces(floor2Asm, line.quantity, skuAssemblies);
-    const boxed = split.unitsPerCarton > 1;
-    const moveQty = boxed ? split.pieces : line.quantity;
+    const haveStored = await sumSkuQtyAtLocation(
+      sb,
+      skuAssemblies,
+      line.sku || floor2Asm?.family_sku,
+      floor2Id
+    );
+    const move = farmSourceDebitDestinationCredit(floor2Asm, line.quantity, skuAssemblies, haveStored);
+    const split = move.split;
+    const boxed = move.boxed;
+    const moveQty = move.creditUnits;
     await debitMatchingSkuAtLocation(sb, {
       assemblies: skuAssemblies,
       sku: line.sku || floor2Asm?.family_sku,
       locationId: floor2Id,
-      quantity: moveQty,
+      quantity: move.debitQty,
       preferAssemblyId: line.assembly_id,
       label: line.name || floor2Asm?.name
     });
@@ -38730,17 +38819,17 @@ async function submitFarmReturnDelivery(sb, body, user) {
   try {
     for (const line of lines) {
       const { data: farmAsm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, image_url, thumbnail_url, category_id, units_per_carton, dim_length, dim_width, dim_height").eq("id", line.assembly_id).maybeSingle();
-      const split = farmDeliveryBoxesAndPieces(farmAsm, line.quantity, skuAssemblies);
-      const boxed = split.unitsPerCarton > 1;
-      const moveQty = boxed ? split.pieces : line.quantity;
       const haveStored = await sumSkuQtyAtLocation(
         sb,
         skuAssemblies,
         line.sku || farmAsm?.family_sku,
         farmId
       );
-      const storedAsBoxes = boxed && haveStored > 0 && haveStored % split.unitsPerCarton !== 0;
-      const debitQty = storedAsBoxes ? split.boxes : moveQty;
+      const move = farmSourceDebitDestinationCredit(farmAsm, line.quantity, skuAssemblies, haveStored);
+      const split = move.split;
+      const boxed = move.boxed;
+      const moveQty = move.creditUnits;
+      const debitQty = move.debitQty;
       const taken = await debitMatchingSkuAtLocation(sb, {
         assemblies: skuAssemblies,
         sku: line.sku || farmAsm?.family_sku,
@@ -38973,6 +39062,7 @@ __export(ordersAppMobile_exports, {
   opOrdersDeliveryAccept: () => opOrdersDeliveryAccept,
   opOrdersDeliveryGet: () => opOrdersDeliveryGet,
   opOrdersDeliveryReceiverCheck: () => opOrdersDeliveryReceiverCheck,
+  opOrdersDeliveryReturn: () => opOrdersDeliveryReturn,
   opOrdersDeliverySendToCustomer: () => opOrdersDeliverySendToCustomer,
   opOrdersFarmList: () => opOrdersFarmList,
   opOrdersKitweHassanInbound: () => opOrdersKitweHassanInbound,
@@ -39437,6 +39527,14 @@ async function opOrdersDeliveryAccept(sb, body, user) {
   const sessionId = trim(body.session_id);
   if (!sessionId) throw new Error("session_id is required.");
   return acceptWarehouseDeliveryServer(sb, sessionId, {
+    acceptedBy: user?.id || null,
+    acceptedByEmail: user?.email || null
+  });
+}
+async function opOrdersDeliveryReturn(sb, body, user) {
+  const sessionId = trim(body.session_id);
+  if (!sessionId) throw new Error("session_id is required.");
+  return returnWarehouseDeliveryCheckedLinesToSource(sb, sessionId, {
     acceptedBy: user?.id || null,
     acceptedByEmail: user?.email || null
   });
@@ -42345,6 +42443,7 @@ init_warehouseCatalogProductCompleteness();
 function isAssemblyDeliveryFinishedUnits(assembly, packetRows) {
   if (!assembly) return false;
   const list = packetRows || [];
+  if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (list.length > 0) return false;
   if (isFinishedProductWithoutPacketBom(assembly, list)) return true;
   if (assemblyUsesFinishedInventory(assembly)) return true;

@@ -303,6 +303,16 @@ assert(
   'Hassan deliveries page must accept received lines',
 );
 assert(
+  deliveries.includes('returnWarehouseDeliveryCheckedLines')
+    && deliveries.includes('Return to factory'),
+  'Hassan deliveries page must return ticked lines to factory stock',
+);
+assert(
+  fs.readFileSync(path.join(root, 'mobile-apps/orders/screens/DeliveriesScreen.js'), 'utf8')
+    .includes('returnOrdersDeliveryCheckedLines'),
+  'Orders deliveries screen must return ticked lines to factory stock',
+);
+assert(
   deliveries.includes('resolveDeliverySessionOrderBadges'),
   'warehouse deliveries cards must resolve customer/showroom badges from session + lines',
 );
@@ -492,6 +502,11 @@ assert(
   fs.readFileSync(path.join(root, 'server/lib/customerOrderFloor1Temp.js'), 'utf8')
     .includes('customer_order_temp_floor1'),
   'customer-order Floor 1 temp products must be tagged for later retire',
+);
+assert(
+  fs.readFileSync(path.join(root, 'server/lib/warehouseMobileBom.js'), 'utf8')
+    .includes('isCustomerOrderTempFloor1Assembly'),
+  'quote temp Floor 1 products send as finished units, not packet #1 scans',
 );
 assert(
   fs.readFileSync(path.join(root, 'server/lib/quoteProductionRouting.js'), 'utf8')

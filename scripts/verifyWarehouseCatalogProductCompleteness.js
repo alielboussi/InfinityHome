@@ -3,6 +3,8 @@ const path = require('path');
 
 const {
   isCompleteCatalogProduct,
+  isCustomerOrderTempFloor1Assembly,
+  isFinishedProductWithoutPacketBom,
   isIncompletePacketBomProduct,
   isStoreroomMaterialAssembly,
   WAREHOUSE_INVENTORY_MODE,
@@ -45,5 +47,16 @@ const storeroomMaterial = {
 };
 assert.strictEqual(isStoreroomMaterialAssembly(storeroomMaterial), true);
 assert.strictEqual(isCompleteCatalogProduct(storeroomMaterial, []), false);
+
+const quoteTemp = {
+  id: 'qt',
+  item_kind: 'product',
+  inventory_mode: WAREHOUSE_INVENTORY_MODE.FINISHED,
+  packet_count: 1,
+  metadata: { customer_order_temp_floor1: true, quote_number: 'QT#372' },
+};
+const quoteTempPacket = [{ id: 'pkt1', packet_number: 1, qty_per_unit: 1 }];
+assert.strictEqual(isCustomerOrderTempFloor1Assembly(quoteTemp), true);
+assert.strictEqual(isFinishedProductWithoutPacketBom(quoteTemp, quoteTempPacket), true);
 
 console.log('verifyWarehouseCatalogProductCompleteness: ok');
