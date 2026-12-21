@@ -71,7 +71,6 @@ import {
 import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
 import WarehouseProductionLabelPrintDialog from './components/WarehouseProductionLabelPrintDialog';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
-import WarehouseBoxedStockPanel from './components/WarehouseBoxedStockPanel';
 
 const emptyProductForm = {
   name: '',
@@ -412,7 +411,18 @@ export default function WarehouseProductEditPage() {
     } finally {
       setLoading(false);
     }
-  }, [applyCatalogSnapshot, createPortal, farmWarehouseKey, isFarmPortal, isFloor1Portal, isNew, productId, newKind]);
+  }, [
+    applyCatalogSnapshot,
+    createPortal,
+    farmWarehouseKey,
+    isFarmPortal,
+    isFloor1Portal,
+    isFloor2Portal,
+    isNew,
+    productId,
+    newKind,
+    searchParams,
+  ]);
 
   const warehouseSetRecipeLocationId = warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
 
@@ -1095,56 +1105,6 @@ export default function WarehouseProductEditPage() {
 
   const productFormFinishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
   const isSetForm = productForm.catalog_kind === 'set';
-  const createFormUnitsPerBox = productFormFinishedOnly
-    ? assemblyUnitsPerCarton({ units_per_carton: productForm.units_per_carton })
-    : 1;
-
-  const renderCreateOnHandQtyField = ({
-    id,
-    label,
-    value,
-    onChange,
-    hint,
-    required = false,
-    placeholder = 'On-hand units',
-    farmStored = false,
-  }) => {
-    const boxed = createFormUnitsPerBox > 1;
-    return (
-      <div className="warehouse-field">
-        <label htmlFor={id}>{label}</label>
-        {boxed ? (
-          <WarehouseBoxedStockPanel
-            storedQty={farmStored
-              ? (Number(value) || 0)
-              : finishedUnitsFromBoxCount(value, createFormUnitsPerBox)}
-            unitsPerBox={createFormUnitsPerBox}
-            farmStored={farmStored}
-            editable
-            inputValue={value}
-            onInputChange={onChange}
-            ariaLabel={label}
-          />
-        ) : (
-          <input
-            id={id}
-            type="number"
-            min="0"
-            step="1"
-            required={required}
-            placeholder={placeholder}
-            value={value}
-            onChange={onChange}
-          />
-        )}
-        <p className="warehouse-field-hint">
-          {boxed
-            ? 'Stock on hand is Box Qty. Qty per box does not change it. Total Qty = Box Qty × Unit / Box.'
-            : hint}
-        </p>
-      </div>
-    );
-  };
 
   const farmWipImageAssembly = useMemo(() => {
     if (!isFarmPortal || isNew || isSetForm) return null;
