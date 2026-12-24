@@ -1,13 +1,15 @@
 import { analyzeAssemblyPacketBom } from './warehouseAssemblyMath';
 import {
   assemblyUsesFinishedInventory,
+  deliveryGroupSkipsFloor1PacketBom,
   isCustomerOrderTempFloor1Assembly,
   isFinishedProductWithoutPacketBom,
 } from './warehouseCatalogProductCompleteness';
 import { resolveSetComponentsForDelivery } from './warehouseSetDeliveryRecipe.js';
 
 /** Same rules as server `isAssemblyDeliveryFinishedUnits`. */
-export function isFulfillmentDeliveryFinishedOnly(assembly, packetRows) {
+export function isFulfillmentDeliveryFinishedOnly(assembly, packetRows, group) {
+  if (deliveryGroupSkipsFloor1PacketBom(group)) return true;
   const list = packetRows || [];
   if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
   if (list.length > 0) return false;

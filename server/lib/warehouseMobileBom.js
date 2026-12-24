@@ -1,15 +1,20 @@
 import { analyzeAssemblyPacketBom } from '../../src/utils/warehouseAssemblyMath.js';
 import {
   assemblyUsesFinishedInventory,
+  deliveryGroupSkipsFloor1PacketBom,
+  deliverySessionSkipsFloor1PacketBom,
   isCustomerOrderTempFloor1Assembly,
   isFinishedProductWithoutPacketBom,
 } from '../../src/utils/warehouseCatalogProductCompleteness.js';
+
+export { deliveryGroupSkipsFloor1PacketBom, deliverySessionSkipsFloor1PacketBom };
 
 /**
  * Factory→Kitwe truck line with no carton/packet checklist (e.g. mattress — finished qty only).
  * Requires driver confirmation on the group, not packet scans.
  */
-export function isAssemblyDeliveryFinishedUnits(assembly, packetRows) {
+export function isAssemblyDeliveryFinishedUnits(assembly, packetRows, options = {}) {
+  if (options.skipPacketBom) return true;
   if (!assembly) return false;
   const list = packetRows || [];
   if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
@@ -30,7 +35,11 @@ export function validateAssemblyShipmentBom(assembly, packetRows, scannedQtyByPa
   const n = Math.max(1, Math.floor(Number(units) || 1));
   const list = packetRows || [];
 
-  if (isAssemblyDeliveryFinishedUnits(assembly, list)) {
+  if (options.skipPacketBom) {
+    return { ok: true, isComplete: true, missing: [], message: '' };
+  }
+
+  if (isAssemblyDeliveryFinishedUnits(assembly, list, options)) {
     if (!options.finishedDriverChecked) {
       return {
         ok: false,

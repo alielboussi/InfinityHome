@@ -3,7 +3,12 @@ import {
   allocateWarehouseDeliveryNumber,
   resetWarehouseDeliveryNumberSequence,
 } from '../lib/warehouseDeliveryNumber.js';
-import { validateAssemblyShipmentBom, isAssemblyDeliveryFinishedUnits } from '../lib/warehouseMobileBom.js';
+import {
+  validateAssemblyShipmentBom,
+  isAssemblyDeliveryFinishedUnits,
+  deliveryGroupSkipsFloor1PacketBom,
+  deliverySessionSkipsFloor1PacketBom,
+} from '../lib/warehouseMobileBom.js';
 import {
   assemblyUsesWarehouseBoxLabels,
   deliveryTruckBoxesToFinishedUnits,
@@ -4661,6 +4666,11 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
   const { listOrderDeliveriesForMobile, assertAdminQueueDeliveryHold } = await import('../lib/warehouseDeliveryAdminQueue.js');
   const orderRows = isFarmDelivery ? [] : await listOrderDeliveriesForMobile(sb);
   const orderFloor2Map = new Map(orderRows.map((row) => [String(row.assembly_id), row]));
+  const skipPacketsForSession = deliverySessionSkipsFloor1PacketBom({
+    documentKind: body.document_kind || body.documentKind,
+    isFarmDelivery,
+    returnOrderId: submitReturnOrderId,
+  });
 
   const entries = [];
   let totalCartons = 0;
@@ -4763,6 +4773,9 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
     if (!assembly) throw new Error('Unknown product in shipment.');
 
     const packetRows = byAssembly.get(assemblyId) || [];
+    const skipPacketBom = skipPacketsForSession
+      || Boolean(orderStagingEarly)
+      || deliveryGroupSkipsFloor1PacketBom(group);
     const scanned = new Map();
     (group.scans || []).forEach((line) => {
       const pid = String(line.packet_id || '');
@@ -4771,14 +4784,16 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
       scanned.set(pid, (scanned.get(pid) || 0) + qty);
     });
 
-    if (isAssemblyDeliveryFinishedUnits(assembly, packetRows)) {
-      const finishedChecked = group.finished_driver_checked === true
+    if (skipPacketBom || isAssemblyDeliveryFinishedUnits(assembly, packetRows, { skipPacketBom })) {
+      const finishedChecked = skipPacketBom
+        || group.finished_driver_checked === true
         || scanLineDriverChecked({
           driver_checked: group.finished_driver_checked,
           driver_checked_at: group.finished_driver_checked_at,
         });
       const validation = validateAssemblyShipmentBom(assembly, packetRows, scanned, units, {
         finishedDriverChecked: finishedChecked,
+        skipPacketBom,
       });
       if (!validation.ok) {
         const err = new Error(validation.message || 'Finished product not confirmed');

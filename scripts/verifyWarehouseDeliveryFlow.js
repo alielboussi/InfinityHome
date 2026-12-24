@@ -499,6 +499,16 @@ assert(
   'quote temp Floor 1 products send as finished units, not packet #1 scans',
 );
 assert(
+  mobile.includes('deliveryGroupSkipsFloor1PacketBom')
+    && mobile.includes('skipPacketBom'),
+  'workshop quote/job/repair submit must skip Floor 1 packet BOM',
+);
+assert(
+  fs.readFileSync(path.join(root, 'src/utils/warehouseCatalogProductCompleteness.js'), 'utf8')
+    .includes('deliverySessionSkipsFloor1PacketBom'),
+  'packet BOM skip helper must live next to catalog completeness rules',
+);
+assert(
   fs.readFileSync(path.join(root, 'server/lib/quoteProductionRouting.js'), 'utf8')
     .includes('creditCustomerOrderTempFloor1'),
   'quote Floor 1 complete must create a customer temp product when the order has no catalog assembly',

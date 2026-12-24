@@ -2,6 +2,8 @@ const assert = require('assert');
 const path = require('path');
 
 const {
+  deliveryGroupSkipsFloor1PacketBom,
+  deliverySessionSkipsFloor1PacketBom,
   isCompleteCatalogProduct,
   isCustomerOrderTempFloor1Assembly,
   isFinishedProductWithoutPacketBom,
@@ -58,5 +60,12 @@ const quoteTemp = {
 const quoteTempPacket = [{ id: 'pkt1', packet_number: 1, qty_per_unit: 1 }];
 assert.strictEqual(isCustomerOrderTempFloor1Assembly(quoteTemp), true);
 assert.strictEqual(isFinishedProductWithoutPacketBom(quoteTemp, quoteTempPacket), true);
+
+assert.strictEqual(deliveryGroupSkipsFloor1PacketBom({ quote_id: 'qt-1' }), true);
+assert.strictEqual(deliveryGroupSkipsFloor1PacketBom({ production_job_id: 'job-1' }), true);
+assert.strictEqual(deliveryGroupSkipsFloor1PacketBom({ assembly_id: 'a1' }), false);
+assert.strictEqual(deliverySessionSkipsFloor1PacketBom({ documentKind: 'order_delivery' }), true);
+assert.strictEqual(deliverySessionSkipsFloor1PacketBom({ isFarmDelivery: true }), true);
+assert.strictEqual(deliverySessionSkipsFloor1PacketBom({ documentKind: 'delivery' }), false);
 
 console.log('verifyWarehouseCatalogProductCompleteness: ok');

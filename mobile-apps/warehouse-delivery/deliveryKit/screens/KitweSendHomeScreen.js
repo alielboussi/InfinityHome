@@ -45,6 +45,7 @@ import {
   warehouseDeliveryColorContextFromCatalog,
 } from '../lib/_repoUtils/warehouseDeliveryDisplayName';
 import {
+  deliveryGroupSkipsFloor1PacketBom,
   hasIncompletePacketCartonBom,
   isFinishedProductWithoutPacketBom,
   isSetAssembly as isWarehouseSetAssembly,
@@ -1055,7 +1056,11 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
       }
       const asm = allAssemblies.find((a) => String(a.id) === String(g.assembly_id));
       const rows = byAssembly.get(String(g.assembly_id)) || [];
-      if (asm && isFinishedProductWithoutPacketBom(asm, rows)) {
+      if (
+        isFarmFlow
+        || deliveryGroupSkipsFloor1PacketBom(g)
+        || (asm && isFinishedProductWithoutPacketBom(asm, rows))
+      ) {
         if (!g.finished_driver_checked) {
           return tUi('deliveryFinishedConfirmRequired', locale).replace('{name}', g.assembly_name);
         }
@@ -1118,6 +1123,15 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
             scans: g.scans,
             finished_driver_checked: g.finished_driver_checked,
             finished_driver_checked_at: g.finished_driver_checked_at,
+            quote_id: g.quote_id || g.quoteId || null,
+            quote_number: g.quote_number || null,
+            production_job_id: g.production_job_id || g.productionJobId || null,
+            partial_quote_hold_id: g.partial_quote_hold_id || g.partialQuoteHoldId || null,
+            return_order_id: g.return_order_id || g.returnOrderId || null,
+            assembly_name: g.assembly_name || null,
+            customer_name: g.customer_name || null,
+            customer_phone: g.customer_phone || null,
+            showroom_order: g.showroom_order === true,
           };
         }),
         printGroups: buildPrintGroupsFromCart(groups, byAssembly, allAssemblies, setItems),
@@ -1544,7 +1558,9 @@ export default function KitweSendHomeScreen({ navigation, hubEmbedded = false, d
 
           const packetRows = byAssembly.get(String(g.assembly_id)) || [];
           const asm = allAssemblies.find((a) => String(a.id) === String(g.assembly_id));
-          const finishedOnly = asm && isFinishedProductWithoutPacketBom(asm, packetRows);
+          const finishedOnly = isFarmFlow
+            || deliveryGroupSkipsFloor1PacketBom(g)
+            || (asm && isFinishedProductWithoutPacketBom(asm, packetRows));
           const u = Math.max(1, Number(g.units) || 1);
           const checkedCount = finishedOnly
             ? (g.finished_driver_checked ? 1 : 0)
