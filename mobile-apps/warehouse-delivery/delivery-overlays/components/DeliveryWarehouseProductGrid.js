@@ -4,6 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { DELIVERY_LIST_PERF } from '../lib/deliveryListPerf';
 import {
   PRODUCT_GRID_CAPTION_MIN_HEIGHT,
+  PRODUCT_GRID_CARD_HEIGHT,
   PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT,
   PRODUCT_GRID_QTY_LINES,
   productGridDeliveryCellStyle,
@@ -83,6 +84,20 @@ export function DeliveryWarehouseGridCard({
         ) : (
           <Text style={styles.meta} numberOfLines={1}> </Text>
         )}
+        {(() => {
+          const meta = item?.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+          const pallet = String(
+            item?.pallet_location_number
+            || meta.pallet_location_number
+            || meta.pallet_location
+            || '',
+          ).trim();
+          return pallet ? (
+            <Text style={styles.meta} numberOfLines={1}>{`Pallet ${pallet}`}</Text>
+          ) : (
+            <Text style={styles.meta} numberOfLines={1}> </Text>
+          );
+        })()}
       </View>
     </Pressable>
   );
@@ -92,11 +107,14 @@ const styles = StyleSheet.create({
   cell: productGridDeliveryCellStyle,
   card: {
     flex: 1,
+    height: PRODUCT_GRID_CARD_HEIGHT,
+    minHeight: PRODUCT_GRID_CARD_HEIGHT,
+    maxHeight: PRODUCT_GRID_CARD_HEIGHT,
     backgroundColor: theme.card,
     borderRadius: theme.radius,
     borderWidth: 1,
     borderColor: theme.border,
-    overflow: 'visible',
+    overflow: 'hidden',
   },
   cardSelected: { borderColor: theme.primary, borderWidth: 2 },
   cardPressed: { opacity: 0.92 },

@@ -1,5 +1,5 @@
 import { farmDimensionVolumeQty } from './farmBoxStock.js';
-import { assemblyVolumeM3 } from './warehouseAssemblySpecs.js';
+import { addAssemblySpaceToTotals, assemblySpaceMeasure } from './warehouseAssemblySpecs.js';
 import { buildPacketsByAssembly } from './warehouseAssemblyPacketPool.js';
 import {
   dimsHostFromQuoteLine,
@@ -15,20 +15,14 @@ import {
 import { farmProductHasFloor1Route } from './farmDeliveryRoutes.js';
 
 function emptyVol() {
-  return { stockM3: 0, linesWithVolume: 0, linesMissingDims: 0 };
+  return { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
 }
 
 function addVolume(vol, host, qty, peers) {
   const locQty = Math.max(0, Number(qty) || 0);
   if (locQty <= 0) return;
   const volumeQty = farmDimensionVolumeQty(host, locQty, peers);
-  const m3 = assemblyVolumeM3(host, volumeQty);
-  if (m3 == null) {
-    vol.linesMissingDims += 1;
-    return;
-  }
-  vol.stockM3 += m3;
-  vol.linesWithVolume += 1;
+  addAssemblySpaceToTotals(vol, host, volumeQty);
 }
 
 function skipFloor1Host(assembly) {
@@ -124,7 +118,7 @@ export function sumFloor1OccupancyExtrasM3({
       ? Math.max(0, Number(floor1ListedQtyById[String(catalogHost.id)]) || 0)
       : 0;
     const extra = Math.max(0, hassanQty - already);
-    const host = assemblyVolumeM3(orderHost, 1) != null ? orderHost : catalogHost;
+    const host = assemblySpaceMeasure(orderHost, 1) != null ? orderHost : catalogHost;
     if (!host) {
       if (extra > 0) vol.linesMissingDims += 1;
       return;
@@ -140,6 +134,7 @@ export function mergeOccupancyVolume(a, b) {
   const right = b || emptyVol();
   return {
     stockM3: (Number(left.stockM3) || 0) + (Number(right.stockM3) || 0),
+    stockM2: (Number(left.stockM2) || 0) + (Number(right.stockM2) || 0),
     linesWithVolume: (Number(left.linesWithVolume) || 0) + (Number(right.linesWithVolume) || 0),
     linesMissingDims: (Number(left.linesMissingDims) || 0) + (Number(right.linesMissingDims) || 0),
   };

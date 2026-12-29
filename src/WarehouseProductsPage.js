@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import WarehouseAssemblyInlineName from './components/WarehouseAssemblyInlineName';
 import WarehouseAssemblyInlineSku from './components/WarehouseAssemblyInlineSku';
@@ -110,8 +110,10 @@ import {
   collapseWarehouseAssembliesBySku,
   dimensionQtyLinesForVariants,
   sumVariantQty,
+  withLabelPrintDimensionOptions,
 } from './utils/warehouseSkuDimensionVariants';
 import WarehouseSetRecipeExpandPanel from './components/WarehouseSetRecipeExpandPanel';
+import { readPalletLocationNumber } from './utils/warehousePalletLocation';
 
 function BoxedStockLines({ label, qty, per, className }) {
   return (
@@ -731,6 +733,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     assembly = null,
     assemblyColorRows = null,
     boxUnitsPerCarton = 0,
+    variants = null,
+    qtyFor = null,
   ) => {
     const labelName = String(name || '').trim();
     const labelSku = String(sku || '').trim();
@@ -741,7 +745,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     const color = assembly
       ? formatWarehouseProductionLabelColor(assembly, assemblyColorRows || [])
       : '';
-    setLabelPrintItem({
+    setLabelPrintItem(withLabelPrintDimensionOptions({
       name: labelName,
       sku: labelSku,
       defaultCopies,
@@ -750,7 +754,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       dimLength: assembly?.dim_length,
       dimWidth: assembly?.dim_width,
       dimHeight: assembly?.dim_height,
-    });
+    }, variants, qtyFor));
   };
 
   const allFilteredAssemblyIds = useMemo(
@@ -1131,7 +1135,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
           className="warehouse-catalog-filter-control warehouse-catalog-search products-search-bar"
           placeholder={isSetsView
             ? 'Search sets (SKU, name)…'
-            : 'Search product SKU, packet SKU, name…'}
+            : 'Search product SKU or name…'}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onBlur={(e) => {
@@ -1199,6 +1203,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
               label: floorFilter === 'floor2' ? 'Floor 2' : 'Floor 1',
             }}
             stockM3={floorFootprintVolume.stockM3}
+            stockM2={floorFootprintVolume.stockM2}
             linesMissingDims={floorFootprintVolume.linesMissingDims}
             canEdit={canManage}
             onSaved={() => refreshCatalog()}
@@ -1210,6 +1215,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
             title="All floors"
             hideDimensions
             stockM3={floorFootprintVolume.stockM3}
+            stockM2={floorFootprintVolume.stockM2}
             linesMissingDims={floorFootprintVolume.linesMissingDims}
             canEdit={false}
             capacityM3={(() => {
@@ -1241,11 +1247,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                         : (
                           <>
                             No sets yet.{' '}
-                            {canAddProduct ? (
-                              <Link to="/warehouse-products/new?kind=set">Create a set</Link>
-                            ) : (
-                              'Ask a catalog manager to create one.'
-                            )}
+                            {canAddProduct
+                              ? 'Sets are created from Kitwe Products or Farm, not Warehouse catalog.'
+                              : 'Ask a catalog manager to create one.'}
                             {' '}
                             Use View → Products for seater units and other set recipe lines.
                           </>
@@ -1253,9 +1257,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                     )
                     : (
                     <>
-                      No products yet. Create packets on{' '}
-                      <Link to="/warehouse-products/packets">Packets (Warehouse)</Link>
-                      , then add a product and link them.
+                      No products yet. Use Add to create a finished warehouse product
+                      {' '}(SKU, pallet, sizes, qty per box).
                     </>
                   )}
             </p>
@@ -1422,6 +1425,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                           onUpdated={handleAssemblyFieldsUpdated}
                           onError={(msg) => setError(msg)}
                         />
+                        {readPalletLocationNumber(displayAsm) ? (
+                          <span>Pallet {readPalletLocationNumber(displayAsm)}</span>
+                        ) : null}
                         <span>
                           {assemblyUsesPacketBom(assembly)
                             ? (totalPackets
@@ -1635,6 +1641,8 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               assembly,
                               assemblyColorsList,
                               boxUnitsForLabel,
+                              skuVariants,
+                              dimQtyOf,
                             )}
                           />
                           {canManage ? (

@@ -1,9 +1,9 @@
 /**
  * Shared product-grid card chrome for catalog + delivery apps.
- * Card height follows content and ends on the qty footer.
+ * Fixed card height so every tile is the same size.
  */
 
-export const PRODUCT_GRID_CARD_HEIGHT = 348;
+export const PRODUCT_GRID_CARD_HEIGHT = 420;
 export const PRODUCT_GRID_QTY_FOOTER_MIN_HEIGHT = 0;
 export const PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT = 0;
 export const PRODUCT_GRID_CAPTION_MIN_HEIGHT = 0;
@@ -14,10 +14,9 @@ export const PRODUCT_GRID_ROW_GAP = 6;
 export const productGridCatalogRowStyle = {
   gap: PRODUCT_GRID_ROW_GAP,
   marginBottom: PRODUCT_GRID_ROW_GAP,
-  alignItems: 'flex-start',
+  alignItems: 'stretch',
 };
 
-/** @deprecated Cards size to content — do not use with variable-height grids. */
 export function productGridGetItemLayout(index, columns = 2) {
   const length = PRODUCT_GRID_CARD_HEIGHT + PRODUCT_GRID_ROW_GAP;
   const row = Math.floor(Math.max(0, index) / Math.max(1, columns));
@@ -30,7 +29,10 @@ export const productGridCatalogCardStyle = {
   flexBasis: 0,
   maxWidth: '48%',
   minWidth: 0,
-  overflow: 'visible',
+  height: PRODUCT_GRID_CARD_HEIGHT,
+  minHeight: PRODUCT_GRID_CARD_HEIGHT,
+  maxHeight: PRODUCT_GRID_CARD_HEIGHT,
+  overflow: 'hidden',
 };
 
 export const productGridDeliveryRowStyle = {

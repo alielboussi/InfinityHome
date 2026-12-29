@@ -33,6 +33,7 @@ export default function FarmWarehouseFootprintAllSummary({
               <span className="farm-warehouse-footprint-all__card-title">{label}</span>
               <span className="farm-warehouse-footprint-all__card-line">
                 Stock {formatWarehouseVolumeM3(row.stockM3)} m³
+                {Number(row.stockM2) > 0 ? ` · ${formatWarehouseVolumeM3(row.stockM2)} m²` : ''}
               </span>
               <span className="farm-warehouse-footprint-all__card-line">
                 Capacity {capacityM3 != null ? `${formatWarehouseVolumeM3(capacityM3)} m³` : '—'}

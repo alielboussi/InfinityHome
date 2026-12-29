@@ -11,6 +11,7 @@ import {
 export default function FarmWarehouseFootprintPanel({
   warehouse,
   stockM3 = 0,
+  stockM2 = 0,
   linesWithVolume = 0,
   linesMissingDims = 0,
   canEdit = false,
@@ -21,15 +22,18 @@ export default function FarmWarehouseFootprintPanel({
   onError,
 }) {
   const saved = useMemo(() => readWarehouseFootprintM(warehouse), [warehouse]);
+  const footprintSet = Boolean(parseWarehouseFootprintMeters(saved.lengthM, saved.widthM, saved.heightM));
   const [lengthM, setLengthM] = useState(saved.lengthM);
   const [widthM, setWidthM] = useState(saved.widthM);
   const [heightM, setHeightM] = useState(saved.heightM);
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(!footprintSet);
 
   useEffect(() => {
     setLengthM(saved.lengthM);
     setWidthM(saved.widthM);
     setHeightM(saved.heightM);
+    setEditing(!parseWarehouseFootprintMeters(saved.lengthM, saved.widthM, saved.heightM));
   }, [saved.lengthM, saved.widthM, saved.heightM, warehouse?.id]);
 
   const footprintMeters = useMemo(
@@ -72,12 +76,24 @@ export default function FarmWarehouseFootprintPanel({
         warehouse_footprint: parsed,
       };
       onSaved?.(id, metadata);
+      setEditing(false);
     } catch (err) {
       onError?.(err?.message || 'Failed to save warehouse size');
     } finally {
       setSaving(false);
     }
   }, [warehouse?.id, lengthM, widthM, heightM, onError, onSaved]);
+
+  const handleCancelEdit = useCallback(() => {
+    setLengthM(saved.lengthM);
+    setWidthM(saved.widthM);
+    setHeightM(saved.heightM);
+    setEditing(false);
+    onError?.('');
+  }, [saved.lengthM, saved.widthM, saved.heightM, onError]);
+
+  const fieldsLocked = !canEdit || saving || (footprintSet && !editing);
+  const showSave = canEdit && (!footprintSet || editing);
 
   return (
     <section className="farm-warehouse-footprint" aria-labelledby="farm-warehouse-footprint-title">
@@ -91,52 +107,75 @@ export default function FarmWarehouseFootprintPanel({
       )}
       {hideDimensions ? null : (
       <div className="farm-warehouse-footprint__dims">
-        <label className="farm-warehouse-footprint__field">
+        <div className="farm-warehouse-footprint__labels" aria-hidden="true">
           <span>Length (m)</span>
+          <span>Width (m)</span>
+          <span>Height (m)</span>
+        </div>
+        <div className="farm-warehouse-footprint__controls">
           <input
             type="number"
             min="0"
             step="any"
-            className="kitwe-cell-input"
+            className="kitwe-cell-input farm-warehouse-footprint__ctl"
             value={lengthM}
-            disabled={!canEdit || saving}
+            disabled={fieldsLocked}
+            readOnly={fieldsLocked}
+            aria-label="Length (m)"
             onChange={(e) => setLengthM(e.target.value)}
           />
-        </label>
-        <label className="farm-warehouse-footprint__field">
-          <span>Width (m)</span>
           <input
             type="number"
             min="0"
             step="any"
-            className="kitwe-cell-input"
+            className="kitwe-cell-input farm-warehouse-footprint__ctl"
             value={widthM}
-            disabled={!canEdit || saving}
+            disabled={fieldsLocked}
+            readOnly={fieldsLocked}
+            aria-label="Width (m)"
             onChange={(e) => setWidthM(e.target.value)}
           />
-        </label>
-        <label className="farm-warehouse-footprint__field">
-          <span>Height (m)</span>
           <input
             type="number"
             min="0"
             step="any"
-            className="kitwe-cell-input"
+            className="kitwe-cell-input farm-warehouse-footprint__ctl"
             value={heightM}
-            disabled={!canEdit || saving}
+            disabled={fieldsLocked}
+            readOnly={fieldsLocked}
+            aria-label="Height (m)"
             onChange={(e) => setHeightM(e.target.value)}
           />
-        </label>
-        {canEdit ? (
-          <button
-            type="button"
-            className="kitwe-btn kitwe-btn-primary kitwe-btn-compact farm-warehouse-footprint__save"
-            disabled={saving}
-            onClick={handleSave}
-          >
-            {saving ? 'Saving…' : 'Save size'}
-          </button>
-        ) : null}
+          {canEdit && footprintSet && !editing ? (
+            <button
+              type="button"
+              className="kitwe-btn farm-warehouse-footprint__edit farm-warehouse-footprint__ctl"
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </button>
+          ) : null}
+          {canEdit && showSave ? (
+            <button
+              type="button"
+              className="kitwe-btn kitwe-btn-primary farm-warehouse-footprint__save farm-warehouse-footprint__ctl"
+              disabled={saving}
+              onClick={handleSave}
+            >
+              {saving ? 'Saving…' : 'Save size'}
+            </button>
+          ) : null}
+          {canEdit && showSave && footprintSet ? (
+            <button
+              type="button"
+              className="kitwe-btn farm-warehouse-footprint__cancel farm-warehouse-footprint__ctl"
+              disabled={saving}
+              onClick={handleCancelEdit}
+            >
+              Cancel
+            </button>
+          ) : null}
+        </div>
       </div>
       )}
       <div className="farm-warehouse-footprint__stats">
@@ -144,6 +183,7 @@ export default function FarmWarehouseFootprintPanel({
           <span className="farm-warehouse-footprint__stat-label">Stock on list</span>
           <strong className="farm-warehouse-footprint__stat-value">
             {formatWarehouseVolumeM3(stockM3)} m³
+            {Number(stockM2) > 0 ? ` · ${formatWarehouseVolumeM3(stockM2)} m²` : ''}
           </strong>
           {linesMissingDims > 0 ? (
             <span className="farm-warehouse-footprint__stat-note">
@@ -179,7 +219,7 @@ export default function FarmWarehouseFootprintPanel({
           />
         </div>
       ) : null}
-      {linesWithVolume === 0 && stockM3 === 0 ? (
+      {linesWithVolume === 0 && stockM3 === 0 && Number(stockM2) <= 0 ? (
         <p className="farm-warehouse-footprint__empty">No volumetric stock on this list yet.</p>
       ) : null}
     </section>

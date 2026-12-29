@@ -71,6 +71,7 @@ import {
 import { formatProductionNameClashMessage } from './utils/productionNameClashUi';
 import WarehouseProductionLabelPrintDialog from './components/WarehouseProductionLabelPrintDialog';
 import { warehouseLabelPrintItemFromRow } from './utils/warehouseRowLabelPrint';
+import { readPalletLocationNumber } from './utils/warehousePalletLocation';
 
 const emptyProductForm = {
   name: '',
@@ -94,6 +95,7 @@ const emptyProductForm = {
   dim_width: '',
   dim_height: '',
   farm_catalog_number: '',
+  pallet_location_number: '',
 };
 
 function dimFieldValue(value) {
@@ -153,6 +155,8 @@ export default function WarehouseProductEditPage() {
   const isFarmPortal = createPortal === 'warehouse-farm-1';
   const isFloor1Portal = createPortal === 'warehouse-floor-1';
   const isFloor2Portal = createPortal === 'warehouse-floor-2';
+  /** Factory Warehouse catalog + Warehouses hub (farm group). Floors keep packets/sets/colors. */
+  const isWarehousePortal = isFarmPortal || createPortal === 'warehouse-products';
   const farmWarehouseKey = isFarmPortal ? farmWarehouseKeyFromSearchParams(searchParams) : '';
   const returnPath = searchParams.get('return')
     || (isFloor2Portal
@@ -358,6 +362,7 @@ export default function WarehouseProductEditPage() {
             dim_width: dimFieldValue(row.dim_width),
             dim_height: dimFieldValue(row.dim_height),
             farm_catalog_number: readFarmCatalogNumber(row),
+            pallet_location_number: readPalletLocationNumber(row),
             ...(isFarmPortal && !isSetRow ? { farm_qty: String(farmQtyOnHand) } : {}),
           });
           if (!isSetRow) {
@@ -393,14 +398,16 @@ export default function WarehouseProductEditPage() {
         const copyName = String(searchParams.get('name') || '').trim();
         setProductForm({
           ...emptyProductForm,
-          catalog_kind: newKind,
           family_sku: copySku || emptyProductForm.family_sku,
           name: copyName || emptyProductForm.name,
-          inventory_mode: createPortal === 'warehouse-farm-1'
+          inventory_mode: (createPortal === 'warehouse-farm-1' || createPortal === 'warehouse-products')
             ? WAREHOUSE_INVENTORY_MODE.FINISHED
             : emptyProductForm.inventory_mode,
+          catalog_kind: createPortal === 'warehouse-products' ? 'product' : newKind,
           set_location_id: defaultSetLoc,
-          set_components: newKind === 'set' ? [{ component_assembly_id: '', quantity: 1 }] : [],
+          set_components: (createPortal !== 'warehouse-products' && newKind === 'set')
+            ? [{ component_assembly_id: '', quantity: 1 }]
+            : [],
         });
         setSizeRows([emptySizeRow('primary')]);
         newProductFormInitializedRef.current = true;
@@ -785,7 +792,7 @@ export default function WarehouseProductEditPage() {
       setError('Warehouse location is not configured — cannot link packets. Check Locations settings.');
       return;
     }
-    const savingSet = productForm.catalog_kind === 'set';
+    const savingSet = !isWarehousePortal && productForm.catalog_kind === 'set';
     if (savingSet) {
       if (String(productForm.set_location_id) !== String(warehouseSetRecipeLocationId)) {
         saveInFlightRef.current = false;
@@ -838,8 +845,9 @@ export default function WarehouseProductEditPage() {
         saveInFlightRef.current = false;
         return;
       }
-      const finishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
-      const turkishName = String(productForm.turkish_name || '').trim();
+      const finishedOnly = isWarehousePortal
+        || productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
+      const turkishName = isWarehousePortal ? '' : String(productForm.turkish_name || '').trim();
       let farmStockLocationId = warehouseLocationId;
       let farmStockQty = null;
       if (isFarmPortal && !savingSet) {
@@ -885,9 +893,21 @@ export default function WarehouseProductEditPage() {
       }
       const productPayload = {
         ...productForm,
+        catalog_kind: isWarehousePortal ? 'product' : productForm.catalog_kind,
         category_id: resolvedCategoryId || productForm.category_id,
         farm_catalog_number: productForm.farm_catalog_number,
         turkish_name: turkishName || null,
+        inventory_mode: finishedOnly
+          ? WAREHOUSE_INVENTORY_MODE.FINISHED
+          : productForm.inventory_mode,
+        ...(isWarehousePortal && !savingSet
+          ? {
+            has_color_variants: false,
+            color_ids: [],
+            packet_count: '',
+            packet_links: [],
+          }
+          : {}),
         units_per_carton: finishedOnly ? productForm.units_per_carton : '1',
         family_sku: normalizedSku,
         dim_length: primarySize?.dim_length ?? productForm.dim_length,
@@ -897,6 +917,7 @@ export default function WarehouseProductEditPage() {
         floor1_qty: (!isFarmPortal && !isFloor2Portal) ? (primaryQtyRaw ?? productForm.floor1_qty) : productForm.floor1_qty,
         floor2_wip_qty: isFloor2Portal ? (primaryQtyRaw ?? productForm.floor2_wip_qty) : productForm.floor2_wip_qty,
         accessory_subcategory_ids: productForm.accessory_subcategory_ids || [],
+        pallet_location_number: productForm.pallet_location_number || '',
         set_location_id: savingSet ? warehouseSetRecipeLocationId : undefined,
         set_components: savingSet
           ? (productForm.set_components || []).filter((line) => String(line?.component_assembly_id || '').trim())
@@ -1103,15 +1124,16 @@ export default function WarehouseProductEditPage() {
     ? finishedUnitsFromBoxCount(warehouseBoxModal.boxes, warehouseBoxModal.unitsPerBox)
     : 0;
 
-  const productFormFinishedOnly = productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
-  const isSetForm = productForm.catalog_kind === 'set';
+  const productFormFinishedOnly = isWarehousePortal
+    || productForm.inventory_mode === WAREHOUSE_INVENTORY_MODE.FINISHED;
+  const isSetForm = !isWarehousePortal && productForm.catalog_kind === 'set';
 
   const farmWipImageAssembly = useMemo(() => {
-    if (!isFarmPortal || isNew || isSetForm) return null;
+    if ((!isFarmPortal && !isWarehousePortal) || isNew || isSetForm) return null;
     const row = (assemblies || []).find((a) => String(a.id) === String(productId))
       || { id: productId, family_sku: productForm.family_sku };
     return resolveSkuFamilyFloor2ImageAssembly(row, assemblies) || row;
-  }, [assemblies, isFarmPortal, isNew, isSetForm, productForm.family_sku, productId]);
+  }, [assemblies, isFarmPortal, isNew, isSetForm, isWarehousePortal, productForm.family_sku, productId]);
 
   const floor2WipImageAssembly = useMemo(() => {
     if (!isFloor2Portal || isNew || isSetForm) return null;
@@ -1232,25 +1254,28 @@ export default function WarehouseProductEditPage() {
   if (!canManage && !(canAddProduct && (isNew || isFarmPortal))) return null;
 
   return (
-    <div className="products-container warehouse-products-page" style={{ maxWidth: 960, margin: '0 auto', padding: 16 }}>
-      <div className="page-header-row">
-        <h1 className="products-title" style={{ margin: 0 }}>
-          {isNew
-            ? (isSetForm ? 'New set' : (isFarmPortal ? 'New farm product' : 'New product'))
-            : (isSetForm ? 'Edit set' : 'Edit product')}
-        </h1>
-      </div>
-      {error ? <div role="alert" style={{ color: '#f87171', marginBottom: 12 }}>{error}</div> : null}
+    <div className={`products-container warehouse-products-page warehouse-product-edit-page${isWarehousePortal ? ' warehouse-product-edit-page--factory' : ''}`}>
+      {error ? <div className="warehouse-edit-alert" role="alert">{error}</div> : null}
       {loading || !formReady ? <p>Loading…</p> : (
-<form onSubmit={handleSaveProduct} className="product-form warehouse-form-panel">
-          <h3 className="warehouse-form-title">
+<form onSubmit={handleSaveProduct} className="product-form warehouse-form-panel warehouse-product-edit-form">
+          <header className="warehouse-edit-hero">
             <span className={`warehouse-kind-badge warehouse-kind-badge--${isSetForm ? 'set' : 'product'}`}>
               {isSetForm ? 'Set' : 'Product'}
             </span>
-            {isNew
-              ? (isSetForm ? 'New set' : (isFarmPortal ? 'New farm product' : 'New product'))
-              : (isSetForm ? 'Edit set' : 'Edit product')}
-          </h3>
+            <h1 className="warehouse-edit-hero__title">
+              {isNew
+                ? (isSetForm ? 'New set' : (isWarehousePortal ? 'New warehouse product' : 'New product'))
+                : (isSetForm ? 'Edit set' : 'Edit product')}
+            </h1>
+            <p className="warehouse-edit-hero__sub">
+              {isSetForm
+                ? 'Name, SKU, and the products that make one set.'
+                : (isWarehousePortal
+                  ? 'Name, SKU, pallet, sizes, and finished qty per box.'
+                  : 'Name, SKU, sizes, and warehouse pallet. Extra options stay below.')}
+            </p>
+          </header>
+          <p className="warehouse-edit-section-title warehouse-field--span-full">Details</p>
           <div className="warehouse-form-grid">
           {isNew && allowSetCreate ? (
             <div className="warehouse-field warehouse-field--catalog-type warehouse-field--span-full">
@@ -1294,7 +1319,7 @@ export default function WarehouseProductEditPage() {
               </div>
             </div>
           ) : null}
-          <div className="warehouse-field warehouse-field--stacked-names">
+          <div className={`warehouse-field warehouse-field--stacked-names${isWarehousePortal ? '' : ' warehouse-field--span-full warehouse-edit-names'}`}>
             <div>
               <label htmlFor="wh-product-name">Name</label>
               <input
@@ -1304,6 +1329,7 @@ export default function WarehouseProductEditPage() {
                 value={productForm.name}
                 onChange={(e) => setProductForm((f) => ({ ...f, name: e.target.value }))}
               />
+              {!isWarehousePortal ? (
               <div className="warehouse-generate-sku-row">
                 <button
                   type="button"
@@ -1315,7 +1341,9 @@ export default function WarehouseProductEditPage() {
                   {nameGenBusy ? 'Generating…' : 'Suggest a name'}
                 </button>
               </div>
+              ) : null}
             </div>
+            {!isWarehousePortal ? (
             <div>
               <label htmlFor="wh-product-turkish-name">Turkish Name</label>
               <input
@@ -1324,11 +1352,12 @@ export default function WarehouseProductEditPage() {
                 value={productForm.turkish_name}
                 onChange={(e) => setProductForm((f) => ({ ...f, turkish_name: e.target.value }))}
               />
-              <p className="warehouse-field-hint">Saved on the product record — syncs with Factory app.</p>
+              <p className="warehouse-field-hint">Shown on factory labels and the catalog app.</p>
             </div>
+            ) : null}
           </div>
           <div className="warehouse-field">
-            <label htmlFor="wh-product-sku">SKU (assembled product)</label>
+            <label htmlFor="wh-product-sku">SKU</label>
             <input
               id="wh-product-sku"
               required
@@ -1370,7 +1399,7 @@ export default function WarehouseProductEditPage() {
               }}
               style={{ fontFamily: 'monospace' }}
             />
-            {isNew ? (
+            {isNew && !isWarehousePortal ? (
               <div className="warehouse-generate-sku-row">
                 <button
                   type="button"
@@ -1390,10 +1419,42 @@ export default function WarehouseProductEditPage() {
             ) : null}
           </div>
           {!isSetForm ? (
+            <div className="warehouse-field">
+              <label htmlFor="wh-pallet-location">Pallet #</label>
+              <input
+                id="wh-pallet-location"
+                placeholder="e.g. A-12 or P-04"
+                value={productForm.pallet_location_number}
+                onChange={(e) => setProductForm((f) => ({
+                  ...f,
+                  pallet_location_number: e.target.value,
+                }))}
+                autoComplete="off"
+                style={{ fontFamily: 'monospace' }}
+              />
+              <p className="warehouse-field-hint">
+                {isWarehousePortal
+                  ? 'Bay or pallet where this SKU sits in the warehouse.'
+                  : 'Bay or pallet where this SKU sits on Floor 1.'}
+              </p>
+            </div>
+          ) : null}
+          {isWarehousePortal && !isSetForm ? (
+            <div className="warehouse-field">
+              <label htmlFor="wh-farm-catalog-number">Cat. #</label>
+              <input
+                id="wh-farm-catalog-number"
+                placeholder="Catalog #"
+                value={productForm.farm_catalog_number}
+                onChange={(e) => setProductForm((f) => ({ ...f, farm_catalog_number: e.target.value }))}
+              />
+            </div>
+          ) : null}
+          {!isSetForm ? (
             <div className="warehouse-field warehouse-field--span-full">
               <span className="warehouse-inline-spec__label">Sizes (cm)</span>
               <p className="warehouse-field-hint">
-                Same SKU, photo, and category. Each size has its own qty. Add as many as you need.
+                One SKU can have several sizes. Each size has its own qty.
               </p>
               {sizeRows.map((row, index) => (
                 <div key={row.key} className="warehouse-size-row">
@@ -1479,7 +1540,8 @@ export default function WarehouseProductEditPage() {
               </button>
             </div>
           ) : null}
-          {isFarmPortal && !isSetForm ? (
+          <p className="warehouse-edit-section-title warehouse-field--span-full">Category &amp; photo</p>
+          {isFarmPortal && !isSetForm && !isWarehousePortal ? (
             <div className="warehouse-field">
               <label htmlFor="wh-farm-catalog-number">Cat. #</label>
               <input
@@ -1493,7 +1555,7 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isFarmPortal && !isSetForm && isNew ? (
+          {isFarmPortal && !isSetForm && isNew && !isWarehousePortal ? (
             <div className="warehouse-field warehouse-field--span-full">
               <label htmlFor="wh-farm-wip-photo">Product photo (optional)</label>
               <input
@@ -1512,7 +1574,7 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isFarmPortal && !isSetForm && !isNew && farmWipImageAssembly?.id ? (
+          {isFarmPortal && !isSetForm && !isNew && farmWipImageAssembly?.id && !isWarehousePortal ? (
             <div className="warehouse-field warehouse-field--span-full">
               <label>Product photo</label>
               <WarehouseFloor2WipThumbnail
@@ -1542,7 +1604,7 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           ) : null}
-          {isNew && !isFarmPortal && !isSetForm ? (
+          {isNew && !isFarmPortal && !isSetForm && !isWarehousePortal ? (
             <div className="warehouse-field warehouse-field--span-full">
               <label htmlFor="wh-create-photo">Product photo (optional)</label>
               <input
@@ -1575,11 +1637,12 @@ export default function WarehouseProductEditPage() {
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
-              <p className="warehouse-field-hint" style={{ marginTop: 8 }}>
-              Shared with every size of this SKU. Need a new one? Type the name below and add it — it will be selected for this product.
-            </p>
-            <div className="warehouse-color-pick-row">
+          </div>
+          <div className="warehouse-field">
+            <label htmlFor="wh-new-category-name">New category</label>
+            <div className="warehouse-category-add-row">
               <input
+                id="wh-new-category-name"
                 type="text"
                 className="warehouse-color-pick-input"
                 placeholder="New category name"
@@ -1594,19 +1657,20 @@ export default function WarehouseProductEditPage() {
               />
               <button
                 type="button"
-                className="product-form-btn product-form-btn--secondary warehouse-color-pick-add"
+                className="product-form-btn product-form-btn--secondary warehouse-category-add-btn"
                 onClick={handleAddCategory}
                 disabled={categoryAddBusy || saving || !newCategoryName.trim()}
               >
-                {categoryAddBusy ? '…' : 'Add category'}
+                {categoryAddBusy ? '…' : 'Add'}
               </button>
             </div>
           </div>
-          {!isSetForm ? (
+          <p className="warehouse-edit-section-title warehouse-field--span-full">Stock</p>
+          {!isSetForm && !isWarehousePortal ? (
             <div className="warehouse-field warehouse-field--span-full">
-              <label>Accessory subcategories for this product</label>
+              <label>Upholstery accessories (optional)</label>
               <p className="warehouse-field-hint">
-                These fields appear next to L/W/H when this product is added on an upholstery customer order.
+                Shown next to L/W/H on an upholstery customer order.
               </p>
               <div className="locations-checkbox-group">
                 {listAccessorySubcategories(assemblies).map((sub) => {
@@ -1638,7 +1702,7 @@ export default function WarehouseProductEditPage() {
             <p className="warehouse-field-hint warehouse-field--span-full" style={{ marginTop: 0 }}>
               A set is built from other warehouse products (each with its own packet BOM). Stock is how many complete sets you can assemble from component on-hand — e.g. 1× table + 6× chairs.
             </p>
-          ) : (
+          ) : isWarehousePortal ? null : (
           <div className="warehouse-field warehouse-field--inventory-mode warehouse-field--span-full">
             <label className="warehouse-variant-colors-toggle">
               <input
@@ -1662,13 +1726,15 @@ export default function WarehouseProductEditPage() {
               <span>Finished units only — no packet BOM (pre-boxed stock)</span>
             </label>
             <p className="warehouse-field-hint">
-              Turn this on only when you receive sellable units already in one carton (e.g. 2 chairs per box). For products built from warehouse packets, leave it <strong>off</strong> and use <strong>Total packets</strong> plus <strong>Qty / product</strong> on each linked packet (e.g. two cartons of the same SKU → total packets <strong>2</strong>, one packet line with qty / product <strong>2</strong>).
+              On for pre-boxed finished stock. Off to track cartons with a packet BOM.
             </p>
           </div>
           )}
           {!isSetForm && productFormFinishedOnly && (
             <div className="warehouse-field">
-              <label htmlFor="wh-product-units-per-carton">Qty per box (finished units in one carton)</label>
+              <label htmlFor="wh-product-units-per-carton">
+                {isWarehousePortal ? 'Qty per box' : 'Qty per box (finished units in one carton)'}
+              </label>
               <input
                 id="wh-product-units-per-carton"
                 type="number"
@@ -1680,11 +1746,45 @@ export default function WarehouseProductEditPage() {
                   units_per_carton: e.target.value,
                 }))}
               />
+              {isWarehousePortal ? null : (
               <p className="warehouse-field-hint">
                 Example: 2 dining chairs in one box → enter <strong>2</strong>. This does not change stock on hand. Total Qty is Box Qty × this number.
               </p>
+              )}
             </div>
           )}
+          {isWarehousePortal && !isSetForm && isNew ? (
+            <div className="warehouse-field warehouse-field--photo-compact">
+              <span className="warehouse-photo-file-heading">Photo</span>
+              <label htmlFor="wh-create-photo" className="product-form-btn product-form-btn--primary warehouse-photo-file-btn">
+                Choose file
+              </label>
+              <input
+                id="wh-create-photo"
+                className="warehouse-photo-file-input"
+                type="file"
+                accept="image/*"
+                onChange={onPendingFarmWipPhoto}
+              />
+              {pendingFarmWipPreview ? (
+                <div className="warehouse-assembly-thumb-wrap has-image warehouse-photo-file-thumb">
+                  <img src={pendingFarmWipPreview} alt="" />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {isWarehousePortal && !isSetForm && !isNew && (farmWipImageAssembly?.id || productId) ? (
+            <div className="warehouse-field warehouse-field--photo-compact">
+              <span className="warehouse-photo-file-heading">Photo</span>
+              <WarehouseFloor2WipThumbnail
+                assembly={farmWipImageAssembly || { id: productId, family_sku: productForm.family_sku }}
+                allAssemblies={assemblies}
+                canEdit
+                compactLabel="Photo"
+                onError={(msg) => setError(msg || 'Failed to update photo')}
+              />
+            </div>
+          ) : null}
           {!isSetForm && !productFormFinishedOnly && (
             <div className="warehouse-field">
               <label htmlFor="wh-product-packet-count">Total packets</label>
@@ -1702,6 +1802,7 @@ export default function WarehouseProductEditPage() {
               </p>
             </div>
           )}
+          {!isWarehousePortal ? (
           <div
             className={`warehouse-field warehouse-field--variant-colors${
               productForm.has_color_variants ? ' warehouse-field--span-full' : ''
@@ -1803,6 +1904,7 @@ export default function WarehouseProductEditPage() {
               </>
             ) : null}
           </div>
+          ) : null}
           {isSetForm ? (
             <div className="warehouse-field warehouse-field--set-components warehouse-field--span-full">
               <label>Set components (products)</label>
@@ -1932,7 +2034,7 @@ export default function WarehouseProductEditPage() {
                 Add component
               </button>
             </div>
-          ) : (
+          ) : isWarehousePortal ? null : (
           <div className="warehouse-field warehouse-field--packet-links warehouse-field--span-full">
             <label htmlFor="wh-packet-pick-search">Packets that build this product</label>
             {productFormFinishedOnly ? (

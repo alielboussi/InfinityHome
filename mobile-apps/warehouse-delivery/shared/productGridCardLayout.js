@@ -23,6 +23,7 @@ export const productGridCatalogCardStyle = {
   minWidth: 0,
   height: PRODUCT_GRID_CARD_HEIGHT,
   minHeight: PRODUCT_GRID_CARD_HEIGHT,
+  maxHeight: PRODUCT_GRID_CARD_HEIGHT,
   overflow: 'hidden',
 };
 

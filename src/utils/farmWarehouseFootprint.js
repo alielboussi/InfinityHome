@@ -1,5 +1,5 @@
 import { farmDimensionVolumeQty } from './farmBoxStock.js';
-import { assemblyVolumeM3 } from './warehouseAssemblySpecs.js';
+import { addAssemblySpaceToTotals } from './warehouseAssemblySpecs.js';
 
 export const WAREHOUSE_FOOTPRINT_META_KEY = 'warehouse_footprint';
 
@@ -87,9 +87,7 @@ export function sumFarmWarehouseStockVolumeM3(stockFamilyGroups, {
   activeLocationId,
   isAllWarehouses,
 }) {
-  let stockM3 = 0;
-  let linesWithVolume = 0;
-  let linesMissingDims = 0;
+  const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   let linesWithQty = 0;
   const peers = [...(assemblyById?.values?.() || [])];
 
@@ -106,19 +104,11 @@ export function sumFarmWarehouseStockVolumeM3(stockFamilyGroups, {
     const asm = assemblyById?.get?.(aid);
     const source = rowsByAssemblyId?.get?.(aid) || row;
     const volumeQty = farmDimensionVolumeQty(asm || source, locQty, peers);
-    const m3 = assemblyVolumeM3(asm || source, volumeQty);
-    if (m3 == null) {
-      linesMissingDims += 1;
-      return;
-    }
-    stockM3 += m3;
-    linesWithVolume += 1;
+    addAssemblySpaceToTotals(totals, asm || source, volumeQty);
   });
 
   return {
-    stockM3,
-    linesWithVolume,
-    linesMissingDims,
+    ...totals,
     linesWithQty,
   };
 }
@@ -136,25 +126,17 @@ export function warehouseUtilizationPercent(stockM3, capacityM3) {
 
 /** Catalog app farm list — sum m³ at one warehouse from flat product rows. */
 export function sumFarmProductsStockVolumeM3(products, { resolveLocQty, peers = [] }) {
-  let stockM3 = 0;
-  let linesWithVolume = 0;
-  let linesMissingDims = 0;
+  const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   const peerList = peers.length ? peers : (products || []);
 
   (products || []).forEach((item) => {
     const locQty = Math.max(0, Math.floor(Number(resolveLocQty?.(item) ?? 0)));
     if (locQty <= 0) return;
     const volumeQty = farmDimensionVolumeQty(item, locQty, peerList);
-    const m3 = assemblyVolumeM3(item, volumeQty);
-    if (m3 == null) {
-      linesMissingDims += 1;
-      return;
-    }
-    stockM3 += m3;
-    linesWithVolume += 1;
+    addAssemblySpaceToTotals(totals, item, volumeQty);
   });
 
-  return { stockM3, linesWithVolume, linesMissingDims };
+  return totals;
 }
 
 export function readWarehouseFootprintCapacityM3(location) {

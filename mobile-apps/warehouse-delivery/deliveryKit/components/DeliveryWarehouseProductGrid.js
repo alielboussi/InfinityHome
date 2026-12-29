@@ -4,6 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { DELIVERY_LIST_PERF } from '../lib/deliveryListPerf';
 import {
   PRODUCT_GRID_CAPTION_MIN_HEIGHT,
+  PRODUCT_GRID_CARD_HEIGHT,
   PRODUCT_GRID_QTY_BADGE_MIN_HEIGHT,
   PRODUCT_GRID_QTY_LINES,
   productGridDeliveryCellStyle,
@@ -83,6 +84,20 @@ export function DeliveryWarehouseGridCard({
         ) : (
           <Text style={styles.meta} numberOfLines={1}> </Text>
         )}
+        {(() => {
+          const meta = item?.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+          const pallet = String(
+            item?.pallet_location_number
+            || meta.pallet_location_number
+            || meta.pallet_location
+            || '',
+          ).trim();
+          return pallet ? (
+            <Text style={styles.meta} numberOfLines={1}>{`Pallet ${pallet}`}</Text>
+          ) : (
+            <Text style={styles.meta} numberOfLines={1}> </Text>
+          );
+        })()}
       </View>
     </Pressable>
   );
@@ -92,7 +107,9 @@ const styles = StyleSheet.create({
   cell: productGridDeliveryCellStyle,
   card: {
     flex: 1,
-    minHeight: 268,
+    height: PRODUCT_GRID_CARD_HEIGHT,
+    minHeight: PRODUCT_GRID_CARD_HEIGHT,
+    maxHeight: PRODUCT_GRID_CARD_HEIGHT,
     backgroundColor: theme.card,
     borderRadius: theme.radius,
     borderWidth: 1,
@@ -132,10 +149,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingTop: 8,
     paddingBottom: 10,
-    minHeight: PRODUCT_GRID_CAPTION_MIN_HEIGHT,
   },
   name: {
-    height: 36,
     fontSize: 14,
     fontWeight: '800',
     color: theme.text,
@@ -143,14 +158,12 @@ const styles = StyleSheet.create({
   },
   sku: {
     marginTop: 2,
-    height: 16,
     fontSize: 11,
     fontWeight: '700',
     color: theme.muted || theme.textMuted,
   },
   meta: {
     marginTop: 2,
-    height: 14,
     fontSize: 11,
     fontWeight: '600',
     color: theme.textMuted,

@@ -70,7 +70,6 @@ export default function WarehouseFloorsHubPage() {
               returnTo={`/warehouse-floors?floor=${encodeURIComponent(floor)}`}
               warehouseKey={isAll ? '' : floor}
               floor="farm"
-              productOnly
               compact
             />
           </PortalHubBar>

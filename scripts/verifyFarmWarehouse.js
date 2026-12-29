@@ -304,7 +304,7 @@ assert(
 );
 assert(
   fs.readFileSync(path.join(root, 'mobile-apps/warehouse-catalog/shared/productGridCardLayout.js'), 'utf8')
-    .includes('PRODUCT_GRID_CARD_HEIGHT = 348'),
+    .includes('PRODUCT_GRID_CARD_HEIGHT = 420'),
   'catalog product grids lock a shared card height',
 );
 assert(

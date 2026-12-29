@@ -28,15 +28,58 @@ export function assemblyStockQty(stockQty) {
   return n;
 }
 
+function positiveDim(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
 /** Volume in cm³ from length × width × height (all in cm) for one unit. */
 export function assemblyUnitVolumeCm3(assembly) {
-  const l = Number(assembly?.dim_length);
-  const w = Number(assembly?.dim_width);
-  const h = Number(assembly?.dim_height);
-  if (!Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
-  if (l <= 0 || w <= 0 || h <= 0) return null;
+  const l = positiveDim(assembly?.dim_length);
+  const w = positiveDim(assembly?.dim_width);
+  const h = positiveDim(assembly?.dim_height);
+  if (l == null || w == null || h == null) return null;
   const vol = l * w * h;
   return Number.isFinite(vol) ? vol : null;
+}
+
+/** Area in cm² from L × W (cm). Height is not required. */
+export function assemblyUnitAreaCm2(assembly) {
+  const l = positiveDim(assembly?.dim_length);
+  const w = positiveDim(assembly?.dim_width);
+  if (l == null || w == null) return null;
+  const area = l * w;
+  return Number.isFinite(area) ? area : null;
+}
+
+/** Total area in m²: L×W (cm) × qty ÷ 10,000. */
+export function assemblyAreaM2(assembly, stockQty) {
+  const cm2 = assemblyUnitAreaCm2(assembly);
+  if (cm2 == null) return null;
+  const area = (cm2 * assemblyStockQty(stockQty)) / 10_000;
+  return Number.isFinite(area) ? area : null;
+}
+
+/** Occupancy in m³ (L×W×H, or L×W with 1 m height when H is omitted). */
+export function assemblySpaceMeasure(assembly, stockQty) {
+  const m3 = assemblyVolumeM3(assembly, stockQty);
+  if (m3 != null) return { unit: 'm3', value: m3 };
+  return null;
+}
+
+export function addAssemblySpaceToTotals(vol, assembly, stockQty) {
+  const next = vol || { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
+  if (next.stockM2 == null) next.stockM2 = 0;
+  const space = assemblySpaceMeasure(assembly, stockQty);
+  if (!space) {
+    next.linesMissingDims += 1;
+    return next;
+  }
+  next.stockM3 += space.value;
+  next.linesWithVolume += 1;
+  return next;
 }
 
 /** @deprecated unit volume; prefer assemblyUnitVolumeCm3 */
@@ -44,24 +87,35 @@ export function assemblyVolumeCm3(assembly) {
   return assemblyUnitVolumeCm3(assembly);
 }
 
-/** Total volume in m³: L×W×H (cm) × qty in stock ÷ 1,000,000. */
+/** Total volume in m³: L×W×H (cm) × qty ÷ 1,000,000. L×W only uses 1 m height (= area in m² as m³). */
 export function assemblyVolumeM3(assembly, stockQty) {
   const cm3 = assemblyUnitVolumeCm3(assembly);
-  if (cm3 == null) return null;
-  return (cm3 * assemblyStockQty(stockQty)) / 1_000_000;
+  if (cm3 != null) {
+    return (cm3 * assemblyStockQty(stockQty)) / 1_000_000;
+  }
+  const m2 = assemblyAreaM2(assembly, stockQty);
+  return m2;
 }
 
-/** Formatted numeric amount in cubic metres (no unit suffix). Total = unit × stock qty. */
+function formatSpaceNumber(value) {
+  return Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+/** Formatted numeric amount (no unit suffix). Prefers m³, then m² from L×W. */
 export function formatAssemblyVolumeAmount(assembly, stockQty) {
-  const m3 = assemblyVolumeM3(assembly, stockQty);
-  if (m3 == null) return null;
-  return m3.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const space = assemblySpaceMeasure(assembly, stockQty);
+  if (!space) return null;
+  return formatSpaceNumber(space.value);
 }
 
 export function formatAssemblyVolume(assembly, stockQty) {
-  const display = formatAssemblyVolumeAmount(assembly, stockQty);
-  if (display == null) return '';
-  return `${display} m³`;
+  const space = assemblySpaceMeasure(assembly, stockQty);
+  if (!space) return '';
+  return `${formatSpaceNumber(space.value)} m³`;
+}
+
+export function formatAssemblyVolumeLine(assembly, stockQty) {
+  return formatAssemblyVolume(assembly, stockQty);
 }
 
 export function productGridDimensionLabel(dimsText) {
@@ -75,6 +129,7 @@ export function productGridVolumeLabel(volumeText) {
   const raw = String(volumeText || '').trim();
   if (!raw) return 'Total m³: —';
   if (/^total m/i.test(raw)) return raw;
-  const num = raw.replace(/\s*m³\s*$/i, '').trim();
+  const num = raw.replace(/\s*m[³²2]\s*$/i, '').trim();
+  if (/\bm²\b|\bm2\b/i.test(raw)) return `Total m²: ${num || '—'}`;
   return `Total m³: ${num || '—'}`;
 }

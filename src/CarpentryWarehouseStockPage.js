@@ -11,7 +11,7 @@ import {
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
 import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprintAllSummary';
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
-import { assemblyVolumeM3 } from './utils/warehouseAssemblySpecs';
+import { addAssemblySpaceToTotals } from './utils/warehouseAssemblySpecs';
 import {
   readWarehouseFootprintCapacityM3,
   warehouseUtilizationPercent,
@@ -404,39 +404,31 @@ export default function CarpentryWarehouseStockPage({
   );
 
   const footprintStockVolume = useMemo(() => {
-    let stockM3 = 0;
-    let linesMissingDims = 0;
-    let linesWithVolume = 0;
+    const totals = { stockM3: 0, stockM2: 0, linesMissingDims: 0, linesWithVolume: 0 };
     rows.forEach((row) => {
       const qty = Math.max(0, Number(row.quantity) || 0);
       if (qty <= 0) return;
-      const m3 = assemblyVolumeM3(row, qty);
-      if (m3 == null) {
-        linesMissingDims += 1;
-        return;
-      }
-      stockM3 += m3;
-      linesWithVolume += 1;
+      addAssemblySpaceToTotals(totals, row, qty);
     });
-    return { stockM3, linesMissingDims, linesWithVolume };
+    return totals;
   }, [rows]);
 
   const storeroomFootprintSummaries = useMemo(() => {
     if (!isAllRooms) return [];
     return storerooms.map((room) => {
-      let stockM3 = 0;
+      const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
       rows.forEach((row) => {
         const qty = Math.max(0, Number(row.qty_by_location?.[room.id]) || 0);
         if (qty <= 0) return;
-        const m3 = assemblyVolumeM3(row, qty);
-        if (m3 != null) stockM3 += m3;
+        addAssemblySpaceToTotals(totals, row, qty);
       });
       const capacityM3 = readWarehouseFootprintCapacityM3(room);
       return {
         warehouse: { ...room, key: String(room.storeroom_index) },
-        stockM3,
+        stockM3: totals.stockM3,
+        stockM2: totals.stockM2,
         capacityM3,
-        utilization: warehouseUtilizationPercent(stockM3, capacityM3),
+        utilization: warehouseUtilizationPercent(totals.stockM3, capacityM3),
       };
     });
   }, [isAllRooms, storerooms, rows]);
@@ -451,17 +443,14 @@ export default function CarpentryWarehouseStockPage({
   }
 
   return (
-    <div className="kitwe-catalog-page">
+    <div className={`kitwe-catalog-page storeroom-stock-page${embedInHub ? ' storeroom-stock-page--hub' : ''}`}>
       {!embedInHub ? <BackToDashboard /> : null}
-      {!embedInHub ? <h1 style={{ marginTop: 16 }}>{pageTitle}</h1> : null}
-      <p style={{ color: 'var(--kitwe-muted, #64748b)', marginBottom: 16, maxWidth: 720 }}>
-        Create raw materials here (name, SKU, qty, min qty, UOM). The same SKU on another storeroom links to the
-        existing material and sets stock there (one material record, qty per storeroom). Define UOMs first under
-        {' '}
-        <strong>Materials → Units of measure</strong>
-        . Carpentry and upholstery BOMs use this stock. Adjust on-hand qty in the table below.
+      {!embedInHub ? <h1 className="storeroom-stock-page__title">{pageTitle}</h1> : null}
+      <p className="storeroom-stock-page__lede">
+        One SKU is the same material everywhere (photo, UOM, name). Qty and min qty are per storeroom. Workshop BOMs deduct from this stock.
       </p>
 
+      {embedInHub ? null : (
       <div className="catalog-location-chip-row" role="tablist" aria-label="Storeroom">
         <button
           type="button"
@@ -488,6 +477,7 @@ export default function CarpentryWarehouseStockPage({
           );
         })}
       </div>
+      )}
 
       {!loading && isAllRooms && storeroomFootprintSummaries.length > 0 ? (
         <FarmWarehouseFootprintAllSummary
@@ -500,6 +490,7 @@ export default function CarpentryWarehouseStockPage({
         <FarmWarehouseFootprintPanel
           warehouse={activeStoreroom}
           stockM3={footprintStockVolume.stockM3}
+          stockM2={footprintStockVolume.stockM2}
           linesWithVolume={footprintStockVolume.linesWithVolume}
           linesMissingDims={footprintStockVolume.linesMissingDims}
           canEdit
@@ -509,9 +500,9 @@ export default function CarpentryWarehouseStockPage({
       ) : null}
 
       {isAllRooms ? null : (
-      <>
-      <section className="kitwe-create-form" style={{ marginBottom: 24, maxWidth: 720 }}>
-        <h2 style={{ fontSize: '1.1rem', marginBottom: 12 }}>Create new material</h2>
+      <div className="storeroom-stock-stack">
+      <section className="kitwe-create-form storeroom-stock-card">
+        <h2 className="storeroom-stock-card__title">Create material</h2>
         <form onSubmit={submitCreate}>
           <div className="kitwe-component-row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
             <input
@@ -596,10 +587,10 @@ export default function CarpentryWarehouseStockPage({
         </form>
       </section>
 
-      <section className="kitwe-create-form" style={{ marginBottom: 24, maxWidth: 720 }}>
-        <h2 style={{ fontSize: '1.1rem', marginBottom: 12 }}>Stock at this storeroom</h2>
-        <p style={{ margin: '0 0 12px', fontSize: '0.9rem', color: 'var(--kitwe-muted)' }}>
-          Search an existing material (created on any storeroom) and set how much is on hand here.
+      <section className="kitwe-create-form storeroom-stock-card">
+        <h2 className="storeroom-stock-card__title">Stock existing SKU here</h2>
+        <p className="storeroom-stock-card__hint">
+          Search a material from another storeroom — same SKU, image, and UOM; qty is for this room.
         </p>
         <form onSubmit={submitStockExisting}>
           <div className="carpentry-add-search-wrap" style={{ marginBottom: 12 }}>
@@ -656,10 +647,10 @@ export default function CarpentryWarehouseStockPage({
           </div>
         </form>
       </section>
-      </>
+      </div>
       )}
 
-      <h2 style={{ fontSize: '1.1rem', marginBottom: 8 }}>On hand</h2>
+      <h2 className="storeroom-stock-card__title">On hand</h2>
       {loading ? <p>Loading…</p> : null}
       {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
       {notice ? <p style={{ color: '#22c55e', marginBottom: 12 }}>{notice}</p> : null}

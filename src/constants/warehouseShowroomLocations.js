@@ -33,13 +33,11 @@ export function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
 }
 
 /**
- * Set create: Kitwe Products, Farm/Back warehouses web, and Floors web.
+ * Set create: Kitwe Products only. Warehouse catalog and farm warehouses use finished products.
  */
 export function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === 'string'
     ? portalOrOptions
     : portalOrOptions?.create_portal || portalOrOptions?.portal;
-  return portal === 'kitwe-products'
-    || portal === 'warehouse-farm-1'
-    || portal === 'warehouse-products';
+  return portal === 'kitwe-products';
 }

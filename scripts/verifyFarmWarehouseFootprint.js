@@ -27,4 +27,11 @@ const vol = sumFarmProductsStockVolumeM3(
 );
 assert(vol.stockM3 > 0, 'sumFarmProductsStockVolumeM3 should count volume');
 
+const areaOnly = sumFarmProductsStockVolumeM3(
+  [{ dim_length: 100, dim_width: 50, quantity: 2 }],
+  { resolveLocQty: () => 2 },
+);
+assert(Math.abs(areaOnly.stockM3 - 1) < 0.0001, 'L×W only should sum m³ (100×50 cm × 2 ÷ 10000 = 1 m³ at 1 m height)');
+assert.strictEqual(areaOnly.linesWithVolume, 1);
+
 console.log('verifyFarmWarehouseFootprint: OK');

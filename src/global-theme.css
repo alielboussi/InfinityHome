@@ -5301,6 +5301,169 @@ body {
 }
 
 /* Warehouse catalog — product/set form grid */
+.warehouse-product-edit-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 2.5rem;
+}
+.warehouse-product-edit-page--factory {
+  max-width: 1080px;
+  padding: 0.35rem 0.85rem 0.6rem;
+}
+.warehouse-product-edit-page--factory .warehouse-form-panel {
+  margin-bottom: 0;
+  padding: 0.35rem 0.5rem 0.45rem;
+}
+.warehouse-product-edit-page--factory .warehouse-edit-hero {
+  margin-bottom: 0.3rem;
+  padding-bottom: 0.2rem;
+}
+.warehouse-product-edit-page--factory .warehouse-kind-badge,
+.warehouse-product-edit-page--factory .warehouse-edit-hero__sub,
+.warehouse-product-edit-page--factory .warehouse-edit-section-title,
+.warehouse-product-edit-page--factory .warehouse-generate-sku-row {
+  display: none;
+}
+.warehouse-product-edit-page--factory .warehouse-edit-hero__title {
+  font-size: 1.12rem;
+  margin: 0;
+}
+.warehouse-product-edit-page--factory .warehouse-form-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.22rem 0.5rem;
+}
+.warehouse-product-edit-page--factory .warehouse-form-grid .warehouse-field input,
+.warehouse-product-edit-page--factory .warehouse-form-grid .warehouse-field select {
+  min-height: 32px;
+  padding: 0.22rem 0.45rem;
+  font-size: 0.82rem;
+}
+.warehouse-product-edit-page--factory .warehouse-field-hint {
+  display: none;
+}
+.warehouse-product-edit-page--factory .warehouse-assembly-thumb-wrap {
+  width: 40px !important;
+  height: 40px !important;
+  margin-top: 0 !important;
+}
+.warehouse-product-edit-page--factory .warehouse-form-actions {
+  margin-top: 0.25rem;
+  padding-top: 0.2rem;
+}
+.warehouse-product-edit-page--factory .warehouse-size-row {
+  margin-top: 0.12rem;
+}
+.warehouse-field--photo-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+.warehouse-photo-file-heading {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.warehouse-photo-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+.warehouse-photo-file-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 0.7rem;
+  border: 1px solid var(--br-border, #1e3a5f);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.45);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.warehouse-photo-file-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.warehouse-field--category-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 0.75rem;
+  align-items: end;
+}
+.warehouse-category-add-row {
+  display: flex;
+  gap: 0.35rem;
+  align-items: stretch;
+}
+.warehouse-category-add-row .warehouse-color-pick-input {
+  flex: 1;
+  min-width: 0;
+}
+.warehouse-category-add-btn {
+  flex: 0 0 auto;
+  min-width: 3.2rem;
+  padding: 0.25rem 0.55rem !important;
+  min-height: 32px;
+  font-size: 0.78rem;
+}
+.warehouse-edit-hero {
+  margin: 0 0 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--br-border, #1e3a5f);
+}
+.warehouse-edit-hero .warehouse-kind-badge {
+  margin-bottom: 0.45rem;
+}
+.warehouse-edit-hero__title {
+  margin: 0 0 0.35rem;
+  font-size: 1.55rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.warehouse-edit-hero__sub {
+  margin: 0;
+  font-size: 0.9rem;
+  opacity: 0.7;
+  line-height: 1.4;
+}
+.warehouse-edit-alert {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.35);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 1rem;
+}
+.warehouse-edit-section-title {
+  margin: 1.1rem 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+.warehouse-product-edit-page .warehouse-edit-names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem 1rem;
+}
+.warehouse-product-edit-page .warehouse-field--stacked-names > div + div {
+  margin-top: 0;
+}
+@media (max-width: 640px) {
+  .warehouse-product-edit-page .warehouse-edit-names {
+    grid-template-columns: 1fr;
+  }
+}
 .warehouse-products-page .warehouse-form-panel {
   margin-bottom: 1.25rem;
 }
@@ -5383,6 +5546,87 @@ body {
   .warehouse-products-page .warehouse-form-grid {
     grid-template-columns: 1fr;
   }
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-form-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem 0.75rem;
+  align-items: end;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-form-grid .warehouse-field > input,
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-form-grid .warehouse-field > select,
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-form-grid .warehouse-field .warehouse-color-pick-input,
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-inline-spec__input--dim,
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-size-row__qty input {
+  width: 100% !important;
+  max-width: none !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  box-sizing: border-box;
+  padding: 0.35rem 0.6rem !important;
+  font-size: 0.88rem !important;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-size-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem 0.75rem;
+  width: 100%;
+  margin: 0;
+  align-items: end;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-inline-spec__dims--labeled {
+  display: contents;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-inline-spec__sep {
+  display: none;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-inline-spec__dim-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: auto;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-size-row__qty {
+  min-width: 0;
+  width: auto;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-field--photo-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.28rem;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-photo-file-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 100% !important;
+  max-width: none !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  margin: 0 !important;
+  padding: 0 0.75rem !important;
+  box-sizing: border-box;
+  font-size: 0.88rem !important;
+  font-weight: 600 !important;
+  border-radius: 8px !important;
+  background: var(--br-surface) !important;
+  color: var(--br-text) !important;
+  border: 1px solid var(--br-border) !important;
+  box-shadow: var(--br-glow);
+  cursor: pointer;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-category-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+.warehouse-products-page.warehouse-product-edit-page--factory .warehouse-category-add-btn {
+  height: 38px !important;
+  min-height: 38px !important;
+  padding: 0 0.7rem !important;
+  margin: 0 !important;
+  width: auto !important;
 }
 .warehouse-products-page .warehouse-form-panel--packet {
   border-color: #475569;
@@ -7030,6 +7274,24 @@ body.enterprise-theme .warehouse-products-page .warehouse-assembly-card__categor
 }
 .warehouse-label-print-modal__qty {
   margin-bottom: 16px;
+}
+.warehouse-label-print-modal__dim-select {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  box-sizing: border-box;
+}
+.warehouse-label-print-modal__stock-hint {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: #64748b;
 }
 .warehouse-label-print-modal__qty-controls {
   display: flex;
@@ -19530,7 +19792,8 @@ body.enterprise-theme .quotation-showroom-order-badge {
   min-width: 0;
   display: block;
 }
-.warehouse-production-presets-add-label input {
+.warehouse-production-presets-add-label input,
+.warehouse-production-presets-add-label select {
   width: 100%;
   box-sizing: border-box;
 }

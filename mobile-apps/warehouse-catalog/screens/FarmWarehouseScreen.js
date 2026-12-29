@@ -34,6 +34,8 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import CatalogProductPhotoZoomModal from '../shared/CatalogProductPhotoZoomModal';
 import { readFarmCatalogNumber } from '../shared/farmBoardCatalogNumber';
+import { readPalletLocationNumber } from '../shared/warehousePalletLocation';
+import { assemblyIsMaterialRoll } from '../shared/warehouseMaterialRolls';
 import {
   FARM_DELIVERY_ROUTE_KEYS,
   FARM_DELIVERY_ROUTE_LABELS,
@@ -48,7 +50,7 @@ import {
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
 import ProductGridSpecLines from '../shared/ProductGridSpecLines';
-import { formatWarehouseDimensionQtyLine } from '../shared/warehouseSkuDimensionVariants';
+import { formatWarehouseDimensionQtyLine, withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 import {
   leftoverQtyForFarmProduct,
   setQtyForFarmProduct,
@@ -328,11 +330,20 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
               product,
               locationFilterId ? (rooms[0] ? qtyForWarehouseSlot(productWithQty, rooms[0], farmLocationId) : 0) : grand,
             )}
-            extra={readFarmCatalogNumber(product) ? (
-              <Text style={farmCardStyles.cardCat} numberOfLines={1}>
-                {`Cat. # ${readFarmCatalogNumber(product)}`}
-              </Text>
-            ) : null}
+            extra={(
+              <>
+                {readFarmCatalogNumber(product) ? (
+                  <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+                    {`Cat. # ${readFarmCatalogNumber(product)}`}
+                  </Text>
+                ) : null}
+                {readPalletLocationNumber(product) ? (
+                  <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+                    {`Pallet ${readPalletLocationNumber(product)}`}
+                  </Text>
+                ) : null}
+              </>
+            )}
           />
           </Pressable>
         </View>
@@ -434,6 +445,9 @@ export default function FarmWarehouseScreen() {
   const qtyZeroActive = qtyZeroFilter && allWarehousesTab;
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
+  const [materialRollsView, setMaterialRollsView] = useState(false);
+  const [materialRollCategoryIds, setMaterialRollCategoryIds] = useState([]);
+  const [mCategoryFilter, setMCategoryFilter] = useState('');
 
   const applyFarmListPayload = useCallback((res) => {
     const list = Array.isArray(res?.products) ? res.products : [];
@@ -442,6 +456,9 @@ export default function FarmWarehouseScreen() {
     setProducts(filtered);
     setFarmLocationId(farmId);
     setWarehouses(mergeWarehouseSlots(res?.warehouses, farmId));
+    setMaterialRollCategoryIds(Array.isArray(res?.material_roll_category_ids)
+      ? res.material_roll_category_ids.map((id) => String(id))
+      : []);
     setFarmWarehouseListCache({
       products: filtered,
       warehouses: res?.warehouses,
@@ -533,6 +550,16 @@ export default function FarmWarehouseScreen() {
     const q = String(deferredSearch || '').trim().toLowerCase();
     return allGroups.filter((group) => {
       const scopeQty = farmGroupScopeQty(group, locId, warehouses, farmLocationId);
+      const isRollGroup = group.items.some((item) => assemblyIsMaterialRoll(item, materialRollCategoryIds));
+      if (materialRollsView) {
+        if (!isRollGroup) return false;
+        if (mCategoryFilter) {
+          const want = String(mCategoryFilter);
+          if (!group.items.some((item) => String(item.category_id || '') === want)) return false;
+        }
+      } else if (isRollGroup) {
+        return false;
+      }
       if (selectedCategoryIds.size > 0) {
         const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
         if (!inCat) return false;
@@ -562,6 +589,9 @@ export default function FarmWarehouseScreen() {
     selectedCategoryIds,
     warehouses,
     farmLocationId,
+    materialRollsView,
+    materialRollCategoryIds,
+    mCategoryFilter,
   ]);
 
   const farmTabIds = useMemo(
@@ -784,11 +814,15 @@ export default function FarmWarehouseScreen() {
 
   const openFarmLabelPrint = useCallback((group, product) => {
     const host = product || group?.items?.[0] || {};
+    const qtyFor = (it) => Math.max(
+      0,
+      Math.floor(Number(it?.farm_qty ?? it?.quantity ?? it?.grand_qty) || 0),
+    );
     const qty = Math.max(
       1,
       Math.floor(Number(group?.totalFarm ?? host.grand_qty ?? host.farm_qty ?? host.quantity) || 1),
     );
-    setLabelPrintItem({
+    setLabelPrintItem(withLabelPrintDimensionOptions({
       name: group?.displayName || host.name,
       sku: host.family_sku || host.sku,
       defaultCopies: qty,
@@ -796,7 +830,7 @@ export default function FarmWarehouseScreen() {
       dimLength: host.dim_length,
       dimWidth: host.dim_width,
       dimHeight: host.dim_height,
-    });
+    }, group?.items, qtyFor));
   }, []);
 
   const renderGroupCardFor = useCallback((locId) => ({ item: group }) => (
@@ -815,7 +849,22 @@ export default function FarmWarehouseScreen() {
   ), [busyId, canIncreaseStock, canPrintLabel, farmLocationId, openFarmLabelPrint, openInlay, openPhotoPreview, warehouses]);
 
   const hasSearch = Boolean(String(search || '').trim());
-  const hasFilters = hasSearch || Boolean(locationFilterId) || categoryFilterActive;
+  const hasFilters = hasSearch || Boolean(locationFilterId) || categoryFilterActive || materialRollsView;
+
+  const mCategoryOptions = useMemo(() => {
+    const ids = new Set(materialRollCategoryIds.map((id) => String(id)));
+    if (!ids.size) return [];
+    const names = new Map();
+    products.forEach((item) => {
+      const id = String(item?.category_id || '');
+      if (!ids.has(id)) return;
+      if (!names.has(id)) names.set(id, productCategoryName(item));
+    });
+    return [...ids].map((id) => ({
+      id,
+      name: names.get(id) || 'Category',
+    }));
+  }, [materialRollCategoryIds, products]);
 
   return (
     <View style={styles.root}>
@@ -866,6 +915,23 @@ export default function FarmWarehouseScreen() {
               Qty 0
             </Text>
           </Pressable>
+          <Pressable
+            style={[styles.qtyZeroBtn, materialRollsView && styles.filterBtnActive]}
+            onPress={() => {
+              setMaterialRollsView((prev) => {
+                const next = !prev;
+                if (!next) setMCategoryFilter('');
+                return next;
+              });
+            }}
+            accessibilityRole="button"
+            accessibilityState={{ selected: materialRollsView }}
+            accessibilityLabel="Material Rolls"
+          >
+            <Text style={[styles.qtyZeroBtnText, materialRollsView && styles.qtyZeroBtnTextActive]}>
+              M
+            </Text>
+          </Pressable>
         </View>
         <ScrollView
           horizontal
@@ -908,6 +974,36 @@ export default function FarmWarehouseScreen() {
             );
           })}
         </ScrollView>
+        {materialRollsView ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.locationChipRow}
+          >
+            <Pressable
+              style={[styles.locationChip, !mCategoryFilter && styles.locationChipActive]}
+              onPress={() => setMCategoryFilter('')}
+            >
+              <Text style={[styles.locationChipText, !mCategoryFilter && styles.locationChipTextActive]}>
+                All rolls
+              </Text>
+            </Pressable>
+            {mCategoryOptions.map((cat) => {
+              const selected = mCategoryFilter === cat.id;
+              return (
+                <Pressable
+                  key={cat.id}
+                  style={[styles.locationChip, selected && styles.locationChipActive]}
+                  onPress={() => setMCategoryFilter(selected ? '' : cat.id)}
+                >
+                  <Text style={[styles.locationChipText, selected && styles.locationChipTextActive]}>
+                    {cat.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
       </View>
 
       {loading && products.length === 0 ? (
@@ -957,9 +1053,13 @@ export default function FarmWarehouseScreen() {
                 ListEmptyComponent={
                   !loading && !error ? (
                     <Text style={styles.emptyText}>
-                      {hasFilters
-                        ? 'No warehouse products match this search or filter.'
-                        : 'No warehouse products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.'}
+                      {materialRollsView
+                        ? (materialRollCategoryIds.length
+                          ? 'No Material Rolls in this warehouse.'
+                          : 'No M categories yet. Set them on the web portal: Presets → M.')
+                        : (hasFilters
+                          ? 'No warehouse products match this search or filter.'
+                          : 'No warehouse products yet. Tap + to add one like Floor 1 (photo, Random SKU). SKU may match Floor 1 or Floor 2.')}
                     </Text>
                   ) : null
                 }
@@ -1013,6 +1113,9 @@ export default function FarmWarehouseScreen() {
                         </Text>
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
+                        ) : null}
+                        {readPalletLocationNumber(item) ? (
+                          <Text style={styles.inlaySku}>{`Pallet ${readPalletLocationNumber(item)}`}</Text>
                         ) : null}
                         {(
                           <View style={styles.catalogEditRow}>

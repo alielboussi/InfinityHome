@@ -64,9 +64,11 @@ export default function WarehouseCatalogCreateActions({
     );
   }
 
+  const showSet = !productOnly && warehouseCatalogAllowsSetCreate(createPortal);
+
   return (
     <div className="warehouse-catalog-header-actions" role="group" aria-label="Create catalog items">
-      {canAddProduct && !productOnly ? (
+      {canAddProduct && showSet ? (
         <button
           type="button"
           className="warehouse-catalog-action-btn"
@@ -102,7 +104,7 @@ export default function WarehouseCatalogCreateActions({
         onClose={() => setAccessoryOpen(false)}
         onCreated={() => onAccessoryCreated?.()}
       />
-      {canManage && !productOnly ? (
+      {canManage && !productOnly && createPortal !== 'warehouse-farm-1' && createPortal !== 'warehouse-products' ? (
         <button
           type="button"
           className="warehouse-catalog-action-btn"

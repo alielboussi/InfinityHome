@@ -42,6 +42,8 @@ import {
   normalizeFarmCatalogNumber,
   readFarmCatalogNumber,
 } from '../../src/utils/farmBoardCatalogNumber.js';
+import { readPalletLocationNumber } from '../../src/utils/warehousePalletLocation.js';
+import { readMaterialRollCategoryIds } from '../../src/utils/warehouseMaterialRolls.js';
 import {
   farmDeliveryRouteDisplayName,
   farmProductAllowsDeliveryRoute,
@@ -1151,15 +1153,19 @@ export async function catalogFarmList(sb) {
       dim_width: asm?.dim_width ?? row.dim_width,
       dim_height: asm?.dim_height ?? row.dim_height,
       units_per_carton: resolveFarmUnitsPerCarton(asm || row, assemblies),
+      pallet_location_number: readPalletLocationNumber(asm || row),
+      metadata: asm?.metadata || row.metadata || {},
     };
     products.push(product);
   }
+  const factoryLoc = (locFresh || []).find((r) => String(r.id) === WAREHOUSE_FACTORY_LOCATION_ID);
   return {
     products,
     farm_location_id: farmId,
     floor2_location_id: floor2Id,
     warehouses,
     set_component_ids: [...farmSetMaps.setComponentIds],
+    material_roll_category_ids: readMaterialRollCategoryIds(factoryLoc),
   };
 }
 
