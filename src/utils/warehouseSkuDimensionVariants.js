@@ -143,3 +143,37 @@ export function groupStockRowsByProductSku(stockRows, assemblyById) {
     }))
     .sort((a, b) => String(a.familyBase || '').localeCompare(String(b.familyBase || '')));
 }
+
+/** Label dialog: one option per size when the same SKU has multiple dimensions. */
+export function warehouseLabelPrintDimensionOptions(variants, qtyFor) {
+  const list = (variants || []).filter((row) => row && (row.id || row.assembly_id));
+  if (list.length < 2) return [];
+  return list.map((assembly) => {
+    const raw = typeof qtyFor === 'function' ? qtyFor(assembly) : 0;
+    const stockQty = Math.max(0, Math.floor(Number(raw) || 0));
+    return {
+      id: String(assembly.id || assembly.assembly_id),
+      dimLength: assembly.dim_length,
+      dimWidth: assembly.dim_width,
+      dimHeight: assembly.dim_height,
+      dimensionsDisplay: formatAssemblyDimensions(assembly) || '—',
+      stockQty,
+    };
+  });
+}
+
+export function withLabelPrintDimensionOptions(item, variants, qtyFor) {
+  if (!item) return item;
+  const dimensionOptions = warehouseLabelPrintDimensionOptions(variants, qtyFor);
+  if (!dimensionOptions.length) return item;
+  const first = dimensionOptions[0];
+  return {
+    ...item,
+    dimensionOptions,
+    dimLength: first.dimLength,
+    dimWidth: first.dimWidth,
+    dimHeight: first.dimHeight,
+    dimensionsDisplay: first.dimensionsDisplay,
+    defaultCopies: Math.max(1, first.stockQty),
+  };
+}
