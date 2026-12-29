@@ -212,6 +212,12 @@ export function readProductGroupId(row) {
   return String(meta.product_group_id || '').trim();
 }
 
+export function readCountryOfOrigin(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const raw = String(meta.country_of_origin || row?.country_of_origin || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(raw) ? raw : '';
+}
+
 export function readVariantName(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   return String(row?.variant_name || meta.variant_name || '').trim();

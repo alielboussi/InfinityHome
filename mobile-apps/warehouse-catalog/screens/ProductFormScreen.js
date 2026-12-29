@@ -61,6 +61,12 @@ import {
   generateProductCreateOperationId,
   generateVariantClientKey,
 } from '../shared/warehouseProductGroups';
+import CountryOfOriginPicker from '../components/CountryOfOriginPicker';
+import {
+  COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE,
+  inheritDefaultCountryOfOrigin,
+  readCountryOfOrigin,
+} from '../shared/countryOfOrigin';
 
 const INVENTORY_FINISHED = 'finished';
 const INVENTORY_PACKETS = 'packets';
@@ -110,7 +116,12 @@ export default function ProductFormScreen({ route, navigation }) {
     dim_length: '',
     dim_width: '',
     dim_height: '',
+    country_of_origin: '',
+    countryManual: false,
   }]));
+  const [defaultCountryOfOrigin, setDefaultCountryOfOrigin] = useState('');
+  const [simpleCountryOfOrigin, setSimpleCountryOfOrigin] = useState('');
+  const [countryFieldError, setCountryFieldError] = useState('');
   const productPhotoRef = useRef(null);
   productPhotoRef.current = productPhoto;
   const [farmFloor2SkuHint, setFarmFloor2SkuHint] = useState('');
@@ -162,6 +173,11 @@ export default function ProductFormScreen({ route, navigation }) {
   const userEmail = useSharedMobileAccessUserEmail();
   const creatingNewProduct = !bomEditMode && !existing;
   const isVariantsCreate = createKind === 'variants' && creatingNewProduct;
+
+  useEffect(() => {
+    if (!existing || !prefill) return;
+    setSimpleCountryOfOrigin(readCountryOfOrigin(prefill) || '');
+  }, [existing, prefill]);
 
   useFocusEffect(
     useCallback(() => {
@@ -230,6 +246,7 @@ export default function ProductFormScreen({ route, navigation }) {
           qty_per_unit: Math.max(1, Number(row.qty_per_unit) || 1),
         }));
       setPacketLinks(links);
+      setSimpleCountryOfOrigin(readCountryOfOrigin(assembly) || '');
       bomHydratedRef.current = true;
     }, [bomEditMode, catalog, editAssemblyId]),
   );
@@ -496,7 +513,34 @@ export default function ProductFormScreen({ route, navigation }) {
 
   const onSave = async () => {
     if (existing && !bomEditMode) {
-      setNotice('Edit on mobile is Phase 2 — open web warehouse for changes.');
+      if (!isWarehouseCatalogAddProductAllowed(grant, userEmail)) {
+        setError('You do not have permission to edit country of origin.');
+        return;
+      }
+      const assemblyId = String(prefill.id || '').trim();
+      if (!assemblyId) {
+        setNotice('Edit on mobile is Phase 2 — open web warehouse for changes.');
+        return;
+      }
+      setBusy(true);
+      setError('');
+      try {
+        const saveResult = await warehouseMobileRequest('assembly-save', {
+          id: assemblyId,
+          country_of_origin: simpleCountryOfOrigin || '',
+          country_only: true,
+        });
+        if (saveResult?.assembly) {
+          const merged = mergeAssemblyIntoCatalog(getWarehouseCatalogCache(), saveResult.assembly);
+          if (merged) applyCatalog(merged);
+        }
+        refreshGlobalCatalog({ force: true, background: true }).catch(() => {});
+        setNotice('Country of origin saved.');
+      } catch (err) {
+        setError(formatWarehouseMobileApiError(err) || 'Failed to save country of origin.');
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     if (!warehouseLocationId) {
@@ -529,11 +573,19 @@ export default function ProductFormScreen({ route, navigation }) {
         if (!createOperationIdRef.current) {
           createOperationIdRef.current = generateProductCreateOperationId();
         }
+        const missingCountry = cleaned.some((v) => !String(v.country_of_origin || '').trim());
+        if (missingCountry) {
+          setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          return;
+        }
+        setCountryFieldError('');
         const payload = {
           name: name.trim(),
           create_operation_id: createOperationIdRef.current,
           create_portal: portal,
           catalog_scope: portal,
+          require_country_of_origin: true,
           inventory_mode: INVENTORY_FINISHED,
           warehouse_location_id: warehouseLocationId,
           category_id: categoryId || null,
@@ -549,6 +601,7 @@ export default function ProductFormScreen({ route, navigation }) {
             create_portal: portal,
             warehouse_location_id: warehouseLocationId,
             category_id: categoryId || null,
+            country_of_origin: v.country_of_origin || '',
           })),
         };
         const saveResult = await warehouseMobileRequest('catalog-product-group-create', payload);
@@ -596,6 +649,12 @@ export default function ProductFormScreen({ route, navigation }) {
       setError('Link at least one packet, or turn on finished-only mode.');
       return;
     }
+    if (!bomEditMode && !String(simpleCountryOfOrigin || '').trim()) {
+      setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+      setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+      return;
+    }
+    setCountryFieldError('');
     setBusy(true);
     setError('');
     setNotice('');
@@ -613,6 +672,8 @@ export default function ProductFormScreen({ route, navigation }) {
         packet_links: finishedOnly ? [] : packetLinks,
         turkish_name: turkishName.trim() || null,
         units_per_carton: finishedOnly ? unitsPerCarton : '1',
+        country_of_origin: simpleCountryOfOrigin || '',
+        require_country_of_origin: !bomEditMode,
       };
       if (isFarmPortal) {
         payload.create_portal = 'warehouse-farm-1';
@@ -835,6 +896,15 @@ export default function ProductFormScreen({ route, navigation }) {
       {isVariantsCreate ? (
         <>
           <Text style={styles.hint}>Parent has no SKU or stock. Each variant gets a 16-digit SKU.</Text>
+          <Text style={styles.label}>Default country of origin</Text>
+          <CountryOfOriginPicker
+            value={defaultCountryOfOrigin}
+            onChange={(code) => {
+              setDefaultCountryOfOrigin(code);
+              setCountryFieldError('');
+              setVariantRows((prev) => inheritDefaultCountryOfOrigin(prev, code));
+            }}
+          />
           <CatalogProductPhotoField
             photoUri={parentPhoto?.uri}
             onOpenImport={async () => {
@@ -873,6 +943,12 @@ export default function ProductFormScreen({ route, navigation }) {
                 value={row.variant_name}
                 onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, variant_name: t } : v)))}
               />
+              <CountryOfOriginPicker
+                value={row.country_of_origin}
+                onChange={(code) => setVariantRows((prev) => prev.map((v, i) => (
+                  i === index ? { ...v, country_of_origin: code, countryManual: true } : v
+                )))}
+              />
               <View style={styles.rowSwitch}>
                 <TextInput style={[styles.input, styles.dimInput]} placeholder="L" value={row.dim_length} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: t } : v)))} />
                 <TextInput style={[styles.input, styles.dimInput]} placeholder="W" value={row.dim_width} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: t } : v)))} />
@@ -889,7 +965,7 @@ export default function ProductFormScreen({ route, navigation }) {
           <Pressable
             onPress={() => setVariantRows((prev) => [
               ...prev,
-              { key: generateVariantClientKey(), variant_name: '', photo: null, farm_qty: '0', dim_length: '', dim_width: '', dim_height: '' },
+              { key: generateVariantClientKey(), variant_name: '', photo: null, farm_qty: '0', dim_length: '', dim_width: '', dim_height: '', country_of_origin: defaultCountryOfOrigin || '', countryManual: false },
             ])}
           >
             <Text style={styles.notice}>+ Add variant</Text>
@@ -898,6 +974,15 @@ export default function ProductFormScreen({ route, navigation }) {
       ) : null}
       {!existing && !bomEditMode && !isVariantsCreate ? (
         <>
+          <Text style={styles.label}>Country of origin</Text>
+          <CountryOfOriginPicker
+            value={simpleCountryOfOrigin}
+            onChange={(code) => {
+              setCountryFieldError('');
+              setSimpleCountryOfOrigin(code);
+            }}
+          />
+          {countryFieldError ? <Text style={styles.error}>{countryFieldError}</Text> : null}
           <View style={styles.rowSwitch}>
             <Text style={styles.label}>Finished units only — no packet BOM</Text>
             <Switch value={finishedOnly} onValueChange={setFinishedOnly} />
@@ -1179,16 +1264,28 @@ export default function ProductFormScreen({ route, navigation }) {
           })}
         </View>
       )}
+      {existing && !bomEditMode && !isVariantsCreate ? (
+        <>
+          <Text style={styles.label}>Country of origin</Text>
+          <CountryOfOriginPicker
+            value={simpleCountryOfOrigin}
+            onChange={(code) => {
+              setCountryFieldError('');
+              setSimpleCountryOfOrigin(code);
+            }}
+          />
+        </>
+      ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-      {(!existing || bomEditMode) && (
+      {(existing || bomEditMode || !existing) && (
         <Pressable
           style={[formButtonStyles.primary, styles.saveBtn, busy && formButtonStyles.disabled]}
           onPress={onSave}
           disabled={busy}
         >
           <Text style={formButtonStyles.primaryText}>
-            {busy ? 'Saving…' : (bomEditMode ? 'Save packet BOM' : 'Create product')}
+            {busy ? 'Saving…' : (bomEditMode ? 'Save packet BOM' : (existing ? 'Save country of origin' : 'Create product'))}
           </Text>
         </Pressable>
       )}

@@ -87,6 +87,7 @@ import {
   resolveLiveInlayGroup,
   showViewVariantsControl,
 } from '../shared/warehouseProductGroups';
+import { formatCountryOfOriginDisplay, readCountryOfOrigin } from '../shared/countryOfOrigin';
 import { firstLinkedPacketWithDims } from '../shared/warehousePacketDimensions';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -171,7 +172,16 @@ function CardSpecLines({
       dimText={dims}
       dimLines={dimLines}
       volText={vol}
-      extra={catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
+      extra={(
+        <>
+          {catNo ? <Text style={styles.cardCatNo} numberOfLines={1}>{`Cat. # ${catNo}`}</Text> : null}
+          {sku && formatCountryOfOriginDisplay(readCountryOfOrigin(assembly)) ? (
+            <Text style={styles.cardCatNo} numberOfLines={1}>
+              {formatCountryOfOriginDisplay(readCountryOfOrigin(assembly))}
+            </Text>
+          ) : null}
+        </>
+      )}
     />
   );
 }
@@ -1401,6 +1411,9 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                       <View style={styles.inlayInfo}>
                         {inlayLive._group?.isProductGroup ? (
                           <Text style={styles.inlaySku}>{readVariantName(row) || row.name}</Text>
+                        ) : null}
+                        {formatCountryOfOriginDisplay(readCountryOfOrigin(row)) ? (
+                          <Text style={styles.inlaySku}>{formatCountryOfOriginDisplay(readCountryOfOrigin(row))}</Text>
                         ) : null}
                         {row.family_sku && (showParentSku || inlayLive._group?.isProductGroup) ? (
                           <Text style={styles.inlaySku}>{row.family_sku}</Text>

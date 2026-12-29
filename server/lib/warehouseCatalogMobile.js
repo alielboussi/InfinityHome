@@ -38,6 +38,12 @@ import {
   warehouseSkuDimensionClash,
 } from '../../src/utils/warehouseSkuDimensionVariants.js';
 import { resolveWarehouseFloor2Location } from '../../src/constants/warehouseFloorLocations.js';
+import {
+  applyCountryOfOriginToMetadata,
+  assertAllSubmittedCountriesValid,
+  assertNewCreationCountriesRequired,
+  countryOfOriginFromPayload,
+} from '../../src/utils/countryOfOrigin.js';
 import { farmProductHasFloor1Route } from '../../src/utils/farmDeliveryRoutes.js';
 import {
   validateSetComponentAssembly,
@@ -806,9 +812,32 @@ export async function saveSetRecipeQuantitiesForMobile(sb, payload, user) {
 
 export async function saveAssemblyForMobile(sb, payload) {
   const updateId = String(payload?.id || payload?.assembly_id || '').trim();
+  if (updateId && payload?.country_only === true) {
+    assertAllSubmittedCountriesValid(payload);
+    const { data: existing, error: readErr } = await sb
+      .from(ASSEMBLIES)
+      .select('*')
+      .eq('id', updateId)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message || 'Failed to load product');
+    if (!existing?.id) throw new Error('Product not found.');
+    const metadata = applyCountryOfOriginToMetadata(
+      existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {},
+      payload,
+    );
+    const now = new Date().toISOString();
+    const { error: updErr } = await sb.from(ASSEMBLIES).update({
+      metadata,
+      updated_at: now,
+    }).eq('id', updateId);
+    if (updErr) throw new Error(updErr.message || 'Failed to update country of origin');
+    return { ...existing, metadata, updated_at: now };
+  }
   if (updateId) {
     return updateAssemblyPacketBomForMobile(sb, { ...payload, id: updateId });
   }
+  assertAllSubmittedCountriesValid(payload);
+  assertNewCreationCountriesRequired(payload);
 
   const createPortal = String(payload?.create_portal || payload?.portal || '').trim();
   const isSet = payload?.catalog_kind === 'set'
@@ -930,6 +959,12 @@ export async function saveAssemblyForMobile(sb, payload) {
     row.dim_length = copied.dim_length ?? row.dim_length;
     row.dim_width = copied.dim_width ?? row.dim_width;
     row.dim_height = copied.dim_height ?? row.dim_height;
+  }
+  if (countryOfOriginFromPayload(payload).present) {
+    row.metadata = applyCountryOfOriginToMetadata(
+      row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+      payload,
+    );
   }
   const { error } = await sb.from(ASSEMBLIES).insert(row);
   if (error) {

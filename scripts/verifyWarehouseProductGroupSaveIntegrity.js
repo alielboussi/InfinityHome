@@ -1,3 +1,4 @@
+import { storeroomEditPayload } from '../src/utils/storeroomEditPayload.js';
 import assert from 'node:assert/strict';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../src/constants/warehouseShowroomLocations.js';
 import { WAREHOUSE_FLOOR_2_LOCATION_NAME } from '../src/constants/warehouseFloorLocations.js';
@@ -9,12 +10,21 @@ import {
 } from '../src/utils/warehouseProductGroups.js';
 import {
   ensureWarehouseFloorInventoryZeros,
+  patchWarehouseAssemblyFields,
+  saveWarehouseAssembly,
   saveWarehouseProductWithVariants,
   setWarehouseAssemblyQuantity,
   setWarehouseCatalogPersistence as setCatalogDb,
 } from '../src/services/warehouseCatalog.js';
+import { readCountryOfOrigin } from '../src/utils/countryOfOrigin.js';
 import { setWarehouseCatalogPersistence } from '../src/utils/warehouseCatalogPersistence.js';
-import { createStoreroomMaterial } from '../src/utils/storeroomStockMutations.js';
+import { createStoreroomMaterial, updateStoreroomMaterial } from '../src/utils/storeroomStockMutations.js';
+import {
+  COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE,
+  inheritDefaultCountryOfOrigin,
+  interactiveCreateDraftReset,
+} from '../src/utils/countryOfOrigin.js';
+import { saveAssemblyForMobile } from '../server/lib/warehouseCatalogMobile.js';
 
 const FLOOR2_ID = 'loc-floor-2';
 const FARM_ID = 'loc-farm';
@@ -919,6 +929,473 @@ export async function runWarehouseProductGroupSaveIntegrity() {
     const snap = snapshot(db);
     expectShape(snap);
     return snap;
+  });
+
+  await scenario('AA two siblings different countries', async () => {
+    const db = createMemoryDb();
+    const operationId = generateProductCreateOperationId();
+    const k1 = generateVariantClientKey();
+    const k2 = generateVariantClientKey();
+    const payload = basePayload({
+      operationId,
+      clientKey: k1,
+      extraVariants: [{
+        client_key: k2,
+        variant_name: 'Black',
+        name: 'Chair Black',
+        floor1_qty: 3,
+        create_portal: 'warehouse-products',
+        warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+        inventory_mode: 'finished',
+        country_of_origin: 'TR',
+      }],
+    });
+    payload.variants[0].country_of_origin = 'CN';
+    await runSave(db, payload);
+    const kids = db.tables.get('warehouse_assemblies') || [];
+    const countries = kids.map((row) => readCountryOfOrigin(row)).sort();
+    assert.deepEqual(countries, ['CN', 'TR']);
+    return snapshot(db);
+  });
+
+  await scenario('AB simple product country persistence', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY1',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: 'ZA',
+      floor1_qty: 2,
+    });
+    const row = (db.tables.get('warehouse_assemblies') || [])[0];
+    assert.equal(readCountryOfOrigin(row), 'ZA');
+    return snapshot(db);
+  });
+
+  await scenario('AC omitted country preserves existing', async () => {
+    const db = createMemoryDb();
+    const operationId = generateProductCreateOperationId();
+    const clientKey = generateVariantClientKey();
+    const payload = basePayload({ operationId, clientKey });
+    payload.variants[0].country_of_origin = 'IN';
+    await runSave(db, payload);
+    const retry = basePayload({ operationId, clientKey });
+    await runSave(db, retry);
+    const row = (db.tables.get('warehouse_assemblies') || [])[0];
+    assert.equal(readCountryOfOrigin(row), 'IN');
+    return snapshot(db);
+  });
+
+  await scenario('AD invalid country rejected', async () => {
+    const db = createMemoryDb();
+    const payload = basePayload({
+      operationId: generateProductCreateOperationId(),
+      clientKey: generateVariantClientKey(),
+    });
+    payload.variants[0].country_of_origin = 'ZZ';
+    await assert.rejects(() => runSave(db, payload));
+    return snapshot(db);
+  });
+
+  await scenario('AE country-only edit leaves inventory unchanged', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const saved = await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY2',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: 'AE',
+      floor1_qty: 4,
+    });
+    const writes = db.stats.openingWrites.length;
+    const stock = snapshot(db).stock;
+    bindDb(db);
+    await patchWarehouseAssemblyFields(saved.id, { country_of_origin: 'CN' });
+    assert.equal(db.stats.openingWrites.length, writes);
+    assert.equal(snapshot(db).stock, stock);
+    const row = (db.tables.get('warehouse_assemblies') || []).find((a) => String(a.id) === String(saved.id));
+    assert.equal(readCountryOfOrigin(row), 'CN');
+    return snapshot(db);
+  });
+
+  await scenario('AF retry preserves country and SKU', async () => {
+    const db = createMemoryDb({ openingStock: true });
+    const operationId = generateProductCreateOperationId();
+    const clientKey = generateVariantClientKey();
+    const payload = basePayload({ operationId, clientKey });
+    payload.variants[0].country_of_origin = 'ZM';
+    await assert.rejects(() => runSave(db, payload));
+    const sku = (db.tables.get('warehouse_assemblies') || [])[0]?.family_sku;
+    db.fail.openingStock = false;
+    await runSave(db, payload);
+    const row = (db.tables.get('warehouse_assemblies') || [])[0];
+    assert.equal(String(row.family_sku), String(sku));
+    assert.equal(readCountryOfOrigin(row), 'ZM');
+    return snapshot(db);
+  });
+
+  await scenario('AG storeroom country save', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    await createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      create_operation_id: generateProductCreateOperationId(),
+      variants: [{
+        client_key: generateVariantClientKey(),
+        variant_name: '18mm',
+        quantity: 5,
+        default_uom: 'pcs',
+        country_of_origin: 'CN',
+      }],
+    });
+    const row = (db.tables.get('warehouse_assemblies') || [])[0];
+    assert.equal(readCountryOfOrigin(row), 'CN');
+    return storeSnapshot(db);
+  });
+
+  await scenario('AH clear country', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const saved = await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY3',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: 'GB',
+      floor1_qty: 1,
+    });
+    await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY3',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: '',
+    }, { id: saved.id });
+    const row = (db.tables.get('warehouse_assemblies') || []).find((a) => String(a.id) === String(saved.id));
+    assert.equal(readCountryOfOrigin(row), '');
+    return snapshot(db);
+  });
+
+  await scenario('AI Invalid second warehouse child: zero mutations', async () => {
+    const db = createMemoryDb();
+    const payload = basePayload({
+      operationId: generateProductCreateOperationId(),
+      clientKey: generateVariantClientKey(),
+      extraVariants: [{
+        client_key: generateVariantClientKey(),
+        variant_name: 'Black',
+        name: 'Chair Black',
+        floor1_qty: 3,
+        create_portal: 'warehouse-products',
+        warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+        inventory_mode: 'finished',
+        country_of_origin: 'ZZ',
+      }],
+    });
+    payload.variants[0].country_of_origin = 'CN';
+    await assert.rejects(() => runSave(db, payload));
+    const snap = snapshot(db);
+    expectShape(snap, { parents: 0, children: 0, committed: 0, uncommitted: 0, stock: 0, writes: 0 });
+    assert.equal((db.tables.get('warehouse_product_create_children') || []).length, 0);
+    return snap;
+  });
+
+  await scenario('AJ Invalid second storeroom child: zero mutations', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    await assert.rejects(() => createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      create_operation_id: generateProductCreateOperationId(),
+      variants: [
+        {
+          client_key: generateVariantClientKey(),
+          variant_name: '18mm',
+          quantity: 10,
+          default_uom: 'pcs',
+          country_of_origin: 'CN',
+        },
+        {
+          client_key: generateVariantClientKey(),
+          variant_name: '12mm',
+          quantity: 3,
+          default_uom: 'pcs',
+          country_of_origin: 'ZZ',
+        },
+      ],
+    }));
+    const snap = storeSnapshot(db);
+    expectShape(snap, { parents: 0, children: 0, committed: 0, uncommitted: 0, stock: 0, writes: 0 });
+    assert.equal((db.tables.get('warehouse_product_create_children') || []).length, 0);
+    return snap;
+  });
+
+  await scenario('AK Invalid first child: zero orphan parent', async () => {
+    const db = createMemoryDb();
+    const payload = basePayload({
+      operationId: generateProductCreateOperationId(),
+      clientKey: generateVariantClientKey(),
+    });
+    payload.variants[0].country_of_origin = 'ZZ';
+    await assert.rejects(() => runSave(db, payload));
+    const snap = snapshot(db);
+    expectShape(snap, { parents: 0, children: 0, committed: 0, uncommitted: 0, stock: 0, writes: 0 });
+    return snap;
+  });
+
+  await scenario('AL Existing storeroom country omitted: preserved', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const first = await createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      create_operation_id: generateProductCreateOperationId(),
+      variants: [{
+        client_key: generateVariantClientKey(),
+        variant_name: '18mm',
+        quantity: 5,
+        default_uom: 'pcs',
+        country_of_origin: 'CN',
+      }],
+    });
+    const childId = first.variants[0].assembly_id;
+    await createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      product_group_id: first.product_group_id,
+      variants: [{
+        id: childId,
+        variant_name: '18mm',
+        quantity: 5,
+        default_uom: 'pcs',
+      }],
+    });
+    const row = (db.tables.get('warehouse_assemblies') || []).find((a) => String(a.id) === String(childId));
+    assert.equal(readCountryOfOrigin(row), 'CN');
+    return storeSnapshot(db);
+  });
+
+  await scenario('AM Existing storeroom photo, nested and unrelated metadata preserved', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const first = await createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      create_operation_id: generateProductCreateOperationId(),
+      variants: [{
+        client_key: generateVariantClientKey(),
+        variant_name: '18mm',
+        quantity: 5,
+        default_uom: 'pcs',
+        country_of_origin: 'CN',
+      }],
+    });
+    const childId = first.variants[0].assembly_id;
+    const row = (db.tables.get('warehouse_assemblies') || []).find((a) => String(a.id) === String(childId));
+    row.metadata = {
+      ...row.metadata,
+      custom_flag: 'keep-me',
+      storeroom: {
+        ...row.metadata.storeroom,
+        image_url: 'https://example.test/sheet.jpg',
+        min_qty: 2,
+      },
+    };
+    await createStoreroomMaterial(db, {
+      name: 'Plywood',
+      location_id: STORE_ID,
+      quantity: 0,
+      default_uom: 'pcs',
+      product_group_id: first.product_group_id,
+      variants: [{
+        id: childId,
+        variant_name: '18mm',
+        quantity: 5,
+        default_uom: 'pcs',
+      }],
+    });
+    const live = (db.tables.get('warehouse_assemblies') || []).find((a) => String(a.id) === String(childId));
+    assert.equal(live.metadata.custom_flag, 'keep-me');
+    assert.equal(live.metadata.storeroom.image_url, 'https://example.test/sheet.jpg');
+    assert.equal(live.metadata.storeroom.min_qty, 2);
+    assert.equal(readCountryOfOrigin(live), 'CN');
+    return storeSnapshot(db);
+  });
+
+  await scenario('AN Country-only edit: zero inventory writes', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const saved = await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY4',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: 'AE',
+      floor1_qty: 4,
+    });
+    const writes = db.stats.openingWrites.length;
+    const stock = snapshot(db).stock;
+    bindDb(db);
+    await patchWarehouseAssemblyFields(saved.id, { country_of_origin: 'CN' });
+    assert.equal(db.stats.openingWrites.length, writes);
+    assert.equal(snapshot(db).stock, stock);
+    return snapshot(db);
+  });
+
+  await scenario('AO Missing country rejected on interactive new creation', async () => {
+    const db = createMemoryDb();
+    const payload = basePayload({
+      operationId: generateProductCreateOperationId(),
+      clientKey: generateVariantClientKey(),
+    });
+    payload.require_country_of_origin = true;
+    await assert.rejects(() => runSave(db, payload), (err) => {
+      assert.match(String(err.message), /Country of origin is required/);
+      return true;
+    });
+    const snap = snapshot(db);
+    expectShape(snap, { parents: 0, children: 0, committed: 0, uncommitted: 0, stock: 0, writes: 0 });
+    assert.equal(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE.includes('required'), true);
+    return snap;
+  });
+
+  await scenario('AP Legacy records without country remain operational', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const saved = await saveWarehouseAssembly({
+      name: 'Legacy Chair',
+      family_sku: '22LEGACYNOCTRY1',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      floor1_qty: 7,
+    });
+    assert.equal(readCountryOfOrigin((db.tables.get('warehouse_assemblies') || [])[0]), '');
+    bindDb(db);
+    await setWarehouseAssemblyQuantity(saved.id, WAREHOUSE_FACTORY_LOCATION_ID, 7);
+    assert.equal(snapshot(db).stock, 7);
+    return snapshot(db);
+  });
+
+  await scenario('AQ Successful form reset and failed retry retains draft', async () => {
+    const db = createMemoryDb({ openingStock: true });
+    const operationId = generateProductCreateOperationId();
+    const clientKey = generateVariantClientKey();
+    const payload = basePayload({ operationId, clientKey });
+    payload.variants[0].country_of_origin = 'ZM';
+    await assert.rejects(() => runSave(db, payload));
+    assert.equal(payload.create_operation_id, operationId);
+    assert.equal(payload.variants[0].client_key, clientKey);
+    db.fail.openingStock = false;
+    await runSave(db, payload);
+    const reset = interactiveCreateDraftReset();
+    assert.equal(reset.createOperationId, '');
+    assert.equal(reset.defaultCountryOfOrigin, '');
+    return snapshot(db);
+  });
+
+  await scenario('AR Manual country override survives default change', async () => {
+    const db = createMemoryDb();
+    const next = inheritDefaultCountryOfOrigin([
+      { country_of_origin: 'CN', countryManual: true, variant_name: 'Brown' },
+      { country_of_origin: 'CN', countryManual: false, variant_name: 'Black' },
+    ], 'TR');
+    assert.equal(next[0].country_of_origin, 'CN');
+    assert.equal(next[1].country_of_origin, 'TR');
+    return snapshot(db);
+  });
+
+  await scenario('AS Existing mobile country save is authorized and preserves stock and BOM', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const saved = await saveWarehouseAssembly({
+      name: 'Simple Chair',
+      family_sku: '22SIMPLECOUNTRY5',
+      inventory_mode: 'finished',
+      create_portal: 'warehouse-products',
+      warehouse_location_id: WAREHOUSE_FACTORY_LOCATION_ID,
+      country_of_origin: 'IN',
+      floor1_qty: 4,
+    });
+    const writes = db.stats.openingWrites.length;
+    const packetsBefore = (db.tables.get('warehouse_assembly_packets') || []).length;
+    const mobile = await saveAssemblyForMobile(db, {
+      id: saved.id,
+      country_of_origin: 'ZA',
+      country_only: true,
+    });
+    assert.equal(readCountryOfOrigin(mobile), 'ZA');
+    assert.equal(db.stats.openingWrites.length, writes);
+    assert.equal((db.tables.get('warehouse_assembly_packets') || []).length, packetsBefore);
+    assert.equal(snapshot(db).stock, 4);
+    bindDb(db);
+    return snapshot(db);
+  });
+
+  await scenario('AT Country edit after stock movement protects peer and live balance', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    await createStoreroomMaterial(db, {
+      name: 'Plywood', location_id: STORE_ID, quantity: 0, default_uom: 'pcs',
+      create_operation_id: generateProductCreateOperationId(),
+      variants: [{ client_key: generateVariantClientKey(), variant_name: '18mm',
+        quantity: 5, default_uom: 'pcs', country_of_origin: 'CN' }],
+    });
+    const [row] = db.tables.get('warehouse_assemblies');
+    const [inventory] = db.tables.get('warehouse_assembly_inventory');
+    row.metadata.storeroom.image_url = 'preserved.jpg';
+    const peer = JSON.parse(JSON.stringify(row));
+    peer.id = 'legacy-peer';
+    peer.metadata.country_of_origin = 'IN';
+    db.tables.get('warehouse_assemblies').push(peer);
+    const peerBefore = JSON.stringify(peer);
+    const original = { name: row.name, sku: row.family_sku, uom: 'pcs', minQty: '',
+      qty: '5', country_of_origin: 'CN' };
+    const draft = { ...original, original, country_of_origin: 'ZM' };
+    inventory.quantity = 3;
+    const live = JSON.stringify(inventory);
+    const payload = storeroomEditPayload(row.id, STORE_ID, draft);
+    assert.equal(payload.country_only, true);
+    assert.equal('quantity' in payload, false);
+    await updateStoreroomMaterial(db, payload);
+    assert.equal(readCountryOfOrigin(row), 'ZM');
+    assert.equal(row.metadata.storeroom.image_url, 'preserved.jpg');
+    assert.equal(JSON.stringify(peer), peerBefore);
+    assert.equal(JSON.stringify(inventory), live);
+    await updateStoreroomMaterial(db, { ...payload, country_of_origin: '', quantity: 99 });
+    assert.equal(readCountryOfOrigin(row), '');
+    assert.equal(JSON.stringify(inventory), live);
+    const mixed = storeroomEditPayload(row.id, STORE_ID, { ...draft, name: 'New name' });
+    assert.equal('quantity' in mixed, false);
+    await updateStoreroomMaterial(db, mixed);
+    assert.equal(readCountryOfOrigin(peer), 'IN');
+    assert.equal(readCountryOfOrigin(row), 'ZM');
+    assert.equal(JSON.stringify(inventory), live);
+    const explicit = storeroomEditPayload(row.id, STORE_ID, { ...original, original, qty: '7' });
+    assert.equal('country_of_origin' in explicit, false);
+    await updateStoreroomMaterial(db, explicit);
+    assert.equal(snapshot(db).stock, 7);
+    assert.equal(readCountryOfOrigin(row), 'ZM');
+    return snapshot(db);
   });
 
   console.table(rows);

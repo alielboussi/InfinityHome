@@ -963,6 +963,9 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
     packet_links: [],
     location_ids: [],
     units_per_carton: 1,
+    ...(Object.prototype.hasOwnProperty.call(body || {}, 'country_of_origin')
+      ? { country_of_origin: body.country_of_origin }
+      : {}),
   });
   const assemblyId = String(assembly.id || '');
   if (!assemblyId) throw new Error('Failed to create product.');
@@ -3757,13 +3760,19 @@ async function opAssemblyCreate(body, user) {
 
 async function opAssemblySave(body, user) {
   const updateId = String(body?.id || body?.assembly_id || '').trim();
+  const grant = await mobileAccessGrantForUser(user);
+  const allowed = canManageCatalog(user)
+    || isLoginAccessAdmin(user?.email)
+    || isWarehouseCatalogAddProductAllowed(grant, user?.email);
   if (!updateId) {
-    const grant = await mobileAccessGrantForUser(user);
-    const allowed = canManageCatalog(user)
-      || isLoginAccessAdmin(user?.email)
-      || isWarehouseCatalogAddProductAllowed(grant);
     if (!allowed) {
       const err = new Error('You do not have permission to add products.');
+      err.status = 403;
+      throw err;
+    }
+  } else if (body?.country_only === true) {
+    if (!allowed) {
+      const err = new Error('You do not have permission to edit country of origin.');
       err.status = 403;
       throw err;
     }

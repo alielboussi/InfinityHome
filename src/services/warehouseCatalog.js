@@ -95,6 +95,12 @@ import {
   warehouseSkuDimensionClash,
 } from '../utils/warehouseSkuDimensionVariants.js';
 import { docIdForTable } from '../db/docIds.js';
+import {
+  applyCountryOfOriginToMetadata,
+  assertAllSubmittedCountriesValid,
+  assertNewCreationCountriesRequired,
+  countryOfOriginFromPayload,
+} from '../utils/countryOfOrigin.js';
 
 let db = defaultDb;
 
@@ -766,6 +772,8 @@ export async function saveWarehouseProductWithVariants(rawPayload) {
   const payload = stripExternalTestHooks(rawPayload);
   const variants = Array.isArray(payload?.variants) ? payload.variants : [];
   if (!variants.length) throw new Error('Add at least one variant.');
+  assertAllSubmittedCountriesValid(payload);
+  assertNewCreationCountriesRequired(payload);
   const keys = new Set();
   variants.forEach((v) => {
     const key = variantDefinitionKey(v);
@@ -887,7 +895,7 @@ export async function saveWarehouseProductWithVariants(rawPayload) {
           image_url: variant.image_url || '',
         },
       } : {};
-      const mergedMeta = mergeProductGroupMetadata({
+      const mergedMeta = applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
         ...(variant.metadata && typeof variant.metadata === 'object' ? variant.metadata : {}),
         ...storeroomMeta,
       }, {
@@ -897,7 +905,7 @@ export async function saveWarehouseProductWithVariants(rawPayload) {
         parentImageUrl: group.image_url,
         createOperationId: operationId,
         clientKey,
-      });
+      }), variant);
       if (variant.id) {
         const { data: existing, error: readErr } = await db.from(ASSEMBLIES)
           .select('id, family_sku, metadata, name, dim_length, dim_width, dim_height, image_url')
@@ -910,12 +918,12 @@ export async function saveWarehouseProductWithVariants(rawPayload) {
         }
         const patch = {
           name: String(variant.variant_name || variant.name || payload.name || existing.name || '').trim(),
-          metadata: mergeProductGroupMetadata(existing.metadata, {
+          metadata: applyCountryOfOriginToMetadata(mergeProductGroupMetadata(existing.metadata, {
             productGroupId: group.id,
             variantName: variant.variant_name || variant.name,
             parentName: group.name,
             parentImageUrl: group.image_url,
-          }),
+          }), variant),
           updated_at: new Date().toISOString(),
         };
         if (variant.dim_length != null) patch.dim_length = variant.dim_length;
@@ -1433,6 +1441,8 @@ export function parseFarmStockQtyFromPayload(payload) {
 
 export async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, deferOpeningStock = false } = {}) {
   const payload = stripExternalTestHooks(rawPayload);
+  assertAllSubmittedCountriesValid(id ? { ...payload, id } : payload);
+  assertNewCreationCountriesRequired(id ? { ...payload, id } : payload);
   const name = titleCaseWords(String(payload?.name || '').trim());
   const familySku = normalizeWarehouseProductSku(payload?.family_sku);
   const categoryId = payload?.category_id || null;
@@ -1604,6 +1614,23 @@ export async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, d
       ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
       ...payload.metadata,
     };
+  }
+  if (countryOfOriginFromPayload(payload).present) {
+    if (id) {
+      const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+      const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === 'object'
+        ? existingMetaRow.metadata
+        : {};
+      row.metadata = applyCountryOfOriginToMetadata({
+        ...existingMeta,
+        ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+      }, payload);
+    } else {
+      row.metadata = applyCountryOfOriginToMetadata(
+        row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+        payload,
+      );
+    }
   }
   const farmDimFieldProvided = (field) => (
     String(payload?.[field] ?? '').trim() !== ''
@@ -2559,6 +2586,19 @@ export async function patchWarehouseAssemblyFields(assemblyId, fields) {
       ...(existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {}),
       accessory_subcategory_ids: ids,
     };
+  }
+
+  if (countryOfOriginFromPayload(fields).present) {
+    const { data: existingMeta, error: metaErr } = await db
+      .from(ASSEMBLIES)
+      .select('metadata')
+      .eq('id', id)
+      .maybeSingle();
+    if (metaErr) throw new Error(metaErr.message || 'Failed to load product metadata');
+    patch.metadata = applyCountryOfOriginToMetadata({
+      ...(existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {}),
+      ...(patch.metadata && typeof patch.metadata === 'object' ? patch.metadata : {}),
+    }, fields);
   }
 
   Object.entries(fields || {}).forEach(([key, raw]) => {

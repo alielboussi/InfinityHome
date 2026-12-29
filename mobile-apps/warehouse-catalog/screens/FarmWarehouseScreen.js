@@ -58,6 +58,7 @@ import {
   readVariantName,
   showViewVariantsControl,
 } from '../shared/warehouseProductGroups';
+import { formatCountryOfOriginDisplay, readCountryOfOrigin } from '../shared/countryOfOrigin';
 import {
   leftoverQtyForFarmProduct,
   setQtyForFarmProduct,
@@ -345,6 +346,11 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
                       {`View Variants (${group.visibleCount || group.items.length})`}
                     </Text>
                   </Pressable>
+                ) : null}
+                {formatCountryOfOriginDisplay(readCountryOfOrigin(product)) && !showViewVariantsControl(group) ? (
+                  <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+                    {formatCountryOfOriginDisplay(readCountryOfOrigin(product))}
+                  </Text>
                 ) : null}
                 {readFarmCatalogNumber(product) ? (
                   <Text style={farmCardStyles.cardCat} numberOfLines={1}>
@@ -1136,6 +1142,9 @@ export default function FarmWarehouseScreen() {
                         <Text style={styles.inlayProductName} numberOfLines={2}>
                           {item.raw_name || item.name || '—'}
                         </Text>
+                        {formatCountryOfOriginDisplay(readCountryOfOrigin(item)) ? (
+                          <Text style={styles.inlaySku}>{formatCountryOfOriginDisplay(readCountryOfOrigin(item))}</Text>
+                        ) : null}
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
                         ) : null}

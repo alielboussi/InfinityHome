@@ -40,6 +40,7 @@ import {
 } from '../shared/warehouseAssemblySpecs';
 import { formatWarehouseDimensionQtyLine, withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 import { theme } from '../shared/theme';
+import { formatCountryOfOriginDisplay, readCountryOfOrigin } from '../shared/countryOfOrigin';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import ProductionProductListRow, { productionProductRowPressableStyle } from '../shared/components/ProductionProductListRow';
 import { assemblyUnitsPerCarton, formatWarehouseBoxAndUnitStock } from '../shared/warehouseUnitsPerCarton';
@@ -627,6 +628,9 @@ export default function WarehouseFloor2Screen() {
                         <Text style={styles.inlayProductName} numberOfLines={2}>
                           {item.raw_name || item.name || '—'}
                         </Text>
+                        {formatCountryOfOriginDisplay(readCountryOfOrigin(item)) ? (
+                          <Text style={styles.inlaySku}>{formatCountryOfOriginDisplay(readCountryOfOrigin(item))}</Text>
+                        ) : null}
                         {item.family_sku ? (
                           <Text style={styles.inlaySku}>{item.family_sku}</Text>
                         ) : null}

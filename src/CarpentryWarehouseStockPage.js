@@ -29,6 +29,28 @@ import {
 } from './services/carpentryCatalogApi';
 import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
 import { generateProductCreateOperationId, generateVariantClientKey } from './utils/warehouseProductGroups';
+import { storeroomEditPayload } from './utils/storeroomEditPayload';
+import CountryOfOriginSelect from './components/CountryOfOriginSelect';
+import {
+  COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE,
+  formatCountryOfOriginDisplay,
+  inheritDefaultCountryOfOrigin,
+  interactiveCreateDraftReset,
+  readCountryOfOrigin,
+} from './utils/countryOfOrigin';
+
+function emptyStoreroomVariantDraft(defaultCountry = '') {
+  return {
+    key: generateVariantClientKey(),
+    variant_name: '',
+    quantity: '0',
+    dim_length: '',
+    dim_width: '',
+    dim_height: '',
+    country_of_origin: defaultCountry || '',
+    countryManual: false,
+  };
+}
 
 function isStoreroomMaterialAssembly(assembly) {
   return assembly?.metadata?.storeroom?.is_storeroom_material === true;
@@ -82,7 +104,11 @@ export default function CarpentryWarehouseStockPage({
     dim_length: '',
     dim_width: '',
     dim_height: '',
+    country_of_origin: '',
+    countryManual: false,
   }]));
+  const [defaultCountryOfOrigin, setDefaultCountryOfOrigin] = useState('');
+  const [countryFieldError, setCountryFieldError] = useState('');
 
   const { options: uomOptions, defaultUom, loading: uomLoading } = useMaterialUomOptions();
 
@@ -140,6 +166,7 @@ export default function CarpentryWarehouseStockPage({
           dim_length: asm.dim_length,
           dim_width: asm.dim_width,
           dim_height: asm.dim_height,
+          country_of_origin: readCountryOfOrigin(asm),
           qty_by_location: {},
         };
         const lid = String(r.location_id || '');
@@ -225,13 +252,15 @@ export default function CarpentryWarehouseStockPage({
     const id = String(row.assembly_id);
     setNotice('');
     setEditingId(id);
-    setEditDraft({
+    const original = {
       sku: row.sku === '—' ? '' : String(row.sku || ''),
       name: String(row.name || ''),
       uom: String(row.default_uom || defaultUom || ''),
       qty: String(qtyDrafts[id] ?? row.quantity ?? ''),
       minQty: row.min_qty ? String(row.min_qty) : '',
-    });
+      country_of_origin: row.country_of_origin || '',
+    };
+    setEditDraft({ ...original, original });
   };
 
   const cancelEditRow = () => {
@@ -246,16 +275,12 @@ export default function CarpentryWarehouseStockPage({
     setError('');
     setNotice('');
     try {
-      const result = await postStoreroomUpdateMaterial({
-        assembly_id: id,
-        location_id: locationId,
-        name: editDraft.name.trim(),
-        family_sku: editDraft.sku.trim().toUpperCase(),
-        default_uom: editDraft.uom,
-        quantity: editDraft.qty,
-        min_qty: editDraft.minQty,
-        apply_to_same_sku: true,
-      });
+      const payload = storeroomEditPayload(id, locationId, editDraft);
+      if (!payload) {
+        cancelEditRow();
+        return;
+      }
+      const result = await postStoreroomUpdateMaterial(payload);
       const count = result?.updated_assembly_ids?.length || 1;
       if (count > 1) {
         setNotice(`Saved. Name, SKU, and UOM were updated on ${count} material records with the same SKU.`);
@@ -361,19 +386,31 @@ export default function CarpentryWarehouseStockPage({
     setError('');
     try {
       const skuTrim = materialSku.trim();
-      const variantRows = createWithVariants
-        ? storeroomVariantDrafts.filter((v) => String(v.variant_name || '').trim())
-        : [];
-      if (variantRows.length && !createOperationIdRef.current) {
-        createOperationIdRef.current = generateProductCreateOperationId();
-      }
-      const result = await postStoreroomCreate({
-        name: materialName.trim(),
-        location_id: locationId,
-        quantity: createQty,
-        default_uom: createUom,
-        min_qty: createMinQty,
-        ...(variantRows.length ? {
+      if (createWithVariants) {
+        const variantRows = storeroomVariantDrafts.filter((v) => String(v.variant_name || '').trim());
+        if (!variantRows.length) {
+          setError('Add at least one variant with a name.');
+          setCreateBusy(false);
+          return;
+        }
+        const missingCountry = variantRows.some((v) => !String(v.country_of_origin || '').trim());
+        if (missingCountry) {
+          setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setCreateBusy(false);
+          return;
+        }
+        setCountryFieldError('');
+        if (!createOperationIdRef.current) {
+          createOperationIdRef.current = generateProductCreateOperationId();
+        }
+        const result = await postStoreroomCreate({
+          name: materialName.trim(),
+          location_id: locationId,
+          quantity: createQty,
+          default_uom: createUom,
+          min_qty: createMinQty,
+          require_country_of_origin: true,
           create_operation_id: createOperationIdRef.current,
           variants: variantRows.map((v) => ({
             client_key: v.key,
@@ -383,19 +420,46 @@ export default function CarpentryWarehouseStockPage({
             dim_width: v.dim_width,
             dim_height: v.dim_height,
             default_uom: createUom,
+            country_of_origin: v.country_of_origin || '',
           })),
-        } : (skuTrim ? { family_sku: skuTrim } : { generate_sku: true })),
-      });
-      if (result?.linked_existing_storeroom_material) {
-        setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
+        });
+        if (result?.linked_existing_storeroom_material) {
+          setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
+        }
+      } else {
+        if (!skuLinkHint && !String(defaultCountryOfOrigin || '').trim()) {
+          setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setCreateBusy(false);
+          return;
+        }
+        setCountryFieldError('');
+        const result = await postStoreroomCreate({
+          name: materialName.trim(),
+          location_id: locationId,
+          quantity: createQty,
+          default_uom: createUom,
+          min_qty: createMinQty,
+          ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
+          country_of_origin: defaultCountryOfOrigin || '',
+          require_country_of_origin: true,
+        });
+        if (result?.linked_existing_storeroom_material) {
+          setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
+        }
       }
+      const reset = interactiveCreateDraftReset();
       setMaterialName('');
       setMaterialSku(generateRandomWarehouseSku16());
       setCreateQty('1');
       setCreateMinQty('');
       setCreateUom(defaultUom || '');
       setSkuLinkHint('');
-      createOperationIdRef.current = '';
+      setDefaultCountryOfOrigin(reset.defaultCountryOfOrigin);
+      setCreateWithVariants(reset.createWithVariants);
+      setStoreroomVariantDrafts([emptyStoreroomVariantDraft('')]);
+      setCountryFieldError('');
+      createOperationIdRef.current = reset.createOperationId;
       await load();
     } catch (err) {
       setError(err?.message || 'Failed to create material');
@@ -552,6 +616,21 @@ export default function CarpentryWarehouseStockPage({
               autoComplete="off"
             />
           </div>
+          <div style={{ marginBottom: 12 }}>
+            <label className="warehouse-field-hint">Country of origin</label>
+            <CountryOfOriginSelect
+              compact
+              value={defaultCountryOfOrigin}
+              error={countryFieldError}
+              onChange={(code) => {
+                setCountryFieldError('');
+                setDefaultCountryOfOrigin(code);
+                if (createWithVariants) {
+                  setStoreroomVariantDrafts((prev) => inheritDefaultCountryOfOrigin(prev, code));
+                }
+              }}
+            />
+          </div>
           {createWithVariants ? (
             <div style={{ marginBottom: 12 }}>
               {storeroomVariantDrafts.map((row, index) => (
@@ -578,6 +657,13 @@ export default function CarpentryWarehouseStockPage({
                   <input className="kitwe-form-control" placeholder="L" value={row.dim_length} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: e.target.value } : v)))} />
                   <input className="kitwe-form-control" placeholder="W" value={row.dim_width} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: e.target.value } : v)))} />
                   <input className="kitwe-form-control" placeholder="H" value={row.dim_height} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: e.target.value } : v)))} />
+                  <CountryOfOriginSelect
+                    compact
+                    value={row.country_of_origin}
+                    onChange={(code) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, country_of_origin: code, countryManual: true } : v
+                    )))}
+                  />
                 </div>
               ))}
               <button
@@ -585,7 +671,7 @@ export default function CarpentryWarehouseStockPage({
                 className="kitwe-btn-secondary"
                 onClick={() => setStoreroomVariantDrafts((prev) => [
                   ...prev,
-                  { key: generateVariantClientKey(), variant_name: '', quantity: '0', dim_length: '', dim_width: '', dim_height: '' },
+                  emptyStoreroomVariantDraft(defaultCountryOfOrigin),
                 ])}
               >
                 + Add variant
@@ -787,6 +873,7 @@ export default function CarpentryWarehouseStockPage({
                   </td>
                   <td className="col-product col-material">
                     {isEditing ? (
+                      <>
                       <input
                         type="text"
                         className="kitwe-form-control kitwe-form-control--product"
@@ -794,9 +881,20 @@ export default function CarpentryWarehouseStockPage({
                         onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
                         autoComplete="off"
                       />
+                      <div style={{ marginTop: 8 }}>
+                        <CountryOfOriginSelect
+                          compact
+                          value={editDraft.country_of_origin}
+                          onChange={(code) => setEditDraft((d) => ({ ...d, country_of_origin: code }))}
+                        />
+                      </div>
+                      </>
                     ) : (
                       <>
                         <div>{row.name}</div>
+                        {formatCountryOfOriginDisplay(row.country_of_origin) ? (
+                          <div className="warehouse-field-hint">{formatCountryOfOriginDisplay(row.country_of_origin)}</div>
+                        ) : null}
                         <WarehouseAssemblyInlineSpecs
                           assembly={{ id: row.assembly_id, ...row }}
                           stockQty={row.quantity}

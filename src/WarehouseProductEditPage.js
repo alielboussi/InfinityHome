@@ -33,10 +33,16 @@ import { warehouseAssemblyDimensionKey } from './utils/warehouseSkuDimensionVari
 import {
   generateProductCreateOperationId,
   generateVariantClientKey,
+  readCountryOfOrigin,
   readParentProductName,
   readProductGroupId,
   readVariantName,
 } from './utils/warehouseProductGroups';
+import CountryOfOriginSelect from './components/CountryOfOriginSelect';
+import {
+  COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE,
+  inheritDefaultCountryOfOrigin,
+} from './utils/countryOfOrigin';
 import {
   listAccessorySubcategories,
   readProductAccessorySubcategoryIds,
@@ -105,6 +111,7 @@ const emptyProductForm = {
   dim_height: '',
   farm_catalog_number: '',
   pallet_location_number: '',
+  country_of_origin: '',
 };
 
 function dimFieldValue(value) {
@@ -198,6 +205,7 @@ export default function WarehouseProductEditPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [countryFieldError, setCountryFieldError] = useState('');
   const [assemblies, setAssemblies] = useState([]);
   const [packets, setPackets] = useState([]);
   const [assemblyPacketRows, setAssemblyPacketRows] = useState([]);
@@ -219,7 +227,10 @@ export default function WarehouseProductEditPage() {
     dim_height: '',
     farm_qty: '0',
     photoFile: null,
+    country_of_origin: '',
+    countryManual: false,
   }]));
+  const [defaultCountryOfOrigin, setDefaultCountryOfOrigin] = useState('');
   const [warehouseBoxModalSaving, setWarehouseBoxModalSaving] = useState(false);
   const [productForm, setProductForm] = useState(emptyProductForm);
   const [sizeRows, setSizeRows] = useState(() => [emptySizeRow('primary')]);
@@ -373,7 +384,11 @@ export default function WarehouseProductEditPage() {
               dim_height: dimFieldValue(a.dim_height),
               farm_qty: String(inventoryQtyAt(data.assemblyInventory, a.id, locForQty)),
               photoFile: null,
+              country_of_origin: readCountryOfOrigin(a),
+              countryManual: Boolean(readCountryOfOrigin(a)),
             })));
+            const firstCountry = readCountryOfOrigin(peers[0] || row);
+            setDefaultCountryOfOrigin(firstCountry);
           }
           setProductForm({
             name: (loadedGroupId ? readParentProductName(row) : '') || row.name || '',
@@ -405,6 +420,7 @@ export default function WarehouseProductEditPage() {
             dim_height: dimFieldValue(row.dim_height),
             farm_catalog_number: readFarmCatalogNumber(row),
             pallet_location_number: readPalletLocationNumber(row),
+            country_of_origin: readCountryOfOrigin(row),
             ...(isFarmPortal && !isSetRow ? { farm_qty: String(farmQtyOnHand) } : {}),
           });
           if (!isSetRow) {
@@ -872,6 +888,15 @@ export default function WarehouseProductEditPage() {
           saveInFlightRef.current = false;
           return;
         }
+        const missingCountry = cleaned.some((v) => !v.assemblyId && !String(v.country_of_origin || '').trim());
+        if (missingCountry) {
+          setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+          setSaving(false);
+          saveInFlightRef.current = false;
+          return;
+        }
+        setCountryFieldError('');
         if (!createOperationIdRef.current) {
           createOperationIdRef.current = generateProductCreateOperationId();
         }
@@ -879,6 +904,7 @@ export default function WarehouseProductEditPage() {
           name: productForm.name,
           product_group_id: productGroupId || undefined,
           create_operation_id: createOperationIdRef.current,
+          require_country_of_origin: cleaned.some((v) => !v.assemblyId),
           ...(productForm.image_url ? { image_url: productForm.image_url } : {}),
           ...(productForm.description != null && String(productForm.description).trim() !== ''
             ? { description: productForm.description }
@@ -907,6 +933,7 @@ export default function WarehouseProductEditPage() {
             create_portal: createPortal,
             warehouse_location_id: warehouseLocationId,
             category_id: resolvedCategoryId || productForm.category_id || null,
+            country_of_origin: v.country_of_origin || '',
           })),
         });
         if (parentPhotoFile && group?.id) {
@@ -994,6 +1021,14 @@ export default function WarehouseProductEditPage() {
       if (isFarmPortal && !savingSet) {
         farmStockQty = Math.max(0, Math.floor(Number(primaryQtyRaw) || 0));
       }
+      if (isNew && !String(productForm.country_of_origin || '').trim()) {
+        setCountryFieldError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+        setError(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+        setSaving(false);
+        saveInFlightRef.current = false;
+        return;
+      }
+      setCountryFieldError('');
       const productPayload = {
         ...productForm,
         catalog_kind: isWarehousePortal ? 'product' : productForm.catalog_kind,
@@ -1019,6 +1054,7 @@ export default function WarehouseProductEditPage() {
         farm_qty: farmStockQty != null ? farmStockQty : (primaryQtyRaw ?? productForm.farm_qty),
         floor1_qty: (!isFarmPortal && !isFloor2Portal) ? (primaryQtyRaw ?? productForm.floor1_qty) : productForm.floor1_qty,
         floor2_wip_qty: isFloor2Portal ? (primaryQtyRaw ?? productForm.floor2_wip_qty) : productForm.floor2_wip_qty,
+        country_of_origin: productForm.country_of_origin || '',
         accessory_subcategory_ids: productForm.accessory_subcategory_ids || [],
         pallet_location_number: productForm.pallet_location_number || '',
         set_location_id: savingSet ? warehouseSetRecipeLocationId : undefined,
@@ -1033,6 +1069,7 @@ export default function WarehouseProductEditPage() {
           floor1_qty: floorStockFromBoxes(productPayload.floor1_qty),
           floor2_wip_qty: floorStockFromBoxes(productPayload.floor2_wip_qty),
           create_portal: createPortal,
+          require_country_of_origin: isNew,
           location_ids: savingSet ? (productPayload.location_ids || []) : [],
           warehouse_location_id: farmStockLocationId || warehouseLocationId,
           ...(farmStockLocationId ? { farm_stock_location_id: farmStockLocationId } : {}),
@@ -1461,6 +1498,16 @@ export default function WarehouseProductEditPage() {
           </div>
           {isGroupedForm ? (
             <div className="warehouse-field warehouse-field--span-full">
+              <label>Default country of origin</label>
+              <CountryOfOriginSelect
+                id="wh-product-country-default"
+                value={defaultCountryOfOrigin}
+                error={countryFieldError}
+                onChange={(code) => {
+                  setDefaultCountryOfOrigin(code);
+                  setVariantDrafts((prev) => inheritDefaultCountryOfOrigin(prev, code));
+                }}
+              />
               <label>Variants</label>
               {(variantDrafts || []).map((row, index) => (
                 <div key={row.key} className="warehouse-size-row" style={{ marginBottom: 8 }}>
@@ -1493,6 +1540,13 @@ export default function WarehouseProductEditPage() {
                     value={row.dim_height}
                     onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
                       i === index ? { ...v, dim_height: e.target.value } : v
+                    )))}
+                  />
+                  <CountryOfOriginSelect
+                    compact
+                    value={row.country_of_origin}
+                    onChange={(code) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, country_of_origin: code, countryManual: true } : v
                     )))}
                   />
                   <input
@@ -1531,6 +1585,8 @@ export default function WarehouseProductEditPage() {
                     dim_width: '',
                     dim_height: '',
                     farm_qty: '0',
+                    country_of_origin: defaultCountryOfOrigin || '',
+                    countryManual: false,
                   },
                 ])}
               >
@@ -1544,6 +1600,20 @@ export default function WarehouseProductEditPage() {
                 onChange={(e) => setParentPhotoFile(e.target.files?.[0] || null)}
               />
             </div>
+          ) : null}
+          {!isGroupedForm ? (
+          <div className="warehouse-field">
+            <label htmlFor="wh-product-country">Country of origin</label>
+            <CountryOfOriginSelect
+              id="wh-product-country"
+              value={productForm.country_of_origin}
+              error={countryFieldError}
+              onChange={(code) => {
+                setCountryFieldError('');
+                setProductForm((f) => ({ ...f, country_of_origin: code }));
+              }}
+            />
+          </div>
           ) : null}
           {!isGroupedForm ? (
           <div className="warehouse-field">

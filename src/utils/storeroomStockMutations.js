@@ -27,6 +27,11 @@ import {
   variantDefinitionKey,
   isVariantCreationComplete,
 } from './warehouseProductGroups.js';
+import {
+  applyCountryOfOriginToMetadata,
+  assertAllSubmittedCountriesValid,
+  assertNewCreationCountriesRequired,
+} from './countryOfOrigin.js';
 import { parseStoreroomMaterialMeta } from './productionPortalCatalog.js';
 import { parseStoreroomMinQty } from './storeroomMinQty.js';
 import { maybeNotifyStoreroomLowStock } from './storeroomLowStockAlert.js';
@@ -374,6 +379,7 @@ export async function saveStoreroomMaterialDefaultUom(sb, assemblyId, uom) {
  */
 export async function createStoreroomMaterial(sb, rawBody) {
   const body = stripExternalTestHooks(rawBody);
+  assertAllSubmittedCountriesValid(body);
   const {
     name,
     family_sku: familySkuInput,
@@ -395,6 +401,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
   if (!locId) throw new Error('location_id is required');
   const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || '').trim()) : [];
   if (variants.length) {
+    assertNewCreationCountriesRequired({ ...body, variants });
     const materialName = String(name || '').trim();
     if (!materialName) throw new Error('Material name is required');
     const uomAllowed = await loadMaterialUomAllowedSet(sb);
@@ -498,7 +505,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
         if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
         const variantQty = Math.max(0, Number(variant.quantity ?? variant.qty ?? 0) || 0);
         const variantName = String(variant.variant_name || variant.name || '').trim();
-        const metadata = mergeProductGroupMetadata({
+        const metadata = applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
             default_uom: uom,
             is_storeroom_material: true,
@@ -512,7 +519,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
           parentImageUrl: parentImageUrl || '',
           createOperationId: operationId,
           clientKey,
-        });
+        }), variant);
         let assemblyId = String(variant.id || '').trim();
         let sku = String(variant.family_sku || '').trim();
         if (assemblyId) {
@@ -521,6 +528,54 @@ export async function createStoreroomMaterial(sb, rawBody) {
             throw new Error('Variant does not belong to this product.');
           }
           sku = String(existing?.family_sku || sku).trim();
+          const existingMeta = existing?.metadata && typeof existing.metadata === 'object'
+            ? existing.metadata
+            : {};
+          const existingStoreroom = existingMeta.storeroom && typeof existingMeta.storeroom === 'object'
+            ? existingMeta.storeroom
+            : {};
+          const mergedExistingMeta = applyCountryOfOriginToMetadata({
+            ...existingMeta,
+            storeroom: {
+              ...existingStoreroom,
+              is_storeroom_material: true,
+              ...(uom ? { default_uom: uom } : {}),
+              ...(minQty != null ? { min_qty: minQty } : {}),
+              ...(variant.image_url ? { image_url: variant.image_url } : {}),
+            },
+          }, variant);
+          const nextExistingMeta = mergeProductGroupMetadata(mergedExistingMeta, {
+            productGroupId: groupId,
+            variantName,
+            parentName: materialName,
+            ...(parentImageUrl ? { parentImageUrl } : {}),
+          });
+          const { error: existingUpdErr } = await sb.from(ASSEMBLIES).update({
+            metadata: nextExistingMeta,
+            updated_at: now,
+          }).eq('id', assemblyId);
+          if (existingUpdErr) throw new Error(existingUpdErr.message || 'Failed to update material');
+          if (!isVariantCreationComplete(existing || { metadata: existingMeta })) {
+            await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, variantQty, now, operationId);
+            const { error: flagErr } = await sb.from(ASSEMBLIES).update({
+              metadata: mergeProductGroupMetadata(nextExistingMeta, {
+                openingStockApplied: true,
+                reservationCommitted: true,
+                creationComplete: true,
+              }),
+              updated_at: now,
+            }).eq('id', assemblyId);
+            if (flagErr) throw new Error(flagErr.message || 'Failed to complete material');
+          }
+          await maybeNotifyStoreroomLowStock(sb, assemblyId);
+          created.push({
+            assembly_id: assemblyId,
+            family_sku: sku,
+            variant_name: variantName,
+            client_key: clientKey,
+          });
+          existingKeys.add(defKey);
+          continue;
         } else {
           const childDocId = operationId && clientKey ? childCreateRecordId(operationId, clientKey) : '';
           const canonicalId = canonicalVariantAssemblyId(operationId, clientKey);
@@ -731,6 +786,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
   const now = new Date().toISOString();
 
   if (generateSku || !familySku) {
+    assertNewCreationCountriesRequired(body);
     familySku = await generateUniqueWarehouseSkuOnSb(sb);
   } else {
     familySku = normalizeWarehouseProductSku(familySku);
@@ -788,6 +844,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
         + 'Use “Stock at this storeroom” to add qty for storeroom materials, or choose another SKU.',
       );
     }
+    assertNewCreationCountriesRequired(body);
     await assertUniqueWarehouseSkuOnSb(sb, familySku);
   }
 
@@ -796,13 +853,13 @@ export async function createStoreroomMaterial(sb, rawBody) {
   const uom = uomInput;
   if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
 
-  const metadata = {
+  const metadata = applyCountryOfOriginToMetadata({
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
       ...(minQty != null ? { min_qty: minQty } : {}),
     },
-  };
+  }, body);
 
   const { data: created, error: insErr } = await sb.from(ASSEMBLIES).insert({
     name: materialName,
@@ -863,16 +920,24 @@ async function listStoreroomMaterialsWithSameSku(sb, assemblyRow) {
  * Update storeroom material fields; when apply_to_same_sku (default), name/SKU/UOM apply
  * to every storeroom material assembly sharing the same SKU. Qty applies only to this row.
  */
-export async function updateStoreroomMaterial(sb, {
-  assembly_id: assemblyId,
-  location_id: locationId,
-  name,
-  family_sku: familySkuInput,
-  default_uom: defaultUom,
-  quantity,
-  min_qty: minQtyInput,
-  apply_to_same_sku: applyToSameSku = true,
-}) {
+export async function updateStoreroomMaterial(sb, body = {}) {
+  const {
+    assembly_id: assemblyId,
+    location_id: locationId,
+    name,
+    family_sku: familySkuInput,
+    default_uom: defaultUom,
+    quantity,
+    min_qty: minQtyInput,
+    apply_to_same_sku: applyToSameSku = true,
+  } = body;
+  const countryFieldPresent = body && Object.prototype.hasOwnProperty.call(body, 'country_of_origin');
+  const countryPayload = countryFieldPresent
+    ? { country_of_origin: body.country_of_origin }
+    : {};
+  if (countryFieldPresent) {
+    assertAllSubmittedCountriesValid(body);
+  }
   const aid = String(assemblyId || '').trim();
   const locId = String(locationId || '').trim();
   if (!aid) throw new Error('assembly_id required');
@@ -886,6 +951,16 @@ export async function updateStoreroomMaterial(sb, {
   if (readErr) throw new Error(readErr.message || 'Failed to read assembly');
   if (!row?.id) throw new Error('Material not found');
   if (!isStoreroomMaterialRow(row)) throw new Error('Not a storeroom material');
+
+  if (body.country_only === true) {
+    if (!countryFieldPresent) throw new Error('Country field required for country-only update');
+    const metadata = applyCountryOfOriginToMetadata(row.metadata || {}, countryPayload);
+    const { error } = await sb.from(ASSEMBLIES).update({
+      metadata, updated_at: new Date().toISOString(),
+    }).eq('id', aid);
+    if (error) throw new Error(error.message || 'Failed to update country of origin');
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
+  }
 
   const materialName = String(name ?? row.name ?? '').trim();
   if (!materialName) throw new Error('Material name is required');
@@ -922,7 +997,7 @@ export async function updateStoreroomMaterial(sb, {
 
   const now = new Date().toISOString();
   for (const target of targets) {
-    const metadata = {
+    const metadata = applyCountryOfOriginToMetadata({
       ...(target.metadata || {}),
       storeroom: {
         ...(target.metadata?.storeroom && typeof target.metadata.storeroom === 'object'
@@ -932,7 +1007,7 @@ export async function updateStoreroomMaterial(sb, {
         is_storeroom_material: true,
         min_qty: minQty,
       },
-    };
+    }, String(target.id) === aid ? countryPayload : {});
     const { error: updErr } = await sb.from(ASSEMBLIES).update({
       name: materialName,
       family_sku: newSku,
@@ -942,12 +1017,15 @@ export async function updateStoreroomMaterial(sb, {
     if (updErr) throw new Error(updErr.message || 'Failed to update material');
   }
 
-  const qty = Math.max(0, Number(quantity) || 0);
-  const stockResult = await setStoreroomMaterialStockQty(sb, {
-    assembly_id: aid,
-    location_id: locId,
-    quantity: qty,
-  });
+  let stockResult = {};
+  if (quantity !== undefined && quantity !== null && String(quantity).trim() !== '') {
+    const qty = Math.max(0, Number(quantity) || 0);
+    stockResult = await setStoreroomMaterialStockQty(sb, {
+      assembly_id: aid,
+      location_id: locId,
+      quantity: qty,
+    });
+  }
 
   return {
     assembly_id: aid,

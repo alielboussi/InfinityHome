@@ -54,6 +54,7 @@ import {
   readVariantName,
   showViewVariantsControl,
 } from '../shared/warehouseProductGroups';
+import { formatCountryOfOriginDisplay, readCountryOfOrigin } from '../shared/countryOfOrigin';
 import { withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 
 const UNCATEGORIZED_KEY = '__uncategorized__';
@@ -760,6 +761,9 @@ export default function WarehouseStoreroomScreen() {
                     </Pressable>
                     <View style={styles.inlayInfo}>
                       <Text style={styles.inlaySku}>{readVariantName(row) || row.name}</Text>
+                      {formatCountryOfOriginDisplay(readCountryOfOrigin(row)) ? (
+                        <Text style={styles.inlaySku}>{formatCountryOfOriginDisplay(readCountryOfOrigin(row))}</Text>
+                      ) : null}
                       {row.family_sku ? (
                         <Text style={styles.inlaySku}>{row.family_sku}</Text>
                       ) : null}

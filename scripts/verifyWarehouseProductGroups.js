@@ -430,6 +430,40 @@ const variantPair = [
   assert.equal(retried.inventory.length, 2);
 });
 
+import {
+  applyCountryOfOriginToMetadata,
+  assertAllSubmittedCountriesValid,
+  assertCountryOfOrigin,
+  inheritDefaultCountryOfOrigin,
+  interactiveCreateDraftReset,
+  normalizeCountryOfOrigin,
+  readCountryOfOrigin,
+} from '../src/utils/countryOfOrigin.js';
+
+assert.equal(normalizeCountryOfOrigin('cn'), 'CN');
+assert.equal(normalizeCountryOfOrigin('ZZ'), '');
+assert.equal(assertCountryOfOrigin(''), '');
+assert.throws(() => assertCountryOfOrigin('ZZ'));
+assert.equal(readCountryOfOrigin({ metadata: { country_of_origin: 'TR' } }), 'TR');
+assert.equal(readCountryOfOrigin({ metadata: {} }), '');
+const preserved = applyCountryOfOriginToMetadata({ country_of_origin: 'CN', other: 1 }, {});
+assert.equal(preserved.country_of_origin, 'CN');
+assert.equal(preserved.other, 1);
+const cleared = applyCountryOfOriginToMetadata({ country_of_origin: 'CN' }, { country_of_origin: '' });
+assert.equal(cleared.country_of_origin, undefined);
+const setCn = applyCountryOfOriginToMetadata({}, { country_of_origin: 'cn' });
+assert.equal(setCn.country_of_origin, 'CN');
+assert.throws(() => assertAllSubmittedCountriesValid({
+  variants: [{ country_of_origin: 'CN' }, { country_of_origin: 'ZZ' }],
+}));
+const inherited = inheritDefaultCountryOfOrigin([
+  { country_of_origin: 'CN', countryManual: true },
+  { country_of_origin: 'CN', countryManual: false },
+], 'TR');
+assert.equal(inherited[0].country_of_origin, 'CN');
+assert.equal(inherited[1].country_of_origin, 'TR');
+assert.equal(interactiveCreateDraftReset().createOperationId, '');
+
 assert.equal(shouldDeleteNewParentGroup({ createdThisCall: true, persistedChildIds: ['c1'], queriedChildIds: [] }), false);
 assert.equal(shouldDeleteNewParentGroup({ createdThisCall: true, persistedChildIds: [], queriedChildIds: ['c1'] }), false);
 assert.equal(reservationsSafeToRelease(['s1', 's2'], [{ sku: 's1' }]).join(), 's2');
