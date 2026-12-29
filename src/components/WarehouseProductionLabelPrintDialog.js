@@ -24,15 +24,26 @@ export default function WarehouseProductionLabelPrintDialog({
   item,
   onClose,
 }) {
-  const name = String(item?.name || '').trim();
-  const sku = String(item?.sku || '').trim();
   const color = String(item?.color || '').trim();
   const boxUnitsPerCarton = Math.max(0, Math.floor(Number(item?.boxUnitsPerCarton) || 0));
   const photoFloor = String(item?.photoFloor || item?.photo_floor || 'floor1').trim() || 'floor1';
-  const dimLength = item?.dimLength ?? item?.dim_length ?? '';
-  const dimWidth = item?.dimWidth ?? item?.dim_width ?? '';
-  const dimHeight = item?.dimHeight ?? item?.dim_height ?? '';
-  const dimensionsDisplay = String(item?.dimensionsDisplay || '').trim();
+  const dimensionOptions = Array.isArray(item?.dimensionOptions) ? item.dimensionOptions : [];
+  const [dimId, setDimId] = useState('');
+  const selectedDim = dimensionOptions.find((row) => String(row.id) === String(dimId)) || null;
+  const name = String(selectedDim?.name || item?.name || '').trim();
+  const sku = String(selectedDim?.sku || item?.sku || '').trim();
+  const dimLength = selectedDim
+    ? selectedDim.dimLength
+    : (item?.dimLength ?? item?.dim_length ?? '');
+  const dimWidth = selectedDim
+    ? selectedDim.dimWidth
+    : (item?.dimWidth ?? item?.dim_width ?? '');
+  const dimHeight = selectedDim
+    ? selectedDim.dimHeight
+    : (item?.dimHeight ?? item?.dim_height ?? '');
+  const dimensionsDisplay = String(
+    selectedDim?.dimensionsDisplay || item?.dimensionsDisplay || '',
+  ).trim();
   const catalogNumber = String(item?.catalogNumber || item?.catalog_number || '').trim().toUpperCase();
   const [copies, setCopies] = useState(1);
   const [copiesInput, setCopiesInput] = useState('1');
@@ -42,18 +53,29 @@ export default function WarehouseProductionLabelPrintDialog({
   const [previewPng, setPreviewPng] = useState('');
   const [done, setDone] = useState(false);
 
+  const copiesFromStock = (raw) => Math.max(1, Math.floor(Number(raw) || 0));
+
   useEffect(() => {
     if (!open) return;
-    const n = Math.max(1, Math.floor(Number(item?.defaultCopies) || 1));
+    const opts = Array.isArray(item?.dimensionOptions) ? item.dimensionOptions : [];
+    const initial = opts[0] || null;
+    setDimId(initial?.id ? String(initial.id) : '');
+    const n = copiesFromStock(initial ? initial.stockQty : item?.defaultCopies);
     setCopies(n);
     setCopiesInput(String(n));
     setWarning('');
     setDone(false);
     setPreviewPng('');
     setError('');
+  }, [open, item]);
+
+  useEffect(() => {
+    if (!open) return;
     if (!name || !sku) return undefined;
     let cancelled = false;
     setBusy(true);
+    setError('');
+    setPreviewPng('');
     (async () => {
       try {
         const prev = await fetchProductionLabelPreview({
@@ -78,7 +100,7 @@ export default function WarehouseProductionLabelPrintDialog({
       }
     })();
     return () => { cancelled = true; };
-  }, [open, item?.defaultCopies, item?.color, name, sku, color, boxUnitsPerCarton, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber]);
+  }, [open, name, sku, color, boxUnitsPerCarton, dimLength, dimWidth, dimHeight, photoFloor, catalogNumber]);
 
   if (!open) return null;
 
@@ -204,7 +226,42 @@ export default function WarehouseProductionLabelPrintDialog({
             Pack: <strong>1 Box = {boxUnitsPerCarton} Units</strong>
           </p>
         ) : null}
-        {dimensionsDisplay ? (
+        {dimensionOptions.length > 1 ? (
+          <div className="warehouse-label-print-modal__qty">
+            <label className="products-adjust-modal__label" htmlFor="warehouse-label-print-dim">
+              Dimension
+            </label>
+            <select
+              id="warehouse-label-print-dim"
+              className="warehouse-label-print-modal__dim-select"
+              value={dimId}
+              disabled={busy}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setDimId(nextId);
+                const opt = dimensionOptions.find((row) => String(row.id) === String(nextId));
+                if (!opt) return;
+                const n = copiesFromStock(opt.stockQty);
+                setCopies(n);
+                setCopiesInput(String(n));
+                setDone(false);
+                setPreviewPng('');
+                setError('');
+              }}
+            >
+              {dimensionOptions.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.dimensionsDisplay} — on hand {row.stockQty}
+                </option>
+              ))}
+            </select>
+            {selectedDim ? (
+              <p className="warehouse-label-print-modal__stock-hint">
+                Copies filled from on-hand qty ({selectedDim.stockQty}). Change if you need a different print count.
+              </p>
+            ) : null}
+          </div>
+        ) : dimensionsDisplay ? (
           <p className="warehouse-label-print-modal__color">
             Dimensions: <strong>{dimensionsDisplay}</strong>
           </p>

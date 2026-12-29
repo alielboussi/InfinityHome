@@ -9,6 +9,12 @@ import {
 } from '../../src/mobile/mobileAccessManifest.js';
 import { rewriteLegacyProductImageUrl } from '../../src/utils/storageImageUrl.js';
 import { isMattressCatalogProductName } from '../../src/utils/isMattressCatalogProductName.js';
+import {
+  WAREHOUSE_PRODUCT_GROUPS_TABLE,
+  mergeProductGroupMetadata,
+  warehouseProductGroupImageFolder,
+} from '../../src/utils/warehouseProductGroups.js';
+import { firebaseStoragePublicUrl, uploadBufferToFirebaseStorage } from './firebaseStorage.js';
 
 const MAX_IMAGE_BASE64_CHARS = 3_200_000;
 
@@ -36,9 +42,50 @@ export async function runCatalogAssemblyPhotoAttach(body, user) {
   await assertCatalogPhotoUser(user);
 
   const sb = getService();
+  const groupId = String(body.product_group_id || body.productGroupId || '').trim();
   const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
   const imageBase64 = String(body.image_base64 || body.imageBase64 || '').trim();
   const forceReupload = body.force_reupload === true || body.forceReupload === true;
+  if (groupId) {
+    if (!imageBase64) throw new Error('Product photo is required.');
+    if (imageBase64.length > MAX_IMAGE_BASE64_CHARS) {
+      throw new Error('Photo is too large. Choose a smaller image and try again.');
+    }
+    const { jpegBufferFromCatalogDirectUpload } = await import('./catalogDirectPhotoUpload.js');
+    const jpeg = await jpegBufferFromCatalogDirectUpload(imageBase64);
+    const objectPath = `${warehouseProductGroupImageFolder(groupId)}/main-${Date.now()}.jpg`;
+    await uploadBufferToFirebaseStorage({
+      bucketFolder: 'productimages',
+      objectPath,
+      buffer: jpeg,
+      contentType: 'image/jpeg',
+      cacheControl: '86400',
+    });
+    const publicUrl = firebaseStoragePublicUrl('productimages', objectPath);
+    if (!publicUrl) throw new Error('Failed to resolve public image URL.');
+    const now = new Date().toISOString();
+    const { error: gErr } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
+      image_url: publicUrl,
+      updated_at: now,
+    }).eq('id', groupId);
+    if (gErr) throw new Error(gErr.message || 'Failed to save parent photo');
+    const { data: peers } = await sb.from('warehouse_assemblies').select('id, metadata');
+    await Promise.all((peers || []).filter((row) => {
+      const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      return String(meta.product_group_id || '') === groupId;
+    }).map((row) => sb.from('warehouse_assemblies').update({
+      metadata: mergeProductGroupMetadata(row.metadata, {
+        productGroupId: groupId,
+        parentImageUrl: publicUrl,
+      }),
+      updated_at: now,
+    }).eq('id', row.id)));
+    return {
+      product_group_id: groupId,
+      catalog_image_url: publicUrl,
+      parent_photo_only: true,
+    };
+  }
   if (!assemblyId) throw new Error('assembly_id is required.');
   if (!imageBase64) throw new Error('Product photo is required.');
   if (imageBase64.length > MAX_IMAGE_BASE64_CHARS) {

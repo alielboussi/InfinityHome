@@ -253,6 +253,26 @@ try {
 }
 
 try {
+  require('child_process').execSync('node scripts/verifyWarehouseSkuDimensionVariants.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[warehouse-sku-dimension-variants:fail] verifyWarehouseSkuDimensionVariants.js failed.');
+  process.exit(1);
+}
+
+try {
+  require('child_process').execSync('node scripts/verifyWarehouseProductGroups.js', {
+    cwd: process.cwd(),
+    stdio: 'inherit',
+  });
+} catch (e) {
+  console.error('[warehouse-product-groups:fail] verifyWarehouseProductGroups.js failed.');
+  process.exit(1);
+}
+
+try {
   require('child_process').execSync('node scripts/verifyWarehouseProductionDeliverySearch.js', {
     cwd: process.cwd(),
     stdio: 'inherit',

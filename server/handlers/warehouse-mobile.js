@@ -1548,6 +1548,24 @@ async function opCatalogFarmCreate(body, user) {
   });
 }
 
+async function opCatalogProductGroupCreate(body, user) {
+  const portal = String(body.create_portal || body.createPortal || '');
+  const grant = await mobileAccessGrantForUser(user);
+  const farmOk = portal === 'warehouse-farm-1'
+    && isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email);
+  const allowed = canManageCatalog(user)
+    || isLoginAccessAdmin(user?.email)
+    || isWarehouseCatalogAddProductAllowed(grant, user?.email)
+    || farmOk;
+  if (!allowed) {
+    const err = new Error('You do not have permission to add products.');
+    err.status = 403;
+    throw err;
+  }
+  const { saveWarehouseProductWithVariants } = await import('../../src/services/warehouseCatalog.js');
+  return saveWarehouseProductWithVariants(body);
+}
+
 async function assertFarmDeliveryAccess(user) {
   if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
   const grant = await mobileAccessGrantForUser(user);
@@ -1756,13 +1774,17 @@ async function opCatalogStoreroomsCombinedList(user) {
       grand += qty;
     }
     if (!isMaterial && grand <= 0) continue;
-    const skuKey = normalizeWarehouseSkuKey(asm.family_sku) || `id:${asm.id}`;
-    const image = String(asm?.metadata?.storeroom?.image_url || '').trim()
+    const meta = asm.metadata && typeof asm.metadata === 'object' ? asm.metadata : {};
+    const groupId = String(meta.product_group_id || '').trim();
+    const skuKey = groupId
+      ? `group:${groupId}:${asm.id}`
+      : (normalizeWarehouseSkuKey(asm.family_sku) || `id:${asm.id}`);
+    const image = String(meta.parent_image_url || meta.storeroom?.image_url || '').trim()
       || readWarehouseFloor2WipImageUrl(asm)
       || assemblyImageUrlFromRow(asm)
       || '';
-    const existing = groups.get(skuKey);
-    if (existing) {
+    const existing = !groupId ? groups.get(skuKey) : null;
+    if (existing && !groupId) {
       for (const room of storerooms) {
         existing.qty_by_location[room.id] = (existing.qty_by_location[room.id] || 0)
           + (qtyByLocation[room.id] || 0);
@@ -1777,7 +1799,8 @@ async function opCatalogStoreroomsCombinedList(user) {
     groups.set(skuKey, {
       id: String(asm.id),
       assembly_id: String(asm.id),
-      name: String(asm.name || asm.id).trim(),
+      name: String(meta.parent_name || asm.name || asm.id).trim(),
+      variant_name: String(meta.variant_name || '').trim(),
       family_sku: String(asm.family_sku || '').trim(),
       category_id: categoryId,
       category_name: categoryId ? (categoryNameById.get(categoryId) || '') : '',
@@ -1789,9 +1812,14 @@ async function opCatalogStoreroomsCombinedList(user) {
       dim_height: asm.dim_height,
       qty_by_location: qtyByLocation,
       grand_qty: grand,
+      metadata: meta,
+      product_group_id: groupId,
     });
   }
 
+  const { data: productGroups } = await sb
+    .from('warehouse_product_groups')
+    .select('id, name, image_url, category_id, active');
   const materials = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   const { readWarehouseFootprintCapacityM3 } = await import('../../src/utils/farmWarehouseFootprint.js');
   const roomsWithFootprint = storerooms.map((room) => ({
@@ -1800,7 +1828,12 @@ async function opCatalogStoreroomsCombinedList(user) {
     capacity_m3: readWarehouseFootprintCapacityM3(room),
   }));
   const uoms = [...uomLabelByCode.entries()].map(([code, label]) => ({ code, label }));
-  return { storerooms: roomsWithFootprint, materials, uoms };
+  return {
+    storerooms: roomsWithFootprint,
+    materials,
+    uoms,
+    product_groups: productGroups || [],
+  };
 }
 
 async function opCatalogStoreroomList(body, user) {
@@ -6421,6 +6454,9 @@ export default async function handler(req, res) {
         break;
       case 'catalog-farm-create':
         result = await opCatalogFarmCreate(body, user);
+        break;
+      case 'catalog-product-group-create':
+        result = await opCatalogProductGroupCreate(body, user);
         break;
       case 'catalog-farm-duplicate':
         result = await opCatalogFarmDuplicate(body, user);

@@ -76,7 +76,17 @@ import {
   collapseWarehouseAssembliesBySku,
   dimensionQtyLinesForVariants,
   sumVariantQty,
+  withLabelPrintDimensionOptions,
 } from '../shared/warehouseSkuDimensionVariants';
+import {
+  catalogGroupMatchesSearch,
+  collapseWarehouseCatalogGroups,
+  filterCatalogGroupsByQty,
+  readParentProductName,
+  readVariantName,
+  resolveLiveInlayGroup,
+  showViewVariantsControl,
+} from '../shared/warehouseProductGroups';
 import { firstLinkedPacketWithDims } from '../shared/warehousePacketDimensions';
 import FarmWarehouseFootprintPanel from '../shared/components/FarmWarehouseFootprintPanel';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -196,7 +206,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   });
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
   const allFloorsTab = catalogMode === 'complete' && !floorFilter;
-  const qtyZeroActive = qtyZeroFilter && allFloorsTab;
+  const qtyZeroActive = qtyZeroFilter;
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const [photoPreview, setPhotoPreview] = useState(null);
@@ -442,47 +452,56 @@ export default function WarehouseProductsScreen({ navigation, route }) {
 
     const raw = deferredSearch.trim();
     let base = rows;
-    if (catalogMode === 'complete') {
-      base = rows.filter((row) => {
-        const id = String(row.assembly.id);
-        const floor1 = Number(assemblyWarehouseQty[id] ?? 0);
-        const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
-        return isWarehouseFloorProductListed(floor1, floor2, paneFloor, {
-          qtyZero: paneQtyZero,
-          listOnFloor1WhenZero: farmProductHasFloor1Route(row.assembly),
+    if (catalogMode !== 'complete') {
+      if (raw) {
+        const qLower = raw.toLowerCase();
+        const qProductKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(raw));
+        const qPacketKeys = expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(raw));
+        base = base.filter((row) => matchesProductSearch(row.assembly, qLower, qProductKeys, qPacketKeys));
+      }
+      return base.sort((a, b) => String(a.assembly.name || '').localeCompare(String(b.assembly.name || ''), undefined, { sensitivity: 'base' }));
+    }
+    const products = base.map((row) => row.assembly);
+    const familyGroups = collapseWarehouseCatalogGroups(products);
+    const collapsed = [];
+    familyGroups.forEach((g) => {
+      if (g.isProductGroup) {
+        collapsed.push(g);
+        return;
+      }
+      collapseWarehouseAssembliesBySku(g.allVariants || g.variants).forEach((sg) => {
+        collapsed.push({
+          ...sg,
+          allVariants: sg.variants,
+          displayName: sg.assembly?.name || '',
+          isProductGroup: false,
         });
       });
-    }
-    if (raw) {
-      const qLower = raw.toLowerCase();
-      const qProductKeys = expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(raw));
-      const qPacketKeys = expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(raw));
-      base = base.filter((row) => {
-        if (row.listKind === 'set') {
-          return matchesSetEntrySearch(row.entry, qLower, qProductKeys, qPacketKeys);
-        }
-        return matchesProductSearch(row.assembly, qLower, qProductKeys, qPacketKeys);
-      });
-    }
-
-    base.sort((a, b) => {
-      const nameA = a.listKind === 'set' ? a.entry.setAssembly.name : a.assembly.name;
-      const nameB = b.listKind === 'set' ? b.entry.setAssembly.name : b.assembly.name;
-      return String(nameA || '').localeCompare(String(nameB || ''), undefined, { sensitivity: 'base' });
     });
-    if (catalogMode !== 'complete') return base;
-    const products = base.filter((row) => row.listKind === 'product').map((row) => row.assembly);
-    const collapsed = collapseWarehouseAssembliesBySku(products);
-    const sets = base.filter((row) => row.listKind !== 'product');
-    return [
-      ...collapsed.map((g) => ({
-        listKind: 'product',
-        id: g.key,
-        assembly: g.assembly,
-        variants: g.variants,
-      })),
-      ...sets,
-    ];
+    const qtyFor = (assembly) => {
+      const id = String(assembly.id);
+      const floor1 = Number(assemblyWarehouseQty[id] ?? 0);
+      const floor2 = Number(assemblyFloor2Qty[id] ?? 0);
+      if (paneFloor === 'floor1') return floor1;
+      if (paneFloor === 'floor2') return floor2;
+      return floor1 + floor2;
+    };
+    let groups = collapsed;
+    if (raw) {
+      groups = groups.filter((g) => catalogGroupMatchesSearch(g, raw));
+    }
+    groups = filterCatalogGroupsByQty(groups, { qtyFor, qtyZero: paneQtyZero });
+    groups.sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || ''), undefined, { sensitivity: 'base' }));
+    return groups.map((g) => ({
+      listKind: 'product',
+      id: g.key,
+      assembly: g.assembly,
+      variants: g.variants,
+      group: g,
+      displayName: g.displayName,
+      displayQty: g.displayQty,
+      isProductGroup: Boolean(g.isProductGroup),
+    }));
   }, [
     catalogSetEntries,
     productAssemblies,
@@ -504,8 +523,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   );
   const floorTabData = useMemo(() => ({
     '': buildFiltered('', qtyZeroActive),
-    floor1: buildFiltered('floor1', false),
-    floor2: buildFiltered('floor2', false),
+    floor1: buildFiltered('floor1', qtyZeroActive),
+    floor2: buildFiltered('floor2', qtyZeroActive),
   }), [buildFiltered, qtyZeroActive]);
 
   const floor1Location = catalog?.floor1Location
@@ -637,12 +656,19 @@ export default function WarehouseProductsScreen({ navigation, route }) {
   const floorFootprintCapacity = floorCapacityByPane[floorFilter] || floorCapacityByPane[''];
 
   const inlayLive = useMemo(() => {
-    if (!inlayAssembly?.id) return null;
-    return (catalog?.assemblies || []).find((row) => String(row.id) === String(inlayAssembly.id))
-      || inlayAssembly;
-  }, [catalog?.assemblies, inlayAssembly]);
+    if (!inlayAssembly?.id && !inlayAssembly?._group) return null;
+    return resolveLiveInlayGroup(inlayAssembly, filtered) || inlayAssembly;
+  }, [filtered, inlayAssembly]);
 
-  const openInlay = (assembly) => {
+  const openInlay = (assembly, group) => {
+    if (group?.isProductGroup || (group?.variants || []).length > 1) {
+      setInlayAssembly({
+        ...assembly,
+        _group: group,
+        name: group.displayName || assembly?.name,
+      });
+      return;
+    }
     if (!assembly?.id) return;
     setInlayAssembly(assembly);
   };
@@ -667,20 +693,20 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     return String(Math.max(0, Math.floor(n)));
   };
 
-  const renderFloorQtyLines = (floor1Qty, floor2Qty, assembly) => {
+  const renderFloorQtyLines = (floor1Qty, floor2Qty, assembly, paneFloor = '') => {
     const f1 = Math.max(0, Math.floor(Number(floor1Qty) || 0));
     const f2 = Math.max(0, Math.floor(Number(floor2Qty) || 0));
-    const total = f1 + f2;
+    const total = paneFloor === 'floor1' ? f1 : paneFloor === 'floor2' ? f2 : (f1 + f2);
     const per = assemblyUnitsPerCarton(assembly);
     return (
       <>
-        {f1 > 0 ? (
-          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={4}>
+        {paneFloor !== 'floor2' ? (
+          <Text style={[styles.floorQtyLine, f1 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
             {formatWarehouseLocationBoxQty('Floor 1', f1, per)}
           </Text>
         ) : null}
-        {f2 > 0 ? (
-          <Text style={[styles.floorQtyLine, styles.qtyValuePositive]} numberOfLines={4}>
+        {paneFloor !== 'floor1' ? (
+          <Text style={[styles.floorQtyLine, f2 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
             {formatWarehouseLocationBoxQty('Floor 2', f2, per)}
           </Text>
         ) : null}
@@ -691,7 +717,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     );
   };
 
-  const openLabelPrint = (name, sku, assemblyForColor = null) => {
+  const openLabelPrint = (name, sku, assemblyForColor = null, variants = null, qtyFor = null) => {
     const labelName = String(name || '').trim();
     const labelSku = String(sku || '').trim();
     if (!labelName || !labelSku) return;
@@ -699,7 +725,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       assembly: assemblyForColor,
       sku: labelSku,
     });
-    setLabelPrintItem({
+    setLabelPrintItem(withLabelPrintDimensionOptions({
       name: labelName,
       sku: labelSku,
       defaultCopies: 1,
@@ -707,7 +733,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
       dimLength: assemblyForColor?.dim_length,
       dimWidth: assemblyForColor?.dim_width,
       dimHeight: assemblyForColor?.dim_height,
-    });
+    }, variants, qtyFor));
   };
 
   const importProductPhoto = async (assembly) => {
@@ -737,7 +763,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     }
   };
 
-  const renderCardPhotoActions = (assembly) => {
+  const renderCardPhotoActions = (assembly, variants, qtyFor) => {
     const id = String(assembly?.id || '');
     if (!canImportPhoto && !canPrintLabel) return null;
     const busy = photoBusyAssemblyId === id;
@@ -752,7 +778,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         ) : null}
         {canPrintLabel ? (
           <CatalogLabelPrintIconButton
-            onPress={() => openLabelPrint(assembly.name, assembly.family_sku, assembly)}
+            onPress={() => openLabelPrint(assembly.name, assembly.family_sku, assembly, variants, qtyFor)}
             disabled={busy}
           />
         ) : null}
@@ -787,7 +813,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     if (item.listKind === 'set') {
       return renderSetCard(item.entry, paneFloor);
     }
-    return renderProductCard(item.assembly, paneFloor, item.variants);
+    return renderProductCard(item.assembly, paneFloor, item.variants, item);
   };
 
   const renderSetCard = (entry, paneFloor = floorFilter) => {
@@ -948,8 +974,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     );
   };
 
-  const renderProductCard = (assembly, paneFloor = floorFilter, variants) => {
+  const renderProductCard = (assembly, paneFloor = floorFilter, variants, listItem) => {
     const skuVariants = (variants?.length ? variants : [assembly]);
+    const isProductGroup = Boolean(listItem?.isProductGroup);
+    const cardTitle = isProductGroup
+      ? (listItem.displayName || readParentProductName(assembly) || assembly.name)
+      : assembly.name;
+    const cardSku = isProductGroup ? '' : assembly.family_sku;
     const id = String(assembly.id);
     const expandKey = expandKeyProduct(id);
     const isOpen = expanded.has(expandKey);
@@ -984,13 +1015,16 @@ export default function WarehouseProductsScreen({ navigation, route }) {
     const qtyStyle = catalogMode === 'incomplete'
       ? styles.qtyIncomplete
       : styles.qtyValuePositive;
-    const imageUri = paneFloor === 'floor2'
-      ? floor2WipCatalogImageUri(assembly)
-      : floor1CatalogImageUri(assembly);
+    const parentPhoto = String(listItem?.imageUrl || listItem?.group?.imageUrl || '').trim();
+    const imageUri = isProductGroup && parentPhoto
+      ? parentPhoto
+      : (paneFloor === 'floor2'
+        ? floor2WipCatalogImageUri(assembly)
+        : floor1CatalogImageUri(assembly));
     const colorList = assemblyColorList(assembly);
 
     return (
-      <Pressable style={styles.gridCard} onPress={() => openInlay(assembly)}>
+      <Pressable style={styles.gridCard} onPress={() => openInlay(assembly, listItem?.group || listItem)}>
         <View style={styles.cardBody}>
         <View style={[styles.cardPress, paneFloor ? styles.cardPressFiltered : null]}>
           <View style={styles.cardMain}>
@@ -1010,7 +1044,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 </View>
               ) : null}
             </Pressable>
-            {renderCardPhotoActions(assembly)}
+            {renderCardPhotoActions(assembly, skuVariants, dimQtyOf)}
             {pktList.length > 0 ? (
             <Pressable
               style={styles.expandFab}
@@ -1023,8 +1057,8 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             ) : null}
           </View>
           <CardSpecLines
-            title={assembly.name}
-            sku={assembly.family_sku}
+            title={cardTitle}
+            sku={cardSku}
             assembly={assembly}
             dimHost={catalogMode === 'incomplete' ? firstLinkedPacketWithDims(pktList) : assembly}
             dimLines={skuDimQtyLines}
@@ -1037,6 +1071,17 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                 : (paneFloor === 'floor2' ? skuFloor2Qty : paneFloor === 'floor1' ? skuFloor1Qty : skuFloor1Qty + skuFloor2Qty)
             }
           />
+          {showViewVariantsControl(listItem?.group || listItem) ? (
+            <Pressable
+              onPress={() => openInlay(assembly, listItem?.group || listItem)}
+              accessibilityRole="button"
+              accessibilityLabel={`View Variants (${listItem?.group?.visibleCount || skuVariants.length})`}
+            >
+              <Text style={styles.cardMeta} numberOfLines={1}>
+                {`View Variants (${listItem?.group?.visibleCount || skuVariants.length})`}
+              </Text>
+            </Pressable>
+          ) : null}
           <View style={[styles.colorSlot, paneFloor ? styles.colorSlotFiltered : null]}>
             <WarehouseCatalogColorChips colors={colorList} compact />
           </View>
@@ -1054,7 +1099,7 @@ export default function WarehouseProductsScreen({ navigation, route }) {
               </Text>
             ) : (
               <>
-                {renderFloorQtyLines(skuFloor1Qty, skuFloor2Qty, assembly)}
+                {renderFloorQtyLines(skuFloor1Qty, skuFloor2Qty, assembly, paneFloor)}
               </>
             )}
           </View>
@@ -1125,19 +1170,13 @@ export default function WarehouseProductsScreen({ navigation, route }) {
             style={[
               styles.qtyZeroBtn,
               qtyZeroActive && styles.filterBtnActive,
-              !allFloorsTab && styles.qtyZeroBtnDisabled,
             ]}
             onPress={() => {
-              if (!allFloorsTab) {
-                setFloorFilter('');
-                setQtyZeroFilter(true);
-                return;
-              }
               setQtyZeroFilter((prev) => !prev);
             }}
             accessibilityRole="button"
             accessibilityState={{ selected: qtyZeroActive, disabled: false }}
-            accessibilityLabel="Qty 0. Works on All floors only."
+            accessibilityLabel={qtyZeroActive ? 'Qty 0 filter on' : 'Qty 0 filter'}
           >
             <Text style={[styles.qtyZeroBtnText, qtyZeroActive && styles.qtyZeroBtnTextActive]}>
               Qty 0
@@ -1322,13 +1361,17 @@ export default function WarehouseProductsScreen({ navigation, route }) {
         <View style={styles.inlayBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeInlay} accessibilityLabel="Close product" />
           <View style={styles.inlayCard}>
-            <Text style={styles.inlayTitle}>{inlayLive?.name || 'Product'}</Text>
+            <Text style={styles.inlayTitle}>{inlayLive?._group?.displayName || inlayLive?.name || 'Product'}</Text>
             <Text style={styles.inlaySub}>
               Qty is per floor. Total is Floor 1 + Floor 2 for this SKU.
             </Text>
             <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
               {inlayLive ? (() => {
-                const id = String(inlayLive.id);
+                const groupRows = inlayLive._group?.variants?.length
+                  ? inlayLive._group.variants
+                  : [inlayLive];
+                return groupRows.map((row) => {
+                const id = String(row.id);
                 const f1 = Math.max(0, Math.floor(Number(assemblyWarehouseQty[id]) || 0));
                 const f2 = Math.max(0, Math.floor(Number(assemblyFloor2Qty[id]) || 0));
                 const pktList = packetsByAssembly.get(id) || [];
@@ -1337,24 +1380,30 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                   0,
                 );
                 const dimHost = catalogMode === 'incomplete'
-                  ? (firstLinkedPacketWithDims(pktList) || inlayLive)
-                  : inlayLive;
+                  ? (firstLinkedPacketWithDims(pktList) || row)
+                  : row;
                 const imageUri = floorFilter === 'floor2'
-                  ? floor2WipCatalogImageUri(inlayLive)
-                  : floor1CatalogImageUri(inlayLive);
+                  ? floor2WipCatalogImageUri(row)
+                  : floor1CatalogImageUri(row);
+                const showParentSku = !inlayLive._group?.isProductGroup;
+                const showFloor1 = floorFilter !== 'floor2';
+                const showFloor2 = floorFilter !== 'floor1';
                 return (
-                  <View style={styles.inlayRow}>
+                  <View key={id} style={styles.inlayRow}>
                     <View style={styles.inlayRowTop}>
                       {imageUri ? (
-                        <Pressable onPress={() => setPhotoPreview({ uri: imageUri, title: inlayLive.name })}>
+                        <Pressable onPress={() => setPhotoPreview({ uri: imageUri, title: readVariantName(row) || row.name })}>
                           <CatalogUniformThumb uri={imageUri} style={styles.inlayThumb} />
                         </Pressable>
                       ) : (
                         <CatalogUniformThumb uri="" style={styles.inlayThumb} />
                       )}
                       <View style={styles.inlayInfo}>
-                        {inlayLive.family_sku ? (
-                          <Text style={styles.inlaySku}>{inlayLive.family_sku}</Text>
+                        {inlayLive._group?.isProductGroup ? (
+                          <Text style={styles.inlaySku}>{readVariantName(row) || row.name}</Text>
+                        ) : null}
+                        {row.family_sku && (showParentSku || inlayLive._group?.isProductGroup) ? (
+                          <Text style={styles.inlaySku}>{row.family_sku}</Text>
                         ) : null}
                         <Text style={styles.routeHint}>
                           {formatAssemblyDimensions(dimHost) || 'Dimensions (cm) —'}
@@ -1372,27 +1421,34 @@ export default function WarehouseProductsScreen({ navigation, route }) {
                         </Text>
                       </View>
                     </View>
+                    {showFloor1 ? (
                     <View style={styles.roomRow}>
                       <View style={styles.roomHead}>
                         <Text style={styles.roomName}>Floor 1</Text>
                         <Text style={[styles.roomQty, f1 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
-                          {formatWarehouseLocationBoxQty('', f1, assemblyUnitsPerCarton(inlayLive))}
+                          {formatWarehouseLocationBoxQty('', f1, assemblyUnitsPerCarton(row))}
                         </Text>
                       </View>
                     </View>
+                    ) : null}
+                    {showFloor2 ? (
                     <View style={styles.roomRow}>
                       <View style={styles.roomHead}>
                         <Text style={styles.roomName}>Floor 2</Text>
                         <Text style={[styles.roomQty, f2 > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
-                          {formatWarehouseLocationBoxQty('', f2, assemblyUnitsPerCarton(inlayLive))}
+                          {formatWarehouseLocationBoxQty('', f2, assemblyUnitsPerCarton(row))}
                         </Text>
                       </View>
                     </View>
+                    ) : null}
+                    {floorFilter ? null : (
                     <Text style={[styles.roomQty, styles.inlayTotal, (f1 + f2) > 0 ? styles.qtyValuePositive : styles.qtyValueZero]} numberOfLines={4}>
-                      {formatWarehouseLocationBoxQty('Total', f1 + f2, assemblyUnitsPerCarton(inlayLive))}
+                      {formatWarehouseLocationBoxQty('Total', f1 + f2, assemblyUnitsPerCarton(row))}
                     </Text>
+                    )}
                   </View>
                 );
+                });
               })() : null}
             </ScrollView>
             <Pressable style={styles.inlayClose} onPress={closeInlay}>

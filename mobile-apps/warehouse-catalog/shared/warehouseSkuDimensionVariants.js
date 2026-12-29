@@ -31,6 +31,22 @@ export function collapseWarehouseAssembliesBySku(assemblies, { keepSeparate } = 
       out.push({ key: `set:${assembly.id}`, assembly, variants: [assembly] });
       return;
     }
+    const groupId = String(assembly.product_group_id || assembly.metadata?.product_group_id || '').trim();
+    if (groupId) {
+      const gKey = `group:${groupId}`;
+      if (seen.has(gKey)) return;
+      seen.add(gKey);
+      const variants = list.filter((row) => (
+        !isWarehouseSetAssembly(row)
+        && String(row.product_group_id || row.metadata?.product_group_id || '').trim() === groupId
+      ));
+      out.push({
+        key: gKey,
+        assembly,
+        variants: variants.length ? variants : [assembly],
+      });
+      return;
+    }
     const skuKey = normalizeWarehouseSkuKey(assembly.family_sku);
     if (!skuKey) {
       out.push({ key: `id:${assembly.id}`, assembly, variants: [assembly] });
@@ -120,6 +136,8 @@ export function warehouseLabelPrintDimensionOptions(variants, qtyFor) {
       dimHeight: assembly.dim_height,
       dimensionsDisplay: formatAssemblyDimensions(assembly) || '—',
       stockQty,
+      sku: assembly.family_sku || assembly.sku || '',
+      name: assembly.variant_name || assembly.name || '',
     };
   });
 }
@@ -132,6 +150,8 @@ export function withLabelPrintDimensionOptions(item, variants, qtyFor) {
   return {
     ...item,
     dimensionOptions,
+    sku: first.sku || item.sku,
+    name: first.name || item.name,
     dimLength: first.dimLength,
     dimWidth: first.dimWidth,
     dimHeight: first.dimHeight,

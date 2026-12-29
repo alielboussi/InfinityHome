@@ -21,7 +21,7 @@ function photoErrorRetryable(err) {
   return msg.includes('timeout') || msg.includes('timed out') || msg.includes('network');
 }
 
-async function postCatalogPhotoOnce({ assemblyId, imageBase64, forceReupload }) {
+async function postCatalogPhotoOnce({ assemblyId, productGroupId, imageBase64, forceReupload }) {
   const token = await getFirebaseIdToken();
   if (!token) {
     const err = new Error('You must be signed in.');
@@ -38,7 +38,8 @@ async function postCatalogPhotoOnce({ assemblyId, imageBase64, forceReupload }) 
     },
     body: JSON.stringify({
       adminAction: 'warehouse-catalog-photo',
-      assembly_id: assemblyId,
+      assembly_id: assemblyId || undefined,
+      product_group_id: productGroupId || undefined,
       image_base64: imageBase64,
       force_reupload: forceReupload === true,
       client_source: CLIENT_SOURCE,
@@ -70,13 +71,15 @@ async function postCatalogPhotoOnce({ assemblyId, imageBase64, forceReupload }) 
 /** Upload imported catalog photo (no server-side AI). */
 export async function attachCatalogProductPhoto({
   assemblyId,
+  productGroupId,
   imageBase64,
   forceReupload = false,
   onAttempt,
 } = {}) {
   const id = String(assemblyId || '').trim();
+  const gid = String(productGroupId || '').trim();
   const image = String(imageBase64 || '').trim();
-  if (!id) throw new Error('assembly_id is required.');
+  if (!id && !gid) throw new Error('assembly_id is required.');
   if (!image) throw new Error('Product photo is required.');
 
   const maxAttempts = 3;
@@ -86,6 +89,7 @@ export async function attachCatalogProductPhoto({
     try {
       return await postCatalogPhotoOnce({
         assemblyId: id,
+        productGroupId: gid,
         imageBase64: image,
         forceReupload,
       });

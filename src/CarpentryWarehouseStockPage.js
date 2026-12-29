@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import db from './dataClient';
@@ -28,6 +28,7 @@ import {
   postStoreroomUpdateMaterial,
 } from './services/carpentryCatalogApi';
 import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
+import { generateProductCreateOperationId, generateVariantClientKey } from './utils/warehouseProductGroups';
 
 function isStoreroomMaterialAssembly(assembly) {
   return assembly?.metadata?.storeroom?.is_storeroom_material === true;
@@ -72,6 +73,16 @@ export default function CarpentryWarehouseStockPage({
   const [notice, setNotice] = useState('');
   const [skuLinkHint, setSkuLinkHint] = useState('');
   const [skuLookupBusy, setSkuLookupBusy] = useState(false);
+  const [createWithVariants, setCreateWithVariants] = useState(false);
+  const createOperationIdRef = useRef('');
+  const [storeroomVariantDrafts, setStoreroomVariantDrafts] = useState(() => ([{
+    key: generateVariantClientKey(),
+    variant_name: '',
+    quantity: '0',
+    dim_length: '',
+    dim_width: '',
+    dim_height: '',
+  }]));
 
   const { options: uomOptions, defaultUom, loading: uomLoading } = useMaterialUomOptions();
 
@@ -350,13 +361,30 @@ export default function CarpentryWarehouseStockPage({
     setError('');
     try {
       const skuTrim = materialSku.trim();
+      const variantRows = createWithVariants
+        ? storeroomVariantDrafts.filter((v) => String(v.variant_name || '').trim())
+        : [];
+      if (variantRows.length && !createOperationIdRef.current) {
+        createOperationIdRef.current = generateProductCreateOperationId();
+      }
       const result = await postStoreroomCreate({
         name: materialName.trim(),
         location_id: locationId,
         quantity: createQty,
         default_uom: createUom,
         min_qty: createMinQty,
-        ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
+        ...(variantRows.length ? {
+          create_operation_id: createOperationIdRef.current,
+          variants: variantRows.map((v) => ({
+            client_key: v.key,
+            variant_name: String(v.variant_name).trim(),
+            quantity: v.quantity,
+            dim_length: v.dim_length,
+            dim_width: v.dim_width,
+            dim_height: v.dim_height,
+            default_uom: createUom,
+          })),
+        } : (skuTrim ? { family_sku: skuTrim } : { generate_sku: true })),
       });
       if (result?.linked_existing_storeroom_material) {
         setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
@@ -367,6 +395,7 @@ export default function CarpentryWarehouseStockPage({
       setCreateMinQty('');
       setCreateUom(defaultUom || '');
       setSkuLinkHint('');
+      createOperationIdRef.current = '';
       await load();
     } catch (err) {
       setError(err?.message || 'Failed to create material');
@@ -504,6 +533,14 @@ export default function CarpentryWarehouseStockPage({
       <section className="kitwe-create-form storeroom-stock-card">
         <h2 className="storeroom-stock-card__title">Create material</h2>
         <form onSubmit={submitCreate}>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+            <input
+              type="checkbox"
+              checked={createWithVariants}
+              onChange={(e) => setCreateWithVariants(e.target.checked)}
+            />
+            Product with variants
+          </label>
           <div className="kitwe-component-row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
             <input
               type="text"
@@ -515,6 +552,47 @@ export default function CarpentryWarehouseStockPage({
               autoComplete="off"
             />
           </div>
+          {createWithVariants ? (
+            <div style={{ marginBottom: 12 }}>
+              {storeroomVariantDrafts.map((row, index) => (
+                <div key={row.key} className="kitwe-component-row" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="kitwe-form-control"
+                    placeholder="Variant name"
+                    value={row.variant_name}
+                    onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, variant_name: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    className="kitwe-form-control kitwe-form-control--qty"
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="Qty"
+                    value={row.quantity}
+                    onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, quantity: e.target.value } : v
+                    )))}
+                  />
+                  <input className="kitwe-form-control" placeholder="L" value={row.dim_length} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: e.target.value } : v)))} />
+                  <input className="kitwe-form-control" placeholder="W" value={row.dim_width} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: e.target.value } : v)))} />
+                  <input className="kitwe-form-control" placeholder="H" value={row.dim_height} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: e.target.value } : v)))} />
+                </div>
+              ))}
+              <button
+                type="button"
+                className="kitwe-btn-secondary"
+                onClick={() => setStoreroomVariantDrafts((prev) => [
+                  ...prev,
+                  { key: generateVariantClientKey(), variant_name: '', quantity: '0', dim_length: '', dim_width: '', dim_height: '' },
+                ])}
+              >
+                + Add variant
+              </button>
+              <p style={{ fontSize: '0.85rem' }}>Each variant gets a 16-digit SKU. Opening qty is per variant at this storeroom (zero allowed).</p>
+            </div>
+          ) : (
           <div className="kitwe-component-row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
             <input
               type="text"
@@ -537,6 +615,7 @@ export default function CarpentryWarehouseStockPage({
               New random SKU
             </button>
           </div>
+          )}
           {skuLookupBusy ? (
             <p style={{ margin: '0 0 8px', fontSize: '0.85rem', color: 'var(--kitwe-muted)' }}>Looking up SKU…</p>
           ) : null}

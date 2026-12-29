@@ -47,6 +47,14 @@ import {
 } from '../shared/warehouseAssemblySpecs';
 import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { labelFromMaterialUomCode, slugifyMaterialUomCode } from '../shared/repoSrc/constants/carpentryUom';
+import {
+  catalogGroupMatchesSearch,
+  collapseWarehouseCatalogGroups,
+  filterCatalogGroupsByQty,
+  readVariantName,
+  showViewVariantsControl,
+} from '../shared/warehouseProductGroups';
+import { withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 
 const UNCATEGORIZED_KEY = '__uncategorized__';
 
@@ -63,17 +71,24 @@ function productCategoryName(item) {
 
 function itemScopeQty(item, locationFilterId) {
   if (locationFilterId) {
-    return Math.max(0, Math.floor(Number(item?.qty_by_location?.[locationFilterId]) || 0));
+    const n = Number(item?.qty_by_location?.[locationFilterId]);
+    return Number.isFinite(n) && n > 0 ? n : 0;
   }
   const by = item?.qty_by_location || {};
-  const sum = Object.values(by).reduce((total, n) => total + Math.max(0, Math.floor(Number(n) || 0)), 0);
-  return sum || Math.max(0, Math.floor(Number(item?.grand_qty) || 0));
+  const sum = Object.values(by).reduce((total, n) => {
+    const q = Number(n);
+    return total + (Number.isFinite(q) && q > 0 ? q : 0);
+  }, 0);
+  if (sum > 0) return sum;
+  const grand = Number(item?.grand_qty);
+  return Number.isFinite(grand) && grand > 0 ? grand : 0;
 }
 
 function formatQty(value) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return '0';
-  return String(Math.max(0, Math.floor(n)));
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  const rounded = Math.round(n * 10000) / 10000;
+  return String(rounded);
 }
 
 function qtyLineStyle(qty) {
@@ -140,6 +155,7 @@ export default function WarehouseStoreroomScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [storerooms, setStorerooms] = useState([]);
   const [materials, setMaterials] = useState([]);
+  const [groupRecords, setGroupRecords] = useState([]);
   const materialsRef = useRef([]);
   materialsRef.current = materials;
   const [search, setSearch] = useState('');
@@ -153,7 +169,7 @@ export default function WarehouseStoreroomScreen() {
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const allStoreroomsTab = !locationFilterId;
-  const qtyZeroActive = qtyZeroFilter && allStoreroomsTab;
+  const qtyZeroActive = qtyZeroFilter;
 
   const loadMaterials = useCallback(async ({ fromPull = false } = {}) => {
     const hasCached = materialsRef.current.length > 0;
@@ -166,7 +182,25 @@ export default function WarehouseStoreroomScreen() {
         fetchMaterialUomLabelMap().catch(() => ({})),
       ]);
       setStorerooms(Array.isArray(res?.storerooms) ? res.storerooms : []);
-      setMaterials(Array.isArray(res?.materials) ? res.materials : []);
+      const groupById = new Map((res?.product_groups || []).map((g) => [String(g.id), g]));
+      const list = (Array.isArray(res?.materials) ? res.materials : []).map((row) => {
+        const gid = String(row?.product_group_id || row?.metadata?.product_group_id || '').trim();
+        const rec = gid ? groupById.get(gid) : null;
+        if (!rec) return row;
+        return {
+          ...row,
+          parent_name: rec.name,
+          parent_image_url: rec.image_url,
+          metadata: {
+            ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+            product_group_id: gid,
+            parent_name: rec.name,
+            parent_image_url: rec.image_url,
+          },
+        };
+      });
+      setMaterials(list);
+      setGroupRecords(Array.isArray(res?.product_groups) ? res.product_groups : []);
       setUomByCode({
         ...uomMapFromRows(res?.uoms),
         ...liveUoms,
@@ -223,28 +257,43 @@ export default function WarehouseStoreroomScreen() {
 
   const categoryFilterActive = selectedCategoryIds.size > 0;
 
+  const allGroups = useMemo(() => collapseWarehouseCatalogGroups(materials, { groupRecords }).map((g) => {
+    const qtyByLocation = {};
+    (g.variants || []).forEach((item) => {
+      const by = item.qty_by_location || {};
+      Object.keys(by).forEach((lid) => {
+        qtyByLocation[lid] = (qtyByLocation[lid] || 0) + (Number(by[lid]) || 0);
+      });
+    });
+    return {
+      ...g,
+      items: g.variants,
+      qtyByLocation,
+      displayName: g.displayName || g.variants[0]?.name || '',
+    };
+  }), [materials, groupRecords]);
+
   const filterForLocation = useCallback((locId, qtyZero) => {
     const q = String(search || '').trim().toLowerCase();
-    return materials.filter((item) => {
-      const scopeQty = itemScopeQty(item, locId);
-      if (selectedCategoryIds.size > 0 && !selectedCategoryIds.has(productCategoryKey(item))) {
-        return false;
+    const qtyFor = (item) => itemScopeQty(item, locId);
+    return filterCatalogGroupsByQty(allGroups, { qtyFor, qtyZero }).filter((group) => {
+      if (selectedCategoryIds.size > 0) {
+        const inCat = (group.allVariants || group.items || []).some((item) => (
+          selectedCategoryIds.has(productCategoryKey(item))
+        ));
+        if (!inCat) return false;
       }
-      const matchesSearch = !q
-        || String(item.name || '').toLowerCase().includes(q)
-        || String(item.family_sku || '').toLowerCase().includes(q)
-        || String(item.uom || '').toLowerCase().includes(q)
-        || String(item.uom_label || '').toLowerCase().includes(q)
-        || String(storeroomUomLabel(item, uomByCode) || '').toLowerCase().includes(q);
-      if (!matchesSearch) return false;
-      if (qtyZero) {
-        if (scopeQty > 0) return false;
-      } else if (scopeQty <= 0 && !q) {
-        return false;
+      if (!catalogGroupMatchesSearch(group, q)
+        && !(group.allVariants || []).some((item) => (
+          String(item.uom || '').toLowerCase().includes(q)
+          || String(item.uom_label || '').toLowerCase().includes(q)
+          || String(storeroomUomLabel(item, uomByCode) || '').toLowerCase().includes(q)
+        ))) {
+        if (q) return false;
       }
       return true;
     });
-  }, [materials, search, uomByCode, selectedCategoryIds]);
+  }, [allGroups, search, uomByCode, selectedCategoryIds]);
 
   const storeroomTabIds = useMemo(
     () => ['', ...storerooms.map((room) => String(room.id))],
@@ -255,7 +304,7 @@ export default function WarehouseStoreroomScreen() {
   const filteredByTab = useMemo(() => {
     const next = {};
     storeroomTabIds.forEach((id) => {
-      next[id] = filterForLocation(id, !id && qtyZeroActive);
+      next[id] = filterForLocation(id, qtyZeroActive);
     });
     return next;
   }, [storeroomTabIds, filterForLocation, qtyZeroActive]);
@@ -272,14 +321,18 @@ export default function WarehouseStoreroomScreen() {
     });
   }, []);
 
-  const selectedMaterial = useMemo(
-    () => materials.find((m) => String(m.assembly_id || m.id) === selectedId) || null,
-    [materials, selectedId],
+  const selectedGroup = useMemo(
+    () => (filtered.find((g) => g.key === selectedId)
+      || allGroups.find((g) => g.key === selectedId)
+      || null),
+    [filtered, allGroups, selectedId],
   );
+  const selectedMaterial = selectedGroup?.items?.[0] || null;
 
-  const roomQty = useCallback((item, room) => (
-    Math.max(0, Math.floor(Number(item?.qty_by_location?.[room.id]) || 0))
-  ), []);
+  const roomQty = useCallback((item, room) => {
+    const n = Number(item?.qty_by_location?.[room.id]);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }, []);
 
   const activeStoreroom = useMemo(
     () => storerooms.find((r) => String(r.id) === String(locationFilterId)) || null,
@@ -354,9 +407,9 @@ export default function WarehouseStoreroomScreen() {
     footprintStockVolume,
   ]);
 
-  const openModal = (item) => {
-    if (photoBusyId || !item) return;
-    setSelectedId(String(item.assembly_id || item.id));
+  const openModal = (itemOrGroup) => {
+    if (photoBusyId || !itemOrGroup) return;
+    setSelectedId(String(itemOrGroup.key || itemOrGroup.assembly_id || itemOrGroup.id));
   };
 
   const closeModal = () => {
@@ -406,17 +459,27 @@ export default function WarehouseStoreroomScreen() {
     }
   };
 
-  const renderCardFor = (locId) => ({ item }) => {
-    const cardImage = resolveProductImageUrl(item?.image_url);
+  const renderCardFor = (locId) => ({ item: group }) => {
+    const item = group.items?.[0] || group;
+    const cardImage = resolveProductImageUrl(group.imageUrl || item?.image_url || item?.parent_image_url);
     const rooms = locId
       ? storerooms.filter((r) => String(r.id) === String(locId))
       : storerooms;
-    const grand = rooms.reduce((sum, room) => sum + roomQty(item, room), 0)
-      || Math.max(0, Math.floor(Number(item.grand_qty) || 0));
+    const productWithQty = {
+      ...item,
+      qty_by_location: group.qtyByLocation || item?.qty_by_location || {},
+    };
+    const grand = locId
+      ? Number(group.qtyByLocation?.[locId] || 0)
+      : (group.displayQty != null
+        ? Number(group.displayQty) || 0
+        : rooms.reduce((sum, room) => sum + roomQty(productWithQty, room), 0));
     const volumeQty = locId
-      ? (rooms[0] ? roomQty(item, rooms[0]) : 0)
+      ? (rooms[0] ? roomQty(productWithQty, rooms[0]) : 0)
       : grand;
     const uom = storeroomUomLabel(item, uomByCode);
+    const title = group.displayName || item.name;
+    const parentSku = group.isProductGroup ? '' : (item.family_sku || '');
     return (
       <View style={styles.gridCard}>
         <View style={[styles.cardPress, locId ? styles.cardPressFiltered : null]}>
@@ -424,22 +487,22 @@ export default function WarehouseStoreroomScreen() {
             <View style={styles.thumbWrap}>
               {cardImage ? (
                 <Pressable
-                  onPress={() => setPhotoPreview({ uri: cardImage, title: item.name })}
+                  onPress={() => setPhotoPreview({ uri: cardImage, title })}
                   accessibilityRole="imagebutton"
-                  accessibilityLabel={`Enlarge photo for ${item.name}`}
+                  accessibilityLabel={`Enlarge photo for ${title}`}
                 >
                   <CatalogUniformThumb uri={cardImage} />
                 </Pressable>
               ) : (
-                <Pressable onPress={() => openModal(item)}>
+                <Pressable onPress={() => openModal(group)}>
                   <CatalogUniformThumb uri={cardImage} />
                 </Pressable>
               )}
               {canPrintLabel ? (
                 <View style={styles.printFab} pointerEvents="box-none">
                   <CatalogLabelPrintIconButton
-                    onPress={() => setLabelPrintItem({
-                      name: item.name,
+                    onPress={() => setLabelPrintItem(withLabelPrintDimensionOptions({
+                      name: title,
                       sku: item.family_sku || item.sku,
                       defaultCopies: Math.max(1, grand),
                       boxLine: uom,
@@ -447,27 +510,42 @@ export default function WarehouseStoreroomScreen() {
                       dimLength: item.dim_length,
                       dimWidth: item.dim_width,
                       dimHeight: item.dim_height,
-                    })}
+                    }, group.items, (row) => itemScopeQty(row, locId)))}
                   />
                 </View>
               ) : null}
             </View>
-            <Pressable onPress={() => openModal(item)}>
+            <Pressable onPress={() => openModal(group)}>
             <ProductGridSpecLines
-              title={item.name}
-              sku={item.family_sku}
+              title={title}
+              sku={parentSku}
               assembly={item}
               stockQty={volumeQty}
-              extra={uom ? (
-                <Text style={styles.cardUom} numberOfLines={1}>{uom}</Text>
-              ) : null}
+              extra={(
+                <>
+                  {showViewVariantsControl(group) ? (
+                    <Pressable
+                      onPress={() => openModal(group)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View Variants (${group.visibleCount || group.items.length})`}
+                    >
+                      <Text style={styles.cardUom} numberOfLines={1}>
+                        {`View Variants (${group.visibleCount || group.items.length})`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {uom ? (
+                    <Text style={styles.cardUom} numberOfLines={1}>{uom}</Text>
+                  ) : null}
+                </>
+              )}
             />
             </Pressable>
           </View>
-          <Pressable onPress={() => openModal(item)}>
+          <Pressable onPress={() => openModal(group)}>
           <View style={[styles.qtyFooter, locId ? styles.qtyFooterFiltered : null]}>
             {rooms.map((room) => {
-              const qty = roomQty(item, room);
+              const qty = roomQty(productWithQty, room);
               if (locId && qty <= 0) {
                 return (
                   <Text key={room.id} style={[styles.qtyLine, qtyLineStyle(0)]} numberOfLines={1}>
@@ -525,19 +603,13 @@ export default function WarehouseStoreroomScreen() {
             style={[
               styles.qtyZeroBtn,
               qtyZeroActive && styles.filterBtnActive,
-              !allStoreroomsTab && styles.qtyZeroBtnDisabled,
             ]}
             onPress={() => {
-              if (!allStoreroomsTab) {
-                setLocationFilterId('');
-                setQtyZeroFilter(true);
-                return;
-              }
               setQtyZeroFilter((prev) => !prev);
             }}
             accessibilityRole="button"
             accessibilityState={{ selected: qtyZeroActive }}
-            accessibilityLabel="Qty 0. Works on All storerooms only."
+            accessibilityLabel={qtyZeroActive ? 'Qty 0 filter on' : 'Qty 0 filter'}
           >
             <Text style={[styles.qtyZeroBtnText, qtyZeroActive && styles.qtyZeroBtnTextActive]}>
               Qty 0
@@ -623,7 +695,7 @@ export default function WarehouseStoreroomScreen() {
               <FlatList
                 style={styles.list}
                 data={paneData}
-                keyExtractor={(item) => String(item.assembly_id || item.id)}
+                keyExtractor={(item) => String(item.key || item.assembly_id || item.id)}
                 ListHeaderComponent={paneHeader}
                 numColumns={2}
                 columnWrapperStyle={styles.gridRow}
@@ -654,21 +726,23 @@ export default function WarehouseStoreroomScreen() {
         <View style={styles.modalBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={closeModal} accessibilityLabel="Close product" />
           <View style={styles.inlayCard}>
-            <Text style={styles.modalTitle}>{selectedMaterial?.name || 'Storeroom product'}</Text>
+            <Text style={styles.modalTitle}>{selectedGroup?.displayName || selectedMaterial?.name || 'Storeroom product'}</Text>
             <Text style={styles.modalSub}>
-              Qty is per storeroom (read-only). Total is the sum across every storeroom for this SKU.
+              Qty is per storeroom (read-only). Variants keep their own SKU and quantity.
             </Text>
             {selectedMaterial ? (() => {
-              const aid = String(selectedMaterial.assembly_id || selectedMaterial.id);
-              const cardImage = resolveProductImageUrl(selectedMaterial);
-              const volumeQty = warehouseDimensionVolumeQty(
-                selectedMaterial,
-                locationFilterId
-                  ? Math.max(0, Math.floor(Number(selectedMaterial?.qty_by_location?.[locationFilterId]) || 0))
-                  : Math.max(0, Math.floor(Number(selectedMaterial.grand_qty) || 0)),
-              );
+              const rows = selectedGroup?.items?.length ? selectedGroup.items : [selectedMaterial];
               return (
                 <ScrollView style={styles.inlayScroll} keyboardShouldPersistTaps="handled">
+                  {rows.map((row) => {
+                    const aid = String(row.assembly_id || row.id);
+                    const cardImage = resolveProductImageUrl(row);
+                    const volumeQty = warehouseDimensionVolumeQty(
+                      row,
+                      itemScopeQty(row, locationFilterId),
+                    );
+                    return (
+                      <View key={aid} style={styles.inlayBlock}>
                   {canUploadPhoto ? (
                     <Pressable
                       style={styles.photoBtn}
@@ -681,16 +755,13 @@ export default function WarehouseStoreroomScreen() {
                     </Pressable>
                   ) : null}
                   <View style={styles.inlayRowTop}>
-                    {cardImage ? (
-                      <Pressable onPress={() => setPhotoPreview({ uri: cardImage, title: selectedMaterial.name })}>
-                        <CatalogUniformThumb uri={cardImage} style={styles.inlayThumb} />
-                      </Pressable>
-                    ) : (
-                      <CatalogUniformThumb uri="" style={styles.inlayThumb} />
-                    )}
+                    <Pressable onPress={() => setPhotoPreview({ uri: cardImage, title: readVariantName(row) || row.name })}>
+                      <CatalogUniformThumb uri={cardImage} style={styles.inlayThumb} />
+                    </Pressable>
                     <View style={styles.inlayInfo}>
-                      {selectedMaterial.family_sku ? (
-                        <Text style={styles.inlaySku}>{selectedMaterial.family_sku}</Text>
+                      <Text style={styles.inlaySku}>{readVariantName(row) || row.name}</Text>
+                      {row.family_sku ? (
+                        <Text style={styles.inlaySku}>{row.family_sku}</Text>
                       ) : null}
                       <Text style={styles.routeHint}>
                         {formatAssemblyDimensions(selectedMaterial) || 'Dimensions (cm) —'}
@@ -701,7 +772,7 @@ export default function WarehouseStoreroomScreen() {
                     </View>
                   </View>
                   {storerooms.map((room) => {
-                    const qty = roomQty(selectedMaterial, room);
+                    const qty = roomQty(row, room);
                     return (
                       <View key={room.id} style={styles.roomRow}>
                         <View style={styles.roomHead}>
@@ -711,9 +782,12 @@ export default function WarehouseStoreroomScreen() {
                       </View>
                     );
                   })}
-                  <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(selectedMaterial.grand_qty)]}>
-                    Total {formatQty(selectedMaterial.grand_qty)}
+                  <Text style={[styles.qtyLine, styles.qtyTotal, qtyLineStyle(itemScopeQty(row, ''))]}>
+                    Total {formatQty(itemScopeQty(row, ''))}
                   </Text>
+                      </View>
+                    );
+                  })}
                 </ScrollView>
               );
             })() : null}
@@ -1054,6 +1128,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   categoryPickerDoneText: { color: '#f8fafc', fontWeight: '700', fontSize: 15 },
+  inlayBlock: {
+    marginBottom: 16,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.border,
+  },
   closeBtn: {
     marginTop: 12,
     paddingVertical: 12,

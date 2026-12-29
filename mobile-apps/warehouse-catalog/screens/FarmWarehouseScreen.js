@@ -52,6 +52,13 @@ import {
 import ProductGridSpecLines from '../shared/ProductGridSpecLines';
 import { formatWarehouseDimensionQtyLine, withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 import {
+  catalogGroupMatchesSearch,
+  collapseWarehouseCatalogGroups,
+  filterCatalogGroupsByQty,
+  readVariantName,
+  showViewVariantsControl,
+} from '../shared/warehouseProductGroups';
+import {
   leftoverQtyForFarmProduct,
   setQtyForFarmProduct,
   shouldShowFarmWarehouseSetAwareRow,
@@ -137,33 +144,27 @@ function productCardImageUrl(item) {
   return resolveProductImageUrl(wip) || resolveProductImageUrl(catalog) || '';
 }
 
-/** One farm card per product SKU; sizes share the SKU with their own qty. */
-function floor2ProductsAsFlatCards(products) {
-  const map = new Map();
-  (products || []).forEach((item) => {
-    const id = String(item.assembly_id || item.id || '').trim();
-    if (!id) return;
-    const sku = String(item.family_sku || '').trim().toLowerCase() || `id:${id}`;
-    if (!map.has(sku)) {
-      map.set(sku, {
-        key: sku,
-        displayName: String(item.raw_name || item.name || id).trim(),
-        items: [],
-        totalFarm: 0,
-        qtyByLocation: {},
-        imageUrl: productCardImageUrl(item),
+/** One farm card per product group, shared SKU, or standalone product. */
+function floor2ProductsAsFlatCards(products, groupRecords) {
+  return collapseWarehouseCatalogGroups(products, { groupRecords }).map((g) => {
+    const qtyByLocation = {};
+    let totalFarm = 0;
+    (g.variants || []).forEach((item) => {
+      totalFarm += Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0));
+      const byLoc = item.qty_by_location && typeof item.qty_by_location === 'object' ? item.qty_by_location : {};
+      Object.keys(byLoc).forEach((lid) => {
+        qtyByLocation[lid] = (qtyByLocation[lid] || 0)
+          + Math.max(0, Math.floor(Number(byLoc[lid]) || 0));
       });
-    }
-    const group = map.get(sku);
-    group.items.push(item);
-    group.totalFarm += Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0));
-    const byLoc = item.qty_by_location && typeof item.qty_by_location === 'object' ? item.qty_by_location : {};
-    Object.keys(byLoc).forEach((lid) => {
-      group.qtyByLocation[lid] = (group.qtyByLocation[lid] || 0) + Math.max(0, Math.floor(Number(byLoc[lid]) || 0));
     });
-    if (!group.imageUrl) group.imageUrl = productCardImageUrl(item);
-  });
-  return [...map.values()].sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return {
+      ...g,
+      items: g.variants,
+      totalFarm,
+      qtyByLocation,
+      imageUrl: g.imageUrl || productCardImageUrl(g.variants[0]),
+    };
+  }).sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
 function formatQty(value) {
@@ -217,21 +218,18 @@ function mergeWarehouseSlots(apiList, farmLocationId) {
 }
 
 function farmGroupScopeQty(group, locationFilterId, warehouses, farmLocationId) {
-  const product = group.items?.[0];
-  const productWithQty = {
-    ...product,
-    qty_by_location: group.qtyByLocation || product?.qty_by_location || {},
-    farm_qty: product?.farm_qty ?? product?.quantity,
-  };
-  if (!locationFilterId) {
-    const sum = (warehouses || []).reduce(
-      (total, wh) => total + qtyForWarehouseSlot(productWithQty, wh, farmLocationId),
+  if (locationFilterId) {
+    const n = Number(group?.qtyByLocation?.[locationFilterId]);
+    if (Number.isFinite(n)) return n;
+    const hereWh = (warehouses || []).find((wh) => String(wh.id) === String(locationFilterId));
+    if (!hereWh) return 0;
+    return (group.items || []).reduce(
+      (sum, item) => sum + qtyForWarehouseSlot(item, hereWh, farmLocationId),
       0,
     );
-    return sum || Math.max(0, Math.floor(Number(group.totalFarm) || 0));
   }
-  const hereWh = (warehouses || []).find((wh) => String(wh.id) === String(locationFilterId));
-  return hereWh ? qtyForWarehouseSlot(productWithQty, hereWh, farmLocationId) : 0;
+  if (group?.displayQty != null) return Number(group.displayQty) || 0;
+  return Number(group.totalFarm) || 0;
 }
 
 function qtyForWarehouseSlot(item, wh, farmLocationId) {
@@ -239,12 +237,15 @@ function qtyForWarehouseSlot(item, wh, farmLocationId) {
     return leftoverQtyForFarmProduct(item, wh?.id);
   }
   const by = item?.qty_by_location || {};
-  const mapped = Math.max(0, Math.floor(Number(by[wh?.id]) || 0));
-  if (mapped > 0) return mapped;
-  if (isFarmWarehouseSlot(wh, farmLocationId)) {
-    return Math.max(0, Math.floor(Number(item?.farm_qty) || 0));
+  const raw = by[wh?.id];
+  if (raw != null && raw !== '') {
+    const mapped = Number(raw);
+    if (Number.isFinite(mapped)) return Math.max(0, Math.floor(mapped));
   }
-  return mapped;
+  if (isFarmWarehouseSlot(wh, farmLocationId) && item?.farm_qty != null && item.farm_qty !== '') {
+    return Math.max(0, Math.floor(Number(item.farm_qty) || 0));
+  }
+  return 0;
 }
 
 const FarmGroupListRow = memo(function FarmGroupListRow({
@@ -264,7 +265,7 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
   const cardBusy = group.items.some(
     (row) => busyId === String(row.assembly_id || row.id),
   );
-  const sku = String(product?.family_sku || '').trim();
+  const sku = group.isProductGroup ? '' : String(product?.family_sku || '').trim();
   const allRooms = Array.isArray(warehouses) && warehouses.length
     ? warehouses
     : [{ id: farmLocationId || 'farm', label: 'Farm', key: 'farm' }];
@@ -276,12 +277,14 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
     qty_by_location: group.qtyByLocation || product?.qty_by_location || {},
     farm_qty: product?.farm_qty ?? product?.quantity,
   };
-  const grandFromRooms = allRooms.reduce(
-    (sum, wh) => sum + qtyForWarehouseSlot(productWithQty, wh, farmLocationId),
-    0,
-  );
-  const grand = grandFromRooms
-    || Math.max(0, Math.floor(Number(group.totalFarm ?? product?.grand_qty ?? product?.farm_qty ?? product?.quantity) || 0));
+  const grand = locationFilterId
+    ? Number(group.qtyByLocation?.[locationFilterId] ?? 0) || 0
+    : (group.displayQty != null
+      ? Number(group.displayQty) || 0
+      : allRooms.reduce(
+        (sum, wh) => sum + qtyForWarehouseSlot(productWithQty, wh, farmLocationId),
+        0,
+      ));
   return (
     <View
       style={[
@@ -332,6 +335,17 @@ const FarmGroupListRow = memo(function FarmGroupListRow({
             )}
             extra={(
               <>
+                {showViewVariantsControl(group) ? (
+                  <Pressable
+                    onPress={() => onOpen(group)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`View Variants (${group.visibleCount || group.items.length})`}
+                  >
+                    <Text style={farmCardStyles.cardCat} numberOfLines={1}>
+                      {`View Variants (${group.visibleCount || group.items.length})`}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 {readFarmCatalogNumber(product) ? (
                   <Text style={farmCardStyles.cardCat} numberOfLines={1}>
                     {`Cat. # ${readFarmCatalogNumber(product)}`}
@@ -429,6 +443,7 @@ export default function FarmWarehouseScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [products, setProducts] = useState([]);
+  const [groupRecords, setGroupRecords] = useState([]);
   const productsRef = useRef([]);
   productsRef.current = products;
   const [search, setSearch] = useState('');
@@ -442,7 +457,7 @@ export default function FarmWarehouseScreen() {
   const [locationFilterId, setLocationFilterId] = useState('');
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
   const allWarehousesTab = !locationFilterId;
-  const qtyZeroActive = qtyZeroFilter && allWarehousesTab;
+  const qtyZeroActive = qtyZeroFilter;
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const [materialRollsView, setMaterialRollsView] = useState(false);
@@ -451,9 +466,28 @@ export default function FarmWarehouseScreen() {
 
   const applyFarmListPayload = useCallback((res) => {
     const list = Array.isArray(res?.products) ? res.products : [];
-    const filtered = list.filter((row) => row?.farm_catalog === true || row?.farm_warehouse_product === true);
+    const groupById = new Map((res?.product_groups || []).map((g) => [String(g.id), g]));
+    const filtered = list
+      .filter((row) => row?.farm_catalog === true || row?.farm_warehouse_product === true)
+      .map((row) => {
+        const gid = String(row?.metadata?.product_group_id || row?.product_group_id || '').trim();
+        const rec = gid ? groupById.get(gid) : null;
+        if (!rec) return row;
+        return {
+          ...row,
+          parent_name: rec.name,
+          parent_image_url: rec.image_url,
+          metadata: {
+            ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+            product_group_id: gid,
+            parent_name: rec.name,
+            parent_image_url: rec.image_url,
+          },
+        };
+      });
     const farmId = String(res?.farm_location_id || '').trim();
     setProducts(filtered);
+    setGroupRecords(Array.isArray(res?.product_groups) ? res.product_groups : []);
     setFarmLocationId(farmId);
     setWarehouses(mergeWarehouseSlots(res?.warehouses, farmId));
     setMaterialRollCategoryIds(Array.isArray(res?.material_roll_category_ids)
@@ -501,11 +535,7 @@ export default function FarmWarehouseScreen() {
     }, [loadProducts]),
   );
 
-  const allGroups = useMemo(() => floor2ProductsAsFlatCards(products), [products]);
-  const inlayGroup = useMemo(
-    () => allGroups.find((g) => g.key === inlayGroupKey) || null,
-    [allGroups, inlayGroupKey],
-  );
+  const allGroups = useMemo(() => floor2ProductsAsFlatCards(products, groupRecords), [products, groupRecords]);
 
   const categoryOptions = useMemo(() => {
     const counts = new Map();
@@ -548,39 +578,38 @@ export default function FarmWarehouseScreen() {
 
   const groupsForLocation = useCallback((locId, qtyZero) => {
     const q = String(deferredSearch || '').trim().toLowerCase();
-    return allGroups.filter((group) => {
-      const scopeQty = farmGroupScopeQty(group, locId, warehouses, farmLocationId);
-      const isRollGroup = group.items.some((item) => assemblyIsMaterialRoll(item, materialRollCategoryIds));
+    const qtyFor = (item) => farmGroupScopeQty({
+      items: [item],
+      qtyByLocation: item.qty_by_location || {},
+      totalFarm: Math.max(0, Math.floor(Number(item.grand_qty ?? item.farm_qty ?? item.quantity) || 0)),
+    }, locId, warehouses, farmLocationId);
+    return filterCatalogGroupsByQty(allGroups, { qtyFor, qtyZero }).filter((group) => {
+      const isRollGroup = (group.allVariants || group.items || []).some((item) => (
+        assemblyIsMaterialRoll(item, materialRollCategoryIds)
+      ));
       if (materialRollsView) {
         if (!isRollGroup) return false;
         if (mCategoryFilter) {
           const want = String(mCategoryFilter);
-          if (!group.items.some((item) => String(item.category_id || '') === want)) return false;
+          if (!(group.allVariants || group.items || []).some((item) => String(item.category_id || '') === want)) {
+            return false;
+          }
         }
       } else if (isRollGroup) {
         return false;
       }
       if (selectedCategoryIds.size > 0) {
-        const inCat = group.items.some((item) => selectedCategoryIds.has(productCategoryKey(item)));
+        const inCat = (group.allVariants || group.items || []).some((item) => (
+          selectedCategoryIds.has(productCategoryKey(item))
+        ));
         if (!inCat) return false;
       }
-      const matchesSearch = !q
-        || group.displayName.toLowerCase().includes(q)
-        || group.items.some(
-          (item) => String(item.name || '').toLowerCase().includes(q)
-            || String(item.family_sku || '').toLowerCase().includes(q),
-        );
-      if (!group.items.some((item) => shouldShowFarmWarehouseSetAwareRow(item, {
+      if (!catalogGroupMatchesSearch(group, q)) return false;
+      if (!(group.items || []).some((item) => shouldShowFarmWarehouseSetAwareRow(item, {
         leftoverQty: leftoverQtyForFarmProduct(item, locId),
         setQty: setQtyForFarmProduct(item, locId),
         searchActive: Boolean(q),
       }))) return false;
-      if (!matchesSearch) return false;
-      if (qtyZero) {
-        if (scopeQty > 0) return false;
-      } else if (scopeQty <= 0 && !q) {
-        return false;
-      }
       return true;
     });
   }, [
@@ -604,12 +633,18 @@ export default function FarmWarehouseScreen() {
     const next = {};
     farmTabIds.forEach((id) => {
       if (!mountedFarmTabs.has(id) && String(id) !== String(locationFilterId)) return;
-      next[id] = groupsForLocation(id, !id && qtyZeroActive);
+      next[id] = groupsForLocation(id, qtyZeroActive);
     });
     return next;
   }, [farmTabIds, groupsForLocation, qtyZeroActive, mountedFarmTabs, locationFilterId]);
 
   const groups = groupsByTab[locationFilterId] || groupsByTab[''] || [];
+  const inlayGroup = useMemo(
+    () => groups.find((g) => g.key === inlayGroupKey)
+      || allGroups.find((g) => g.key === inlayGroupKey)
+      || null,
+    [groups, allGroups, inlayGroupKey],
+  );
 
   const toggleCategoryFilterId = useCallback((id) => {
     setSelectedCategoryIds((prev) => {
@@ -897,19 +932,13 @@ export default function FarmWarehouseScreen() {
             style={[
               styles.qtyZeroBtn,
               qtyZeroActive && styles.filterBtnActive,
-              !allWarehousesTab && styles.qtyZeroBtnDisabled,
             ]}
             onPress={() => {
-              if (!allWarehousesTab) {
-                setLocationFilterId('');
-                setQtyZeroFilter(true);
-                return;
-              }
               setQtyZeroFilter((prev) => !prev);
             }}
             accessibilityRole="button"
             accessibilityState={{ selected: qtyZeroActive }}
-            accessibilityLabel="Qty 0. Works on All warehouses only."
+            accessibilityLabel={qtyZeroActive ? 'Qty 0 filter on' : 'Qty 0 filter'}
           >
             <Text style={[styles.qtyZeroBtnText, qtyZeroActive && styles.qtyZeroBtnTextActive]}>
               Qty 0
@@ -1096,17 +1125,13 @@ export default function FarmWarehouseScreen() {
                 return (
                   <View key={id} style={styles.inlayRow}>
                     <View style={styles.inlayRowTop}>
-                      {rowImage && !canIncreaseStock ? (
-                        <Pressable
-                          onPress={() => openPhotoPreview(rowImage, item.raw_name || item.name)}
-                          accessibilityRole="imagebutton"
-                          accessibilityLabel={`Enlarge photo for ${item.raw_name || item.name || 'product'}`}
-                        >
-                          <CatalogUniformThumb uri={rowImage} style={styles.inlayThumb} />
-                        </Pressable>
-                      ) : (
+                      <Pressable
+                        onPress={() => openPhotoPreview(rowImage, readVariantName(item) || item.raw_name || item.name)}
+                        accessibilityRole="imagebutton"
+                        accessibilityLabel={`Enlarge photo for ${item.raw_name || item.name || 'product'}`}
+                      >
                         <CatalogUniformThumb uri={rowImage} style={styles.inlayThumb} />
-                      )}
+                      </Pressable>
                       <View style={styles.inlayInfo}>
                         <Text style={styles.inlayProductName} numberOfLines={2}>
                           {item.raw_name || item.name || '—'}

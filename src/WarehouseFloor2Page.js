@@ -12,6 +12,7 @@ import {
   dimensionQtyLinesForVariants,
   groupStockRowsByProductSku,
   sumVariantQty,
+  withLabelPrintDimensionOptions,
 } from './utils/warehouseSkuDimensionVariants';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import {
@@ -131,7 +132,7 @@ export default function WarehouseFloor2Page({
     });
   }, []);
 
-  const openRowLabelPrint = useCallback((assembly, qty) => {
+  const openRowLabelPrint = useCallback((assembly, qty, variants, qtyFor) => {
     const pktList = packetsByAssembly.get(String(assembly?.id)) || [];
     const item = warehouseLabelPrintItemFromRow(assembly, qty, {
       pktList,
@@ -142,7 +143,7 @@ export default function WarehouseFloor2Page({
       return;
     }
     setError('');
-    setLabelPrintItem(item);
+    setLabelPrintItem(withLabelPrintDimensionOptions(item, variants, qtyFor));
   }, [packetsByAssembly]);
 
   const handleAssemblyImageUpdated = useCallback((assemblyId, imageUrl) => {
@@ -691,7 +692,7 @@ export default function WarehouseFloor2Page({
                         {canPrintLabels && asm ? (
                           <WarehouseLabelPrintIconButton
                             title="Print warehouse label"
-                            onClick={() => openRowLabelPrint(asm, row.quantity)}
+                            onClick={() => openRowLabelPrint(asm, row.quantity, skuVariantAsms, qtyOf)}
                           />
                         ) : null}
                         {canManage ? (

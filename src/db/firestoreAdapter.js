@@ -13,12 +13,14 @@ import {
   updateDoc,
   where,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { firestoreDb, firebaseStorage } from '../firebase';
 import { docIdForTable, docIdFromOnConflict, pickColumns, parseSelectSpec } from './docIds.js';
 import { attachRelationEmbeds } from './relationEmbeds.js';
 import { newUuid } from '../utils/uuid.js';
+import { decideOpeningInventoryWrite } from '../utils/warehouseProductGroups.js';
 
 const IN_CHUNK = 30;
 
@@ -845,4 +847,64 @@ export async function getDocById(table, id) {
   const snap = await getDoc(doc(firestoreDb, table, String(id)));
   if (!snap.exists()) return null;
   return { id: snap.id, ...snap.data() };
+}
+
+/** Atomic create: fails if the document id already exists (SKU reservation). */
+export async function createDocIfAbsent(table, id, data) {
+  const docId = String(id || '').trim();
+  if (!docId) throw new Error('Document id is required');
+  const ref = doc(firestoreDb, table, docId);
+  try {
+    await runTransaction(firestoreDb, async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists()) {
+        const err = new Error('ALREADY_EXISTS');
+        err.code = 'already-exists';
+        throw err;
+      }
+      tx.set(ref, { id: docId, ...data });
+    });
+    return { data: { id: docId, ...data }, error: null };
+  } catch (err) {
+    return fail(err?.message || String(err), err?.code || 'firestore');
+  }
+}
+
+/** Atomic opening-stock write: skip if already applied, refuse overwrite of live inventory. */
+export async function applyOpeningInventoryIfSafe({
+  assemblyId,
+  locationId,
+  quantity,
+  operationId,
+} = {}) {
+  const aid = String(assemblyId || '').trim();
+  const loc = String(locationId || '').trim();
+  if (!aid || !loc) return fail('Product and location are required', 'invalid');
+  const rowForId = { assembly_id: aid, location_id: loc };
+  const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+  const ref = doc(firestoreDb, 'warehouse_assembly_inventory', docId);
+  try {
+    const result = await runTransaction(firestoreDb, async (tx) => {
+      const snap = await tx.get(ref);
+      const existing = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+      const decision = decideOpeningInventoryWrite(existing, {
+        assemblyId: aid,
+        locationId: loc,
+        quantity,
+        operationId,
+      });
+      if (decision.action === 'skip') return { skipped: true };
+      if (decision.action === 'conflict') {
+        const err = new Error(decision.message);
+        err.code = 'opening-stock-conflict';
+        err.currentQty = decision.currentQty;
+        throw err;
+      }
+      tx.set(ref, { id: docId, ...decision.row }, { merge: true });
+      return { skipped: false, wrote: true };
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return fail(err?.message || String(err), err?.code || 'firestore');
+  }
 }

@@ -46,6 +46,7 @@ import {
   dimensionQtyLinesForVariants,
   groupStockRowsByProductSku,
   sumVariantQty,
+  withLabelPrintDimensionOptions,
 } from './utils/warehouseSkuDimensionVariants';
 import {
   getCachedProductionPortalSnapshot,
@@ -249,7 +250,7 @@ export default function FarmWarehouse1Page({
     return buildPacketsByAssembly(snap.assemblyPackets, snap.packets);
   }, []);
 
-  const openRowLabelPrint = useCallback((assembly, qty) => {
+  const openRowLabelPrint = useCallback((assembly, qty, variants, qtyFor) => {
     const pktList = packetsByAssembly.get(String(assembly?.id)) || [];
     const item = warehouseLabelPrintItemFromRow(assembly, qty, {
       pktList,
@@ -260,7 +261,7 @@ export default function FarmWarehouse1Page({
       return;
     }
     setError('');
-    setLabelPrintItem(item);
+    setLabelPrintItem(withLabelPrintDimensionOptions(item, variants, qtyFor));
   }, [packetsByAssembly]);
 
   const activeWarehouse = useMemo(() => {
@@ -1609,7 +1610,7 @@ export default function FarmWarehouse1Page({
                       {canPrintLabels && asm ? (
                         <WarehouseLabelPrintIconButton
                           title="Print warehouse label"
-                          onClick={() => openRowLabelPrint(asm, locQty)}
+                          onClick={() => openRowLabelPrint(asm, locQty, skuVariantAsms, locQtyOf)}
                         />
                       ) : null}
                     </div>

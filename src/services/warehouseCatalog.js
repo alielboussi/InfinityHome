@@ -1,4 +1,14 @@
-import db from '../dataClient';
+import defaultDb from '../dataClient';
+import {
+  applyOpeningInventoryIfSafe as defaultApplyOpeningInventoryIfSafe,
+  createDocIfAbsent as defaultCreateDocIfAbsent,
+} from '../db/firestoreAdapter';
+import {
+  getApplyOpeningInventoryIfSafe,
+  getCreateDocIfAbsent,
+  getWarehouseCatalogDb,
+  setWarehouseCatalogPersistence as setCatalogPersistenceImpl,
+} from '../utils/warehouseCatalogPersistence';
 import {
   analyzeAssemblyPacketBom,
   normalizeWarehouseColorKey,
@@ -25,7 +35,36 @@ import {
   packetUpdatesForAssemblyTargetUnits,
 } from '../utils/warehouseAssemblyProductQuantity.js';
 import { assemblyDerivesWarehouseStockFromPackets } from '../utils/warehouseAssemblyMath';
-import { generateRandomWarehouseSku16 } from '../utils/warehouseRandomSku';
+import { generateNumericWarehouseSku16, generateRandomWarehouseSku16 } from '../utils/warehouseRandomSku';
+import {
+  generateSkuReservationOwner,
+  hasExplicitStockField,
+  omitUndefinedStockKeys,
+  existingVariantBelongsToGroup,
+  reservationIsConsumable,
+  shouldWriteFarmQtyOnAssemblySave,
+} from '../utils/warehouseSkuReservation';
+import {
+  WAREHOUSE_PRODUCT_GROUPS_TABLE,
+  WAREHOUSE_SKU_RESERVATIONS_TABLE,
+  mergeProductGroupMetadata,
+  productGroupUpdatePatch,
+  reservationsSafeToRelease,
+  shouldDeleteNewParentGroup,
+  variantDefinitionKey,
+  readProductGroupId,
+  WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE,
+  canonicalVariantAssemblyId,
+  childCreateRecordId,
+  isAlreadyExistsError,
+  findProductGroupPeer,
+  authorizedCreateChildMatches,
+  openingInventoryAlreadyApplied,
+  isVariantCreationComplete,
+  stripExternalTestHooks,
+  warehouseProductGroupImageFolder,
+  warehouseVariantImageFolder,
+} from '../utils/warehouseProductGroups';
 import { normalizeWarehousePacketNameKey } from '../utils/productionItemName';
 import {
   mergeWarehouseFloor2WipFamilyImageMetadata,
@@ -55,6 +94,18 @@ import {
   warehouseAssemblyDimensionKey,
   warehouseSkuDimensionClash,
 } from '../utils/warehouseSkuDimensionVariants.js';
+import { docIdForTable } from '../db/docIds.js';
+
+let db = defaultDb;
+
+function createAbsent(table, id, data) {
+  return getCreateDocIfAbsent(defaultCreateDocIfAbsent)(table, id, data);
+}
+
+export function setWarehouseCatalogPersistence(opts = {}) {
+  setCatalogPersistenceImpl(opts);
+  db = getWarehouseCatalogDb(defaultDb);
+}
 
 const WAREHOUSE_CATALOG_CACHE_KEY = 'warehouse:catalog:v3';
 
@@ -96,19 +147,20 @@ export async function ensureWarehouseFloorInventoryZeros(assemblyId) {
   const unique = [...new Set(locIds)];
   const now = new Date().toISOString();
   for (const locationId of unique) {
-    const { data: inv } = await db
-      .from(ASSEMBLY_INVENTORY)
-      .select('quantity')
-      .eq('assembly_id', id)
-      .eq('location_id', locationId)
-      .maybeSingle();
-    if (inv) continue;
-    await db.from(ASSEMBLY_INVENTORY).upsert({
+    const docId = docIdForTable(ASSEMBLY_INVENTORY, {
+      assembly_id: id,
+      location_id: locationId,
+    });
+    const created = await createAbsent(ASSEMBLY_INVENTORY, docId, {
       assembly_id: id,
       location_id: locationId,
       quantity: 0,
       updated_at: now,
-    }, { onConflict: 'assembly_id,location_id' });
+      opening_placeholder: true,
+    });
+    if (created.error && !isAlreadyExistsError(created.error)) {
+      throw new Error(created.error.message || 'Failed to seed floor inventory');
+    }
   }
 }
 
@@ -240,6 +292,8 @@ export async function assertUniqueWarehouseSku(sku, {
   linkedPacketIds,
   farmCatalog = false,
   uniqueSkuOnly = false,
+  reservationOwner = '',
+  crossCatalogSku = false,
   dim_length,
   dim_width,
   dim_height,
@@ -274,7 +328,7 @@ export async function assertUniqueWarehouseSku(sku, {
     return meta.farm_catalog === true || meta.farm_warehouse_product === true;
   };
   const productClash = (assemblies || []).find((row) => {
-    if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
+    if (!crossCatalogSku && (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row))) return false;
     if (uniqueSkuOnly) {
       return normalizeWarehouseSkuKey(row.family_sku) === key
         && String(row.id) !== String(excludeAssemblyId || '');
@@ -322,6 +376,19 @@ export async function assertUniqueWarehouseSku(sku, {
     if (legacyClash) {
       throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
     }
+  }
+
+  const { data: reserved, error: rErr } = await db
+    .from(WAREHOUSE_SKU_RESERVATIONS_TABLE)
+    .select('id, committed_assembly_id, owner_id, reservation_owner')
+    .eq('id', familySku)
+    .maybeSingle();
+  if (rErr) throw new Error(rErr.message || 'Failed to validate SKU reservation');
+  if (reserved?.id && !reservationIsConsumable(reserved, {
+    owner: reservationOwner,
+    excludeAssemblyId,
+  })) {
+    throw new Error(`SKU already reserved ("${familySku}").`);
   }
 }
 
@@ -474,6 +541,581 @@ export async function generateUniqueWarehouseSku(options = {}) {
     }
   }
   throw new Error('Could not generate a unique SKU. Try again.');
+}
+
+async function releaseSkuReservation(sku, owner) {
+  const id = String(sku || '');
+  if (!id) return;
+  const { data, error } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE)
+    .select('committed_assembly_id, owner_id, reservation_owner')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to read SKU reservation');
+  if (!data) return;
+  if (data.committed_assembly_id) return;
+  if (!reservationIsConsumable(data, { owner })) return;
+  const { error: delErr } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).delete().eq('id', id);
+  if (delErr) throw new Error(delErr.message || 'Failed to release SKU reservation');
+}
+
+async function commitSkuReservation(sku, assemblyId, owner) {
+  const id = String(sku || '');
+  if (!id || !assemblyId) return;
+  const { data, error } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE)
+    .select('committed_assembly_id, owner_id, reservation_owner')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to read SKU reservation');
+  if (data && !reservationIsConsumable(data, { owner, excludeAssemblyId: assemblyId })) {
+    throw new Error(`SKU already reserved ("${id}").`);
+  }
+  const { error: updErr } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
+    committed_assembly_id: String(assemblyId),
+    committed_at: new Date().toISOString(),
+  }).eq('id', id);
+  if (updErr) throw new Error(updErr.message || 'Failed to commit SKU reservation');
+}
+
+/** 16-digit numeric SKU reserved atomically for new product variants. */
+export async function generateUniqueNumericWarehouseSku(options = {}) {
+  const reservationOwner = String(options.reservationOwner || '').trim();
+  if (!reservationOwner) throw new Error('SKU reservation owner is required');
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const sku = generateNumericWarehouseSku16();
+    const reserved = await createAbsent(WAREHOUSE_SKU_RESERVATIONS_TABLE, sku, {
+      sku,
+      owner_id: reservationOwner,
+      created_at: new Date().toISOString(),
+    });
+    if (reserved.error) {
+      if (String(reserved.error.message || '').includes('ALREADY_EXISTS')
+        || reserved.error.code === 'already-exists') {
+        continue;
+      }
+      throw new Error(reserved.error.message || 'Failed to reserve SKU');
+    }
+    try {
+      await assertUniqueWarehouseSku(sku, {
+        ...options,
+        uniqueSkuOnly: true,
+        crossCatalogSku: true,
+        reservationOwner,
+      });
+      return sku;
+    } catch (err) {
+      await releaseSkuReservation(sku, reservationOwner);
+      const msg = String(err?.message || '');
+      if (!msg.toLowerCase().includes('already used') && !msg.toLowerCase().includes('already reserved')) {
+        throw err;
+      }
+    }
+  }
+  throw new Error('Could not generate a unique variant SKU. Try again.');
+}
+
+export async function saveWarehouseProductGroup(payload, { id } = {}) {
+  const name = String(payload?.name || '').trim();
+  if (!name) throw new Error('Product name is required');
+  const now = new Date().toISOString();
+  if (id) {
+    const { data: existing, error: readErr } = await db
+      .from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message || 'Failed to load product');
+    if (!existing?.id) throw new Error('Product group not found');
+    const patch = productGroupUpdatePatch(existing, payload);
+    const { error } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update(patch).eq('id', id);
+    if (error) throw new Error(error.message || 'Failed to update product');
+    const { data: saved, error: savedErr } = await db
+      .from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (savedErr) throw new Error(savedErr.message || 'Failed to reload product');
+    return saved || { ...existing, ...patch, id };
+  }
+  const row = {
+    name,
+    category_id: payload?.category_id || null,
+    image_url: payload?.image_url || null,
+    description: String(payload?.description || '').trim() || null,
+    catalog_scope: String(payload?.catalog_scope || payload?.create_portal || '').trim() || null,
+    active: payload?.active !== false,
+    updated_at: now,
+    created_at: now,
+  };
+  const operationId = String(payload?.create_operation_id || '').trim();
+  if (operationId) {
+    const { data: byId } = await db
+      .from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+      .select('*')
+      .eq('id', operationId)
+      .maybeSingle();
+    if (byId?.id) return byId;
+    const { data: allGroups, error: listErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select('*');
+    if (listErr) throw new Error(listErr.message || 'Failed to load products');
+    const byOp = (allGroups || []).find((g) => String(g.create_operation_id || '') === operationId);
+    if (byOp?.id) return byOp;
+    const reservationOwner = String(payload?.reservation_owner || '').trim();
+    const created = await createAbsent(WAREHOUSE_PRODUCT_GROUPS_TABLE, operationId, {
+      ...row,
+      id: operationId,
+      create_operation_id: operationId,
+      reservation_owner: reservationOwner || undefined,
+    });
+    if (created.error) {
+      if (String(created.error.message || '').includes('ALREADY_EXISTS')
+        || created.error.code === 'already-exists') {
+        const { data: raced } = await db
+          .from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+          .select('*')
+          .eq('id', operationId)
+          .maybeSingle();
+        if (raced?.id) return raced;
+      }
+      throw new Error(created.error.message || 'Failed to create product');
+    }
+    return created.data;
+  }
+  const { data, error } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).insert(row).select('*').single();
+  if (error) throw new Error(error.message || 'Failed to create product');
+  return data;
+}
+
+async function applyDeferredOpeningStock({ assemblyId, variant, payload, operationId }) {
+  const { data: invRows, error: invErr } = await db
+    .from(ASSEMBLY_INVENTORY)
+    .select('assembly_id, location_id, quantity, opening_create_operation_id')
+    .eq('assembly_id', assemblyId);
+  if (invErr) throw new Error(invErr.message || 'Failed to load opening stock');
+  if (openingInventoryAlreadyApplied(invRows, operationId)) return;
+  const createPortal = String(payload?.create_portal || payload?.portal || '');
+  const opts = { openingCreateOperationId: operationId };
+  if (createPortal === 'warehouse-farm-1') {
+    const { data: locRows } = await db.from('locations').select('id, name, metadata');
+    const farmStockLoc = resolveFarmGroupStockLocation(locRows || [], payload?.warehouse_location_id);
+    const stockLocId = String(payload?.farm_stock_location_id || farmStockLoc?.id || '').trim();
+    if (!stockLocId) {
+      throw new Error('Farm group warehouse location is missing — stock was not stored. Run node scripts/ensureFarmWarehouseLocation.js');
+    }
+    const qty = Math.max(0, Number(variant?.farm_qty ?? variant?.stock_qty ?? variant?.quantity) || 0);
+    await setWarehouseAssemblyQuantity(assemblyId, stockLocId, qty, opts);
+    return;
+  }
+  if (createPortal === 'warehouse-floor-2') {
+    const { data: locRows } = await db.from('locations').select('id, name');
+    const floor2LocationId = resolveWarehouseFloor2Location(locRows || [])?.id
+      || payload?.warehouse_location_id;
+    if (!floor2LocationId) {
+      throw new Error('Floor 2 location is missing — stock was not stored.');
+    }
+    const qty = Math.max(0, Math.floor(Number(variant?.floor2_wip_qty ?? variant?.floor2_product_qty) || 0));
+    await setWarehouseAssemblyQuantity(assemblyId, floor2LocationId, qty, opts);
+    return;
+  }
+  const qty = Math.max(0, Math.floor(Number(variant?.floor1_qty ?? variant?.floor1_product_qty) || 0));
+  await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, qty, opts);
+}
+
+async function finishPersistedVariant({
+  assembly,
+  sku,
+  reservationOwner,
+  variant,
+  payload,
+  operationId,
+  clientKey,
+  group,
+}) {
+  await applyDeferredOpeningStock({
+    assemblyId: assembly.id,
+    variant,
+    payload,
+    operationId,
+  });
+  await commitSkuReservation(sku, assembly.id, reservationOwner);
+  const { error } = await db.from(ASSEMBLIES).update({
+    metadata: mergeProductGroupMetadata(assembly.metadata, {
+      productGroupId: group.id,
+      variantName: variant.variant_name || variant.name,
+      parentName: group.name,
+      parentImageUrl: group.image_url,
+      createOperationId: operationId,
+      clientKey,
+      openingStockApplied: true,
+      reservationCommitted: true,
+      creationComplete: true,
+    }),
+    updated_at: new Date().toISOString(),
+  }).eq('id', assembly.id);
+  if (error) throw new Error(error.message || 'Failed to mark variant complete');
+}
+
+function findPeerForVariant(peers, { clientKey, operationId, defKey, groupId }) {
+  return findProductGroupPeer(peers, {
+    clientKey,
+    operationId,
+    defKey,
+    groupId,
+  });
+}
+
+export async function saveWarehouseProductWithVariants(rawPayload) {
+  const payload = stripExternalTestHooks(rawPayload);
+  const variants = Array.isArray(payload?.variants) ? payload.variants : [];
+  if (!variants.length) throw new Error('Add at least one variant.');
+  const keys = new Set();
+  variants.forEach((v) => {
+    const key = variantDefinitionKey(v);
+    if (keys.has(key)) throw new Error('Duplicate variant in this product.');
+    keys.add(key);
+  });
+  const operationId = String(payload?.create_operation_id || '').trim();
+  let groupIdHint = String(payload?.product_group_id || '').trim();
+  if (!groupIdHint && operationId) {
+    const { data: byOp } = await db
+      .from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+      .select('*')
+      .eq('id', operationId)
+      .maybeSingle();
+    if (byOp?.id) groupIdHint = String(byOp.id);
+  }
+  const { data: allAssembliesRaw } = await db.from(ASSEMBLIES)
+    .select('id, name, family_sku, metadata, dim_length, dim_width, dim_height, image_url');
+  const allAssemblies = [...(allAssembliesRaw || [])];
+  const existingKeys = new Set();
+  const existingByDef = new Map();
+  const groupPeers = [];
+  allAssemblies.forEach((row) => {
+    const gid = readProductGroupId(row);
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    if (groupIdHint && gid === groupIdHint) groupPeers.push(row);
+    else if (operationId && String(meta.create_operation_id || '') === operationId) groupPeers.push(row);
+    if (groupIdHint && gid !== groupIdHint) return;
+    if (!groupIdHint && String(meta.create_operation_id || '') !== operationId) return;
+    const defKey = variantDefinitionKey({
+      ...row,
+      variant_name: meta.variant_name,
+    });
+    existingKeys.add(defKey);
+    existingByDef.set(defKey, row);
+  });
+  const groupPayload = {
+    ...payload,
+    reservation_owner: payload.reservation_owner,
+  };
+  if (!groupPayload.reservation_owner && operationId) {
+    groupPayload.reservation_owner = `resown_${operationId}`;
+  }
+  const group = await saveWarehouseProductGroup(groupPayload, { id: groupIdHint || undefined });
+  if (group.id && !String(group.reservation_owner || '').trim() && groupPayload.reservation_owner) {
+    await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
+      reservation_owner: groupPayload.reservation_owner,
+      updated_at: new Date().toISOString(),
+    }).eq('id', group.id);
+    group.reservation_owner = groupPayload.reservation_owner;
+  }
+  if (group.id) {
+    await Promise.all(groupPeers.filter((row) => {
+      const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      return String(meta.product_group_id || '') === String(group.id);
+    }).map((row) => db.from(ASSEMBLIES).update({
+      metadata: mergeProductGroupMetadata(row.metadata, {
+        productGroupId: group.id,
+        parentName: group.name,
+        ...(String(group.image_url || payload.image_url || '').trim()
+          ? { parentImageUrl: group.image_url || payload.image_url }
+          : {}),
+      }),
+      updated_at: new Date().toISOString(),
+    }).eq('id', row.id)));
+  }
+  const created = [];
+  const reservedSkus = [];
+  const persistedChildren = [];
+  const reservationOwner = String(group.reservation_owner || groupPayload.reservation_owner || generateSkuReservationOwner());
+  const createdGroupThisCall = !groupIdHint;
+  const isFarm = String(payload?.create_portal) === 'warehouse-farm-1';
+  const isStoreroom = String(payload?.create_portal || payload?.catalog_scope || '').includes('storeroom');
+  try {
+    for (const variant of variants) {
+      const defKey = variantDefinitionKey(variant);
+      const clientKey = String(variant.client_key || variant.key || '').trim();
+      const childDocId = operationId && clientKey ? childCreateRecordId(operationId, clientKey) : '';
+      let childOp = null;
+      if (childDocId) {
+        const { data: childRow } = await db
+          .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+          .select('*')
+          .eq('id', childDocId)
+          .maybeSingle();
+        childOp = childRow;
+      }
+      const persisted = (childOp?.assembly_id
+        ? (allAssemblies || []).find((row) => String(row.id) === String(childOp.assembly_id))
+        : null)
+        || findPeerForVariant(allAssemblies, {
+          clientKey,
+          operationId,
+          defKey,
+          groupId: group.id,
+        });
+      if (persisted?.id && !variant.id) {
+        persistedChildren.push({ id: persisted.id, sku: persisted.family_sku });
+        if (!isVariantCreationComplete(persisted)) {
+          await finishPersistedVariant({
+            assembly: persisted,
+            sku: persisted.family_sku,
+            reservationOwner,
+            variant,
+            payload,
+            operationId,
+            clientKey,
+            group,
+          });
+        }
+        created.push({ ...persisted, client_key: clientKey, family_sku: persisted.family_sku });
+        existingKeys.add(defKey);
+        continue;
+      }
+      const storeroomMeta = isStoreroom ? {
+        storeroom: {
+          is_storeroom_material: true,
+          default_uom: variant.uom || payload.uom || '',
+          image_url: variant.image_url || '',
+        },
+      } : {};
+      const mergedMeta = mergeProductGroupMetadata({
+        ...(variant.metadata && typeof variant.metadata === 'object' ? variant.metadata : {}),
+        ...storeroomMeta,
+      }, {
+        productGroupId: group.id,
+        variantName: variant.variant_name || variant.name,
+        parentName: group.name,
+        parentImageUrl: group.image_url,
+        createOperationId: operationId,
+        clientKey,
+      });
+      if (variant.id) {
+        const { data: existing, error: readErr } = await db.from(ASSEMBLIES)
+          .select('id, family_sku, metadata, name, dim_length, dim_width, dim_height, image_url')
+          .eq('id', variant.id)
+          .maybeSingle();
+        if (readErr) throw new Error(readErr.message || 'Failed to load variant');
+        if (!existing?.id) throw new Error('Variant not found');
+        if (!existingVariantBelongsToGroup(existing, group.id)) {
+          throw new Error('Variant does not belong to this product.');
+        }
+        const patch = {
+          name: String(variant.variant_name || variant.name || payload.name || existing.name || '').trim(),
+          metadata: mergeProductGroupMetadata(existing.metadata, {
+            productGroupId: group.id,
+            variantName: variant.variant_name || variant.name,
+            parentName: group.name,
+            parentImageUrl: group.image_url,
+          }),
+          updated_at: new Date().toISOString(),
+        };
+        if (variant.dim_length != null) patch.dim_length = variant.dim_length;
+        if (variant.dim_width != null) patch.dim_width = variant.dim_width;
+        if (variant.dim_height != null) patch.dim_height = variant.dim_height;
+        if (variant.image_url) patch.image_url = variant.image_url;
+        const { error: updErr } = await db.from(ASSEMBLIES).update(patch).eq('id', existing.id);
+        if (updErr) throw new Error(updErr.message || 'Failed to update variant');
+        created.push({
+          ...existing,
+          ...patch,
+          family_sku: existing.family_sku,
+          client_key: clientKey,
+        });
+        existingKeys.add(defKey);
+        continue;
+      }
+      const canonicalId = canonicalVariantAssemblyId(operationId, clientKey);
+      if (childDocId) {
+        const claimed = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, childDocId, {
+          product_group_id: group.id,
+          create_operation_id: operationId,
+          client_key: clientKey,
+          reservation_owner: reservationOwner,
+          assembly_id: canonicalId,
+        });
+        if (claimed.error) {
+          if (!isAlreadyExistsError(claimed.error)) {
+            throw new Error(claimed.error.message || 'Failed to claim variant create');
+          }
+          const { data: existingClaim, error: claimReadErr } = await db
+            .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+            .select('*')
+            .eq('id', childDocId)
+            .maybeSingle();
+          if (claimReadErr) throw new Error(claimReadErr.message || 'Failed to load variant create claim');
+          if (!existingClaim) throw new Error('Variant create claim exists but could not be loaded');
+          childOp = existingClaim;
+        } else {
+          childOp = claimed.data;
+        }
+      }
+      const claimedAssemblyId = String(childOp?.assembly_id || canonicalId || '').trim();
+      const existingById = claimedAssemblyId
+        ? (allAssemblies || []).find((row) => String(row.id) === claimedAssemblyId)
+        : null;
+      if (existingById?.id) {
+        persistedChildren.push({ id: existingById.id, sku: existingById.family_sku });
+        if (!isVariantCreationComplete(existingById)) {
+          await finishPersistedVariant({
+            assembly: existingById,
+            sku: existingById.family_sku || childOp?.sku,
+            reservationOwner,
+            variant,
+            payload,
+            operationId,
+            clientKey,
+            group,
+          });
+        }
+        created.push({ ...existingById, client_key: clientKey, family_sku: existingById.family_sku });
+        existingKeys.add(defKey);
+        continue;
+      }
+      let sku = String(childOp?.sku || '').trim();
+      if (!sku) {
+        const candidate = await generateUniqueNumericWarehouseSku({
+          farmCatalog: isFarm,
+          reservationOwner,
+        });
+        const skuLockId = childDocId ? `${childDocId}:sku` : '';
+        if (skuLockId) {
+          const skuLock = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, skuLockId, {
+            sku: candidate,
+            create_operation_id: operationId,
+            client_key: clientKey,
+            kind: 'sku_lock',
+            assembly_id: claimedAssemblyId || canonicalId,
+          });
+          if (skuLock.error) {
+            if (!isAlreadyExistsError(skuLock.error)) {
+              throw new Error(skuLock.error.message || 'Failed to claim variant SKU');
+            }
+            await releaseSkuReservation(candidate, reservationOwner);
+            const { data: lockRow } = await db
+              .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+              .select('*')
+              .eq('id', skuLockId)
+              .maybeSingle();
+            sku = String(lockRow?.sku || '').trim();
+            if (!sku) {
+              const { data: refreshed } = await db
+                .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+                .select('*')
+                .eq('id', childDocId)
+                .maybeSingle();
+              sku = String(refreshed?.sku || '').trim();
+            }
+          } else {
+            sku = candidate;
+            reservedSkus.push(sku);
+            await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+              sku,
+              assembly_id: claimedAssemblyId || canonicalId,
+              updated_at: new Date().toISOString(),
+            }).eq('id', childDocId);
+          }
+        } else {
+          sku = candidate;
+          reservedSkus.push(sku);
+        }
+        if (!sku) {
+          throw new Error('Variant creation is already in progress for this operation. Retry shortly.');
+        }
+      } else {
+        reservedSkus.push(sku);
+        const { data: reservedRow } = await db
+          .from(WAREHOUSE_SKU_RESERVATIONS_TABLE)
+          .select('id, committed_assembly_id, owner_id, reservation_owner')
+          .eq('id', sku)
+          .maybeSingle();
+        if (!reservedRow) {
+          await createAbsent(WAREHOUSE_SKU_RESERVATIONS_TABLE, sku, {
+            sku,
+            owner_id: reservationOwner,
+            created_at: new Date().toISOString(),
+          });
+        }
+      }
+      const parentPayload = omitUndefinedStockKeys({
+        ...payload,
+        variants: undefined,
+        product_group_id: undefined,
+        image_url: undefined,
+        family_sku: undefined,
+      });
+      const saved = await saveWarehouseAssembly({
+        ...parentPayload,
+        ...omitUndefinedStockKeys(variant),
+        canonical_assembly_id: claimedAssemblyId || undefined,
+        family_sku: sku,
+        unique_sku_only: true,
+        sku_reservation_owner: reservationOwner,
+        name: String(variant.variant_name || variant.name || payload.name || '').trim(),
+        image_url: variant.image_url || undefined,
+        metadata: mergedMeta,
+      }, { deferOpeningStock: true });
+      persistedChildren.push({
+        id: saved?.id,
+        sku,
+        family_sku: sku,
+      });
+      if (childDocId) {
+        await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+          assembly_id: saved.id,
+          sku,
+          updated_at: new Date().toISOString(),
+        }).eq('id', childDocId);
+      }
+      await finishPersistedVariant({
+        assembly: { ...saved, metadata: mergedMeta },
+        sku,
+        reservationOwner,
+        variant,
+        payload,
+        operationId,
+        clientKey,
+        group,
+      });
+      created.push({ ...saved, client_key: clientKey, family_sku: sku });
+      existingKeys.add(defKey);
+      allAssemblies.push({ ...saved, metadata: mergedMeta, family_sku: sku });
+    }
+  } catch (err) {
+    const { data: kids } = await db.from(ASSEMBLIES).select('id, family_sku, metadata');
+    (kids || []).forEach((row) => {
+      if (String(readProductGroupId(row)) === String(group?.id || '')) {
+        persistedChildren.push({ id: row.id, sku: row.family_sku });
+      }
+    });
+    const { data: childOps } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select('*');
+    const childSkus = (childOps || [])
+      .filter((row) => !operationId || String(row.create_operation_id || '') === operationId)
+      .map((row) => ({ sku: row.sku }));
+    const toRelease = reservationsSafeToRelease(reservedSkus, [...persistedChildren, ...childSkus]);
+    await Promise.all(toRelease.map((sku) => releaseSkuReservation(sku, reservationOwner)));
+    const queriedChildIds = (kids || [])
+      .filter((row) => String(readProductGroupId(row)) === String(group?.id || ''))
+      .map((row) => row.id);
+    if (!operationId && shouldDeleteNewParentGroup({
+      createdThisCall: createdGroupThisCall,
+      persistedChildIds: persistedChildren.map((row) => row.id),
+      queriedChildIds,
+    }) && group?.id) {
+      await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).delete().eq('id', group.id);
+    }
+    throw err;
+  }
+  invalidateWarehouseCatalogCache();
+  return { group, variants: created };
 }
 
 async function assertUniqueWarehousePacketName(name, { excludePacketId } = {}) {
@@ -789,7 +1431,8 @@ export function parseFarmStockQtyFromPayload(payload) {
   return Math.max(0, parsed);
 }
 
-export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
+export async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, deferOpeningStock = false } = {}) {
+  const payload = stripExternalTestHooks(rawPayload);
   const name = titleCaseWords(String(payload?.name || '').trim());
   const familySku = normalizeWarehouseProductSku(payload?.family_sku);
   const categoryId = payload?.category_id || null;
@@ -869,11 +1512,14 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   }
 
   const isFarmPortal = String(createPortal) === 'warehouse-farm-1';
+  const canonicalId = String(payload?.canonical_assembly_id || '').trim();
   await assertUniqueWarehouseSku(familySku, {
-    excludeAssemblyId: id,
+    excludeAssemblyId: id || canonicalId || undefined,
     linkedPacketIds: [...linkedPacketIds, ...existingLinkedPacketIds],
     excludePacketId,
     farmCatalog: isFarmPortal,
+    uniqueSkuOnly: payload?.unique_sku_only === true,
+    reservationOwner: String(payload?.sku_reservation_owner || '').trim(),
     dim_length: payload?.dim_length ?? payload?.dimLength,
     dim_width: payload?.dim_width ?? payload?.dimWidth,
     dim_height: payload?.dim_height ?? payload?.dimHeight,
@@ -953,6 +1599,12 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   if (copyImageUrl) row.image_url = copyImageUrl;
   const copyThumbUrl = String(payload?.thumbnail_url || '').trim();
   if (copyThumbUrl) row.thumbnail_url = copyThumbUrl;
+  if (payload?.metadata && typeof payload.metadata === 'object') {
+    row.metadata = {
+      ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
+      ...payload.metadata,
+    };
+  }
   const farmDimFieldProvided = (field) => (
     String(payload?.[field] ?? '').trim() !== ''
   );
@@ -988,6 +1640,52 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
   if (id) {
     const { error } = await db.from(ASSEMBLIES).update(row).eq('id', id);
     if (error) throw new Error(error.message || 'Failed to update product');
+  } else if (canonicalId) {
+    const ownership = {
+      operationId: String(payload?.metadata?.create_operation_id || payload?.create_operation_id || '').trim(),
+      clientKey: String(payload?.metadata?.client_key || payload?.client_key || '').trim(),
+      groupId: String(payload?.metadata?.product_group_id || payload?.product_group_id || '').trim(),
+      canonicalId,
+    };
+    const { data: existingCanonical, error: existingErr } = await db
+      .from(ASSEMBLIES)
+      .select('*')
+      .eq('id', canonicalId)
+      .maybeSingle();
+    if (existingErr) throw new Error(existingErr.message || 'Failed to load product');
+    if (existingCanonical?.id) {
+      if (!authorizedCreateChildMatches(existingCanonical, ownership)) {
+        throw new Error('A product already exists for this identity and does not belong to this create operation.');
+      }
+      assemblyId = existingCanonical.id;
+    } else {
+      const insertRow = {
+        ...row,
+        id: canonicalId,
+        created_at: row.updated_at,
+      };
+      const claimed = await createAbsent(ASSEMBLIES, canonicalId, insertRow);
+      if (claimed.error) {
+        if (!isAlreadyExistsError(claimed.error)) {
+          throw new Error(warehouseSkuInsertErrorMessage(claimed.error, {
+            farmCatalog: isFarmPortal,
+            floor2Match: Boolean(farmFloor2Match),
+          }));
+        }
+        const { data: raced, error: raceErr } = await db
+          .from(ASSEMBLIES)
+          .select('*')
+          .eq('id', canonicalId)
+          .maybeSingle();
+        if (raceErr) throw new Error(raceErr.message || 'Failed to load product');
+        if (!raced?.id || !authorizedCreateChildMatches(raced, ownership)) {
+          throw new Error('A product already exists for this identity and does not belong to this create operation.');
+        }
+        assemblyId = raced.id;
+      } else {
+        assemblyId = claimed.data.id;
+      }
+    }
   } else {
     const { data, error } = await db.from(ASSEMBLIES).insert({
       ...row,
@@ -1056,11 +1754,14 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
     try {
       await ensureWarehouseFloorInventoryZeros(assemblyId);
       await markAssemblyListedOnFloorsWhenZero(assemblyId);
-      const floor1Qty = Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
+      const floor1Qty = deferOpeningStock
+        ? 0
+        : Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
       if (floor1Qty > 0) {
         await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, floor1Qty);
       }
     } catch (floorSeedErr) {
+      if (payload?.unique_sku_only === true || deferOpeningStock) throw floorSeedErr;
       console.warn('[saveWarehouseAssembly] Floor inventory seed failed:', floorSeedErr?.message || floorSeedErr);
     }
   }
@@ -1084,8 +1785,7 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
       }).eq('id', assemblyId);
       if (farmMetaErr) throw new Error(farmMetaErr.message || 'Failed to tag farm catalog product');
     }
-    const shouldWriteFarmQty = !id
-      || Object.prototype.hasOwnProperty.call(payload || {}, 'farm_qty');
+    const shouldWriteFarmQty = !deferOpeningStock && shouldWriteFarmQtyOnAssemblySave(payload, !id);
     if (shouldWriteFarmQty) {
       const farmQtyWritten = parseFarmStockQtyFromPayload(payload);
       const stockLocId = String(
@@ -1117,20 +1817,9 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
         );
       }
     }
-    if (shouldWriteFarmQty) {
-      const stockLocId = String(
-        payload?.farm_stock_location_id
-        || farmLocationId
-        || '',
-      ).trim();
-      if (stockLocId) {
-        const farmQtyAgain = parseFarmStockQtyFromPayload(payload);
-        await setWarehouseAssemblyQuantity(assemblyId, stockLocId, farmQtyAgain);
-      }
-    }
   }
 
-  if (!id && !isSet && createPortal === 'warehouse-floor-2') {
+  if (!id && !isSet && createPortal === 'warehouse-floor-2' && !deferOpeningStock) {
     try {
       const { addFloor2ProductToFloor1Local, saveCarpentryProductSelection } = await import('../utils/carpentryCatalogMutations');
       await saveCarpentryProductSelection(db, assemblyId, true);
@@ -1144,17 +1833,21 @@ export async function saveWarehouseAssembly(payload, { id, excludePacketId } = {
       if (floor2LocationId) {
         await setWarehouseAssemblyQuantity(assemblyId, floor2LocationId, floor2Qty);
       }
-      const floor1Qty = Math.max(
-        0,
-        Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0),
-      );
-      await addFloor2ProductToFloor1Local(db, {
-        assemblyId,
-        productQty: floor1Qty,
-        userId: null,
-        ensureInventoryRow: true,
-      });
+      const explicitFloor1 = hasExplicitStockField(payload, 'floor1_qty')
+        || hasExplicitStockField(payload, 'floor1_product_qty');
+      const floor1Qty = explicitFloor1
+        ? Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0))
+        : 0;
+      if (explicitFloor1 || floor1Qty > 0) {
+        await addFloor2ProductToFloor1Local(db, {
+          assemblyId,
+          productQty: floor1Qty,
+          userId: null,
+          ensureInventoryRow: true,
+        });
+      }
     } catch (floor1Err) {
+      if (payload?.unique_sku_only === true) throw floor1Err;
       console.warn('[saveWarehouseAssembly] Floor 2 qty / Floor 1 catalog mirror failed:', floor1Err?.message || floor1Err);
     }
   }
@@ -1199,15 +1892,43 @@ export async function saveWarehouseFactorySetRecipeQuantities(
   invalidateWarehouseCatalogCache();
 }
 
-export async function setWarehouseAssemblyQuantity(assemblyId, locationId, quantity) {
+export async function setWarehouseAssemblyQuantity(assemblyId, locationId, quantity, options = {}) {
   const qty = Math.max(0, Number(quantity) || 0);
   if (!assemblyId || !locationId) throw new Error('Product and location are required');
-  const { error } = await db.from(ASSEMBLY_INVENTORY).upsert({
+  const openingOp = String(options.openingCreateOperationId || '').trim();
+  if (openingOp) {
+    const apply = getApplyOpeningInventoryIfSafe(defaultApplyOpeningInventoryIfSafe);
+    const result = await apply({
+      assemblyId,
+      locationId,
+      quantity: qty,
+      operationId: openingOp,
+    });
+    if (result?.error) {
+      const err = new Error(result.error.message || 'Failed to apply opening stock');
+      err.code = result.error.code;
+      throw err;
+    }
+    invalidateWarehouseCatalogCache();
+    return;
+  }
+  const { data: existing, error: readErr } = await db
+    .from(ASSEMBLY_INVENTORY)
+    .select('assembly_id, location_id, quantity, opening_create_operation_id, opening_placeholder')
+    .eq('assembly_id', assemblyId)
+    .eq('location_id', locationId)
+    .maybeSingle();
+  if (readErr) throw new Error(readErr.message || 'Failed to read finished quantity');
+  const existingOp = String(existing?.opening_create_operation_id || '').trim();
+  const row = {
     assembly_id: assemblyId,
     location_id: locationId,
     quantity: qty,
     updated_at: new Date().toISOString(),
-  }, { onConflict: 'assembly_id,location_id' });
+    opening_placeholder: false,
+    ...(existingOp ? { opening_create_operation_id: existingOp } : {}),
+  };
+  const { error } = await db.from(ASSEMBLY_INVENTORY).upsert(row, { onConflict: 'assembly_id,location_id' });
   if (error) throw new Error(error.message || 'Failed to update finished quantity');
   invalidateWarehouseCatalogCache();
 }
@@ -1544,7 +2265,7 @@ export async function setWarehousePacketQuantity(packetId, locationId, quantity)
 const WAREHOUSE_IMAGE_BUCKET = 'productimages';
 
 function warehouseAssemblyImageFolder(assemblyId) {
-  return `warehouse-assemblies/${String(assemblyId)}`;
+  return warehouseVariantImageFolder(assemblyId);
 }
 
 async function purgeWarehouseAssemblyImages(assemblyId) {
@@ -1558,6 +2279,43 @@ async function purgeWarehouseAssemblyImages(assemblyId) {
   } catch (err) {
     console.warn('Failed to purge warehouse assembly images', err);
   }
+}
+
+/** Parent card photo only — never writes warehouse_assemblies.image_url. */
+export async function uploadWarehouseProductGroupImage(groupId, file) {
+  const id = String(groupId || '').trim();
+  if (!id) throw new Error('Product group is required');
+  if (!file) throw new Error('No image file selected');
+  const folderPath = warehouseProductGroupImageFolder(id);
+  const fallbackExt = 'jpg';
+  const rawExt = (file.name || '').split('.').pop();
+  const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, '').toLowerCase() || fallbackExt;
+  const filePath = `${folderPath}/main-${Date.now()}.${ext}`;
+  const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
+  const { error: uploadError } = await bucket.upload(filePath, file, { upsert: true });
+  if (uploadError) throw new Error(uploadError.message || 'Image upload failed');
+  const { data: publicUrlData } = bucket.getPublicUrl(filePath);
+  const publicUrl = publicUrlData?.publicUrl;
+  if (!publicUrl) throw new Error('Failed to get public URL for image.');
+  const now = new Date().toISOString();
+  const { error: updErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
+    image_url: publicUrl,
+    updated_at: now,
+  }).eq('id', id);
+  if (updErr) throw new Error(updErr.message || 'Failed to save parent photo');
+  const { data: peers } = await db.from(ASSEMBLIES).select('id, metadata');
+  await Promise.all((peers || []).filter((row) => {
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    return String(meta.product_group_id || '') === id;
+  }).map((row) => db.from(ASSEMBLIES).update({
+    metadata: mergeProductGroupMetadata(row.metadata, {
+      productGroupId: id,
+      parentImageUrl: publicUrl,
+    }),
+    updated_at: now,
+  }).eq('id', row.id)));
+  invalidateWarehouseCatalogCache();
+  return publicUrl;
 }
 
 /** Upload product photo; stored on warehouse_assemblies.image_url (syncs to mobile catalog). */

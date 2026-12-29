@@ -33,6 +33,7 @@ export default function WarehouseCatalogCreateActions({
     const whKey = String(warehouseKey || '').trim().toLowerCase();
     if (whKey && whKey !== 'all') params.set('warehouse', whKey);
     if (kind === 'set') params.set('kind', 'set');
+    if (kind === 'variants') params.set('kind', 'variants');
     const q = params.toString();
     return `/warehouse-products/new${q ? `?${q}` : ''}`;
   };
@@ -60,6 +61,14 @@ export default function WarehouseCatalogCreateActions({
           <FaPlus aria-hidden />
           <span>Add</span>
         </button>
+        <button
+          type="button"
+          className="warehouse-catalog-action-btn warehouse-catalog-add-product-btn"
+          onClick={() => navigate(newProductUrl('variants'))}
+        >
+          <FaPlus aria-hidden />
+          <span>Variants</span>
+        </button>
       </div>
     );
   }
@@ -86,6 +95,16 @@ export default function WarehouseCatalogCreateActions({
         >
           <FaPlus aria-hidden />
           <span>Product</span>
+        </button>
+      ) : null}
+      {canAddProduct ? (
+        <button
+          type="button"
+          className="warehouse-catalog-action-btn"
+          onClick={() => navigate(newProductUrl('variants'))}
+        >
+          <FaPlus aria-hidden />
+          <span>Product with Variants</span>
         </button>
       ) : null}
       {canAddProduct && !productOnly ? (

@@ -2,6 +2,14 @@ import { formatAssemblyDimensions } from './warehouseAssemblySpecs.js';
 import { isWarehouseSetAssembly } from './warehouseCatalogHierarchy.js';
 import { normalizeWarehouseProductSku, normalizeWarehouseSkuKey } from './warehouseScanResolver.js';
 
+function readProductGroupIdLocal(row) {
+  if (!row) return '';
+  const direct = String(row.product_group_id || '').trim();
+  if (direct) return direct;
+  const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  return String(meta.product_group_id || '').trim();
+}
+
 /** Stable key for L×W×H so the same SKU may exist once per size. */
 export function warehouseAssemblyDimensionKey(assembly) {
   const n = (v) => {
@@ -62,6 +70,19 @@ export function collapseWarehouseAssembliesBySku(assemblies, { keepSeparate } = 
         key: `set:${assembly.id}`,
         assembly,
         variants: [assembly],
+      });
+      return;
+    }
+    const groupId = readProductGroupIdLocal(assembly);
+    if (groupId) {
+      const gKey = `group:${groupId}`;
+      if (seen.has(gKey)) return;
+      seen.add(gKey);
+      const variants = list.filter((row) => readProductGroupIdLocal(row) === groupId && !isWarehouseSetAssembly(row));
+      out.push({
+        key: gKey,
+        assembly,
+        variants: variants.length ? variants : [assembly],
       });
       return;
     }
@@ -158,6 +179,8 @@ export function warehouseLabelPrintDimensionOptions(variants, qtyFor) {
       dimHeight: assembly.dim_height,
       dimensionsDisplay: formatAssemblyDimensions(assembly) || '—',
       stockQty,
+      sku: assembly.family_sku || assembly.sku || '',
+      name: assembly.variant_name || assembly.name || '',
     };
   });
 }
@@ -170,6 +193,8 @@ export function withLabelPrintDimensionOptions(item, variants, qtyFor) {
   return {
     ...item,
     dimensionOptions,
+    sku: first.sku || item.sku,
+    name: first.name || item.name,
     dimLength: first.dimLength,
     dimWidth: first.dimWidth,
     dimHeight: first.dimHeight,

@@ -1159,6 +1159,9 @@ export async function catalogFarmList(sb) {
     products.push(product);
   }
   const factoryLoc = (locFresh || []).find((r) => String(r.id) === WAREHOUSE_FACTORY_LOCATION_ID);
+  const { data: productGroups } = await sb
+    .from('warehouse_product_groups')
+    .select('id, name, image_url, category_id, active, description');
   return {
     products,
     farm_location_id: farmId,
@@ -1166,6 +1169,7 @@ export async function catalogFarmList(sb) {
     warehouses,
     set_component_ids: [...farmSetMaps.setComponentIds],
     material_roll_category_ids: readMaterialRollCategoryIds(factoryLoc),
+    product_groups: productGroups || [],
   };
 }
 

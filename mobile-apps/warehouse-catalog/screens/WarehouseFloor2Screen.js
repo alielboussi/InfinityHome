@@ -38,7 +38,7 @@ import {
   formatAssemblyVolumeLine,
   warehouseDimensionVolumeQty,
 } from '../shared/warehouseAssemblySpecs';
-import { formatWarehouseDimensionQtyLine } from '../shared/warehouseSkuDimensionVariants';
+import { formatWarehouseDimensionQtyLine, withLabelPrintDimensionOptions } from '../shared/warehouseSkuDimensionVariants';
 import { theme } from '../shared/theme';
 import CatalogUniformThumb from '../shared/CatalogUniformThumb';
 import ProductionProductListRow, { productionProductRowPressableStyle } from '../shared/components/ProductionProductListRow';
@@ -280,7 +280,7 @@ export default function WarehouseFloor2Screen() {
     const labelSku = String(product?.family_sku || '').trim();
     if (!labelName || !labelSku) return;
     const dimensionsDisplay = formatAssemblyDimensions(product);
-    setLabelPrintItem({
+    setLabelPrintItem(withLabelPrintDimensionOptions({
       name: labelName,
       sku: labelSku,
       defaultCopies: Math.max(1, floor2Qty(product)),
@@ -289,7 +289,7 @@ export default function WarehouseFloor2Screen() {
       dimHeight: product?.dim_height,
       dimensionsDisplay,
       photoFloor: 'floor2',
-    });
+    }, group?.items, floor2Qty));
   }, []);
 
   const removeFloor2Photo = async (assemblyId) => {

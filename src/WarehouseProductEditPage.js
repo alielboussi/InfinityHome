@@ -12,10 +12,12 @@ import {
   generateUniqueWarehouseSku,
   patchWarehouseAssemblyFields,
   saveWarehouseAssembly,
+  saveWarehouseProductWithVariants,
   setWarehouseAssemblyQuantity,
   setWarehousePacketQuantity,
   uploadWarehouseFloor2WipImage,
   uploadWarehouseAssemblyImage,
+  uploadWarehouseProductGroupImage,
   WAREHOUSE_INVENTORY_MODE,
 } from './services/warehouseCatalog';
 import {
@@ -28,6 +30,13 @@ import {
 } from './utils/warehouseAssemblyPacketPool';
 import { isWarehouseProductAssembly, isWarehouseSetAssembly } from './utils/warehouseCatalogHierarchy';
 import { warehouseAssemblyDimensionKey } from './utils/warehouseSkuDimensionVariants';
+import {
+  generateProductCreateOperationId,
+  generateVariantClientKey,
+  readParentProductName,
+  readProductGroupId,
+  readVariantName,
+} from './utils/warehouseProductGroups';
 import {
   listAccessorySubcategories,
   readProductAccessorySubcategoryIds,
@@ -168,6 +177,9 @@ export default function WarehouseProductEditPage() {
           : '/warehouse-products')));
   const allowSetCreate = warehouseCatalogAllowsSetCreate(createPortal);
   const newKind = allowSetCreate && searchParams.get('kind') === 'set' ? 'set' : 'product';
+  const isVariantsForm = searchParams.get('kind') === 'variants';
+  const [productGroupId, setProductGroupId] = useState('');
+  const isGroupedForm = isVariantsForm || Boolean(productGroupId);
   const canManage = useMemo(() => canManageCatalog(getCurrentUser()), []);
   const { grant, loading: grantLoading } = useAuthProfileMobileGrant();
   const canAddProduct = canManage || isWarehouseCatalogAddProductAllowed(grant)
@@ -197,6 +209,17 @@ export default function WarehouseProductEditPage() {
   const [packetInventory, setPacketInventory] = useState([]);
   const [assemblyInventory, setAssemblyInventory] = useState([]);
   const [warehouseBoxModal, setWarehouseBoxModal] = useState(null);
+  const [parentPhotoFile, setParentPhotoFile] = useState(null);
+  const createOperationIdRef = useRef('');
+  const [variantDrafts, setVariantDrafts] = useState(() => ([{
+    key: generateVariantClientKey(),
+    variant_name: '',
+    dim_length: '',
+    dim_width: '',
+    dim_height: '',
+    farm_qty: '0',
+    photoFile: null,
+  }]));
   const [warehouseBoxModalSaving, setWarehouseBoxModalSaving] = useState(false);
   const [productForm, setProductForm] = useState(emptyProductForm);
   const [sizeRows, setSizeRows] = useState(() => [emptySizeRow('primary')]);
@@ -333,8 +356,27 @@ export default function WarehouseProductEditPage() {
           const farmQtyOnHand = farmInvRow != null
             ? Math.max(0, Math.floor(Number(farmInvRow.quantity) || 0))
             : 0;
+          const loadedGroupId = readProductGroupId(row);
+          setProductGroupId(loadedGroupId);
+          if (loadedGroupId) {
+            const peers = (data.assemblies || []).filter((a) => readProductGroupId(a) === loadedGroupId);
+            const locForQty = (isFarmPortal && farmStockLocId)
+              ? farmStockLocId
+              : String(data.warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID);
+            setVariantDrafts((peers.length ? peers : [row]).map((a) => ({
+              key: String(a.id),
+              assemblyId: String(a.id),
+              family_sku: a.family_sku || '',
+              variant_name: readVariantName(a) || a.name || '',
+              dim_length: dimFieldValue(a.dim_length),
+              dim_width: dimFieldValue(a.dim_width),
+              dim_height: dimFieldValue(a.dim_height),
+              farm_qty: String(inventoryQtyAt(data.assemblyInventory, a.id, locForQty)),
+              photoFile: null,
+            })));
+          }
           setProductForm({
-            name: row.name || '',
+            name: (loadedGroupId ? readParentProductName(row) : '') || row.name || '',
             turkish_name: String(row.turkish_name || '').trim()
               || getRememberedLabelNameSync(
                 row.family_sku,
@@ -821,6 +863,67 @@ export default function WarehouseProductEditPage() {
           return next;
         });
         setNewCategoryName('');
+      }
+      if (isGroupedForm) {
+        const cleaned = (variantDrafts || []).filter((v) => String(v.variant_name || '').trim());
+        if (!cleaned.length) {
+          setError('Add at least one variant with a name.');
+          setSaving(false);
+          saveInFlightRef.current = false;
+          return;
+        }
+        if (!createOperationIdRef.current) {
+          createOperationIdRef.current = generateProductCreateOperationId();
+        }
+        const { group, variants: savedVariants } = await saveWarehouseProductWithVariants({
+          name: productForm.name,
+          product_group_id: productGroupId || undefined,
+          create_operation_id: createOperationIdRef.current,
+          ...(productForm.image_url ? { image_url: productForm.image_url } : {}),
+          ...(productForm.description != null && String(productForm.description).trim() !== ''
+            ? { description: productForm.description }
+            : {}),
+          category_id: resolvedCategoryId || productForm.category_id || null,
+          create_portal: createPortal,
+          catalog_scope: createPortal,
+          inventory_mode: WAREHOUSE_INVENTORY_MODE.FINISHED,
+          warehouse_location_id: warehouseLocationId,
+          variants: cleaned.map((v) => ({
+            client_key: v.key,
+            ...(v.assemblyId ? { id: v.assemblyId, family_sku: v.family_sku } : {}),
+            variant_name: String(v.variant_name).trim(),
+            name: `${productForm.name} ${String(v.variant_name).trim()}`.trim(),
+            dim_length: v.dim_length,
+            dim_width: v.dim_width,
+            dim_height: v.dim_height,
+            ...(!v.assemblyId ? (
+              isFarmPortal
+                ? { farm_qty: v.farm_qty }
+                : (createPortal === 'warehouse-floor-2'
+                  ? { floor2_wip_qty: v.farm_qty }
+                  : { floor1_qty: v.farm_qty })
+            ) : {}),
+            inventory_mode: WAREHOUSE_INVENTORY_MODE.FINISHED,
+            create_portal: createPortal,
+            warehouse_location_id: warehouseLocationId,
+            category_id: resolvedCategoryId || productForm.category_id || null,
+          })),
+        });
+        if (parentPhotoFile && group?.id) {
+          await uploadWarehouseProductGroupImage(group.id, parentPhotoFile);
+        }
+        const savedByKey = new Map(
+          (savedVariants || []).map((row) => [String(row.client_key || '').trim(), row]),
+        );
+        for (let i = 0; i < cleaned.length; i += 1) {
+          const file = cleaned[i].photoFile;
+          const aid = savedByKey.get(String(cleaned[i].key || '').trim())?.id;
+          if (file && aid) await uploadWarehouseAssemblyImage(aid, file);
+        }
+        setSaving(false);
+        saveInFlightRef.current = false;
+        navigate(returnPath);
+        return group;
       }
       const normalizedSku = normalizeWarehouseProductSku(productForm.family_sku);
       if (!normalizedSku) {
@@ -1356,11 +1459,98 @@ export default function WarehouseProductEditPage() {
             </div>
             ) : null}
           </div>
+          {isGroupedForm ? (
+            <div className="warehouse-field warehouse-field--span-full">
+              <label>Variants</label>
+              {(variantDrafts || []).map((row, index) => (
+                <div key={row.key} className="warehouse-size-row" style={{ marginBottom: 8 }}>
+                  {row.family_sku ? (
+                    <span className="warehouse-field-hint" style={{ fontFamily: 'monospace' }}>{row.family_sku}</span>
+                  ) : null}
+                  <input
+                    placeholder="Variant name"
+                    value={row.variant_name}
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, variant_name: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    placeholder="L cm"
+                    value={row.dim_length}
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, dim_length: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    placeholder="W cm"
+                    value={row.dim_width}
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, dim_width: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    placeholder="H cm"
+                    value={row.dim_height}
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, dim_height: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    placeholder="Qty"
+                    value={row.farm_qty}
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, farm_qty: e.target.value } : v
+                    )))}
+                  />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, photoFile: e.target.files?.[0] || null } : v
+                    )))}
+                  />
+                  <button
+                    type="button"
+                    className="warehouse-card-btn"
+                    onClick={() => setVariantDrafts((prev) => prev.filter((_, i) => i !== index))}
+                    disabled={variantDrafts.length < 2}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="warehouse-card-btn"
+                onClick={() => setVariantDrafts((prev) => [
+                  ...prev,
+                  {
+                    key: generateVariantClientKey(),
+                    variant_name: '',
+                    dim_length: '',
+                    dim_width: '',
+                    dim_height: '',
+                    farm_qty: '0',
+                  },
+                ])}
+              >
+                + Add Variant
+              </button>
+              <p className="warehouse-field-hint">Each variant gets a 16-digit SKU. The parent has no SKU or stock.</p>
+              <label>Parent photo</label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setParentPhotoFile(e.target.files?.[0] || null)}
+              />
+            </div>
+          ) : null}
+          {!isGroupedForm ? (
           <div className="warehouse-field">
             <label htmlFor="wh-product-sku">SKU</label>
             <input
               id="wh-product-sku"
-              required
+              required={!isGroupedForm}
               placeholder="e.g. 22VEM3300COCZ"
               value={productForm.family_sku}
               onChange={(e) => setProductForm((f) => ({ ...f, family_sku: e.target.value.toUpperCase() }))}
@@ -1418,6 +1608,7 @@ export default function WarehouseProductEditPage() {
               </p>
             ) : null}
           </div>
+          ) : null}
           {!isSetForm ? (
             <div className="warehouse-field">
               <label htmlFor="wh-pallet-location">Pallet #</label>

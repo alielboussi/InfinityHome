@@ -22,18 +22,29 @@ export default function CatalogLabelPrintModal({
   item,
   onClose,
 }) {
-  const name = String(item?.name || '').trim();
-  const sku = String(item?.sku || '').trim();
   const color = String(item?.color || '').trim();
   const boxLine = String(item?.boxLine || item?.box_line || '').trim();
   const boxRowKind = String(item?.boxRowKind || item?.box_row_kind || '').trim();
   const catalogNumber = String(item?.catalogNumber || item?.catalog_number || '').trim();
   const boxUnitsPerCarton = Math.max(0, Math.floor(Number(item?.boxUnitsPerCarton) || 0));
   const photoFloor = String(item?.photoFloor || item?.photo_floor || 'floor1').trim() || 'floor1';
-  const dimLength = item?.dimLength ?? item?.dim_length ?? '';
-  const dimWidth = item?.dimWidth ?? item?.dim_width ?? '';
-  const dimHeight = item?.dimHeight ?? item?.dim_height ?? '';
-  const dimensionsDisplay = String(item?.dimensionsDisplay || '').trim();
+  const dimensionOptions = Array.isArray(item?.dimensionOptions) ? item.dimensionOptions : [];
+  const [dimId, setDimId] = useState('');
+  const selectedDim = dimensionOptions.find((row) => String(row.id) === String(dimId)) || null;
+  const name = String(selectedDim?.name || item?.name || '').trim();
+  const sku = String(selectedDim?.sku || item?.sku || '').trim();
+  const dimLength = selectedDim
+    ? selectedDim.dimLength
+    : (item?.dimLength ?? item?.dim_length ?? '');
+  const dimWidth = selectedDim
+    ? selectedDim.dimWidth
+    : (item?.dimWidth ?? item?.dim_width ?? '');
+  const dimHeight = selectedDim
+    ? selectedDim.dimHeight
+    : (item?.dimHeight ?? item?.dim_height ?? '');
+  const dimensionsDisplay = String(
+    selectedDim?.dimensionsDisplay || item?.dimensionsDisplay || '',
+  ).trim();
   const [copies, setCopies] = useState(1);
   const [copiesInput, setCopiesInput] = useState('1');
   const [busy, setBusy] = useState(false);
@@ -44,9 +55,14 @@ export default function CatalogLabelPrintModal({
   const [labelCopies, setLabelCopies] = useState(1);
   const [printWarning, setPrintWarning] = useState('');
 
+  const copiesFromStock = (raw) => Math.max(1, Math.floor(Number(raw) || 0));
+
   useEffect(() => {
     if (!visible) return;
-    const n = Math.max(1, Math.floor(Number(item?.defaultCopies) || 1));
+    const opts = Array.isArray(item?.dimensionOptions) ? item.dimensionOptions : [];
+    const initial = opts[0] || null;
+    setDimId(initial?.id ? String(initial.id) : '');
+    const n = copiesFromStock(initial ? initial.stockQty : item?.defaultCopies);
     setCopies(n);
     setCopiesInput(String(n));
     setError('');
@@ -148,7 +164,33 @@ export default function CatalogLabelPrintModal({
             {color ? (
               <Text style={styles.colorLine}>Color: {color}</Text>
             ) : null}
-            {dimensionsDisplay ? (
+            {dimensionOptions.length > 1 ? (
+              <View style={styles.dimBlock}>
+                <Text style={styles.qtyLabel}>Dimension</Text>
+                {dimensionOptions.map((row) => {
+                  const on = String(row.id) === String(dimId);
+                  return (
+                    <Pressable
+                      key={row.id}
+                      style={[styles.dimOption, on && styles.dimOptionOn]}
+                      onPress={() => {
+                        setDimId(String(row.id));
+                        const n = copiesFromStock(row.stockQty);
+                        setCopies(n);
+                        setCopiesInput(String(n));
+                      }}
+                    >
+                      <Text style={[styles.dimOptionText, on && styles.dimOptionTextOn]}>
+                        {row.dimensionsDisplay} — on hand {row.stockQty}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Text style={styles.stockHint}>
+                  Copies filled from on-hand qty. Change if you need a different print count.
+                </Text>
+              </View>
+            ) : dimensionsDisplay ? (
               <Text style={styles.colorLine}>Dimensions: {dimensionsDisplay}</Text>
             ) : null}
 
@@ -287,6 +329,22 @@ const styles = StyleSheet.create({
   name: { fontSize: 15, fontWeight: '600', color: theme.text, marginBottom: 4 },
   sku: { fontSize: 13, color: theme.textMuted, fontFamily: 'monospace', marginBottom: 14 },
   colorLine: { fontSize: 13, color: theme.text, marginBottom: 10 },
+  dimBlock: { marginBottom: 12, gap: 6 },
+  dimOption: {
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    backgroundColor: theme.bg,
+  },
+  dimOptionOn: {
+    borderColor: theme.primary,
+    backgroundColor: 'rgba(56,189,248,0.12)',
+  },
+  dimOptionText: { fontSize: 13, color: theme.text },
+  dimOptionTextOn: { fontWeight: '700' },
+  stockHint: { fontSize: 12, color: theme.textMuted, marginTop: 4 },
   qtyRow: {
     flexDirection: 'row',
     alignItems: 'center',

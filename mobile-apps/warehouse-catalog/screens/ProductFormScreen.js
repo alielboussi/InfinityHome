@@ -57,6 +57,10 @@ import { isMattressCatalogProductName } from '../vendor/repoSrc/utils/isMattress
 import { resolveWarehouseCategoryNameFromList } from '../shared/warehouseCategoryLookup';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import { isWarehouseCatalogAddProductAllowed } from '../shared/mobileAccessManifest';
+import {
+  generateProductCreateOperationId,
+  generateVariantClientKey,
+} from '../shared/warehouseProductGroups';
 
 const INVENTORY_FINISHED = 'finished';
 const INVENTORY_PACKETS = 'packets';
@@ -95,6 +99,18 @@ export default function ProductFormScreen({ route, navigation }) {
   const [finishedQtyValue, setFinishedQtyValue] = useState('0');
   const [finishedQtySaving, setFinishedQtySaving] = useState(false);
   const [productPhoto, setProductPhoto] = useState(null);
+  const [createKind, setCreateKind] = useState('simple');
+  const [parentPhoto, setParentPhoto] = useState(null);
+  const createOperationIdRef = useRef('');
+  const [variantRows, setVariantRows] = useState(() => ([{
+    key: generateVariantClientKey(),
+    variant_name: '',
+    photo: null,
+    farm_qty: '0',
+    dim_length: '',
+    dim_width: '',
+    dim_height: '',
+  }]));
   const productPhotoRef = useRef(null);
   productPhotoRef.current = productPhoto;
   const [farmFloor2SkuHint, setFarmFloor2SkuHint] = useState('');
@@ -145,6 +161,7 @@ export default function ProductFormScreen({ route, navigation }) {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
   const creatingNewProduct = !bomEditMode && !existing;
+  const isVariantsCreate = createKind === 'variants' && creatingNewProduct;
 
   useFocusEffect(
     useCallback(() => {
@@ -488,6 +505,88 @@ export default function ProductFormScreen({ route, navigation }) {
       );
       return;
     }
+    if (isVariantsCreate) {
+      const cleaned = variantRows.filter((v) => String(v.variant_name || '').trim());
+      if (!cleaned.length) {
+        setError('Add at least one variant with a name.');
+        return;
+      }
+      if (!String(name || '').trim()) {
+        setError('Parent product name is required.');
+        return;
+      }
+      setBusy(true);
+      setError('');
+      try {
+        const portal = isFarmPortal
+          ? 'warehouse-farm-1'
+          : String(route.params?.createPortal || route.params?.create_portal || 'warehouse-products');
+        const qtyFieldsForPortal = (rawQty) => {
+          if (portal === 'warehouse-farm-1') return { farm_qty: rawQty };
+          if (portal === 'warehouse-floor-2') return { floor2_wip_qty: rawQty };
+          return { floor1_qty: rawQty };
+        };
+        if (!createOperationIdRef.current) {
+          createOperationIdRef.current = generateProductCreateOperationId();
+        }
+        const payload = {
+          name: name.trim(),
+          create_operation_id: createOperationIdRef.current,
+          create_portal: portal,
+          catalog_scope: portal,
+          inventory_mode: INVENTORY_FINISHED,
+          warehouse_location_id: warehouseLocationId,
+          category_id: categoryId || null,
+          variants: cleaned.map((v) => ({
+            client_key: v.key,
+            variant_name: String(v.variant_name).trim(),
+            name: `${name.trim()} ${String(v.variant_name).trim()}`.trim(),
+            dim_length: v.dim_length,
+            dim_width: v.dim_width,
+            dim_height: v.dim_height,
+            ...qtyFieldsForPortal(v.farm_qty),
+            inventory_mode: INVENTORY_FINISHED,
+            create_portal: portal,
+            warehouse_location_id: warehouseLocationId,
+            category_id: categoryId || null,
+          })),
+        };
+        const saveResult = await warehouseMobileRequest('catalog-product-group-create', payload);
+        const savedVariants = saveResult?.variants || [];
+        const groupId = saveResult?.group?.id || saveResult?.product_group_id || '';
+        if (parentPhoto?.uri && groupId) {
+          try {
+            const imageBase64 = await prepareCatalogPhotoForUpload(parentPhoto);
+            await attachCatalogProductPhoto({ productGroupId: groupId, imageBase64 });
+          } catch {
+            /* parent photo optional */
+          }
+        }
+        const savedByKey = new Map(
+          savedVariants.map((row) => [String(row.client_key || '').trim(), row]),
+        );
+        for (let i = 0; i < cleaned.length; i += 1) {
+          const photo = cleaned[i].photo;
+          const aid = (savedByKey.get(String(cleaned[i].key || '').trim()) || {}).id;
+          if (photo?.uri && aid) {
+            try {
+              const imageBase64 = await prepareCatalogPhotoForUpload(photo);
+              await attachCatalogProductPhoto({ assemblyId: aid, imageBase64 });
+            } catch {
+              /* variant photo optional */
+            }
+          }
+        }
+        refreshGlobalCatalog({ force: true, background: true }).catch(() => {});
+        setNotice('Product with variants saved.');
+        returnToCatalogListScreen(navigation);
+      } catch (err) {
+        setError(formatWarehouseMobileApiError(err) || 'Failed to save variants.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const normalizedSku = normalizeWarehouseProductSku(familySku);
     if (!normalizedSku) {
       setError('Product SKU is required.');
@@ -722,6 +821,82 @@ export default function ProductFormScreen({ route, navigation }) {
         />
       ) : null}
       {!existing && !bomEditMode ? (
+        <View style={styles.rowSwitch}>
+          <Text style={styles.label}>Product with variants</Text>
+          <Switch
+            value={isVariantsCreate}
+            onValueChange={(on) => {
+              setCreateKind(on ? 'variants' : 'simple');
+              if (on) setFinishedOnly(true);
+            }}
+          />
+        </View>
+      ) : null}
+      {isVariantsCreate ? (
+        <>
+          <Text style={styles.hint}>Parent has no SKU or stock. Each variant gets a 16-digit SKU.</Text>
+          <CatalogProductPhotoField
+            photoUri={parentPhoto?.uri}
+            onOpenImport={async () => {
+              try {
+                const picked = await pickCatalogProductPhotoFromLibrary();
+                if (picked?.uri) setParentPhoto(picked);
+              } catch (err) {
+                setError(err?.message || 'Could not open photo library.');
+              }
+            }}
+            onClear={() => setParentPhoto(null)}
+            disabled={busy}
+          />
+          {variantRows.map((row, index) => (
+            <View key={row.key} style={styles.variantCard}>
+              <Text style={styles.label}>Variant {index + 1}</Text>
+              <CatalogProductPhotoField
+                photoUri={row.photo?.uri}
+                onOpenImport={async () => {
+                  try {
+                    const picked = await pickCatalogProductPhotoFromLibrary();
+                    if (picked?.uri) {
+                      setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, photo: picked } : v)));
+                    }
+                  } catch (err) {
+                    setError(err?.message || 'Could not open photo library.');
+                  }
+                }}
+                onClear={() => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, photo: null } : v)))}
+                disabled={busy}
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="Variant name"
+                placeholderTextColor="#64748b"
+                value={row.variant_name}
+                onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, variant_name: t } : v)))}
+              />
+              <View style={styles.rowSwitch}>
+                <TextInput style={[styles.input, styles.dimInput]} placeholder="L" value={row.dim_length} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: t } : v)))} />
+                <TextInput style={[styles.input, styles.dimInput]} placeholder="W" value={row.dim_width} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: t } : v)))} />
+                <TextInput style={[styles.input, styles.dimInput]} placeholder="H" value={row.dim_height} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: t } : v)))} />
+                <TextInput style={[styles.input, styles.dimInput]} placeholder="Qty" keyboardType="decimal-pad" value={row.farm_qty} onChangeText={(t) => setVariantRows((prev) => prev.map((v, i) => (i === index ? { ...v, farm_qty: t } : v)))} />
+              </View>
+              {variantRows.length > 1 ? (
+                <Pressable onPress={() => setVariantRows((prev) => prev.filter((_, i) => i !== index))}>
+                  <Text style={styles.remove}>Remove variant</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ))}
+          <Pressable
+            onPress={() => setVariantRows((prev) => [
+              ...prev,
+              { key: generateVariantClientKey(), variant_name: '', photo: null, farm_qty: '0', dim_length: '', dim_width: '', dim_height: '' },
+            ])}
+          >
+            <Text style={styles.notice}>+ Add variant</Text>
+          </Pressable>
+        </>
+      ) : null}
+      {!existing && !bomEditMode && !isVariantsCreate ? (
         <>
           <View style={styles.rowSwitch}>
             <Text style={styles.label}>Finished units only — no packet BOM</Text>
@@ -773,9 +948,10 @@ export default function ProductFormScreen({ route, navigation }) {
               Example: 2 chairs in one sellable box → enter 2 here. After save you enter how many boxes are on hand (e.g. 3 boxes → 6 units on web and app).
             </Text>
           ) : null}
-          {!existing ? (
+          {!existing && !isVariantsCreate ? (
             <GenerateRandomSkuButton onPress={onGenerateSku} busy={skuGenBusy} disabled={busy} />
           ) : null}
+          {!isVariantsCreate ? (
           <Field
             label="SKU (finished product)"
             value={familySku}
@@ -802,7 +978,8 @@ export default function ProductFormScreen({ route, navigation }) {
               onProductSkuSubmit();
             }}
           />
-          {isFarmPortal && !existing ? (
+          ) : null}
+          {isFarmPortal && !existing && !isVariantsCreate ? (
             <Text style={styles.fieldHint}>
               {farmFloor2SkuHint || 'Type the Floor 2 SKU to use the same product. Farm catalog stays separate.'}
             </Text>
@@ -1146,6 +1323,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 14,
   },
+  variantCard: {
+    marginBottom: 16,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+  },
+  dimInput: { flex: 1, marginRight: 6, marginBottom: 0 },
   fieldHint: {
     color: theme.textDim,
     fontSize: 12,
