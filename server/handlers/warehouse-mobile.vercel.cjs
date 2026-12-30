@@ -1385,6 +1385,36 @@ function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
     packaging_fingerprint: fp
   };
 }
+function occupancyHasVariables(entry) {
+  return Array.isArray(entry?.variable_containers) && entry.variable_containers.some((row) => String(row?.base_qty ?? row?.qty ?? "").trim() !== "");
+}
+function occupancyHasFixedCounts(pkg, entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (hasQtyByLevel(entry)) return true;
+  if (entry.boxes != null && String(entry.boxes).trim() !== "") return true;
+  if (entry.packets != null && String(entry.packets).trim() !== "") return true;
+  const conf = normalizeStoreroomPackaging(pkg);
+  return (conf.levels || []).some((lvl, index) => {
+    const raw = countForLegacyLevel(conf, entry, lvl, index);
+    return Number(raw) > 0;
+  });
+}
+function normalizeOccupancyAllocation(pkg, entry = {}) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const qty_by_level = {};
+  (conf.levels || []).forEach((lvl, index) => {
+    qty_by_level[lvl.id] = Number(countForLegacyLevel(conf, entry, lvl, index)) || 0;
+  });
+  const loose = Number(entry.loose) || 0;
+  const legacy = legacyFieldsFromQtyByLevel(pkg, qty_by_level, loose);
+  return {
+    qty_by_level,
+    boxes: Number(legacy.boxes) || 0,
+    packets: Number(legacy.packets) || 0,
+    loose,
+    variable_containers: occupancyHasVariables(entry) ? entry.variable_containers : []
+  };
+}
 function combinePhysicalOccupancy(previous, addition, {
   pkg,
   unitDims,
@@ -1394,7 +1424,7 @@ function combinePhysicalOccupancy(previous, addition, {
 } = {}) {
   const add = addition && typeof addition === "object" ? addition : {};
   const hasAdd = Boolean(
-    hasQtyByLevel(add) || add.variable_containers?.length || add.boxes != null || add.packets != null || add.loose != null
+    hasQtyByLevel(add) || occupancyHasVariables(add) || add.boxes != null || add.packets != null || add.loose != null
   );
   if (!hasAdd) return null;
   const prevValid = occupancyIsValid(previous, {
@@ -1404,21 +1434,45 @@ function combinePhysicalOccupancy(previous, addition, {
     inventoryRevision
   });
   if (!prevValid) return null;
-  const qtyByLevel = { ...previous.qty_by_level || {} };
-  Object.entries(add.qty_by_level || {}).forEach(([id, raw]) => {
-    qtyByLevel[id] = (Number(qtyByLevel[id]) || 0) + (Number(raw) || 0);
-  });
-  const variables = [
-    ...Array.isArray(previous.variable_containers) ? previous.variable_containers : [],
-    ...Array.isArray(add.variable_containers) ? add.variable_containers : []
-  ];
-  return buildPhysicalOccupancyRecord({
-    boxes: (Number(previous.boxes) || 0) + (Number(add.boxes) || 0),
-    packets: (Number(previous.packets) || 0) + (Number(add.packets) || 0),
-    loose: (Number(previous.loose) || 0) + (Number(add.loose) || 0),
-    qty_by_level: qtyByLevel,
-    variable_containers: variables.length ? variables : null
-  }, nextQty, {
+  const prevFixed = occupancyHasFixedCounts(pkg, previous);
+  const addFixed = occupancyHasFixedCounts(pkg, add);
+  const prevVar = occupancyHasVariables(previous);
+  const addVar = occupancyHasVariables(add);
+  if (prevVar && addFixed || addVar && prevFixed) return null;
+  let combined;
+  if (prevVar || addVar) {
+    combined = {
+      variable_containers: [
+        ...Array.isArray(previous.variable_containers) ? previous.variable_containers : [],
+        ...Array.isArray(add.variable_containers) ? add.variable_containers : []
+      ],
+      loose: (Number(previous.loose) || 0) + (Number(add.loose) || 0)
+    };
+  } else {
+    const prevN = normalizeOccupancyAllocation(pkg, previous);
+    const addN = normalizeOccupancyAllocation(pkg, add);
+    const qty_by_level = {};
+    Object.keys({ ...prevN.qty_by_level, ...addN.qty_by_level }).forEach((id) => {
+      qty_by_level[id] = (Number(prevN.qty_by_level[id]) || 0) + (Number(addN.qty_by_level[id]) || 0);
+    });
+    const loose = prevN.loose + addN.loose;
+    const legacy = legacyFieldsFromQtyByLevel(pkg, qty_by_level, loose);
+    combined = {
+      qty_by_level,
+      boxes: Number(legacy.boxes) || 0,
+      packets: Number(legacy.packets) || 0,
+      loose
+    };
+  }
+  try {
+    const reconstructed = unitsFromPackagingEntry(pkg, combined);
+    if (nextQty != null && Number.isFinite(Number(nextQty)) && Number(reconstructed) !== Number(nextQty)) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return buildPhysicalOccupancyRecord(combined, nextQty, {
     pkg,
     unitDims,
     inventory_revision: inventoryRevision,
@@ -13763,7 +13817,8 @@ async function setStoreroomMaterialStockQty(sb, {
   packets,
   loose,
   qty_by_level,
-  variable_containers
+  variable_containers,
+  quantity_entry
 }) {
   const aid = String(assemblyId || "").trim();
   const locId = String(locationId || "").trim();
@@ -13804,7 +13859,8 @@ async function setStoreroomMaterialStockQty(sb, {
         height: row.dim_height,
         dim_unit: row.dim_unit || "mm"
       };
-      const hasPack = qty_by_level || variable_containers || boxes != null;
+      const isDirect = String(quantity_entry || "") === "direct";
+      const hasPack = !isDirect && (qty_by_level || variable_containers || boxes != null);
       return {
         moves: [{
           assemblyId: aid,
@@ -13905,7 +13961,8 @@ async function receiveStoreroomMaterial(sb, body) {
         variable_containers: body.variable_containers,
         stock_op_id: op
       };
-      const hasPack = body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level || body.variable_containers;
+      const isDirect = String(body.quantity_entry || body.entry_mode || "") === "direct";
+      const hasPack = !isDirect && (body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level || body.variable_containers);
       const prevMeta = related?.inventoryMeta?.get(stockKey(aid, locId)) || {};
       let occupancy;
       if (hasPack) {
@@ -13975,21 +14032,25 @@ async function applyCatalogStoreroomQtyMutation(sb, {
   canReceive = true,
   canCorrect = true
 } = {}) {
+  const normalizedBody = normalizeStoreroomQuantityBody({
+    ...body,
+    quantity: body.delta ?? body.quantity
+  }, pkg);
   if (body.correct === true && !stockEntryHasExplicitQuantity({
     packaging: pkg,
-    quantityEntry: body.quantity_entry || body.entry_mode,
-    quantity: body.delta ?? body.quantity,
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose,
-    qty_by_level: body.qty_by_level,
-    variable_containers: body.variable_containers
+    quantityEntry: normalizedBody.quantity_entry || normalizedBody.entry_mode,
+    quantity: normalizedBody.quantity,
+    boxes: normalizedBody.boxes,
+    packets: normalizedBody.packets,
+    loose: normalizedBody.loose,
+    qty_by_level: normalizedBody.qty_by_level,
+    variable_containers: normalizedBody.variable_containers
   })) {
     throw new Error("Correction quantity is required.");
   }
   const { data: asmRow } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", assemblyId).maybeSingle();
   const uom = body.default_uom || body.uom || parseStoreroomMaterialMeta(asmRow).default_uom;
-  const qtyFields = resolveCatalogStoreroomQtyFields({ ...body, default_uom: uom }, pkg);
+  const qtyFields = resolveCatalogStoreroomQtyFields({ ...normalizedBody, default_uom: uom }, pkg);
   const delta = qtyFields.quantity;
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();
   const expected = body.expected_quantity;

@@ -347,4 +347,123 @@ async function run(h, body) {
   assert.equal(text.includes('99'), false);
 }
 
+// Catalog-shaped direct correction on packaged product (no quantity_entry)
+{
+  const h = makeHarness({ quantity: 2000, pkg: boxPacket, uom: 'Pieces' });
+  const out = await run(h, {
+    quantity: 80,
+    correct: true,
+    reason: 'Shelf count',
+    expected_quantity: 2000,
+    stock_op_id: 'cat-direct-80',
+  });
+  assert.equal(out.quantity, 80);
+  const zero = await run(h, {
+    quantity: 0,
+    correct: true,
+    reason: 'Write off',
+    expected_quantity: 80,
+    stock_op_id: 'cat-direct-0',
+  });
+  assert.equal(zero.quantity, 0);
+  await assert.rejects(() => run(h, {
+    correct: true,
+    reason: 'Blank',
+    expected_quantity: 0,
+  }), /Correction quantity is required/);
+}
+
+async function receiveBox(h, body) {
+  return run(h, { quantity_entry: 'packaging', ...body });
+}
+
+function boxVol(occ, qty) {
+  const text = formatOccupancyBreakdown(boxPacket, occ, qty, 'Pieces', {
+    unitDims,
+    inventoryRevision: occ?.inventory_revision,
+  });
+  const vol = occupiedVolumeFromEntry(boxPacket, occ, unitDims);
+  return { text, vol: Number(vol.occupiedM3.toFixed(6)) };
+}
+
+// Mixed occupancy: legacy → dynamic
+{
+  const h = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(h, { boxes: 1, expected_quantity: 0, stock_op_id: 'mix-ld-1' });
+  await receiveBox(h, {
+    qty_by_level: { [boxPacket.levels[0].id]: 1 },
+    expected_quantity: 1000,
+    stock_op_id: 'mix-ld-2',
+  });
+  assert.equal(h.qty(), 2000);
+  const { text, vol } = boxVol(h.occ(), 2000);
+  assert.match(text, /2 boxes/i);
+  assert.equal(vol, 0.12);
+}
+
+// Mixed occupancy: dynamic → legacy
+{
+  const h = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(h, {
+    qty_by_level: { [boxPacket.levels[0].id]: 1 },
+    expected_quantity: 0,
+    stock_op_id: 'mix-dl-1',
+  });
+  await receiveBox(h, { boxes: 1, expected_quantity: 1000, stock_op_id: 'mix-dl-2' });
+  assert.equal(h.qty(), 2000);
+  const { text, vol } = boxVol(h.occ(), 2000);
+  assert.match(text, /2 boxes/i);
+  assert.equal(vol, 0.12);
+}
+
+// Mixed occupancy: legacy → legacy and dynamic → dynamic
+{
+  const a = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(a, { boxes: 1, expected_quantity: 0, stock_op_id: 'll-1' });
+  await receiveBox(a, { boxes: 1, expected_quantity: 1000, stock_op_id: 'll-2' });
+  assert.match(boxVol(a.occ(), 2000).text, /2 boxes/i);
+  assert.equal(boxVol(a.occ(), 2000).vol, 0.12);
+  const b = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(b, {
+    qty_by_level: { [boxPacket.levels[0].id]: 1 },
+    expected_quantity: 0,
+    stock_op_id: 'dd-1',
+  });
+  await receiveBox(b, {
+    qty_by_level: { [boxPacket.levels[0].id]: 1 },
+    expected_quantity: 1000,
+    stock_op_id: 'dd-2',
+  });
+  assert.match(boxVol(b.occ(), 2000).text, /2 boxes/i);
+  assert.equal(boxVol(b.occ(), 2000).vol, 0.12);
+}
+
+// Direct units after packaged receipt invalidates recorded packs
+{
+  const h = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(h, { boxes: 1, expected_quantity: 0, stock_op_id: 'dir-after-1' });
+  await run(h, {
+    quantity: 50,
+    quantity_entry: 'direct',
+    boxes: 9,
+    expected_quantity: 1000,
+    stock_op_id: 'dir-after-2',
+  });
+  assert.equal(h.qty(), 1050);
+  assert.equal(h.occ()?.invalidated, true);
+}
+
+// Variable bags after fixed packaging → estimated fallback
+{
+  const h = makeHarness({ quantity: 0, pkg: boxPacket, uom: 'Pieces' });
+  await receiveBox(h, { boxes: 1, expected_quantity: 0, stock_op_id: 'var-after-1' });
+  await receiveBox(h, {
+    variable_containers: [{ base_qty: 35 }],
+    expected_quantity: 1000,
+    stock_op_id: 'var-after-2',
+  });
+  assert.equal(h.qty(), 1035);
+  assert.equal(h.occ()?.invalidated, true);
+}
+
 console.log('verifyStoreroom2733: ok');

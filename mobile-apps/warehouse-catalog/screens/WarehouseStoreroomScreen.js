@@ -651,6 +651,7 @@ export default function WarehouseStoreroomScreen() {
     const draftKey = storeroomStockDraftKey('correct', aid, locId);
     const payloadFp = fingerprintStockOpPayload({
       quantity: nextQty,
+      quantity_entry: 'direct',
       correct: true,
       expected_quantity: current,
     });
@@ -661,6 +662,7 @@ export default function WarehouseStoreroomScreen() {
         storeroom_index: room.storeroom_index,
         assembly_id: aid,
         quantity: nextQty,
+        quantity_entry: 'direct',
         correct: true,
         reason,
         expected_quantity: current,

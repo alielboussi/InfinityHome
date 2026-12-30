@@ -47,6 +47,7 @@ import {
   packagingFromAssembly,
   packagingIsEnabled,
   persistPackagingChangeOrThrow,
+  normalizeStoreroomQuantityBody,
   resolveCatalogStoreroomQtyFields,
   stockEntryHasExplicitQuantity,
   takePendingPackagingHistory,
@@ -1334,6 +1335,7 @@ export async function setStoreroomMaterialStockQty(sb, {
   loose,
   qty_by_level,
   variable_containers,
+  quantity_entry,
 }) {
   const aid = String(assemblyId || '').trim();
   const locId = String(locationId || '').trim();
@@ -1380,7 +1382,8 @@ export async function setStoreroomMaterialStockQty(sb, {
         height: row.dim_height,
         dim_unit: row.dim_unit || 'mm',
       };
-      const hasPack = qty_by_level || variable_containers || boxes != null;
+      const isDirect = String(quantity_entry || '') === 'direct';
+      const hasPack = !isDirect && (qty_by_level || variable_containers || boxes != null);
       return {
         moves: [{
           assemblyId: aid,
@@ -1509,8 +1512,11 @@ export async function receiveStoreroomMaterial(sb, body) {
         variable_containers: body.variable_containers,
         stock_op_id: op,
       };
-      const hasPack = body.boxes != null || body.packets != null || body.loose != null
-        || body.qty_by_level || body.variable_containers;
+      const isDirect = String(body.quantity_entry || body.entry_mode || '') === 'direct';
+      const hasPack = !isDirect && (
+        body.boxes != null || body.packets != null || body.loose != null
+        || body.qty_by_level || body.variable_containers
+      );
       const prevMeta = related?.inventoryMeta?.get(stockKey(aid, locId)) || {};
       let occupancy;
       if (hasPack) {
@@ -1581,15 +1587,19 @@ export async function applyCatalogStoreroomQtyMutation(sb, {
   canReceive = true,
   canCorrect = true,
 } = {}) {
+  const normalizedBody = normalizeStoreroomQuantityBody({
+    ...body,
+    quantity: body.delta ?? body.quantity,
+  }, pkg);
   if (body.correct === true && !stockEntryHasExplicitQuantity({
     packaging: pkg,
-    quantityEntry: body.quantity_entry || body.entry_mode,
-    quantity: body.delta ?? body.quantity,
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose,
-    qty_by_level: body.qty_by_level,
-    variable_containers: body.variable_containers,
+    quantityEntry: normalizedBody.quantity_entry || normalizedBody.entry_mode,
+    quantity: normalizedBody.quantity,
+    boxes: normalizedBody.boxes,
+    packets: normalizedBody.packets,
+    loose: normalizedBody.loose,
+    qty_by_level: normalizedBody.qty_by_level,
+    variable_containers: normalizedBody.variable_containers,
   })) {
     throw new Error('Correction quantity is required.');
   }
@@ -1599,7 +1609,7 @@ export async function applyCatalogStoreroomQtyMutation(sb, {
     .eq('id', assemblyId)
     .maybeSingle();
   const uom = body.default_uom || body.uom || parseStoreroomMaterialMeta(asmRow).default_uom;
-  const qtyFields = resolveCatalogStoreroomQtyFields({ ...body, default_uom: uom }, pkg);
+  const qtyFields = resolveCatalogStoreroomQtyFields({ ...normalizedBody, default_uom: uom }, pkg);
   const delta = qtyFields.quantity;
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
   const expected = body.expected_quantity;

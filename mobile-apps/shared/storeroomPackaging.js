@@ -795,6 +795,40 @@ export function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
   };
 }
 
+function occupancyHasVariables(entry) {
+  return Array.isArray(entry?.variable_containers)
+    && entry.variable_containers.some((row) => String(row?.base_qty ?? row?.qty ?? '').trim() !== '');
+}
+
+function occupancyHasFixedCounts(pkg, entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (hasQtyByLevel(entry)) return true;
+  if (entry.boxes != null && String(entry.boxes).trim() !== '') return true;
+  if (entry.packets != null && String(entry.packets).trim() !== '') return true;
+  const conf = normalizeStoreroomPackaging(pkg);
+  return (conf.levels || []).some((lvl, index) => {
+    const raw = countForLegacyLevel(conf, entry, lvl, index);
+    return Number(raw) > 0;
+  });
+}
+
+function normalizeOccupancyAllocation(pkg, entry = {}) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const qty_by_level = {};
+  (conf.levels || []).forEach((lvl, index) => {
+    qty_by_level[lvl.id] = Number(countForLegacyLevel(conf, entry, lvl, index)) || 0;
+  });
+  const loose = Number(entry.loose) || 0;
+  const legacy = legacyFieldsFromQtyByLevel(pkg, qty_by_level, loose);
+  return {
+    qty_by_level,
+    boxes: Number(legacy.boxes) || 0,
+    packets: Number(legacy.packets) || 0,
+    loose,
+    variable_containers: occupancyHasVariables(entry) ? entry.variable_containers : [],
+  };
+}
+
 export function combinePhysicalOccupancy(previous, addition, {
   pkg,
   unitDims,
@@ -805,7 +839,7 @@ export function combinePhysicalOccupancy(previous, addition, {
   const add = addition && typeof addition === 'object' ? addition : {};
   const hasAdd = Boolean(
     hasQtyByLevel(add)
-    || add.variable_containers?.length
+    || occupancyHasVariables(add)
     || add.boxes != null
     || add.packets != null
     || add.loose != null,
@@ -818,21 +852,46 @@ export function combinePhysicalOccupancy(previous, addition, {
     inventoryRevision,
   });
   if (!prevValid) return null;
-  const qtyByLevel = { ...(previous.qty_by_level || {}) };
-  Object.entries(add.qty_by_level || {}).forEach(([id, raw]) => {
-    qtyByLevel[id] = (Number(qtyByLevel[id]) || 0) + (Number(raw) || 0);
-  });
-  const variables = [
-    ...(Array.isArray(previous.variable_containers) ? previous.variable_containers : []),
-    ...(Array.isArray(add.variable_containers) ? add.variable_containers : []),
-  ];
-  return buildPhysicalOccupancyRecord({
-    boxes: (Number(previous.boxes) || 0) + (Number(add.boxes) || 0),
-    packets: (Number(previous.packets) || 0) + (Number(add.packets) || 0),
-    loose: (Number(previous.loose) || 0) + (Number(add.loose) || 0),
-    qty_by_level: qtyByLevel,
-    variable_containers: variables.length ? variables : null,
-  }, nextQty, {
+  const prevFixed = occupancyHasFixedCounts(pkg, previous);
+  const addFixed = occupancyHasFixedCounts(pkg, add);
+  const prevVar = occupancyHasVariables(previous);
+  const addVar = occupancyHasVariables(add);
+  if ((prevVar && addFixed) || (addVar && prevFixed)) return null;
+
+  let combined;
+  if (prevVar || addVar) {
+    combined = {
+      variable_containers: [
+        ...(Array.isArray(previous.variable_containers) ? previous.variable_containers : []),
+        ...(Array.isArray(add.variable_containers) ? add.variable_containers : []),
+      ],
+      loose: (Number(previous.loose) || 0) + (Number(add.loose) || 0),
+    };
+  } else {
+    const prevN = normalizeOccupancyAllocation(pkg, previous);
+    const addN = normalizeOccupancyAllocation(pkg, add);
+    const qty_by_level = {};
+    Object.keys({ ...prevN.qty_by_level, ...addN.qty_by_level }).forEach((id) => {
+      qty_by_level[id] = (Number(prevN.qty_by_level[id]) || 0) + (Number(addN.qty_by_level[id]) || 0);
+    });
+    const loose = prevN.loose + addN.loose;
+    const legacy = legacyFieldsFromQtyByLevel(pkg, qty_by_level, loose);
+    combined = {
+      qty_by_level,
+      boxes: Number(legacy.boxes) || 0,
+      packets: Number(legacy.packets) || 0,
+      loose,
+    };
+  }
+  try {
+    const reconstructed = unitsFromPackagingEntry(pkg, combined);
+    if (nextQty != null && Number.isFinite(Number(nextQty)) && Number(reconstructed) !== Number(nextQty)) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return buildPhysicalOccupancyRecord(combined, nextQty, {
     pkg,
     unitDims,
     inventory_revision: inventoryRevision,
