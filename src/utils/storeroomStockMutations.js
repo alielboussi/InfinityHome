@@ -538,12 +538,26 @@ export async function createStoreroomMaterial(sb, rawBody) {
   const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || '').trim()) : [];
   if (variants.length) {
     assertNewCreationCountriesRequired({ ...body, variants });
-    const materialName = String(name || '').trim();
+    const append = body.append_variants === true;
+    let materialName = String(name || '').trim();
     if (!materialName) throw new Error('Material name is required');
     const uomAllowed = await loadMaterialUomAllowedSet(sb);
     const now = new Date().toISOString();
     const operationId = String(createOperationIdInput || '').trim();
     const groupIdHint = String(productGroupIdInput || '').trim();
+    let inheritedPhoto = parentImageUrl;
+    if (append) {
+      if (!groupIdHint || !operationId || variants.some((v) => v.id || !v.client_key)) {
+        throw new Error('Adding variations requires an existing product and new variation keys.');
+      }
+      const { data: parent, error } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+        .select('*').eq('id', groupIdHint).maybeSingle();
+      if (error || !parent?.name || parent.active === false || parent.catalog_scope !== 'storeroom') {
+        throw new Error('Cannot find the active storeroom product. Reload inventory.');
+      }
+      materialName = parent.name;
+      inheritedPhoto = parent.image_url || '';
+    }
     let groupId = groupIdHint;
     const reservationOwner = operationId ? `resown_${operationId}` : generateSkuReservationOwner();
     if (!groupId && operationId) {
@@ -582,14 +596,29 @@ export async function createStoreroomMaterial(sb, rawBody) {
       if (gErr) throw new Error(gErr.message || 'Failed to create product group');
       groupId = group.id;
       }
-    } else {
+    } else if (!append) {
       await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
         name: materialName,
         ...(parentImageUrl ? { image_url: parentImageUrl } : {}),
         updated_at: now,
       }).eq('id', groupId);
     }
-    const { data: peers } = await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, dim_length, dim_width, dim_height');
+    const { data: peers, error: peerError } = await sb.from(ASSEMBLIES).select('id, name, family_sku, metadata, dim_length, dim_width, dim_height');
+    if (peerError) throw new Error(peerError.message || 'Cannot check existing variations.');
+    if (append) {
+      const seen = new Set();
+      for (const variant of variants) {
+        const defKey = variantDefinitionKey(variant);
+        const clientKey = String(variant.client_key);
+        const match = findProductGroupPeer(peers, { clientKey, operationId, defKey, groupId });
+        const retry = match?.metadata?.create_operation_id === operationId
+          && match?.metadata?.client_key === clientKey;
+        if (seen.has(defKey) || (match && !retry)) {
+          throw new Error('Variation already exists: ' + variant.variant_name);
+        }
+        seen.add(defKey);
+      }
+    }
     const existingKeys = new Set();
     (peers || []).forEach((row) => {
       const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
@@ -644,6 +673,9 @@ export async function createStoreroomMaterial(sb, rawBody) {
         const variantMin = variant.min_qty !== undefined && variant.min_qty !== null && String(variant.min_qty).trim() !== ''
           ? parseStoreroomMinQty(variant.min_qty)
           : null;
+        // A family save shares one create operation, but each variation owns a history record.
+        const historyChildId = canonicalVariantAssemblyId(operationId, clientKey || variant.id);
+        const historyAssemblyId = String(variant.id || '').trim() || historyChildId;
         const dimUnit = String(variant.dim_unit || variant.unit || '').trim();
         const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
@@ -657,14 +689,15 @@ export async function createStoreroomMaterial(sb, rawBody) {
           productGroupId: groupId,
           variantName,
           parentName: materialName,
-          parentImageUrl: parentImageUrl || '',
+          parentImageUrl: inheritedPhoto || '',
           createOperationId: operationId,
           clientKey,
         }), variant), variant.packaging, {
           sku: variant.family_sku || variant.sku,
           actor: body.actor,
-          operation_id: operationId,
-          variation_id: variant.id,
+          operation_id: historyChildId ? `pkg_create_${historyChildId}` : '',
+          assembly_id: historyAssemblyId,
+          variation_id: historyAssemblyId,
         });
         const committedVariant = commitPackagingMetadata(metadata, {
           sku: variant.family_sku,

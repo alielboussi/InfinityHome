@@ -1,4 +1,5 @@
 import db from '../dataClient';
+import { firebaseAuth } from '../firebase';
 import { cacheClear, cacheGet, cachePeek, cacheSet, PORTAL_SWR_TTL_MS } from './staleCache.js';
 
 const PORTAL_SNAPSHOT_CACHE_KEY = 'warehouse:productionPortalSnapshot:v1';
@@ -101,8 +102,13 @@ export async function fetchSharedProductionPortalSnapshot({ forceFresh = false }
 
 export function prefetchPortalCatalogOnIdle() {
   if (typeof window === 'undefined') return;
+  const session = firebaseAuth.currentUser;
+  if (!session) return;
   const run = () => {
-    void fetchSharedProductionPortalSnapshot({ forceFresh: false });
+    if (firebaseAuth.currentUser !== session) return;
+    void fetchSharedProductionPortalSnapshot({ forceFresh: false }).catch((error) => {
+      if (firebaseAuth.currentUser === session) console.warn('Catalog prefetch failed', error);
+    });
   };
   if (typeof window.requestIdleCallback === 'function') {
     window.requestIdleCallback(run, { timeout: 2500 });

@@ -370,6 +370,77 @@
   gap: 6px;
 }
 
+/* Keep result rows distinct from the enterprise theme's navy action buttons. */
+@layer storeroomResults {
+  .storeroom-portal .carpentry-add-dropdown {
+    padding: 0 !important;
+    list-style: none !important;
+    background: #fff !important;
+    border: 1px solid #c7d6e6 !important;
+    border-radius: 8px !important;
+    container-type: inline-size;
+  }
+  .storeroom-portal .carpentry-add-dropdown > li {
+    margin: 0 !important;
+    list-style: none !important;
+  }
+  .storeroom-portal .carpentry-add-dropdown > li:has(> button) { padding: 0 !important; }
+  .storeroom-portal .carpentry-add-dropdown > li + li {
+    border-top: 1px solid #dce5ef !important;
+  }
+  .storeroom-portal .carpentry-add-dropdown button.carpentry-add-dropdown__item {
+    display: grid !important;
+    grid-template-columns: 10.5rem minmax(0, 1fr) !important;
+    gap: 3px 12px !important;
+    align-items: center !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 44px !important;
+    margin: 0 !important;
+    padding: 9px 14px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    color: #17365d !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    text-align: start !important;
+    transform: none !important;
+    cursor: pointer;
+  }
+  .storeroom-portal .carpentry-add-dropdown button > span {
+    display: block !important;
+    color: #17365d !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    opacity: 1 !important;
+  }
+  .storeroom-portal .carpentry-add-dropdown button .carpentry-add-dropdown__sku {
+    color: #405571 !important;
+    font: 500 13px/1.4 Consolas, monospace !important;
+  }
+  .storeroom-portal .carpentry-add-dropdown button.carpentry-add-dropdown__item:hover { background: #f1f6fb !important; }
+  .storeroom-portal .carpentry-add-dropdown button.carpentry-add-dropdown__item[aria-pressed="true"] {
+    background: #e2eefb !important;
+    box-shadow: inset 4px 0 #17365d !important;
+  }
+  .storeroom-portal .carpentry-add-dropdown button:focus-visible {
+    outline: 2px solid #215995 !important;
+    outline-offset: -3px !important;
+  }
+  @container (max-width: 420px) {
+    .storeroom-portal .carpentry-add-dropdown button.carpentry-add-dropdown__item {
+      grid-template-columns: minmax(0, 1fr) !important;
+    }
+  }
+}
+
 .storeroom-receive-pick {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
@@ -1229,4 +1300,159 @@ html body.enterprise-theme .storeroom-portal .storeroom-live-total__math li {
 [dir="rtl"] .storeroom-portal .storeroom-supply-dropdown__panel li button {
   text-align: right;
   flex-direction: row-reverse;
+}
+
+/* Keep inventory rows compact. Stock intake has its own tab. */
+.storeroom-portal .storeroom-inv-table { table-layout: auto !important; }
+.storeroom-portal .storeroom-inv-table col { width: auto !important; }
+.storeroom-portal .storeroom-inv-table :is(td, th) {
+  padding: 7px 9px !important;
+  vertical-align: middle !important;
+  height: auto !important;
+}
+.storeroom-portal .storeroom-inv-table .col-product { min-width: 230px; }
+.storeroom-portal .storeroom-inv-table .col-qty { min-width: 125px; }
+.storeroom-portal .storeroom-inv-table .kitwe-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.storeroom-portal .sr-balance { display: block; margin: 3px 0; font-size: 1rem; }
+.storeroom-portal .sr-dimensions { margin: 2px 0 0 88px; font-size: .82rem; }
+.storeroom-portal .sr-dimensions[open] { margin-left: 0; }
+.storeroom-portal .sr-dimensions summary { cursor: pointer; color: #334155; }
+.storeroom-portal .sr-image-failed { font-size: .72rem; white-space: normal; color: #7f1d1d; }
+.storeroom-portal .sr-append { scroll-margin-top: 80px; margin-block: 12px; }
+.storeroom-portal .sr-append fieldset { min-width: 0; padding: 0; border: none; }
+.storeroom-portal .sr-add-variant { margin: 8px 0; }
+
+.storeroom-portal .storeroom-inv-table .sr-product-header > td {
+  background: #edf4fb !important;
+  color: #183659;
+}
+.storeroom-portal .sr-material-content {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  column-gap: 8px;
+  min-height: 80px;
+  overflow-wrap: anywhere;
+}
+.storeroom-portal .sr-material-content > .warehouse-assembly-thumb-wrap {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.storeroom-portal .sr-material-content > div:not(.warehouse-assembly-thumb-wrap) {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+}
+.storeroom-portal .sr-product-header .sr-material-content > div:not(.warehouse-assembly-thumb-wrap) {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.storeroom-portal .sr-material-content .sr-dimensions {
+  grid-column: 2;
+  grid-row: 2;
+  margin: 3px 0 0;
+}
+.storeroom-portal .sr-material-content .sr-dimensions[open] {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.storeroom-portal .sr-product-header .col-check {
+  text-align: center;
+  min-width: 36px;
+  padding-inline: 2px !important;
+}
+.storeroom-portal .kitwe-catalog-table-wrap--storeroom {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.storeroom-portal .kitwe-catalog-table-wrap--storeroom .storeroom-inv-table {
+  min-width: 960px;
+}
+
+/* Use a text disclosure under the name even when the theme styles every button. */
+@layer storeroomDisclosure {
+  .storeroom-portal button.sr-variation-toggle {
+    display: flex !important;
+    align-items: center;
+    gap: 5px;
+    width: fit-content !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 26px !important;
+    margin: 2px 0 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    color: #264f78 !important;
+    line-height: 1.3 !important;
+    font-size: .84rem !important;
+    font-weight: 500 !important;
+    text-transform: none !important;
+    cursor: pointer;
+  }
+  .storeroom-portal .sr-variation-toggle:hover { text-decoration: underline; }
+  .storeroom-portal .sr-variation-toggle:focus-visible { outline: 2px solid #2563eb !important; }
+}
+.storeroom-portal .storeroom-inv-table tr.sr-variant > td {
+  padding-block: 5px !important;
+  background: #f9fbfe !important;
+  line-height: 1.2;
+}
+.storeroom-portal .sr-variant .sr-material-content {
+  grid-template-columns: 48px minmax(0, 1fr);
+  padding-inline-start: 25px;
+  min-height: 48px;
+  position: relative;
+  font-size: .84rem;
+}
+.storeroom-portal .sr-variant .sr-material-content::before,
+.storeroom-portal .sr-variant .sr-material-content::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 8px;
+  background: #92acc6;
+  pointer-events: none;
+}
+.storeroom-portal .sr-variant .sr-material-content::before {
+  top: -7px;
+  bottom: -7px;
+  width: 2px;
+}
+.storeroom-portal .sr-variant-last .sr-material-content::before { bottom: 50%; }
+.storeroom-portal .sr-variant .sr-material-content::after {
+  top: calc(50% - 1px);
+  width: 12px;
+  height: 2px;
+}
+.storeroom-portal .sr-variant .warehouse-assembly-thumb-wrap,
+.storeroom-portal .sr-variant button.warehouse-assembly-thumb {
+  box-sizing: border-box;
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  min-height: 48px !important;
+  max-width: 48px !important;
+  max-height: 48px !important;
+}
+.storeroom-portal .sr-variant .warehouse-field-hint,
+.storeroom-portal .sr-variant .sr-dimensions summary {
+  font-size: .78rem;
+  line-height: 1.2;
+  white-space: normal;
+}
+.storeroom-portal .sr-variant .sr-balance { margin: 1px 0; font-size: .9rem; }
+.storeroom-portal .sr-variant .sr-dimensions { margin-top: 1px; }
+.storeroom-portal .sr-variant .warehouse-assembly-thumb__placeholder,
+.storeroom-portal .sr-variant .warehouse-assembly-thumb__placeholder span,
+.storeroom-portal .sr-variant .sr-image-failed {
+  font-size: .64rem !important;
+  line-height: 1.1;
+  padding: 0;
+  white-space: normal;
+}
+.storeroom-portal .sr-variant .sr-material-content > div:nth-child(2) > div:first-child {
+  font-weight: 600;
 }

@@ -1,10 +1,10 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   removeWarehouseAssemblyImage,
   uploadWarehouseAssemblyImage,
 } from '../services/warehouseCatalog';
-import { rewriteLegacyStorageUrl } from '../utils/storageImageUrl';
+import { extractStorageObjectPath, rewriteLegacyStorageUrl } from '../utils/storageImageUrl';
 import { fileToSquareCatalogImage } from '../utils/squareCatalogImage';
 
 const ZOOM_MAX_PX = 512;
@@ -35,15 +35,53 @@ export default function WarehouseAssemblyThumbnail({
   onError,
   /** CSS length for square thumb, e.g. `40mm` */
   thumbSize,
+  protectedPhoto = false,
 }) {
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState(null);
   const rawUrl = assembly?.image_url ? String(assembly.image_url).trim() : '';
-  const displayUrl = rawUrl
+  const source = rawUrl
     ? rewriteLegacyStorageUrl(rawUrl, { bucket: 'productimages' })
     : '';
+
+  const [photo, setPhoto] = useState(null);
+  const [failed, setFailed] = useState('');
+  const objectPath = protectedPhoto && source && !/^(blob:|data:)/i.test(source)
+    ? extractStorageObjectPath(source, 'productimages') : '';
+  const displayUrl = objectPath ? (photo?.source === source ? photo.url : '') : source;
+
+  useEffect(() => {
+    setZoom(null);
+    setFailed('');
+    setPhoto(null);
+    if (!objectPath) return undefined;
+    let disposed = false;
+    let localUrl;
+    const read = async () => {
+      const [{ getBlob, getDownloadURL, ref }, { firebaseStorage }] = await Promise.all([
+        import('firebase/storage'), import('../firebase.js'),
+      ]);
+      const object = ref(firebaseStorage, 'productimages/' + objectPath);
+      try {
+        const blob = await getBlob(object);
+        if (disposed) return;
+        localUrl = URL.createObjectURL(blob);
+        setPhoto({ source, url: localUrl });
+      } catch {
+        // Some existing objects already have a Firebase download token.
+        if (disposed) return;
+        const url = await getDownloadURL(object);
+        if (!disposed) setPhoto({ source, url });
+      }
+    };
+    read().catch(() => { if (!disposed) setFailed(source); });
+    return () => {
+      disposed = true;
+      if (localUrl) URL.revokeObjectURL(localUrl);
+    };
+  }, [objectPath, source]);
 
   const openPicker = () => {
     if (!canEdit || busy) return;
@@ -123,9 +161,12 @@ export default function WarehouseAssemblyThumbnail({
           aria-label={label}
           title={canEdit ? label : undefined}
         >
-          {displayUrl ? (
+          {protectedPhoto && source && failed === source ? (
+            <span className="sr-image-failed">Photo unavailable</span>
+          ) : displayUrl ? (
             <img
               src={displayUrl}
+              onError={protectedPhoto ? () => setFailed(source) : undefined}
               alt=""
               className="warehouse-assembly-thumb__img"
               style={{
@@ -144,12 +185,12 @@ export default function WarehouseAssemblyThumbnail({
           ) : (
           <span className="warehouse-assembly-thumb__placeholder">
             <span className="warehouse-assembly-thumb__placeholder-icon" aria-hidden>▦</span>
-            <span>{canEdit ? 'Photo' : '—'}</span>
+            <span>{protectedPhoto && source ? 'Loading…' : canEdit ? 'Photo' : '—'}</span>
           </span>
         )}
           {busy ? <span className="warehouse-assembly-thumb__busy" aria-hidden>…</span> : null}
         </button>
-        {canEdit && displayUrl ? (
+        {canEdit && displayUrl && !protectedPhoto ? (
           <button
             type="button"
             className="warehouse-assembly-thumb__remove"

@@ -1,4 +1,5 @@
 import React from 'react';
+import { firebaseAuth } from './firebase';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { FaChevronDown, FaChevronUp } from 'react-icons/fa';
 import {
@@ -311,18 +312,26 @@ export default function AppChrome() {
   }, [quotationerOnly, user]);
 
   React.useEffect(() => {
+    if (isLogin || isPublicCount || isKioskStock || !hasUser) return;
     const routes = visibleGroups.flatMap((group) => group.items.map((item) => item.route));
     if (homePath) routes.push(homePath);
     prefetchNavRoutesOnIdle(routes);
-    if (!quotationerOnly) {
+    if (quotationerOnly) return;
+    let cancelled = false;
+    firebaseAuth.authStateReady().then(() => {
+      const session = firebaseAuth.currentUser;
+      if (cancelled || !session) return;
       import('./utils/loadProductionPortalCatalogInputs').then((m) => {
+        if (cancelled || firebaseAuth.currentUser !== session) return;
         m.prefetchPortalCatalogOnIdle();
       }).catch(() => {});
       import('./services/carpentryCatalogApi').then((m) => {
+        if (cancelled || firebaseAuth.currentUser !== session) return;
         m.fetchFarmCatalogList({ forceFresh: false }).catch(() => {});
       }).catch(() => {});
-    }
-  }, [visibleGroups, homePath, quotationerOnly]);
+    }).catch((error) => console.warn('Catalog prefetch skipped', error));
+    return () => { cancelled = true; };
+  }, [visibleGroups, homePath, quotationerOnly, isLogin, isPublicCount, isKioskStock, hasUser]);
 
   if (isLogin || isPublicCount || isKioskStock || !user) return null;
 
