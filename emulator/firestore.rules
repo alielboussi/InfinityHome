@@ -17,6 +17,23 @@ service cloud.firestore {
     function canMutateStock() {
       return canReceive() || canCorrect() || canProduce();
     }
+    function qty() { return request.resource.data.get('quantity', 0); }
+    function oldQty() { return resource.data.get('quantity', 0); }
+    function rev() { return request.resource.data.get('inventory_revision', 0); }
+    function oldRev() { return resource.data.get('inventory_revision', 0); }
+    function qtyUnchanged() { return qty() == oldQty(); }
+    function revisionBumped() { return rev() == oldRev() + 1; }
+    function allowedQtyDirection() {
+      return isOwner() || canCorrect()
+        || (role() == 'receiver' && qty() > oldQty())
+        || (role() == 'production' && qty() < oldQty());
+    }
+    function allowedInventoryCreate() {
+      return isOwner() || canReceive() || canCorrect();
+    }
+    function allowedInventoryUpdate() {
+      return canMutateStock() && (qtyUnchanged() || (revisionBumped() && allowedQtyDirection()));
+    }
     function isCatalogRead() {
       return signedIn() && (role() == 'catalog_readonly' || canMutateStock() || role() == 'employee');
     }
@@ -46,14 +63,15 @@ service cloud.firestore {
 
     match /warehouse_assemblies/{id} {
       allow read: if true;
-      allow create: if canMutateStock();
+      allow create: if allowedInventoryCreate();
       allow delete: if isOwner();
       allow update: if canMutateStock() && packagingPreserved();
     }
 
     match /warehouse_assembly_inventory/{id} {
       allow read: if true;
-      allow create, update: if canMutateStock();
+      allow create: if allowedInventoryCreate();
+      allow update: if allowedInventoryUpdate();
       allow delete: if isOwner();
     }
 

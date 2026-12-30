@@ -3851,7 +3851,8 @@ async function executeStockOpTransaction(io, args = {}) {
     const aid = String(move.assemblyId || move.assembly_id || "").trim();
     const loc = String(move.locationId || move.location_id || "").trim();
     const delta = Number(move.delta) || 0;
-    if (!aid || !loc || !delta) continue;
+    if (!aid || !loc) continue;
+    if (!Number.isFinite(delta)) continue;
     const key = stockKey(aid, loc);
     const current = Number(working.get(key) || 0);
     if (move.expected != null && String(move.expected).trim() !== "" && Number(move.expected) !== current) {

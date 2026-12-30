@@ -556,9 +556,23 @@ try {
   }), true);
 
   await signInAs('production');
-  await tryWrite('production inventory write', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-p`), {
+  await tryWrite('production opening inventory create', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-p`), {
     assembly_id: 'role', location_id: loc, quantity: 4,
-  }), true);
+  }), false);
+  await tryWrite('production inventory increase', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', invDoc), {
+    assembly_id: 'role', location_id: loc, quantity: 99, inventory_revision: 1,
+  }, { merge: true }), false);
+  await tryWrite('production inventory deduction', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', invDoc), {
+    assembly_id: 'role', location_id: loc, quantity: 0, inventory_revision: 1,
+  }, { merge: true }), true);
+
+  await signInAs('receiver');
+  await tryWrite('receiver inventory decrease', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-r`), {
+    assembly_id: 'role', location_id: loc, quantity: 0, inventory_revision: 1,
+  }, { merge: true }), false);
+  await tryWrite('legacy qty overwrite without revision bump', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-r`), {
+    assembly_id: 'role', location_id: loc, quantity: 999,
+  }, { merge: true }), false);
 
   await signInAs('catalog_readonly');
   await tryWrite('catalog_readonly inventory write', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-ro`), {

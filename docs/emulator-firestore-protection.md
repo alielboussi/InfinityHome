@@ -2,14 +2,16 @@
 
 Claims live on Auth emulator custom attributes `ihRole`. A signed-in user with no stock claim is **not** an inventory manager.
 
+Inventory quantity changes must bump `inventory_revision`. Receivers may only increase quantity. Production may only decrease quantity and cannot create opening stock. Correctors and owners may set any quantity.
+
 ## Roles (synthetic)
 
 | Role | Inventory / ops create | History mutate | Assemblies update (v2 packaging kept) |
 | --- | --- | --- | --- |
 | owner | yes | no (create only) | yes |
-| receiver | yes | no | yes |
+| receiver | increase only | no | yes |
 | corrector | yes | no | yes |
-| production | yes | no | yes |
+| production | deduct only; no opening create | no | yes |
 | catalog_readonly | no (read yes) | no | no |
 | employee (signed in only) | no | no | no |
 | unauthenticated | no | no | no |
