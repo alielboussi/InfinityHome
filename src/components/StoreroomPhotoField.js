@@ -6,9 +6,11 @@ export default function StoreroomPhotoField({
   onFile,
   label = 'Photo',
   disabled = false,
+  size = 'compact',
 }) {
   const inputRef = useRef(null);
   const [dragOn, setDragOn] = useState(false);
+  const [enlarge, setEnlarge] = useState(false);
 
   const takeFile = async (file) => {
     if (!file || disabled) return;
@@ -17,9 +19,11 @@ export default function StoreroomPhotoField({
     onFile?.(square, url);
   };
 
+  const hero = size === 'hero';
+
   return (
     <div
-      className={`storeroom-photo-field${dragOn ? ' is-drag' : ''}`}
+      className={`storeroom-photo-field${hero ? ' storeroom-photo-field--hero' : ''}${dragOn ? ' is-drag' : ''}`}
       onDragOver={(e) => { e.preventDefault(); setDragOn(true); }}
       onDragLeave={() => setDragOn(false)}
       onDrop={(e) => {
@@ -31,11 +35,33 @@ export default function StoreroomPhotoField({
       <button
         type="button"
         className="storeroom-photo-field__thumb"
-        onClick={() => inputRef.current?.click()}
+        onClick={() => (previewUrl ? setEnlarge(true) : inputRef.current?.click())}
         disabled={disabled}
+        aria-label={previewUrl ? 'Enlarge photo' : label}
       >
-        {previewUrl ? <img src={previewUrl} alt="" /> : <span>{label}</span>}
+        {previewUrl ? <img src={previewUrl} alt="" /> : (
+          <span>
+            <span aria-hidden>▦</span>
+            <br />
+            {label}
+          </span>
+        )}
       </button>
+      <div className="storeroom-photo-field__actions">
+        <button
+          type="button"
+          className="kitwe-btn-secondary"
+          disabled={disabled}
+          onClick={() => inputRef.current?.click()}
+        >
+          {previewUrl ? 'Replace image' : 'Choose image'}
+        </button>
+        {previewUrl ? (
+          <button type="button" className="kitwe-btn-secondary" onClick={() => setEnlarge(true)}>
+            Enlarge
+          </button>
+        ) : null}
+      </div>
       <input
         ref={inputRef}
         type="file"
@@ -47,6 +73,16 @@ export default function StoreroomPhotoField({
           takeFile(file).catch(() => {});
         }}
       />
+      {enlarge && previewUrl ? (
+        <div
+          className="storeroom-lightbox"
+          role="dialog"
+          onClick={() => setEnlarge(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setEnlarge(false); }}
+        >
+          <img src={previewUrl} alt="" />
+        </div>
+      ) : null}
     </div>
   );
 }

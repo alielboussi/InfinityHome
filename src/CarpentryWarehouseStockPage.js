@@ -3,6 +3,7 @@ import { Navigate, useParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
 import db from './dataClient';
 import './kitwe-catalog-page.css';
+import './storeroom-portal.css';
 import {
   CARPENTRY_WAREHOUSE_NAMES,
   listStoreroomLocations,
@@ -13,11 +14,12 @@ import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprin
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 import { addAssemblySpaceToTotals } from './utils/warehouseAssemblySpecs';
 import {
+  formatWarehouseVolumeM3,
   readWarehouseFootprintCapacityM3,
   warehouseUtilizationPercent,
 } from './utils/farmWarehouseFootprint';
 import { parseStoreroomMaterialMeta } from './utils/productionPortalCatalog';
-import { generateRandomWarehouseSku16, WAREHOUSE_RANDOM_SKU_LENGTH } from './utils/warehouseRandomSku';
+import { generateRandomWarehouseSku16 } from './utils/warehouseRandomSku';
 import { useMaterialUomOptions } from './hooks/useMaterialUomOptions';
 import { labelFromMaterialUomCode } from './constants/carpentryUom';
 import {
@@ -62,6 +64,14 @@ import {
   interactiveCreateDraftReset,
   readCountryOfOrigin,
 } from './utils/countryOfOrigin';
+
+function stockBadge(qty, minQty) {
+  const n = Number(qty) || 0;
+  const min = Number(minQty) || 0;
+  if (n <= 0) return { cls: 'is-out', label: 'Out of stock' };
+  if (min > 0 && n <= min) return { cls: 'is-low', label: 'Low stock' };
+  return { cls: 'is-ok', label: 'Available' };
+}
 
 function emptyStoreroomVariantDraft(defaultCountry = '') {
   return {
@@ -150,6 +160,10 @@ export default function CarpentryWarehouseStockPage({
   const [createLoose, setCreateLoose] = useState('0');
   const [createPhotoFile, setCreatePhotoFile] = useState(null);
   const [createPhotoPreview, setCreatePhotoPreview] = useState('');
+  const [portalTab, setPortalTab] = useState('inventory');
+  const [variantCollapsed, setVariantCollapsed] = useState({});
+  const [receivePickId, setReceivePickId] = useState('');
+  const [receiveSearch, setReceiveSearch] = useState('');
 
   const { options: uomOptions, defaultUom, loading: uomLoading } = useMaterialUomOptions();
 
@@ -748,19 +762,43 @@ export default function CarpentryWarehouseStockPage({
     setStorerooms((prev) => prev.map((r) => (String(r.id) === lid ? { ...r, metadata } : r)));
   }, []);
 
+  const capacityM3 = !isAllRooms ? readWarehouseFootprintCapacityM3(activeStoreroom) : null;
+  const utilizationPct = warehouseUtilizationPercent(footprintStockVolume.stockM3, capacityM3);
+  const volumeIncomplete = footprintStockVolume.linesMissingDims > 0;
+  const receiveTarget = rows.find((r) => String(r.assembly_id) === String(receivePickId)) || null;
+  const receiveFiltered = useMemo(() => {
+    const q = receiveSearch.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter((r) => String(r.name || '').toLowerCase().includes(q)
+      || String(r.sku || '').toLowerCase().includes(q)
+      || String(r.country_of_origin || '').toLowerCase().includes(q));
+  }, [rows, receiveSearch]);
+  const uomWord = formatUomLabel(createUom) || 'units';
+  const duplicateVariantSettings = (row) => ({
+    ...emptyStoreroomVariantDraft(row.country_of_origin || defaultCountryOfOrigin),
+    packaging: { ...(row.packaging || emptyStoreroomPackaging()) },
+    dim_length: row.dim_length,
+    dim_width: row.dim_width,
+    dim_height: row.dim_height,
+    boxes: '0',
+    packets: '0',
+    loose: '0',
+    quantity: '0',
+  });
+
   if (!indexValid) {
     return <Navigate to="/warehouse-storerooms?room=all" replace />;
   }
 
   return (
-    <div className={`kitwe-catalog-page storeroom-stock-page${embedInHub ? ' storeroom-stock-page--hub' : ''}`}>
+    <div className={`kitwe-catalog-page storeroom-portal storeroom-stock-page${embedInHub ? ' storeroom-stock-page--hub' : ''}`}>
       {!embedInHub ? <BackToDashboard /> : null}
-      {!embedInHub ? <h1 className="storeroom-stock-page__title">{pageTitle}</h1> : null}
-      <p className="storeroom-stock-page__lede">
-        One SKU is the same material everywhere (photo, UOM, name). Qty and min qty are per storeroom. Workshop BOMs deduct from this stock.
+      {!embedInHub ? <h1 className="storeroom-portal__title">{pageTitle}</h1> : null}
+      <p className="storeroom-portal__lede">
+        Materials for this storeroom. Production deducts individual base units. Qty and minimum stock are per room.
       </p>
       {imageUploadNotice ? (
-        <p className="warehouse-field-hint" role="status">{imageUploadNotice}</p>
+        <p className="storeroom-alert is-info" role="status">{imageUploadNotice}</p>
       ) : null}
 
       {embedInHub ? null : (
@@ -800,44 +838,118 @@ export default function CarpentryWarehouseStockPage({
       ) : null}
 
       {!loading && !isAllRooms && activeStoreroom?.id ? (
-        <FarmWarehouseFootprintPanel
-          warehouse={activeStoreroom}
-          stockM3={footprintStockVolume.stockM3}
-          stockM2={footprintStockVolume.stockM2}
-          linesWithVolume={footprintStockVolume.linesWithVolume}
-          linesMissingDims={footprintStockVolume.linesMissingDims}
-          canEdit
-          onSaved={handleStoreroomFootprintSaved}
-          onError={(msg) => { if (msg) setError(msg); }}
-        />
+        <>
+          <div className="storeroom-summary">
+            <div className="storeroom-summary__card">
+              <span className="storeroom-summary__label">Storeroom</span>
+              <div className="storeroom-summary__value">{pageTitle}</div>
+            </div>
+            <div className="storeroom-summary__card">
+              <span className="storeroom-summary__label">Materials</span>
+              <div className="storeroom-summary__value">{rows.length}</div>
+              <span className="storeroom-summary__note">{totalQty.toLocaleString()} base units on hand</span>
+            </div>
+            <div className="storeroom-summary__card">
+              <span className="storeroom-summary__label">Capacity</span>
+              <div className="storeroom-summary__value">
+                {capacityM3 != null ? `${formatWarehouseVolumeM3(capacityM3)} m³` : '—'}
+              </div>
+            </div>
+            <div className="storeroom-summary__card">
+              <span className="storeroom-summary__label">Stock volume</span>
+              <div className="storeroom-summary__value">
+                {formatWarehouseVolumeM3(footprintStockVolume.stockM3)} m³
+              </div>
+              {volumeIncomplete ? (
+                <span className="storeroom-summary__note">
+                  {footprintStockVolume.linesMissingDims} item{footprintStockVolume.linesMissingDims === 1 ? '' : 's'} missing dimensions — not included
+                </span>
+              ) : null}
+              {utilizationPct != null && capacityM3 > 0 ? (
+                <>
+                  <span className="storeroom-summary__note">Utilization {utilizationPct.toLocaleString('en-US', { maximumFractionDigits: 1 })}%</span>
+                  <div className="storeroom-summary__bar" role="meter" aria-valuenow={Math.min(100, utilizationPct)}>
+                    <div className={`storeroom-summary__bar-fill${utilizationPct > 100 ? ' is-over' : ''}`} style={{ width: `${Math.min(100, utilizationPct)}%` }} />
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <details className="storeroom-dims">
+            <summary>Edit storeroom dimensions</summary>
+            <FarmWarehouseFootprintPanel
+              warehouse={activeStoreroom}
+              stockM3={footprintStockVolume.stockM3}
+              stockM2={footprintStockVolume.stockM2}
+              linesWithVolume={footprintStockVolume.linesWithVolume}
+              linesMissingDims={footprintStockVolume.linesMissingDims}
+              canEdit
+              showStats={false}
+              onSaved={handleStoreroomFootprintSaved}
+              onError={(msg) => { if (msg) setError(msg); }}
+            />
+          </details>
+        </>
       ) : null}
 
       {isAllRooms ? null : (
-      <div className="storeroom-stock-stack">
-      <section className="kitwe-create-form storeroom-stock-card">
-        <h2 className="storeroom-stock-card__title">Create material</h2>
+      <>
+      <div className="storeroom-portal-tabs" role="tablist" aria-label="Storeroom sections">
+        {[
+          ['add', 'Add Material'],
+          ['receive', 'Receive Stock'],
+          ['inventory', 'Inventory'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            className={`storeroom-portal-tabs__btn${portalTab === id ? ' is-on' : ''}`}
+            aria-selected={portalTab === id}
+            onClick={() => setPortalTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="storeroom-stock-stack" hidden={portalTab !== 'add'}>
+      <section className="kitwe-create-form storeroom-card">
+        <h2 className="storeroom-card__title">Add material</h2>
         <form onSubmit={submitCreate}>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-            <input
-              type="checkbox"
-              checked={createWithVariants}
-              onChange={(e) => setCreateWithVariants(e.target.checked)}
-            />
-            Product with variants
-          </label>
-          <div className="kitwe-component-row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+          <div className="storeroom-segment" role="group" aria-label="Product type">
+            <button type="button" className={!createWithVariants ? 'is-on' : ''} onClick={() => setCreateWithVariants(false)}>
+              Single product
+            </button>
+            <button type="button" className={createWithVariants ? 'is-on' : ''} onClick={() => setCreateWithVariants(true)}>
+              Product with variations
+            </button>
+          </div>
+          <div className="storeroom-create-grid">
+            <div>
+              <StoreroomPhotoField
+                size="hero"
+                previewUrl={createPhotoPreview}
+                onFile={(file, url) => {
+                  setCreatePhotoFile(file);
+                  setCreatePhotoPreview(url);
+                }}
+                label="Product photo"
+              />
+            </div>
+            <div>
+          <div className="storeroom-field">
+            <span>Material name <span className="req">*</span></span>
             <input
               type="text"
               className="kitwe-form-control kitwe-form-control--product"
               value={materialName}
               onChange={(e) => setMaterialName(e.target.value)}
-              placeholder="Material name"
               required
               autoComplete="off"
             />
           </div>
-          <div style={{ marginBottom: 12 }}>
-            <label className="warehouse-field-hint">Country of origin</label>
+          <div className="storeroom-field">
+            <span>Country of origin <span className="req">*</span></span>
             <CountryOfOriginSelect
               compact
               value={defaultCountryOfOrigin}
@@ -851,19 +963,62 @@ export default function CarpentryWarehouseStockPage({
               }}
             />
           </div>
-          <div style={{ marginBottom: 12 }}>
-            <StoreroomPhotoField
-              previewUrl={createPhotoPreview}
-              onFile={(file, url) => {
-                setCreatePhotoFile(file);
-                setCreatePhotoPreview(url);
-              }}
-              label="Parent / product photo"
-            />
+          <div className="storeroom-field">
+            <span>Base unit of measurement <span className="req">*</span></span>
+            <select
+              className="kitwe-form-control"
+              value={createUom}
+              onChange={(e) => setCreateUom(e.target.value)}
+              required
+              disabled={uomLoading || !uomOptions.length}
+            >
+              <option value="">{uomLoading ? 'Loading…' : 'Choose unit…'}</option>
+              {uomOptions.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+            <p className="storeroom-help">
+              Production departments deduct stock using the individual base unit.
+              Packaging (boxes/packets) is only for counting.
+            </p>
           </div>
           {!createWithVariants ? (
+            <>
+            <div className="storeroom-field">
+              <span>SKU <span className="opt">(optional — auto-generated)</span></span>
+              <div className="storeroom-sku-row">
+                <input
+                  type="text"
+                  className="kitwe-form-control"
+                  value={materialSku}
+                  onChange={(e) => {
+                    setMaterialSku(e.target.value.toUpperCase());
+                    setSkuLinkHint('');
+                  }}
+                  onBlur={() => lookupSkuForCreateForm(materialSku)}
+                  autoComplete="off"
+                />
+                <button type="button" className="kitwe-btn-secondary" onClick={regenerateSku}>
+                  Regenerate SKU
+                </button>
+              </div>
+            </div>
+            <div className="storeroom-field">
+              <span>Minimum stock alert <span className="opt">(optional)</span></span>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                className="kitwe-form-control kitwe-form-control--qty"
+                value={createMinQty}
+                onChange={(e) => setCreateMinQty(e.target.value)}
+              />
+            </div>
             <StoreroomPackagingFields
               packaging={createPackaging}
+              uomLabel={uomWord}
+              quantityEntry={createQtyEntry}
+              onQuantityEntryChange={(mode) => setCreateQtyEntry(mode)}
               onChange={(pkg) => {
                 setCreatePackaging(pkg);
                 if (packagingIsEnabled(pkg)) setCreateQtyEntry('packaging');
@@ -879,51 +1034,92 @@ export default function CarpentryWarehouseStockPage({
                 setCreateLoose(loose);
               }}
             />
+            </>
           ) : null}
+          </div>
+          </div>
           {createWithVariants ? (
-            <div style={{ marginBottom: 12 }}>
-              {storeroomVariantDrafts.map((row, index) => (
-                <div key={row.key} className="kitwe-component-row" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
-                  <input
-                    className="kitwe-form-control"
-                    placeholder="Variant name"
-                    value={row.variant_name}
-                    onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
-                      i === index ? { ...v, variant_name: e.target.value } : v
-                    )))}
-                  />
+            <div style={{ marginTop: 16 }}>
+              {storeroomVariantDrafts.map((row, index) => {
+                const collapsed = variantCollapsed[row.key];
+                let vTotal = 0;
+                try {
+                  vTotal = packagingIsEnabled(row.packaging)
+                    ? unitsFromPackagingEntry(row.packaging, row)
+                    : Number(row.quantity) || 0;
+                } catch { vTotal = 0; }
+                return (
+                <div key={row.key} className="storeroom-variant-card">
+                  <div className="storeroom-variant-card__head">
+                    <strong>{row.variant_name || `Variation ${index + 1}`}</strong>
+                    <span className="storeroom-help" style={{ margin: 0 }}>{vTotal.toLocaleString()} {uomWord}</span>
+                    <div className="storeroom-variant-card__actions">
+                      <button type="button" className="kitwe-btn-secondary" onClick={() => setVariantCollapsed((p) => ({ ...p, [row.key]: !p[row.key] }))}>
+                        {collapsed ? 'Expand' : 'Collapse'}
+                      </button>
+                      <button type="button" className="kitwe-btn-secondary" onClick={() => setStoreroomVariantDrafts((prev) => [...prev, duplicateVariantSettings(row)])}>
+                        Duplicate settings
+                      </button>
+                      {storeroomVariantDrafts.length > 1 ? (
+                        <button type="button" className="kitwe-btn-secondary" onClick={() => setStoreroomVariantDrafts((prev) => prev.filter((v) => v.key !== row.key))}>
+                          Remove
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  {collapsed ? null : (
+                  <div className="storeroom-create-grid">
+                    <StoreroomPhotoField
+                      previewUrl={row.photoPreview}
+                      onFile={(file, url) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                        i === index ? { ...v, photoFile: file, photoPreview: url } : v
+                      )))}
+                      label="Variation photo"
+                    />
+                    <div>
+                  <div className="storeroom-field">
+                    <span>Variation name <span className="req">*</span></span>
+                    <input
+                      className="kitwe-form-control"
+                      value={row.variant_name}
+                      onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                        i === index ? { ...v, variant_name: e.target.value } : v
+                      )))}
+                    />
+                  </div>
+                  <div className="storeroom-field">
+                    <span>Country of origin <span className="req">*</span></span>
+                    <CountryOfOriginSelect
+                      compact
+                      value={row.country_of_origin}
+                      onChange={(code) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                        i === index ? { ...v, country_of_origin: code, countryManual: true } : v
+                      )))}
+                    />
+                  </div>
+                  <div className="kitwe-component-row" style={{ gap: 8 }}>
+                    <div className="storeroom-field"><span>Length</span><input className="kitwe-form-control" value={row.dim_length} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: e.target.value } : v)))} /></div>
+                    <div className="storeroom-field"><span>Width</span><input className="kitwe-form-control" value={row.dim_width} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: e.target.value } : v)))} /></div>
+                    <div className="storeroom-field"><span>Height</span><input className="kitwe-form-control" value={row.dim_height} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: e.target.value } : v)))} /></div>
+                  </div>
                   {!packagingIsEnabled(row.packaging) ? (
-                  <input
-                    className="kitwe-form-control kitwe-form-control--qty"
-                    type="number"
-                    min={0}
-                    step="any"
-                    placeholder="Qty"
-                    value={row.quantity}
-                    onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
-                      i === index ? { ...v, quantity: e.target.value } : v
-                    )))}
-                  />
+                  <div className="storeroom-field">
+                    <span>Opening quantity</span>
+                    <input
+                      className="kitwe-form-control kitwe-form-control--qty"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={row.quantity}
+                      onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                        i === index ? { ...v, quantity: e.target.value } : v
+                      )))}
+                    />
+                  </div>
                   ) : null}
-                  <input className="kitwe-form-control" placeholder="L" value={row.dim_length} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: e.target.value } : v)))} />
-                  <input className="kitwe-form-control" placeholder="W" value={row.dim_width} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: e.target.value } : v)))} />
-                  <input className="kitwe-form-control" placeholder="H" value={row.dim_height} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: e.target.value } : v)))} />
-                  <CountryOfOriginSelect
-                    compact
-                    value={row.country_of_origin}
-                    onChange={(code) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
-                      i === index ? { ...v, country_of_origin: code, countryManual: true } : v
-                    )))}
-                  />
-                  <StoreroomPhotoField
-                    previewUrl={row.photoPreview}
-                    onFile={(file, url) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
-                      i === index ? { ...v, photoFile: file, photoPreview: url } : v
-                    )))}
-                    label="Variant photo"
-                  />
                   <StoreroomPackagingFields
                     packaging={row.packaging || emptyStoreroomPackaging()}
+                    uomLabel={uomWord}
                     onChange={(pkg) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
                       i === index ? { ...v, packaging: pkg } : v
                     )))}
@@ -935,8 +1131,12 @@ export default function CarpentryWarehouseStockPage({
                       i === index ? { ...v, boxes, packets, loose } : v
                     )))}
                   />
+                    </div>
+                  </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               <button
                 type="button"
                 className="kitwe-btn-secondary"
@@ -945,88 +1145,43 @@ export default function CarpentryWarehouseStockPage({
                   emptyStoreroomVariantDraft(defaultCountryOfOrigin),
                 ])}
               >
-                + Add variant
+                Add variation
               </button>
-              <p style={{ fontSize: '0.85rem' }}>Each variant gets a 16-digit SKU. Opening qty is per variant at this storeroom (zero allowed).</p>
+              <p className="storeroom-help">Each variation gets its own SKU and photo. Opening quantity is for this storeroom only.</p>
             </div>
-          ) : (
-          <div className="kitwe-component-row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              className="kitwe-form-control"
-              style={{ flex: '1 1 200px', fontFamily: 'monospace' }}
-              value={materialSku}
-              onChange={(e) => {
-                setMaterialSku(e.target.value.toUpperCase());
-                setSkuLinkHint('');
-              }}
-              onBlur={() => lookupSkuForCreateForm(materialSku)}
-              placeholder={`SKU (${WAREHOUSE_RANDOM_SKU_LENGTH} chars or manual)`}
-              autoComplete="off"
-            />
-            <button
-              type="button"
-              className="kitwe-btn-secondary"
-              onClick={regenerateSku}
-            >
-              New random SKU
-            </button>
-          </div>
-          )}
+          ) : null}
+          {!createWithVariants && (!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct') ? (
+            <div className="storeroom-field">
+              <span>Opening quantity <span className="opt">(this storeroom)</span></span>
+              <input
+                type="number"
+                min={0}
+                step="any"
+                className="kitwe-form-control kitwe-form-control--qty"
+                value={createQty}
+                onChange={(e) => setCreateQty(e.target.value)}
+                required={!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct'}
+              />
+            </div>
+          ) : null}
           {skuLookupBusy ? (
-            <p style={{ margin: '0 0 8px', fontSize: '0.85rem', color: 'var(--kitwe-muted)' }}>Looking up SKU…</p>
+            <p className="storeroom-help">Looking up SKU…</p>
           ) : null}
           {skuLinkHint ? (
-            <p style={{ margin: '0 0 8px', fontSize: '0.85rem', color: 'var(--kitwe-primary, #0d9488)' }}>{skuLinkHint}</p>
+            <p className="storeroom-alert is-info">{skuLinkHint}</p>
           ) : null}
-          <div className="kitwe-component-row">
-            <input
-              type="number"
-              min={0}
-              step="any"
-              className="kitwe-form-control kitwe-form-control--qty"
-              value={createQty}
-              onChange={(e) => setCreateQty(e.target.value)}
-              placeholder="Opening qty at this storeroom"
-              required={!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct'}
-              disabled={packagingIsEnabled(createPackaging) && createQtyEntry !== 'direct'}
-              style={packagingIsEnabled(createPackaging) && createQtyEntry !== 'direct' ? { display: 'none' } : undefined}
-            />
-            <input
-              type="number"
-              min={0}
-              step="1"
-              className="kitwe-form-control kitwe-form-control--qty"
-              value={createMinQty}
-              onChange={(e) => setCreateMinQty(e.target.value)}
-              placeholder="Min qty (alert)"
-              title="When total on-hand reaches this qty, WhatsApp a personal number (set later)"
-            />
-            <select
-              className="kitwe-form-control"
-              value={createUom}
-              onChange={(e) => setCreateUom(e.target.value)}
-              required
-              disabled={uomLoading || !uomOptions.length}
-            >
-              <option value="">{uomLoading ? 'Loading UOM…' : 'Choose UOM…'}</option>
-              {uomOptions.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="kitwe-btn-create-set"
-              disabled={createBusy || !locationId || !materialName.trim() || !createUom}
-            >
-              {createBusy ? 'Creating…' : 'Create material'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="storeroom-btn-primary"
+            disabled={createBusy || !locationId || !materialName.trim() || !createUom}
+          >
+            {createBusy ? 'Saving…' : 'Save material'}
+          </button>
         </form>
       </section>
 
-      <section className="kitwe-create-form storeroom-stock-card">
-        <h2 className="storeroom-stock-card__title">Stock existing SKU here</h2>
+      <section className="kitwe-create-form storeroom-card">
+        <h2 className="storeroom-card__title">Existing product at this storeroom</h2>
         <p className="storeroom-stock-card__hint">
           Search a material from another storeroom — same SKU, image, and UOM; qty is for this room.
         </p>
@@ -1086,25 +1241,122 @@ export default function CarpentryWarehouseStockPage({
         </form>
       </section>
       </div>
+      <div hidden={portalTab !== 'receive'}>
+        <section className="storeroom-card">
+          <h2 className="storeroom-card__title">Receive stock</h2>
+          <p className="storeroom-card__hint">Search this storeroom by name or SKU, then enter what arrived.</p>
+          <div className="storeroom-field">
+            <span>Find product</span>
+            <input
+              className="kitwe-search-input"
+              value={receiveSearch}
+              onChange={(e) => setReceiveSearch(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <ul className="carpentry-add-dropdown" style={{ position: 'relative', maxHeight: 220, overflow: 'auto' }}>
+            {receiveFiltered.slice(0, 12).map((row) => (
+              <li key={row.assembly_id}>
+                <button
+                  type="button"
+                  className="carpentry-add-dropdown__item"
+                  style={{ width: '100%', textAlign: 'left', border: 'none', background: receivePickId === String(row.assembly_id) ? '#e8eef6' : 'transparent', cursor: 'pointer' }}
+                  onClick={() => setReceivePickId(String(row.assembly_id))}
+                >
+                  <span className="carpentry-add-dropdown__sku">{row.sku}</span>
+                  <span className="carpentry-add-dropdown__name">{row.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {receiveTarget ? (() => {
+            const id = String(receiveTarget.assembly_id);
+            const draft = receiveDrafts[id] || {};
+            const pkg = receiveTarget.packaging;
+            let addQty = 0;
+            try {
+              addQty = packagingIsEnabled(pkg)
+                ? unitsFromPackagingEntry(pkg, { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 })
+                : Number(draft.quantity) || 0;
+            } catch { addQty = 0; }
+            const current = Number(receiveTarget.quantity) || 0;
+            return (
+              <div>
+                <div className="storeroom-receive-pick">
+                  <WarehouseAssemblyThumbnail
+                    assembly={{ id, image_url: storeroomDisplayImageUrl(receiveTarget, receiveTarget.parent_image_url) }}
+                    canEdit={false}
+                    thumbSize="88px"
+                  />
+                  <div>
+                    <strong>{receiveTarget.name}</strong>
+                    <div className="storeroom-help">SKU {receiveTarget.sku} · {formatUomLabel(receiveTarget.default_uom)} · {pageTitle}</div>
+                    {receiveTarget.packaging?.enabled ? (
+                      <div className="storeroom-help">{formatStoreroomPackagingSummary(receiveTarget.packaging)}</div>
+                    ) : null}
+                  </div>
+                </div>
+                {packagingIsEnabled(pkg) ? (
+                  <StoreroomPackagingFields
+                    packaging={pkg}
+                    uomLabel={formatUomLabel(receiveTarget.default_uom)}
+                    stockMode="receive"
+                    configLocked
+                    showStock
+                    boxes={draft.boxes || '0'}
+                    packets={draft.packets || '0'}
+                    loose={draft.loose || '0'}
+                    onChange={() => {}}
+                    onStockChange={({ boxes, packets, loose }) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], boxes, packets, loose } }))}
+                  />
+                ) : (
+                  <div className="storeroom-field">
+                    <span>Units to receive</span>
+                    <input
+                      className="kitwe-form-control kitwe-form-control--qty"
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={draft.quantity || ''}
+                      onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], quantity: e.target.value } }))}
+                    />
+                  </div>
+                )}
+                <div className="storeroom-receive-math">
+                  <div><span>Current stock</span><strong>{current.toLocaleString()}</strong></div>
+                  <div><span>Receiving</span><strong>+{addQty.toLocaleString()}</strong></div>
+                  <div><span>New balance</span><strong>{(current + addQty).toLocaleString()}</strong></div>
+                </div>
+                <button
+                  type="button"
+                  className="storeroom-btn-primary"
+                  disabled={stockBusyId === `recv-${id}` || !(addQty > 0)}
+                  onClick={() => receiveRowStock(receiveTarget)}
+                >
+                  {stockBusyId === `recv-${id}` ? 'Receiving…' : 'Receive stock'}
+                </button>
+              </div>
+            );
+          })() : (
+            <p className="storeroom-help">Select a product to receive stock.</p>
+          )}
+        </section>
+      </div>
+      </>
       )}
 
-      <h2 className="storeroom-stock-card__title">On hand</h2>
+      <div hidden={!isAllRooms && portalTab !== 'inventory'}>
+      <h2 className="storeroom-card__title">Inventory</h2>
       {loading ? <p>Loading…</p> : null}
-      {error ? <p style={{ color: '#f87171' }}>{error}</p> : null}
-      {notice ? <p style={{ color: '#22c55e', marginBottom: 12 }}>{notice}</p> : null}
+      {error ? <p className="storeroom-alert is-error">{error}</p> : null}
+      {notice ? <p className="storeroom-alert is-ok">{notice}</p> : null}
       {!loading && !error ? (
-        <p style={{ marginBottom: 12 }}>
-          <strong>{rows.length}</strong>
-          {' '}
-          materials ·
-          {' '}
-          <strong>{totalQty}</strong>
-          {' '}
-          units total
+        <p className="storeroom-help">
+          <strong>{rows.length}</strong> materials · <strong>{totalQty.toLocaleString()}</strong> units total
         </p>
       ) : null}
       <div className="kitwe-catalog-table-wrap kitwe-catalog-table-wrap--storeroom">
-        <table className="kitwe-catalog-table kitwe-catalog-table--storeroom">
+        <table className="kitwe-catalog-table kitwe-catalog-table--storeroom storeroom-inv-table">
           <colgroup>
             <col className="kitwe-col-sku" />
             <col className="kitwe-col-product" />
@@ -1178,7 +1430,7 @@ export default function CarpentryWarehouseStockPage({
                             canEdit={!isAllRooms}
                             onUpdated={() => load()}
                             onError={(msg) => setError(msg || 'Failed to save image')}
-                            thumbSize="48px"
+                            thumbSize="80px"
                           />
                           <div>
                         <div>{row.name}</div>
@@ -1243,6 +1495,7 @@ export default function CarpentryWarehouseStockPage({
                       />
                     ) : (
                       <>
+                      {(() => { const b = stockBadge(row.quantity, row.min_qty); return <span className={`storeroom-badge ${b.cls}`}>{b.label}</span>; })()}
                       <input
                         type="number"
                         min={0}
@@ -1318,11 +1571,11 @@ export default function CarpentryWarehouseStockPage({
                         <>
                           <button
                             type="button"
-                            className="kitwe-btn-secondary kitwe-btn-compact"
+                            className="storeroom-btn-correct"
                             disabled={busy || rowLocked || Boolean(editingId)}
                             onClick={() => saveRowQty(id)}
                           >
-                            {busy ? '…' : 'Correct'}
+                            {busy ? '…' : 'Correct stock'}
                           </button>
                           <button
                             type="button"
@@ -1355,6 +1608,7 @@ export default function CarpentryWarehouseStockPage({
             )}
           </tbody>
         </table>
+      </div>
       </div>
     </div>
   );

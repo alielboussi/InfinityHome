@@ -16,6 +16,7 @@ export default function FarmWarehouseFootprintPanel({
   linesMissingDims = 0,
   canEdit = false,
   hideDimensions = false,
+  showStats = true,
   capacityM3: capacityOverride,
   title,
   onSaved,
@@ -178,6 +179,8 @@ export default function FarmWarehouseFootprintPanel({
         </div>
       </div>
       )}
+      {showStats ? (
+      <>
       <div className="farm-warehouse-footprint__stats">
         <div>
           <span className="farm-warehouse-footprint__stat-label">Stock on list</span>
@@ -221,6 +224,8 @@ export default function FarmWarehouseFootprintPanel({
       ) : null}
       {linesWithVolume === 0 && stockM3 === 0 && Number(stockM2) <= 0 ? (
         <p className="farm-warehouse-footprint__empty">No volumetric stock on this list yet.</p>
+      ) : null}
+      </>
       ) : null}
     </section>
   );
