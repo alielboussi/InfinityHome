@@ -138,6 +138,7 @@ await executeStockOpTransaction(io, {
       pkg: boxPacket,
       unitDims,
       nextQty: prev + delta,
+      liveQty: prev,
       inventoryRevision: prevMeta.inventory_revision,
     });
     return {

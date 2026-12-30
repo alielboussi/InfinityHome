@@ -1022,7 +1022,15 @@ export default function WarehouseStoreroomScreen() {
                           <>
                             <Text style={styles.routeHint}>{formatStoreroomPackagingSummary(pkg, uom)}</Text>
                             <Text style={styles.routeHint}>
-                              {formatOccupancyBreakdown(pkg, occ, qty, uom)}
+                              {formatOccupancyBreakdown(pkg, occ, qty, uom, {
+                                unitDims: {
+                                  length: row.dim_length,
+                                  width: row.dim_width,
+                                  height: row.dim_height,
+                                  dim_unit: row.dim_unit,
+                                },
+                                inventoryRevision: locId ? row.revision_by_location?.[locId] : null,
+                              })}
                             </Text>
                             <Text style={styles.routeHint}>
                               Occupied space: {vol.complete ? `${formatVolumeM3(vol.occupiedM3)} m³` : 'estimate incomplete'}

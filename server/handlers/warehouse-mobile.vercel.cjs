@@ -737,6 +737,7 @@ __export(storeroomPackaging_exports, {
   STOREROOM_PACKAGING_SCHEMA_VERSION: () => STOREROOM_PACKAGING_SCHEMA_VERSION,
   applyPackagingToStoreroomMetadata: () => applyPackagingToStoreroomMetadata,
   applyPresetToPackaging: () => applyPresetToPackaging,
+  assertAuthoritativeBaseQuantity: () => assertAuthoritativeBaseQuantity,
   assertStoreroomPackaging: () => assertStoreroomPackaging,
   baseUomAllowsFraction: () => baseUomAllowsFraction,
   breakdownFromBaseUnits: () => breakdownFromBaseUnits,
@@ -769,6 +770,7 @@ __export(storeroomPackaging_exports, {
   packagingTypeLabel: () => packagingTypeLabel,
   persistPackagingChangeOrThrow: () => persistPackagingChangeOrThrow,
   persistPackagingHistoryRecord: () => persistPackagingHistoryRecord,
+  resolveCatalogStoreroomQtyFields: () => resolveCatalogStoreroomQtyFields,
   stablePackagingOperationId: () => stablePackagingOperationId,
   stockEntryHasExplicitQuantity: () => stockEntryHasExplicitQuantity,
   storeroomDisplayImageUrl: () => storeroomDisplayImageUrl,
@@ -1387,18 +1389,19 @@ function combinePhysicalOccupancy(previous, addition, {
   pkg,
   unitDims,
   nextQty,
+  liveQty,
   inventoryRevision
 } = {}) {
   const add = addition && typeof addition === "object" ? addition : {};
   const hasAdd = Boolean(
-    add.qty_by_level || add.variable_containers?.length || add.boxes != null || add.packets != null || add.loose != null
+    hasQtyByLevel(add) || add.variable_containers?.length || add.boxes != null || add.packets != null || add.loose != null
   );
   if (!hasAdd) return null;
   const prevValid = occupancyIsValid(previous, {
-    qty: previous?.base_qty,
+    qty: liveQty,
     pkg,
     unitDims,
-    inventoryRevision: previous?.inventory_revision
+    inventoryRevision
   });
   if (!prevValid) return null;
   const qtyByLevel = { ...previous.qty_by_level || {} };
@@ -1430,13 +1433,18 @@ function packPluralLabel(label) {
   if (lower.endsWith("s")) return raw;
   return `${raw}s`;
 }
-function formatOccupancyBreakdown(pkg, occ, qty, uomLabel = "units") {
+function formatOccupancyBreakdown(pkg, occ, qty, uomLabel = "units", extras = {}) {
   const conf = normalizeStoreroomPackaging(pkg);
   const total = Number(qty);
   const word = String(uomLabel || "units");
   const totalText = `${Number.isFinite(total) ? total.toLocaleString() : "0"} ${word}`;
   if (!conf.enabled) return totalText;
-  const recorded = occ && typeof occ === "object" && occ.invalidated !== true;
+  const recorded = occupancyIsValid(occ, {
+    qty,
+    pkg,
+    unitDims: extras.unitDims,
+    inventoryRevision: extras.inventoryRevision
+  });
   const parts = [];
   if (recorded && Array.isArray(occ.variable_containers) && occ.variable_containers.length) {
     occ.variable_containers.forEach((row, i) => {
@@ -1464,6 +1472,24 @@ function baseUomAllowsFraction(uom) {
   if (/(piece|pcs|pc|unit|each|ea)s?$/.test(u)) return false;
   if (/(metre|meter|kg|kilo|gram|litre|liter|^m$|^l$|^g$|mm|cm|m2)/.test(u)) return true;
   return false;
+}
+function assertAuthoritativeBaseQuantity(qty, uom, {
+  allowZero = false,
+  allowBlank = false,
+  label = "Quantity"
+} = {}) {
+  if (qty === "" || qty == null) {
+    if (allowBlank) return null;
+    throw new Error(`${label} is required.`);
+  }
+  const n = Number(qty);
+  if (!Number.isFinite(n)) throw new Error(`${label} is invalid.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  if (!allowZero && n === 0) throw new Error(`${label} must be greater than zero.`);
+  if (!baseUomAllowsFraction(uom) && n !== Math.trunc(n)) {
+    throw new Error("This unit of measure requires a whole-number quantity.");
+  }
+  return n;
 }
 function hasPackagingQuantityFields(body = {}) {
   const filled = (v) => v != null && String(v).trim() !== "";
@@ -1533,7 +1559,8 @@ function applyPackagingToStoreroomMetadata(meta, packagingInput, context = {}) {
 }
 function hasQtyByLevel(entry) {
   const map = entry?.qty_by_level;
-  return Boolean(map && typeof map === "object" && !Array.isArray(map) && Object.keys(map).length);
+  if (!map || typeof map !== "object" || Array.isArray(map)) return false;
+  return Object.values(map).some((v) => v !== "" && v != null && String(v).trim() !== "");
 }
 function legacyFieldsFromQtyByLevel(pkg, qtyByLevel = {}, loose) {
   const conf = normalizeStoreroomPackaging(pkg);
@@ -1577,20 +1604,27 @@ function packagingQuantityFieldsFromBody(body = {}) {
     quantity: body.quantity
   };
 }
-function unitsFromPackagingEntry(pkg, entry = {}) {
+function unitsFromPackagingEntry(pkg, entry = {}, { uom } = {}) {
   const conf = assertStoreroomPackaging(pkg);
-  const loose = parseNonNegNumber(entry.loose ?? 0, "Loose units", { allowZero: true, allowFraction: true });
+  const allowBaseFraction = uom == null || String(uom).trim() === "" ? true : baseUomAllowsFraction(uom);
+  const loose = parseNonNegNumber(entry.loose ?? 0, "Loose units", {
+    allowZero: true,
+    allowFraction: allowBaseFraction
+  });
   if (!conf.enabled || !conf.levels.length && conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
-    const n = Number(entry.loose ?? 0);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Quantity must be a valid number.");
-    return n;
+    if (uom == null || String(uom).trim() === "") {
+      const n = Number(entry.loose ?? 0);
+      if (!Number.isFinite(n) || n < 0) throw new Error("Quantity must be a valid number.");
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(entry.loose ?? 0, uom, { allowZero: true, label: "Quantity" });
   }
   const variable = Array.isArray(entry.variable_containers) ? entry.variable_containers : [];
   let fromVariable = 0;
   variable.forEach((row, i) => {
     fromVariable += parseNonNegNumber(row.base_qty ?? row.qty ?? row.pieces, `Container ${i + 1} quantity`, {
       allowZero: true,
-      allowFraction: true
+      allowFraction: allowBaseFraction
     });
   });
   const useVariableOnly = fromVariable > 0 || variable.some((row) => String(row?.base_qty ?? "").trim() !== "");
@@ -1675,18 +1709,28 @@ function stockEntryHasExplicitQuantity({
 }
 function openingBaseQuantityFromBody(body = {}) {
   const pkg = body.packaging;
+  const uom = body.default_uom || body.uom;
   const normalized = normalizeStoreroomQuantityBody(body, pkg);
   if (!packagingIsEnabled(pkg)) {
     const raw = normalized.quantity ?? 0;
     if (raw === "" || raw == null) return 0;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
-    return n;
+    if (!uom) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(raw, uom, { allowZero: true, label: "Opening quantity" });
   }
   if (String(normalized.quantity_entry || "") === "direct") {
-    const n = Number(normalized.quantity);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
-    return n;
+    if (!uom) {
+      const n = Number(normalized.quantity);
+      if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(normalized.quantity, uom, {
+      allowZero: true,
+      label: "Opening quantity"
+    });
   }
   return unitsFromPackagingEntry(pkg, {
     boxes: normalized.boxes,
@@ -1694,7 +1738,22 @@ function openingBaseQuantityFromBody(body = {}) {
     loose: normalized.loose,
     qty_by_level: normalized.qty_by_level,
     variable_containers: normalized.variable_containers
+  }, { uom });
+}
+function resolveCatalogStoreroomQtyFields(body = {}, pkg) {
+  const qtyFields = packagingQuantityFieldsFromBody(
+    normalizeStoreroomQuantityBody({
+      ...body,
+      quantity: body.delta ?? body.quantity
+    }, pkg)
+  );
+  const quantity = openingBaseQuantityFromBody({
+    packaging: pkg,
+    default_uom: body.default_uom || body.uom,
+    ...qtyFields,
+    quantity: qtyFields.quantity
   });
+  return { ...qtyFields, quantity };
 }
 function breakdownFromBaseUnits(totalUnits, pkg) {
   const conf = normalizeStoreroomPackaging(pkg);
@@ -12561,9 +12620,62 @@ var init_storeroomLowStockAlert = __esm({
   }
 });
 
+// src/utils/storeroomStockPermissions.js
+function assertStoreroomReceiveOrCorrectAccess({
+  correct = false,
+  delta,
+  quantity,
+  canReceive = false,
+  canCorrect = false,
+  reason = ""
+} = {}) {
+  const isCorrect = correct === true;
+  if (isCorrect) {
+    if (!canCorrect) {
+      const err = new Error("Storeroom stock correction is disabled for your account in User Access.");
+      err.status = 403;
+      throw err;
+    }
+    if (!String(reason || "").trim()) {
+      throw new Error("A reason is required for stock corrections.");
+    }
+    if (quantity === "" || quantity == null) {
+      throw new Error("Correction quantity is required.");
+    }
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty)) {
+      throw new Error("Correction quantity is invalid.");
+    }
+    if (qty < 0) {
+      throw new Error("Correction quantity cannot be negative.");
+    }
+    return "correct";
+  }
+  const d = Number(delta);
+  if (!Number.isFinite(d) || d === 0) {
+    throw new Error("Enter a quantity greater than zero to receive stock.");
+  }
+  if (d < 0) {
+    const err = new Error("Receiving stock cannot reduce quantity. Use stock correction.");
+    err.status = 403;
+    throw err;
+  }
+  if (!canReceive) {
+    const err = new Error("Storeroom stock receiving is disabled for your account in User Access.");
+    err.status = 403;
+    throw err;
+  }
+  return "receive";
+}
+var init_storeroomStockPermissions = __esm({
+  "src/utils/storeroomStockPermissions.js"() {
+  }
+});
+
 // src/utils/storeroomStockMutations.js
 var storeroomStockMutations_exports = {};
 __export(storeroomStockMutations_exports, {
+  applyCatalogStoreroomQtyMutation: () => applyCatalogStoreroomQtyMutation,
   createStoreroomMaterial: () => createStoreroomMaterial,
   lookupStoreroomMaterialBySku: () => lookupStoreroomMaterialBySku,
   receiveStoreroomMaterial: () => receiveStoreroomMaterial,
@@ -12572,8 +12684,9 @@ __export(storeroomStockMutations_exports, {
   setStoreroomMaterialStockQty: () => setStoreroomMaterialStockQty,
   updateStoreroomMaterial: () => updateStoreroomMaterial
 });
-function createAbsent(table, id, data) {
-  return getCreateDocIfAbsent(createDocIfAbsent)(table, id, data);
+async function createAbsent(table, id, data) {
+  const fallback = (await Promise.resolve().then(() => (init_firestoreAdapter(), firestoreAdapter_exports))).createDocIfAbsent;
+  return getCreateDocIfAbsent(fallback)(table, id, data);
 }
 function commitPackagingMetadata(metadata, { assemblyId, sku, actor } = {}) {
   const taken = takePendingPackagingHistory(metadata);
@@ -12891,7 +13004,8 @@ async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, 
     if (error) throw new Error(error.message || "Failed to set storeroom stock");
     return qty;
   }
-  const apply = getApplyOpeningInventoryIfSafe(applyOpeningInventoryIfSafe);
+  const fallback = (await Promise.resolve().then(() => (init_firestoreAdapter(), firestoreAdapter_exports))).applyOpeningInventoryIfSafe;
+  const apply = getApplyOpeningInventoryIfSafe(fallback);
   const result = await apply({
     assemblyId,
     locationId: locId,
@@ -12949,7 +13063,11 @@ async function createStoreroomMaterial(sb, rawBody) {
     create_operation_id: createOperationIdInput
   } = body;
   const locId = String(locationId || "").trim();
-  const qty = openingBaseQuantityFromBody(body);
+  const qty = assertAuthoritativeBaseQuantity(
+    openingBaseQuantityFromBody({ ...body, default_uom: defaultUom }),
+    defaultUom,
+    { allowZero: true, label: "Opening quantity" }
+  );
   const minQty = minQtyInput !== void 0 && minQtyInput !== null && String(minQtyInput).trim() !== "" ? parseStoreroomMinQty(minQtyInput) : null;
   if (!locId) throw new Error("location_id is required");
   const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || "").trim()) : [];
@@ -13030,7 +13148,7 @@ async function createStoreroomMaterial(sb, rawBody) {
         if (!variant.id && peer?.id) {
           persistedChildren.push({ id: peer.id, sku: peer.family_sku });
           if (!isVariantCreationComplete(peer)) {
-            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now3, operationId2, occupancyFromOpeningBody(variant, openingBaseQuantityFromBody(variant)));
+            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody({ ...variant, default_uom: variant.default_uom || variant.uom }), now3, operationId2, occupancyFromOpeningBody(variant, openingBaseQuantityFromBody({ ...variant, default_uom: variant.default_uom || variant.uom })));
             await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
               committed_assembly_id: peer.id,
               committed_at: now3
@@ -13053,7 +13171,7 @@ async function createStoreroomMaterial(sb, rawBody) {
           uomAllowed2.size ? uomAllowed2 : void 0
         );
         if (!uom2) throw new Error("Each variation needs its own unit of measure.");
-        const variantQty = openingBaseQuantityFromBody(variant);
+        const variantQty = openingBaseQuantityFromBody({ ...variant, default_uom: uom2 });
         const variantName = String(variant.variant_name || variant.name || "").trim();
         const variantMin = variant.min_qty !== void 0 && variant.min_qty !== null && String(variant.min_qty).trim() !== "" ? parseStoreroomMinQty(variant.min_qty) : null;
         const dimUnit = String(variant.dim_unit || variant.unit || "").trim();
@@ -13668,9 +13786,7 @@ async function setStoreroomMaterialStockQty(sb, {
   }
   const pkg = packagingFromAssembly(row);
   const uom = parseStoreroomMaterialMeta(row).default_uom;
-  if (!baseUomAllowsFraction(uom) && qty !== Math.trunc(qty)) {
-    throw new Error("This unit of measure requires a whole-number quantity.");
-  }
+  assertAuthoritativeBaseQuantity(qty, uom, { allowZero: true, label: "Correction quantity" });
   const op = String(stockOpId || "").trim();
   const result = await applyStoreroomInventoryPlan({
     operationId: op,
@@ -13755,10 +13871,12 @@ async function receiveStoreroomMaterial(sb, body) {
     loose: body.loose ?? 0,
     qty_by_level: body.qty_by_level,
     variable_containers: body.variable_containers
-  }) : Math.max(0, Number(body.quantity) || 0);
+  }, { uom: parseStoreroomMaterialMeta(asm).default_uom }) : Number(body.quantity);
   if (!aid) throw new Error("assembly_id required");
   if (!locId) throw new Error("location_id required");
-  if (delta <= 0) throw new Error("quantity must be greater than zero");
+  const uom = parseStoreroomMaterialMeta(asm).default_uom;
+  const deltaQty = assertAuthoritativeBaseQuantity(delta, uom, { allowZero: false, label: "Receive quantity" });
+  const receivedDelta = deltaQty;
   const { data: row, error: readErr } = await sb.from(ASSEMBLIES6).select("id").eq("id", aid).maybeSingle();
   if (readErr) throw new Error(readErr.message || "Failed to read assembly");
   if (!row?.id) throw new Error("Product not found");
@@ -13769,7 +13887,7 @@ async function receiveStoreroomMaterial(sb, body) {
   const result = await applyStoreroomInventoryPlan({
     operationId: op,
     action: "receive",
-    fingerprint: op ? `receive:${aid}:${locId}:${delta}` : "",
+    fingerprint: op ? `receive:${aid}:${locId}:${receivedDelta}` : "",
     keys: [{ assemblyId: aid, locationId: locId }],
     compute: (qtyMap, related) => {
       const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
@@ -13794,12 +13912,13 @@ async function receiveStoreroomMaterial(sb, body) {
         const combined = combinePhysicalOccupancy(prevMeta.physical_occupancy, addEntry, {
           pkg,
           unitDims,
-          nextQty: prev + delta,
+          nextQty: prev + receivedDelta,
+          liveQty: prev,
           inventoryRevision: prevMeta.inventory_revision
         });
         if (combined) occupancy = combined;
         else if (prev <= 0) {
-          occupancy = buildPhysicalOccupancyRecord(addEntry, prev + delta, {
+          occupancy = buildPhysicalOccupancyRecord(addEntry, prev + receivedDelta, {
             pkg,
             unitDims,
             stock_op_id: op
@@ -13808,7 +13927,7 @@ async function receiveStoreroomMaterial(sb, body) {
       }
       return {
         extra: {
-          received: delta,
+          received: receivedDelta,
           previous: prev,
           packaging_receipt: {
             boxes: body.boxes ?? null,
@@ -13822,7 +13941,7 @@ async function receiveStoreroomMaterial(sb, body) {
         moves: [{
           assemblyId: aid,
           locationId: locId,
-          delta,
+          delta: receivedDelta,
           expected: body.expected_quantity,
           occupancy
         }]
@@ -13845,8 +13964,69 @@ async function receiveStoreroomMaterial(sb, body) {
     assembly_id: aid,
     location_id: locId,
     quantity: Number(invRow?.quantity) || 0,
-    received: delta
+    received: receivedDelta
   };
+}
+async function applyCatalogStoreroomQtyMutation(sb, {
+  body = {},
+  pkg,
+  assemblyId,
+  locationId,
+  canReceive = true,
+  canCorrect = true
+} = {}) {
+  if (body.correct === true && !stockEntryHasExplicitQuantity({
+    packaging: pkg,
+    quantityEntry: body.quantity_entry || body.entry_mode,
+    quantity: body.delta ?? body.quantity,
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers
+  })) {
+    throw new Error("Correction quantity is required.");
+  }
+  const { data: asmRow } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", assemblyId).maybeSingle();
+  const uom = body.default_uom || body.uom || parseStoreroomMaterialMeta(asmRow).default_uom;
+  const qtyFields = resolveCatalogStoreroomQtyFields({ ...body, default_uom: uom }, pkg);
+  const delta = qtyFields.quantity;
+  const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();
+  const expected = body.expected_quantity;
+  if (body.correct === true) {
+    assertStoreroomReceiveOrCorrectAccess({
+      correct: true,
+      quantity: delta,
+      canReceive,
+      canCorrect,
+      reason: body.reason
+    });
+    return setStoreroomMaterialStockQty(sb, {
+      assembly_id: assemblyId,
+      location_id: locationId,
+      packaging: pkg,
+      ...qtyFields,
+      quantity: delta,
+      expected_quantity: expected,
+      stock_op_id: stockOpId,
+      reason: String(body.reason || "").trim()
+    });
+  }
+  assertStoreroomReceiveOrCorrectAccess({
+    correct: false,
+    delta,
+    canReceive,
+    canCorrect
+  });
+  return receiveStoreroomMaterial(sb, {
+    assembly_id: assemblyId,
+    location_id: locationId,
+    packaging: pkg,
+    ...qtyFields,
+    quantity: delta,
+    expected_quantity: expected,
+    stock_op_id: stockOpId
+  });
 }
 var ASSEMBLIES6, INVENTORY4, STANDALONE_CREATE_CLIENT_KEY;
 var init_storeroomStockMutations = __esm({
@@ -13855,7 +14035,6 @@ var init_storeroomStockMutations = __esm({
     init_materialUomMutations();
     init_warehouseScanResolver();
     init_warehouseRandomSku();
-    init_firestoreAdapter();
     init_warehouseCatalogPersistence();
     init_warehouseProductGroups();
     init_countryOfOrigin();
@@ -13864,6 +14043,7 @@ var init_storeroomStockMutations = __esm({
     init_storeroomLowStockAlert();
     init_warehouseSkuReservation();
     init_carpentryWarehouses();
+    init_storeroomStockPermissions();
     init_storeroomPackaging();
     init_storeroomInventoryAtomic();
     ASSEMBLIES6 = "warehouse_assemblies";
@@ -44794,62 +44974,6 @@ var init_assemblyFloor2WipPhoto = __esm({
   }
 });
 
-// src/utils/storeroomStockPermissions.js
-var storeroomStockPermissions_exports = {};
-__export(storeroomStockPermissions_exports, {
-  assertStoreroomReceiveOrCorrectAccess: () => assertStoreroomReceiveOrCorrectAccess
-});
-function assertStoreroomReceiveOrCorrectAccess({
-  correct = false,
-  delta,
-  quantity,
-  canReceive = false,
-  canCorrect = false,
-  reason = ""
-} = {}) {
-  const isCorrect = correct === true;
-  if (isCorrect) {
-    if (!canCorrect) {
-      const err = new Error("Storeroom stock correction is disabled for your account in User Access.");
-      err.status = 403;
-      throw err;
-    }
-    if (!String(reason || "").trim()) {
-      throw new Error("A reason is required for stock corrections.");
-    }
-    if (quantity === "" || quantity == null) {
-      throw new Error("Correction quantity is required.");
-    }
-    const qty = Number(quantity);
-    if (!Number.isFinite(qty)) {
-      throw new Error("Correction quantity is invalid.");
-    }
-    if (qty < 0) {
-      throw new Error("Correction quantity cannot be negative.");
-    }
-    return "correct";
-  }
-  const d = Number(delta);
-  if (!Number.isFinite(d) || d === 0) {
-    throw new Error("Enter a quantity greater than zero to receive stock.");
-  }
-  if (d < 0) {
-    const err = new Error("Receiving stock cannot reduce quantity. Use stock correction.");
-    err.status = 403;
-    throw err;
-  }
-  if (!canReceive) {
-    const err = new Error("Storeroom stock receiving is disabled for your account in User Access.");
-    err.status = 403;
-    throw err;
-  }
-  return "receive";
-}
-var init_storeroomStockPermissions = __esm({
-  "src/utils/storeroomStockPermissions.js"() {
-  }
-});
-
 // server/lib/upholsteryProductionJobs.js
 var upholsteryProductionJobs_exports = {};
 __export(upholsteryProductionJobs_exports, {
@@ -51727,13 +51851,8 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const assemblyId = String(body.assembly_id || body.assemblyId || "").trim();
   if (!assemblyId) throw new Error("assembly_id is required.");
   const { listStoreroomLocations: listStoreroomLocations2, storeroomLabelForWarehouseIndex: storeroomLabelForWarehouseIndex2 } = await Promise.resolve().then(() => (init_carpentryWarehouses(), carpentryWarehouses_exports));
-  const { receiveStoreroomMaterial: receiveStoreroomMaterial2, setStoreroomMaterialStockQty: setStoreroomMaterialStockQty2 } = await Promise.resolve().then(() => (init_storeroomStockMutations(), storeroomStockMutations_exports));
-  const {
-    packagingFromAssembly: packagingFromAssembly2,
-    openingBaseQuantityFromBody: openingBaseQuantityFromBody2,
-    packagingQuantityFieldsFromBody: packagingQuantityFieldsFromBody2,
-    normalizeStoreroomQuantityBody: normalizeStoreroomQuantityBody2
-  } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
+  const { applyCatalogStoreroomQtyMutation: applyCatalogStoreroomQtyMutation2 } = await Promise.resolve().then(() => (init_storeroomStockMutations(), storeroomStockMutations_exports));
+  const { packagingFromAssembly: packagingFromAssembly2 } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
   const sb = getService2();
   const { data: locs, error: locErr } = await sb.from("locations").select("id, name");
   if (locErr) throw new Error(locErr.message || "Failed to load locations");
@@ -51744,54 +51863,15 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const locId = String(loc.id);
   const { data: asm } = await sb.from("warehouse_assemblies").select("id, metadata").eq("id", assemblyId).maybeSingle();
   const pkg = packagingFromAssembly2(asm);
-  const { assertStoreroomReceiveOrCorrectAccess: assertStoreroomReceiveOrCorrectAccess2 } = await Promise.resolve().then(() => (init_storeroomStockPermissions(), storeroomStockPermissions_exports));
   const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
   const canCorrect = isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
-  const qtyFields = packagingQuantityFieldsFromBody2(
-    normalizeStoreroomQuantityBody2({
-      ...body,
-      quantity: body.delta ?? body.quantity
-    }, pkg)
-  );
-  const delta = openingBaseQuantityFromBody2({
-    packaging: pkg,
-    ...qtyFields,
-    quantity: qtyFields.quantity
-  });
-  const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();
-  const expected = body.expected_quantity;
-  if (body.correct === true) {
-    assertStoreroomReceiveOrCorrectAccess2({
-      correct: true,
-      quantity: delta,
-      canReceive,
-      canCorrect,
-      reason: body.reason
-    });
-    return setStoreroomMaterialStockQty2(sb, {
-      assembly_id: assemblyId,
-      location_id: locId,
-      quantity: Math.max(0, Number(delta) || 0),
-      expected_quantity: expected,
-      stock_op_id: stockOpId,
-      reason: String(body.reason || "").trim(),
-      packaging: pkg,
-      ...qtyFields
-    });
-  }
-  assertStoreroomReceiveOrCorrectAccess2({
-    correct: false,
-    delta,
+  return applyCatalogStoreroomQtyMutation2(sb, {
+    body,
+    pkg,
+    assemblyId,
+    locationId: locId,
     canReceive,
     canCorrect
-  });
-  return receiveStoreroomMaterial2(sb, {
-    assembly_id: assemblyId,
-    location_id: locId,
-    packaging: pkg,
-    ...qtyFields,
-    expected_quantity: expected,
-    stock_op_id: stockOpId
   });
 }
 async function opCatalogStoreroomPhotoUpload(body, user) {

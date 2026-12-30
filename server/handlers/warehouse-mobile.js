@@ -1962,13 +1962,8 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   if (!assemblyId) throw new Error('assembly_id is required.');
 
   const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
-  const { receiveStoreroomMaterial, setStoreroomMaterialStockQty } = await import('../../src/utils/storeroomStockMutations.js');
-  const {
-    packagingFromAssembly,
-    openingBaseQuantityFromBody,
-    packagingQuantityFieldsFromBody,
-    normalizeStoreroomQuantityBody,
-  } = await import('../../src/utils/storeroomPackaging.js');
+  const { applyCatalogStoreroomQtyMutation } = await import('../../src/utils/storeroomStockMutations.js');
+  const { packagingFromAssembly } = await import('../../src/utils/storeroomPackaging.js');
   const sb = getService();
   const { data: locs, error: locErr } = await sb.from('locations').select('id, name');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -1980,7 +1975,6 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 
   const { data: asm } = await sb.from('warehouse_assemblies').select('id, metadata').eq('id', assemblyId).maybeSingle();
   const pkg = packagingFromAssembly(asm);
-  const { assertStoreroomReceiveOrCorrectAccess } = await import('../../src/utils/storeroomStockPermissions.js');
   const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email)
     || canManageCatalog(user)
     || isLoginAccessAdmin(user?.email);
@@ -1988,54 +1982,13 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     || canManageCatalog(user)
     || isLoginAccessAdmin(user?.email);
 
-  const qtyFields = packagingQuantityFieldsFromBody(
-    normalizeStoreroomQuantityBody({
-      ...body,
-      quantity: body.delta ?? body.quantity,
-    }, pkg),
-  );
-  const delta = openingBaseQuantityFromBody({
-    packaging: pkg,
-    ...qtyFields,
-    quantity: qtyFields.quantity,
-  });
-
-  const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
-  const expected = body.expected_quantity;
-
-  if (body.correct === true) {
-    assertStoreroomReceiveOrCorrectAccess({
-      correct: true,
-      quantity: delta,
-      canReceive,
-      canCorrect,
-      reason: body.reason,
-    });
-    return setStoreroomMaterialStockQty(sb, {
-      assembly_id: assemblyId,
-      location_id: locId,
-      quantity: Math.max(0, Number(delta) || 0),
-      expected_quantity: expected,
-      stock_op_id: stockOpId,
-      reason: String(body.reason || '').trim(),
-      packaging: pkg,
-      ...qtyFields,
-    });
-  }
-
-  assertStoreroomReceiveOrCorrectAccess({
-    correct: false,
-    delta,
+  return applyCatalogStoreroomQtyMutation(sb, {
+    body,
+    pkg,
+    assemblyId,
+    locationId: locId,
     canReceive,
     canCorrect,
-  });
-  return receiveStoreroomMaterial(sb, {
-    assembly_id: assemblyId,
-    location_id: locId,
-    packaging: pkg,
-    ...qtyFields,
-    expected_quantity: expected,
-    stock_op_id: stockOpId,
   });
 }
 

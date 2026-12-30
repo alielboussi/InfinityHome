@@ -799,11 +799,12 @@ export function combinePhysicalOccupancy(previous, addition, {
   pkg,
   unitDims,
   nextQty,
+  liveQty,
   inventoryRevision,
 } = {}) {
   const add = addition && typeof addition === 'object' ? addition : {};
   const hasAdd = Boolean(
-    add.qty_by_level
+    hasQtyByLevel(add)
     || add.variable_containers?.length
     || add.boxes != null
     || add.packets != null
@@ -811,10 +812,10 @@ export function combinePhysicalOccupancy(previous, addition, {
   );
   if (!hasAdd) return null;
   const prevValid = occupancyIsValid(previous, {
-    qty: previous?.base_qty,
+    qty: liveQty,
     pkg,
     unitDims,
-    inventoryRevision: previous?.inventory_revision,
+    inventoryRevision,
   });
   if (!prevValid) return null;
   const qtyByLevel = { ...(previous.qty_by_level || {}) };
@@ -848,13 +849,18 @@ function packPluralLabel(label) {
   return `${raw}s`;
 }
 
-export function formatOccupancyBreakdown(pkg, occ, qty, uomLabel = 'units') {
+export function formatOccupancyBreakdown(pkg, occ, qty, uomLabel = 'units', extras = {}) {
   const conf = normalizeStoreroomPackaging(pkg);
   const total = Number(qty);
   const word = String(uomLabel || 'units');
   const totalText = `${Number.isFinite(total) ? total.toLocaleString() : '0'} ${word}`;
   if (!conf.enabled) return totalText;
-  const recorded = occ && typeof occ === 'object' && occ.invalidated !== true;
+  const recorded = occupancyIsValid(occ, {
+    qty,
+    pkg,
+    unitDims: extras.unitDims,
+    inventoryRevision: extras.inventoryRevision,
+  });
   const parts = [];
   if (recorded && Array.isArray(occ.variable_containers) && occ.variable_containers.length) {
     occ.variable_containers.forEach((row, i) => {
@@ -885,6 +891,25 @@ export function baseUomAllowsFraction(uom) {
   if (/(piece|pcs|pc|unit|each|ea)s?$/.test(u)) return false;
   if (/(metre|meter|kg|kilo|gram|litre|liter|^m$|^l$|^g$|mm|cm|m2)/.test(u)) return true;
   return false;
+}
+
+export function assertAuthoritativeBaseQuantity(qty, uom, {
+  allowZero = false,
+  allowBlank = false,
+  label = 'Quantity',
+} = {}) {
+  if (qty === '' || qty == null) {
+    if (allowBlank) return null;
+    throw new Error(`${label} is required.`);
+  }
+  const n = Number(qty);
+  if (!Number.isFinite(n)) throw new Error(`${label} is invalid.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  if (!allowZero && n === 0) throw new Error(`${label} must be greater than zero.`);
+  if (!baseUomAllowsFraction(uom) && n !== Math.trunc(n)) {
+    throw new Error('This unit of measure requires a whole-number quantity.');
+  }
+  return n;
 }
 
 export function hasPackagingQuantityFields(body = {}) {
@@ -970,7 +995,8 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
 
 export function hasQtyByLevel(entry) {
   const map = entry?.qty_by_level;
-  return Boolean(map && typeof map === 'object' && !Array.isArray(map) && Object.keys(map).length);
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+  return Object.values(map).some((v) => v !== '' && v != null && String(v).trim() !== '');
 }
 
 export function legacyFieldsFromQtyByLevel(pkg, qtyByLevel = {}, loose) {
@@ -1021,13 +1047,22 @@ export function packagingQuantityFieldsFromBody(body = {}) {
   };
 }
 
-export function unitsFromPackagingEntry(pkg, entry = {}) {
+export function unitsFromPackagingEntry(pkg, entry = {}, { uom } = {}) {
   const conf = assertStoreroomPackaging(pkg);
-  const loose = parseNonNegNumber(entry.loose ?? 0, 'Loose units', { allowZero: true, allowFraction: true });
+  const allowBaseFraction = (uom == null || String(uom).trim() === '')
+    ? true
+    : baseUomAllowsFraction(uom);
+  const loose = parseNonNegNumber(entry.loose ?? 0, 'Loose units', {
+    allowZero: true,
+    allowFraction: allowBaseFraction,
+  });
   if (!conf.enabled || (!conf.levels.length && conf.mode === STOREROOM_PACKAGING_MODES.UNIT)) {
-    const n = Number(entry.loose ?? 0);
-    if (!Number.isFinite(n) || n < 0) throw new Error('Quantity must be a valid number.');
-    return n;
+    if (uom == null || String(uom).trim() === '') {
+      const n = Number(entry.loose ?? 0);
+      if (!Number.isFinite(n) || n < 0) throw new Error('Quantity must be a valid number.');
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(entry.loose ?? 0, uom, { allowZero: true, label: 'Quantity' });
   }
 
   const variable = Array.isArray(entry.variable_containers) ? entry.variable_containers : [];
@@ -1035,7 +1070,7 @@ export function unitsFromPackagingEntry(pkg, entry = {}) {
   variable.forEach((row, i) => {
     fromVariable += parseNonNegNumber(row.base_qty ?? row.qty ?? row.pieces, `Container ${i + 1} quantity`, {
       allowZero: true,
-      allowFraction: true,
+      allowFraction: allowBaseFraction,
     });
   });
   const useVariableOnly = fromVariable > 0 || variable.some((row) => String(row?.base_qty ?? '').trim() !== '');
@@ -1125,18 +1160,28 @@ export function stockEntryHasExplicitQuantity({
 
 export function openingBaseQuantityFromBody(body = {}) {
   const pkg = body.packaging;
+  const uom = body.default_uom || body.uom;
   const normalized = normalizeStoreroomQuantityBody(body, pkg);
   if (!packagingIsEnabled(pkg)) {
     const raw = normalized.quantity ?? 0;
     if (raw === '' || raw == null) return 0;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
-    return n;
+    if (!uom) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(raw, uom, { allowZero: true, label: 'Opening quantity' });
   }
   if (String(normalized.quantity_entry || '') === 'direct') {
-    const n = Number(normalized.quantity);
-    if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
-    return n;
+    if (!uom) {
+      const n = Number(normalized.quantity);
+      if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
+      return n;
+    }
+    return assertAuthoritativeBaseQuantity(normalized.quantity, uom, {
+      allowZero: true,
+      label: 'Opening quantity',
+    });
   }
   return unitsFromPackagingEntry(pkg, {
     boxes: normalized.boxes,
@@ -1144,7 +1189,23 @@ export function openingBaseQuantityFromBody(body = {}) {
     loose: normalized.loose,
     qty_by_level: normalized.qty_by_level,
     variable_containers: normalized.variable_containers,
+  }, { uom });
+}
+
+export function resolveCatalogStoreroomQtyFields(body = {}, pkg) {
+  const qtyFields = packagingQuantityFieldsFromBody(
+    normalizeStoreroomQuantityBody({
+      ...body,
+      quantity: body.delta ?? body.quantity,
+    }, pkg),
+  );
+  const quantity = openingBaseQuantityFromBody({
+    packaging: pkg,
+    default_uom: body.default_uom || body.uom,
+    ...qtyFields,
+    quantity: qtyFields.quantity,
   });
+  return { ...qtyFields, quantity };
 }
 
 export function breakdownFromBaseUnits(totalUnits, pkg) {

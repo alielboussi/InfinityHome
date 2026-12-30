@@ -6,10 +6,6 @@ import {
   normalizeWarehouseSkuKey,
 } from './warehouseScanResolver.js';
 import { generateNumericWarehouseSku16, generateRandomWarehouseSku16, isNumericWarehouseVariantSku } from './warehouseRandomSku.js';
-import {
-  applyOpeningInventoryIfSafe as defaultApplyOpeningInventoryIfSafe,
-  createDocIfAbsent as defaultCreateDocIfAbsent,
-} from '../db/firestoreAdapter.js';
 import { getApplyOpeningInventoryIfSafe, getCreateDocIfAbsent } from './warehouseCatalogPersistence.js';
 import {
   WAREHOUSE_PRODUCT_GROUPS_TABLE,
@@ -41,15 +37,18 @@ import {
   reservationIsConsumable,
 } from './warehouseSkuReservation.js';
 import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
+import { assertStoreroomReceiveOrCorrectAccess } from './storeroomStockPermissions.js';
 import {
   applyPackagingToStoreroomMetadata,
-  baseUomAllowsFraction,
+  assertAuthoritativeBaseQuantity,
   buildPhysicalOccupancyRecord,
   combinePhysicalOccupancy,
   openingBaseQuantityFromBody,
   packagingFromAssembly,
   packagingIsEnabled,
   persistPackagingChangeOrThrow,
+  resolveCatalogStoreroomQtyFields,
+  stockEntryHasExplicitQuantity,
   takePendingPackagingHistory,
   unitsFromPackagingEntry,
 } from './storeroomPackaging.js';
@@ -58,8 +57,9 @@ import { applyStoreroomInventoryPlan, stockKey } from './storeroomInventoryAtomi
 const ASSEMBLIES = 'warehouse_assemblies';
 const INVENTORY = 'warehouse_assembly_inventory';
 
-function createAbsent(table, id, data) {
-  return getCreateDocIfAbsent(defaultCreateDocIfAbsent)(table, id, data);
+async function createAbsent(table, id, data) {
+  const fallback = (await import('../db/firestoreAdapter.js')).createDocIfAbsent;
+  return getCreateDocIfAbsent(fallback)(table, id, data);
 }
 
 function commitPackagingMetadata(metadata, { assemblyId, sku, actor } = {}) {
@@ -451,7 +451,8 @@ async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now, o
     if (error) throw new Error(error.message || 'Failed to set storeroom stock');
     return qty;
   }
-  const apply = getApplyOpeningInventoryIfSafe(defaultApplyOpeningInventoryIfSafe);
+  const fallback = (await import('../db/firestoreAdapter.js')).applyOpeningInventoryIfSafe;
+  const apply = getApplyOpeningInventoryIfSafe(fallback);
   const result = await apply({
     assemblyId,
     locationId: locId,
@@ -524,7 +525,11 @@ export async function createStoreroomMaterial(sb, rawBody) {
     create_operation_id: createOperationIdInput,
   } = body;
   const locId = String(locationId || '').trim();
-  const qty = openingBaseQuantityFromBody(body);
+  const qty = assertAuthoritativeBaseQuantity(
+    openingBaseQuantityFromBody({ ...body, default_uom: defaultUom }),
+    defaultUom,
+    { allowZero: true, label: 'Opening quantity' },
+  );
   const minQty = minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
     ? parseStoreroomMinQty(minQtyInput)
     : null;
@@ -610,7 +615,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
         if (!variant.id && peer?.id) {
           persistedChildren.push({ id: peer.id, sku: peer.family_sku });
           if (!isVariantCreationComplete(peer)) {
-            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now, operationId, occupancyFromOpeningBody(variant, openingBaseQuantityFromBody(variant)));
+            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody({ ...variant, default_uom: variant.default_uom || variant.uom }), now, operationId, occupancyFromOpeningBody(variant, openingBaseQuantityFromBody({ ...variant, default_uom: variant.default_uom || variant.uom })));
             await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
               committed_assembly_id: peer.id,
               committed_at: now,
@@ -633,7 +638,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
           uomAllowed.size ? uomAllowed : undefined,
         );
         if (!uom) throw new Error('Each variation needs its own unit of measure.');
-        const variantQty = openingBaseQuantityFromBody(variant);
+        const variantQty = openingBaseQuantityFromBody({ ...variant, default_uom: uom });
         const variantName = String(variant.variant_name || variant.name || '').trim();
         const variantMin = variant.min_qty !== undefined && variant.min_qty !== null && String(variant.min_qty).trim() !== ''
           ? parseStoreroomMinQty(variant.min_qty)
@@ -1356,9 +1361,7 @@ export async function setStoreroomMaterialStockQty(sb, {
   }
   const pkg = packagingFromAssembly(row);
   const uom = parseStoreroomMaterialMeta(row).default_uom;
-  if (!baseUomAllowsFraction(uom) && qty !== Math.trunc(qty)) {
-    throw new Error('This unit of measure requires a whole-number quantity.');
-  }
+  assertAuthoritativeBaseQuantity(qty, uom, { allowZero: true, label: 'Correction quantity' });
 
   const op = String(stockOpId || '').trim();
   const result = await applyStoreroomInventoryPlan({
@@ -1464,11 +1467,13 @@ export async function receiveStoreroomMaterial(sb, body) {
       loose: body.loose ?? 0,
       qty_by_level: body.qty_by_level,
       variable_containers: body.variable_containers,
-    })
-    : Math.max(0, Number(body.quantity) || 0);
+    }, { uom: parseStoreroomMaterialMeta(asm).default_uom })
+    : Number(body.quantity);
   if (!aid) throw new Error('assembly_id required');
   if (!locId) throw new Error('location_id required');
-  if (delta <= 0) throw new Error('quantity must be greater than zero');
+  const uom = parseStoreroomMaterialMeta(asm).default_uom;
+  const deltaQty = assertAuthoritativeBaseQuantity(delta, uom, { allowZero: false, label: 'Receive quantity' });
+  const receivedDelta = deltaQty;
 
   const { data: row, error: readErr } = await sb
     .from(ASSEMBLIES)
@@ -1486,7 +1491,7 @@ export async function receiveStoreroomMaterial(sb, body) {
   const result = await applyStoreroomInventoryPlan({
     operationId: op,
     action: 'receive',
-    fingerprint: op ? `receive:${aid}:${locId}:${delta}` : '',
+    fingerprint: op ? `receive:${aid}:${locId}:${receivedDelta}` : '',
     keys: [{ assemblyId: aid, locationId: locId }],
     compute: (qtyMap, related) => {
       const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
@@ -1512,12 +1517,13 @@ export async function receiveStoreroomMaterial(sb, body) {
         const combined = combinePhysicalOccupancy(prevMeta.physical_occupancy, addEntry, {
           pkg,
           unitDims,
-          nextQty: prev + delta,
+          nextQty: prev + receivedDelta,
+          liveQty: prev,
           inventoryRevision: prevMeta.inventory_revision,
         });
         if (combined) occupancy = combined;
         else if (prev <= 0) {
-          occupancy = buildPhysicalOccupancyRecord(addEntry, prev + delta, {
+          occupancy = buildPhysicalOccupancyRecord(addEntry, prev + receivedDelta, {
             pkg,
             unitDims,
             stock_op_id: op,
@@ -1526,7 +1532,7 @@ export async function receiveStoreroomMaterial(sb, body) {
       }
       return {
         extra: {
-          received: delta,
+          received: receivedDelta,
           previous: prev,
           packaging_receipt: {
             boxes: body.boxes ?? null,
@@ -1540,7 +1546,7 @@ export async function receiveStoreroomMaterial(sb, body) {
         moves: [{
           assemblyId: aid,
           locationId: locId,
-          delta,
+          delta: receivedDelta,
           expected: body.expected_quantity,
           occupancy,
         }],
@@ -1563,6 +1569,72 @@ export async function receiveStoreroomMaterial(sb, body) {
     assembly_id: aid,
     location_id: locId,
     quantity: Number(invRow?.quantity) || 0,
-    received: delta,
+    received: receivedDelta,
   };
+}
+
+export async function applyCatalogStoreroomQtyMutation(sb, {
+  body = {},
+  pkg,
+  assemblyId,
+  locationId,
+  canReceive = true,
+  canCorrect = true,
+} = {}) {
+  if (body.correct === true && !stockEntryHasExplicitQuantity({
+    packaging: pkg,
+    quantityEntry: body.quantity_entry || body.entry_mode,
+    quantity: body.delta ?? body.quantity,
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers,
+  })) {
+    throw new Error('Correction quantity is required.');
+  }
+  const { data: asmRow } = await sb
+    .from(ASSEMBLIES)
+    .select('id, metadata')
+    .eq('id', assemblyId)
+    .maybeSingle();
+  const uom = body.default_uom || body.uom || parseStoreroomMaterialMeta(asmRow).default_uom;
+  const qtyFields = resolveCatalogStoreroomQtyFields({ ...body, default_uom: uom }, pkg);
+  const delta = qtyFields.quantity;
+  const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
+  const expected = body.expected_quantity;
+  if (body.correct === true) {
+    assertStoreroomReceiveOrCorrectAccess({
+      correct: true,
+      quantity: delta,
+      canReceive,
+      canCorrect,
+      reason: body.reason,
+    });
+    return setStoreroomMaterialStockQty(sb, {
+      assembly_id: assemblyId,
+      location_id: locationId,
+      packaging: pkg,
+      ...qtyFields,
+      quantity: delta,
+      expected_quantity: expected,
+      stock_op_id: stockOpId,
+      reason: String(body.reason || '').trim(),
+    });
+  }
+  assertStoreroomReceiveOrCorrectAccess({
+    correct: false,
+    delta,
+    canReceive,
+    canCorrect,
+  });
+  return receiveStoreroomMaterial(sb, {
+    assembly_id: assemblyId,
+    location_id: locationId,
+    packaging: pkg,
+    ...qtyFields,
+    quantity: delta,
+    expected_quantity: expected,
+    stock_op_id: stockOpId,
+  });
 }
