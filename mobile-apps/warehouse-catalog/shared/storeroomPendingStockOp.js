@@ -1,4 +1,4 @@
-import { newUuid } from './uuid.js';
+import { uuid as newUuid } from './uuid.js';
 
 /** Unique ID for one intentional stock submission. Retry reuses; a new payload gets a new ID. */
 export function createStoreroomStockOpId() {

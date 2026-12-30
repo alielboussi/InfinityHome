@@ -15,6 +15,38 @@ if (!fs.existsSync(repoSrcVendor)) {
   process.exit(1);
 }
 
+{
+  const pendingPath = path.join(catalogRoot, 'shared', 'storeroomPendingStockOp.js');
+  const pendingBody = fs.readFileSync(pendingPath, 'utf8');
+  if (/\{\s*newUuid\s*\}\s*from\s*['"]\.\/uuid\.js['"]/.test(pendingBody)) {
+    console.error('[verifyEasBundle] storeroomPendingStockOp.js still imports newUuid from Catalog uuid.js');
+    process.exit(1);
+  }
+  const helperCheck = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { createStoreroomStockOpId, takePendingStockOp, clearPendingStockOp, fingerprintStockOpPayload } from './shared/storeroomPendingStockOp.js';
+       import { uuid } from './shared/uuid.js';
+       if (typeof uuid !== 'function') throw new Error('Catalog uuid() missing');
+       const store = {};
+       const key = 'recv:a:b';
+       const fp = fingerprintStockOpPayload({ quantity: 100 });
+       const a = takePendingStockOp(store, key, fp);
+       if (takePendingStockOp(store, key, fp) !== a) throw new Error('retry id mismatch');
+       if (!String(createStoreroomStockOpId()).startsWith('stockop_')) throw new Error('bad op id');
+       clearPendingStockOp(store, key);
+       if (takePendingStockOp(store, key, fp) === a) throw new Error('cleared id reused');`,
+    ],
+    { cwd: catalogRoot, encoding: 'utf8', windowsHide: true },
+  );
+  if (helperCheck.status !== 0) {
+    console.error(helperCheck.stderr || helperCheck.stdout || '[verifyEasBundle] catalog pending op helper failed');
+    process.exit(helperCheck.status || 1);
+  }
+}
+
 const required = [
   'shared/repoSrc/utils/warehouseSetMath.js',
   'shared/repoSrc/utils/isMattressCatalogProductName.js',
@@ -32,6 +64,7 @@ const required = [
   'shared/metroInlineRequires.js',
   'shared/expoAndroidLightweight.js',
   'shared/GenerateRandomSkuButton.js',
+  'shared/warehouseSkuDimensionVariants.js',
 ];
 for (const rel of required) {
   const full = path.join(catalogRoot, rel);

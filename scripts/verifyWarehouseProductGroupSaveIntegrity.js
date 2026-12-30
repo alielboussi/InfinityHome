@@ -1481,6 +1481,34 @@ export async function runWarehouseProductGroupSaveIntegrity() {
     return snapshot(db);
   });
 
+  await scenario('AU standalone generated SKU create retry does not duplicate', async () => {
+    const db = createMemoryDb();
+    bindDb(db);
+    const operationId = generateProductCreateOperationId();
+    const payload = {
+      name: 'Pine board',
+      location_id: STORE_ID,
+      quantity: 37,
+      default_uom: 'pcs',
+      generate_sku: true,
+      create_operation_id: operationId,
+      country_of_origin: 'CN',
+    };
+    const first = await createStoreroomMaterial(db, payload);
+    const retry = await createStoreroomMaterial(db, payload);
+    const assemblies = db.tables.get('warehouse_assemblies') || [];
+    const inv = (db.tables.get('warehouse_assembly_inventory') || []).filter((row) => (
+      String(row.location_id) === STORE_ID
+    ));
+    assert.equal(assemblies.length, 1);
+    assert.equal(String(retry.assembly_id), String(first.assembly_id));
+    assert.equal(String(retry.family_sku), String(first.family_sku));
+    assert.equal(inv.length, 1);
+    assert.equal(Number(inv[0].quantity), 37);
+    assert.equal(Number(retry.quantity), 37);
+    return storeSnapshot(db);
+  });
+
   console.table(rows);
   return rows;
 }

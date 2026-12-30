@@ -455,8 +455,8 @@ const overlayPath = path.join(catalogRoot, 'catalog-shared-overlay');
 if (fs.existsSync(overlayPath)) {
   copyDirMerge(overlayPath, sharedPath);
 }
-mergeCatalogSharedFromGit();
 mergeCatalogSharedFromUploadSnapshot();
+mergeCatalogSharedFromGit();
 vendorCatalogRepoSrc();
 copyPinnedVendorRepoSrc();
 fixVendoredRelativeImports(repoSrcVendorRoot);

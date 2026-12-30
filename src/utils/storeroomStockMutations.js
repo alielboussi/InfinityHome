@@ -309,6 +309,50 @@ async function generateUniqueNumericStoreroomSku(sb, reservationOwner) {
   throw new Error('Could not generate a unique variant SKU. Try again.');
 }
 
+const STANDALONE_CREATE_CLIENT_KEY = 'standalone';
+
+async function recoverStandaloneStoreroomCreate(sb, {
+  operationId,
+  locId,
+  qty,
+  now,
+  minQty,
+} = {}) {
+  const op = String(operationId || '').trim();
+  if (!op) return null;
+  const childDocId = childCreateRecordId(op, STANDALONE_CREATE_CLIENT_KEY);
+  const canonicalId = canonicalVariantAssemblyId(op, STANDALONE_CREATE_CLIENT_KEY);
+  const { data: claim, error: claimErr } = await sb
+    .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+    .select('*')
+    .eq('id', childDocId)
+    .maybeSingle();
+  if (claimErr) throw new Error(claimErr.message || 'Failed to load standalone create claim');
+  const assemblyId = String(claim?.assembly_id || canonicalId || '').trim();
+  if (!assemblyId) return null;
+  const { data: existingAsm, error: asmErr } = await sb
+    .from(ASSEMBLIES)
+    .select('id, name, family_sku, metadata')
+    .eq('id', assemblyId)
+    .maybeSingle();
+  if (asmErr) throw new Error(asmErr.message || 'Failed to load material');
+  if (!existingAsm?.id) return { claim, assemblyId: '', familySku: String(claim?.sku || '').trim() };
+  const seeded = await seedStoreroomInventoryIfAbsent(sb, existingAsm.id, locId, qty, now, op);
+  const meta = parseStoreroomMaterialMeta(existingAsm);
+  return {
+    claim,
+    recovered: {
+      assembly_id: String(existingAsm.id),
+      name: existingAsm.name,
+      family_sku: existingAsm.family_sku,
+      location_id: locId,
+      quantity: seeded,
+      default_uom: meta.default_uom,
+      min_qty: minQty != null ? minQty : parseStoreroomMinQty(meta.min_qty),
+    },
+  };
+}
+
 async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now, operationId = '') {
   const op = String(operationId || '').trim();
   if (!op) {
@@ -794,7 +838,16 @@ export async function createStoreroomMaterial(sb, rawBody) {
 
   if (generateSku || !familySku) {
     assertNewCreationCountriesRequired(body);
-    familySku = await generateUniqueWarehouseSkuOnSb(sb);
+    const recoveredStandalone = await recoverStandaloneStoreroomCreate(sb, {
+      operationId: createOperationIdInput,
+      locId,
+      qty,
+      now,
+      minQty,
+    });
+    if (recoveredStandalone?.recovered) return recoveredStandalone.recovered;
+    const lockedSku = String(recoveredStandalone?.claim?.sku || recoveredStandalone?.familySku || '').trim();
+    familySku = lockedSku || await generateUniqueWarehouseSkuOnSb(sb);
   } else {
     familySku = normalizeWarehouseProductSku(familySku);
     if (!familySku) throw new Error('SKU is required');
@@ -856,15 +909,20 @@ export async function createStoreroomMaterial(sb, rawBody) {
   const uom = uomInput;
   if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
 
+  const operationId = String(createOperationIdInput || '').trim();
   const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata({
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
       ...(minQty != null ? { min_qty: minQty } : {}),
     },
+    ...(operationId ? {
+      create_operation_id: operationId,
+      client_key: STANDALONE_CREATE_CLIENT_KEY,
+    } : {}),
   }, body), body.packaging);
 
-  const { data: created, error: insErr } = await sb.from(ASSEMBLIES).insert({
+  const insertRow = {
     name: materialName,
     family_sku: familySku,
     category_id: null,
@@ -873,17 +931,64 @@ export async function createStoreroomMaterial(sb, rawBody) {
     metadata,
     created_at: now,
     updated_at: now,
-  }).select('id, name, family_sku').single();
-  if (insErr) throw new Error(insErr.message || 'Failed to create material');
+  };
+  const childDocId = operationId
+    ? childCreateRecordId(operationId, STANDALONE_CREATE_CLIENT_KEY)
+    : '';
+  const claimedAssemblyId = operationId
+    ? canonicalVariantAssemblyId(operationId, STANDALONE_CREATE_CLIENT_KEY)
+    : '';
+  let created;
+
+  if (claimedAssemblyId) {
+    const claimedChild = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, childDocId, {
+      create_operation_id: operationId,
+      client_key: STANDALONE_CREATE_CLIENT_KEY,
+      assembly_id: claimedAssemblyId,
+      sku: familySku,
+    });
+    if (claimedChild.error && !isAlreadyExistsError(claimedChild.error)) {
+      throw new Error(claimedChild.error.message || 'Failed to claim standalone create');
+    }
+    if (claimedChild.error && isAlreadyExistsError(claimedChild.error)) {
+      const { data: existingClaim } = await sb
+        .from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE)
+        .select('*')
+        .eq('id', childDocId)
+        .maybeSingle();
+      if (existingClaim?.sku) familySku = String(existingClaim.sku).trim() || familySku;
+      insertRow.family_sku = familySku;
+    }
+    const claimedAsm = await createAbsent(ASSEMBLIES, claimedAssemblyId, {
+      ...insertRow,
+      id: claimedAssemblyId,
+    });
+    if (claimedAsm.error) {
+      if (!isAlreadyExistsError(claimedAsm.error)) {
+        throw new Error(claimedAsm.error.message || 'Failed to create material');
+      }
+      const { data: existingAsm } = await sb
+        .from(ASSEMBLIES)
+        .select('id, name, family_sku, metadata')
+        .eq('id', claimedAssemblyId)
+        .maybeSingle();
+      if (!existingAsm?.id) throw new Error('Material create claim exists but could not be loaded');
+      created = existingAsm;
+    } else {
+      created = claimedAsm.data;
+    }
+    await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+      assembly_id: String(created.id),
+      sku: String(created.family_sku || familySku),
+    }).eq('id', childDocId);
+  } else {
+    const inserted = await sb.from(ASSEMBLIES).insert(insertRow).select('id, name, family_sku').single();
+    if (inserted.error) throw new Error(inserted.error.message || 'Failed to create material');
+    created = inserted.data;
+  }
 
   const assemblyId = String(created.id);
-  const { error: upsertErr } = await sb.from(INVENTORY).upsert({
-    assembly_id: assemblyId,
-    location_id: locId,
-    quantity: qty,
-    updated_at: now,
-  }, { onConflict: 'assembly_id,location_id' });
-  if (upsertErr) throw new Error(upsertErr.message || 'Failed to set storeroom stock');
+  const seeded = await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now, operationId);
   await maybeNotifyStoreroomLowStock(sb, assemblyId);
 
   return {
@@ -891,7 +996,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
     name: created.name,
     family_sku: created.family_sku,
     location_id: locId,
-    quantity: qty,
+    quantity: seeded,
     default_uom: uom,
     min_qty: minQty || 0,
   };

@@ -730,6 +730,33 @@ function bindExecuteAtomic(sb) {
 }
 
 {
+  const catalogOp = await import('../mobile-apps/warehouse-catalog/shared/storeroomPendingStockOp.js');
+  const catalogUuid = await import('../mobile-apps/warehouse-catalog/shared/uuid.js');
+  assert.equal(typeof catalogUuid.uuid, 'function');
+  assert.equal(typeof catalogUuid.newUuid, 'undefined');
+  const store = {};
+  const key = catalogOp.storeroomStockDraftKey('recv', 'p1', 'loc1');
+  const fp100 = catalogOp.fingerprintStockOpPayload({ quantity: 100, expected_quantity: 0 });
+  const id1 = catalogOp.takePendingStockOp(store, key, fp100);
+  assert.match(id1, /^stockop_/);
+  assert.equal(catalogOp.takePendingStockOp(store, key, fp100), id1);
+  catalogOp.clearPendingStockOp(store, key);
+  const fp100b = catalogOp.fingerprintStockOpPayload({ quantity: 100, expected_quantity: 100 });
+  const id2 = catalogOp.takePendingStockOp(store, key, fp100b);
+  assert.notEqual(id1, id2);
+  catalogOp.clearPendingStockOp(store, key);
+  const corrKey = catalogOp.storeroomStockDraftKey('correct', 'p1', 'loc1');
+  const fpCorr = catalogOp.fingerprintStockOpPayload({
+    quantity: 50, correct: true, expected_quantity: 200,
+  });
+  const c1 = catalogOp.takePendingStockOp(store, corrKey, fpCorr);
+  assert.equal(catalogOp.takePendingStockOp(store, corrKey, fpCorr), c1);
+  catalogOp.clearPendingStockOp(store, corrKey);
+  const c2 = catalogOp.takePendingStockOp(store, corrKey, fpCorr);
+  assert.notEqual(c1, c2);
+}
+
+{
   const conflict = decideOpeningInventoryWrite(
     { assembly_id: 'a1', location_id: 's1', quantity: 500 },
     { assemblyId: 'a1', locationId: 's1', quantity: 100, operationId: 'open-2' },

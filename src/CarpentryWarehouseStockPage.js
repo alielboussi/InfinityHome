@@ -406,6 +406,7 @@ export default function CarpentryWarehouseStockPage({
         cancelEditRow();
         return;
       }
+      let editCorrectDraftKey = '';
       if (payload.quantity !== undefined) {
         const reason = window.prompt('Reason for this stock correction (required):');
         if (reason == null) return;
@@ -414,10 +415,10 @@ export default function CarpentryWarehouseStockPage({
           return;
         }
         payload.reason = String(reason).trim();
-        const draftKey = storeroomStockDraftKey('correct-edit', id, locationId);
+        editCorrectDraftKey = storeroomStockDraftKey('correct-edit', id, locationId);
         payload.stock_op_id = takePendingStockOp(
           correctOpIdRef.current,
-          draftKey,
+          editCorrectDraftKey,
           fingerprintStockOpPayload({
             quantity: payload.quantity,
             correct: true,
@@ -426,6 +427,9 @@ export default function CarpentryWarehouseStockPage({
         );
       }
       const result = await postStoreroomUpdateMaterial(payload);
+      if (editCorrectDraftKey) {
+        clearPendingStockOp(correctOpIdRef.current, editCorrectDraftKey);
+      }
       const count = result?.updated_assembly_ids?.length || 1;
       if (count > 1) {
         setNotice(`Saved. Name, SKU, and UOM were updated on ${count} material records with the same SKU.`);
