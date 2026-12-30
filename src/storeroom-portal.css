@@ -1,18 +1,20 @@
 /* Storeroom web portal — Phase 2.7.2 UI. Scoped to .storeroom-portal */
 
 .storeroom-portal {
-  --sr-navy: #1e3a5f;
+  --sr-navy: #17365D;
   --sr-navy-deep: #0f2744;
-  --sr-border: #e2e8f0;
-  --sr-muted: #64748b;
+  --sr-border: #DCE3EB;
+  --sr-muted: #64748B;
+  --sr-text: #172B4D;
+  --sr-bg: #F5F7FA;
   --sr-ok: #15803d;
   --sr-low: #c2410c;
   --sr-out: #b91c1c;
   max-width: 1400px;
   margin: 0 auto;
   padding: 20px 20px 48px;
-  background: #fff;
-  color: #0f172a;
+  background: var(--sr-bg);
+  color: var(--sr-text);
   box-sizing: border-box;
 }
 
@@ -459,48 +461,112 @@
 .storeroom-portal .warehouse-assembly-thumb-wrap {
   --warehouse-assembly-thumb-size: 80px;
   width: 80px;
+  height: 80px;
+  min-width: 0;
+  position: relative;
 }
 
 .storeroom-portal .warehouse-assembly-thumb,
 .storeroom-portal button.warehouse-assembly-thumb {
+  position: relative;
   width: 80px !important;
   height: 80px !important;
   min-width: 80px !important;
   min-height: 80px !important;
+  max-width: 80px !important;
+  max-height: 80px !important;
   background: #ffffff !important;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   padding: 0 !important;
+  margin: 0 !important;
+  border: 1px solid #DCE3EB !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
-.storeroom-portal .warehouse-assembly-thumb__img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  object-position: center;
-  background: #ffffff;
+.storeroom-portal .warehouse-assembly-thumb__img,
+.storeroom-portal button.warehouse-assembly-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: contain !important;
+  object-position: center center !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: #ffffff !important;
+  display: block;
 }
 
-.storeroom-photo-field--hero .storeroom-photo-field__thumb {
-  width: 240px;
-  height: 240px;
-  max-width: 100%;
-  background: #ffffff;
-  border: 2px dashed #cbd5e1;
-  border-radius: 14px;
+.storeroom-portal button.storeroom-photo-field__thumb,
+.storeroom-photo-field__thumb {
   display: flex;
   align-items: center;
   justify-content: center;
+  aspect-ratio: 1 / 1;
+  width: 170px;
+  height: 170px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 !important;
+  margin: 0;
+  background: #ffffff !important;
+  background-image: none !important;
+  border: 1px solid #dce3eb;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
 }
 
-.storeroom-photo-field--hero .storeroom-photo-field__thumb img {
+.storeroom-photo-field--hero .storeroom-photo-field__thumb,
+.storeroom-portal button.storeroom-photo-field--hero .storeroom-photo-field__thumb,
+.storeroom-create-grid .storeroom-photo-field--hero .storeroom-photo-field__thumb {
+  width: 240px;
+  height: 240px;
+}
+
+.storeroom-variant-card__body .storeroom-photo-field--hero .storeroom-photo-field__thumb {
+  width: 170px;
+  height: 170px;
+}
+
+.storeroom-photo-field__thumb:hover,
+.storeroom-photo-field__thumb:active,
+.storeroom-photo-field__thumb:disabled,
+.storeroom-portal button.storeroom-photo-field__thumb:hover,
+.storeroom-portal button.storeroom-photo-field__thumb:active,
+.storeroom-portal button.storeroom-photo-field__thumb:disabled {
+  background: #ffffff !important;
+  background-image: none !important;
+  padding: 0 !important;
+}
+
+.storeroom-photo-field__thumb:focus-visible {
+  outline: 2px solid #17365D;
+  outline-offset: 2px;
+}
+
+.storeroom-photo-field__thumb img {
+  display: block;
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
-  object-position: center;
+  object-position: center center;
+  padding: 0;
+  margin: 0;
   background: #ffffff;
+  border: 0;
 }
 
 .storeroom-photo-field__actions {
@@ -547,11 +613,74 @@
 
 .storeroom-lightbox img {
   max-width: min(90vw, 720px);
-  max-height: 90vh;
+  max-height: 80vh;
   object-fit: contain;
   background: #fff;
   border-radius: 12px;
 }
+
+.storeroom-lightbox__tools {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  gap: 8px;
+}
+
+.storeroom-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.storeroom-preset {
+  min-height: 42px;
+  min-width: 0;
+  width: 100%;
+  white-space: normal;
+  border: 1px solid #dce3eb;
+  border-radius: 10px;
+  background: #fff;
+  color: #17365D;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.storeroom-preset.is-on {
+  background: #17365D;
+  color: #fff;
+  border-color: #0f2744;
+}
+
+.storeroom-pack-level {
+  border: 1px solid var(--sr-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.storeroom-pack-dims {
+  margin: 6px 0 0;
+}
+
+.storeroom-capacity-bar {
+  height: 10px;
+  border-radius: 99px;
+  background: #e2e8f0;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.storeroom-capacity-bar__fill {
+  height: 100%;
+  border-radius: 99px;
+}
+
+.storeroom-capacity-bar__fill.is-ok { background: #16a34a; }
+.storeroom-capacity-bar__fill.is-amber { background: #d97706; }
+.storeroom-capacity-bar__fill.is-orange { background: #ea580c; }
+.storeroom-capacity-bar__fill.is-over { background: #dc2626; }
 
 @media (max-width: 900px) {
   .storeroom-summary,
@@ -563,10 +692,222 @@
   .storeroom-variant-card__body {
     grid-template-columns: 1fr;
   }
+  .storeroom-preset-grid {
+    grid-template-columns: 1fr 1fr;
+  }
   .storeroom-portal {
     padding: 12px 12px 32px;
   }
   .kitwe-catalog-table-wrap--storeroom {
     overflow-x: auto;
+  }
+}
+
+/* Defeat global-theme `button { width:250px }` and !important glow — storeroom only. */
+.storeroom-portal button {
+  width: auto !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+.storeroom-portal button:hover,
+.storeroom-portal button:focus,
+.storeroom-portal button:focus-visible {
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.storeroom-portal button:focus-visible {
+  outline: 2px solid #17365D;
+  outline-offset: 2px;
+}
+
+.storeroom-portal .storeroom-segment {
+  min-width: 0;
+  width: 100%;
+}
+
+.storeroom-portal .storeroom-segment button {
+  width: 100% !important;
+  min-height: 44px !important;
+  background: #FFFFFF !important;
+  color: #17365D !important;
+  border: 1px solid #DCE3EB !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  white-space: normal;
+}
+
+.storeroom-portal .storeroom-segment button.is-on {
+  background: #17365D !important;
+  color: #FFFFFF !important;
+  border-color: #17365D !important;
+}
+
+.storeroom-portal .storeroom-segment button:not(.is-on) {
+  background: #FFFFFF !important;
+  color: #17365D !important;
+}
+
+.storeroom-portal .kitwe-btn-secondary,
+.storeroom-portal button.kitwe-btn-secondary {
+  background: #FFFFFF !important;
+  color: #17365D !important;
+  border: 1px solid #DCE3EB !important;
+  min-height: 44px !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+.storeroom-portal input,
+.storeroom-portal select,
+.storeroom-portal textarea,
+.storeroom-portal .kitwe-form-control {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  background: #FFFFFF !important;
+  color: #172B4D !important;
+  border: 1px solid #DCE3EB !important;
+  min-height: 44px !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+
+.storeroom-portal input:focus,
+.storeroom-portal select:focus,
+.storeroom-portal .kitwe-form-control:focus {
+  outline: 2px solid #17365D;
+  outline-offset: 1px;
+  border-color: #17365D !important;
+  box-shadow: none !important;
+}
+
+.storeroom-portal button.storeroom-photo-field__thumb,
+.storeroom-portal .storeroom-photo-field__thumb {
+  width: 170px !important;
+  height: 170px !important;
+  max-width: 100% !important;
+  box-shadow: none !important;
+  border: 1px solid #DCE3EB !important;
+  background: #FFFFFF !important;
+}
+
+.storeroom-portal .storeroom-photo-field--hero .storeroom-photo-field__thumb,
+.storeroom-portal button.storeroom-photo-field--hero .storeroom-photo-field__thumb {
+  width: 240px !important;
+  height: 240px !important;
+}
+
+.storeroom-portal .storeroom-variant-card__body .storeroom-photo-field--hero .storeroom-photo-field__thumb {
+  width: 170px !important;
+  height: 170px !important;
+}
+
+.storeroom-portal .warehouse-assembly-thumb-wrap {
+  width: 80px;
+  height: 80px;
+}
+
+.storeroom-portal .warehouse-assembly-thumb {
+  width: 80px !important;
+  height: 80px !important;
+  box-shadow: none !important;
+  border: 1px solid #DCE3EB !important;
+  background: #FFFFFF !important;
+}
+
+.storeroom-supply-dropdown {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.storeroom-supply-dropdown__toggle {
+  display: flex !important;
+  width: 100% !important;
+  min-height: 44px !important;
+  text-align: left;
+  background: #FFFFFF !important;
+  color: #172B4D !important;
+  border: 1px solid #DCE3EB !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+.storeroom-supply-dropdown__toggle strong,
+.storeroom-supply-dropdown__panel strong {
+  display: block;
+  color: #17365D;
+}
+
+.storeroom-supply-dropdown__toggle em,
+.storeroom-supply-dropdown__panel em {
+  display: block;
+  font-style: normal;
+  color: #64748B;
+  font-weight: 500;
+  font-size: 0.85rem;
+}
+
+.storeroom-supply-dropdown__panel {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  right: 0;
+  margin-top: 4px;
+  background: #FFFFFF;
+  border: 1px solid #DCE3EB;
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 8px 24px rgba(23, 54, 93, 0.12);
+}
+
+.storeroom-supply-dropdown__panel ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.storeroom-supply-dropdown__panel li button {
+  display: flex !important;
+  gap: 8px;
+  width: 100% !important;
+  text-align: left;
+  min-height: 44px !important;
+  background: #FFFFFF !important;
+  color: #172B4D !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+
+.storeroom-supply-dropdown__panel li button.is-on {
+  background: #17365D !important;
+  color: #FFFFFF !important;
+}
+
+.storeroom-supply-dropdown__panel li button.is-on strong,
+.storeroom-supply-dropdown__panel li button.is-on em {
+  color: #FFFFFF;
+}
+
+.storeroom-create-grid,
+.storeroom-packaging-fields,
+.storeroom-field {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .storeroom-portal .storeroom-photo-field--hero .storeroom-photo-field__thumb,
+  .storeroom-portal button.storeroom-photo-field--hero .storeroom-photo-field__thumb {
+    width: 100% !important;
+    height: auto !important;
+    max-width: 240px !important;
   }
 }

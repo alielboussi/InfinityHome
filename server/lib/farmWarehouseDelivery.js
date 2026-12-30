@@ -36,7 +36,6 @@ import {
 import { ensureFarmGroupWarehouses, ensureFarmWarehouseLocation } from './ensureFarmWarehouseLocation.js';
 import { KITWE_LOCATION_ID, WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
 import { deliveryFinishedUnitsFromEntryMetadata } from '../../src/utils/warehouseDeliveryBoxUnits.js';
-import { parseStoreroomIndexFromLocationName } from '../../src/constants/carpentryWarehouses.js';
 import {
   isFarmBoardCatalogCategory,
   normalizeFarmCatalogNumber,
@@ -53,8 +52,10 @@ import {
 } from '../../src/utils/farmDeliveryRoutes.js';
 import {
   mergeWarehouseFootprintMetadata,
+  parseExcludedCapacityM3,
   parseWarehouseFootprintMeters,
   readWarehouseFootprintCapacityM3,
+  warehouseFootprintCapacityM3,
 } from '../../src/utils/farmWarehouseFootprint.js';
 
 export async function resolveFarmWarehouseIds(sb) {
@@ -494,6 +495,8 @@ export async function setFarmWarehouseFootprint(sb, {
   length_m,
   width_m,
   height_m,
+  excludedM3,
+  excluded_m3: excludedArg,
 } = {}) {
   const id = String(locationId || '').trim();
   if (!id) throw new Error('location_id is required.');
@@ -504,10 +507,9 @@ export async function setFarmWarehouseFootprint(sb, {
     .maybeSingle();
   if (loadErr) throw new Error(loadErr.message || 'Failed to load warehouse');
   if (!loc?.id) throw new Error('Warehouse location not found.');
-  const isFarmGroup = Boolean(farmGroupWarehouseDefForLocation(loc));
-  const isStoreroom = parseStoreroomIndexFromLocationName(loc.name) >= 1;
-  if (!isFarmGroup && !isStoreroom) {
-    throw new Error('Size can only be set on farm warehouses or carpentry storerooms.');
+  const { isPhysicalInventoryLocation } = await import('../../src/utils/physicalInventoryLocations.js');
+  if (!isPhysicalInventoryLocation(loc)) {
+    throw new Error('Size can only be set on physical inventory locations.');
   }
   const anyDim = [lengthM, widthM, heightM, length_m, width_m, height_m].some(
     (v) => String(v ?? '').trim() !== '',
@@ -522,7 +524,15 @@ export async function setFarmWarehouseFootprint(sb, {
   if (anyDim && !parsed) {
     throw new Error('Warehouse size must be three positive numbers in metres (length × width × height).');
   }
-  const metadata = mergeWarehouseFootprintMetadata(loc.metadata, parsed);
+  const gross = warehouseFootprintCapacityM3(parsed);
+  const excludedRaw = excludedM3 ?? excludedArg;
+  const excluded_m3 = excludedRaw === undefined
+    ? undefined
+    : parseExcludedCapacityM3(excludedRaw, gross);
+  const footprint = parsed
+    ? { ...parsed, ...(excluded_m3 !== undefined ? { excluded_m3 } : {}) }
+    : parsed;
+  const metadata = mergeWarehouseFootprintMetadata(loc.metadata, footprint);
   const now = new Date().toISOString();
   const { error: updErr } = await sb
     .from('locations')

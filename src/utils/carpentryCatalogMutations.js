@@ -17,6 +17,7 @@ import {
 } from './farmWarehouseCatalogView.js';
 import { collectFactorySetComponentAssemblyIds } from './warehouseSetItems.js';
 import { mergeWarehouseFloor2WipImageMetadata } from './warehouseFloor2WipImage.js';
+import { mergeAssemblyMetadataPreservingStoreroomPackaging } from './storeroomPackaging.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
@@ -437,6 +438,7 @@ export async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssem
   if (farmPhoto) {
     nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmPhoto);
   }
+  nextMeta = mergeAssemblyMetadataPreservingStoreroomPackaging(whRow?.metadata, nextMeta);
   await sb.from(ASSEMBLIES).update({
     name: farmAsm.name,
     category_id: farmAsm.category_id || null,

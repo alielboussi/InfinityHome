@@ -447,7 +447,7 @@ export async function postSetFarmDeliveryRoutes(assemblyId, routes) {
   throw new Error(payload?.error || `Farm routes save failed (${resp.status})`);
 }
 
-export async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heightM }) {
+export async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heightM, excludedM3 }) {
   const id = String(locationId || '').trim();
   if (!id) throw new Error('location_id is required.');
   const headers = {
@@ -463,6 +463,7 @@ export async function postSetFarmWarehouseFootprint({ locationId, lengthM, width
       length_m: lengthM,
       width_m: widthM,
       height_m: heightM,
+      excluded_m3: excludedM3,
     }),
   });
   const { payload } = await parseResponse(resp);

@@ -94,6 +94,7 @@ import {
   warehouseAssemblyDimensionKey,
   warehouseSkuDimensionClash,
 } from '../utils/warehouseSkuDimensionVariants.js';
+import { mergeAssemblyMetadataPreservingStoreroomPackaging } from '../utils/storeroomPackaging.js';
 import { docIdForTable } from '../db/docIds.js';
 import {
   applyCountryOfOriginToMetadata,
@@ -1665,6 +1666,13 @@ export async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, d
 
   let assemblyId = id;
   if (id) {
+    if (row.metadata) {
+      const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+      row.metadata = mergeAssemblyMetadataPreservingStoreroomPackaging(
+        existingMetaRow?.metadata,
+        row.metadata,
+      );
+    }
     const { error } = await db.from(ASSEMBLIES).update(row).eq('id', id);
     if (error) throw new Error(error.message || 'Failed to update product');
   } else if (canonicalId) {

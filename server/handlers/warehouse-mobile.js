@@ -1458,9 +1458,30 @@ async function opCatalogFarmUpdateDimensions(body, user) {
 }
 
 async function opCatalogFarmSetWarehouseFootprint(body, user) {
-  const grant = await assertCatalogScreenViewUser(user, 'warehouse_farm_1');
+  const locationId = String(body.location_id || body.locationId || '').trim();
+  if (!locationId) {
+    const err = new Error('location_id is required.');
+    err.status = 400;
+    throw err;
+  }
+  const sb = getService();
+  const { data: loc, error: locErr } = await sb
+    .from('locations')
+    .select('id, name, metadata')
+    .eq('id', locationId)
+    .maybeSingle();
+  if (locErr) throw new Error(locErr.message || 'Failed to load warehouse');
+  if (!loc?.id) throw new Error('Warehouse location not found.');
+  const { catalogScreenIdForPhysicalLocation, isPhysicalInventoryLocation } = await import('../../src/utils/physicalInventoryLocations.js');
+  if (!isPhysicalInventoryLocation(loc)) {
+    const err = new Error('Size can only be set on physical inventory locations.');
+    err.status = 403;
+    throw err;
+  }
+  const screenId = catalogScreenIdForPhysicalLocation(loc);
+  const grant = await assertCatalogScreenViewUser(user, screenId);
   if (
-    !isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_farm_1', user?.email)
+    !isCatalogLocationStockIncreaseAllowed(grant, screenId, user?.email)
     && !canManageCatalog(user)
     && !isLoginAccessAdmin(user?.email)
   ) {
@@ -1469,11 +1490,12 @@ async function opCatalogFarmSetWarehouseFootprint(body, user) {
     throw err;
   }
   const { setFarmWarehouseFootprint } = await import('../lib/farmWarehouseDelivery.js');
-  return setFarmWarehouseFootprint(getService(), {
-    locationId: body.location_id || body.locationId,
+  return setFarmWarehouseFootprint(sb, {
+    locationId,
     lengthM: body.length_m ?? body.lengthM,
     widthM: body.width_m ?? body.widthM,
     heightM: body.height_m ?? body.heightM,
+    excludedM3: body.excluded_m3 ?? body.excludedM3,
   });
 }
 
@@ -1950,11 +1972,14 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     || isLoginAccessAdmin(user?.email);
 
   let delta = Number(body.delta ?? body.quantity ?? 0);
-  if (body.boxes != null || body.packets != null || body.loose != null) {
+  if (body.boxes != null || body.packets != null || body.loose != null
+    || body.qty_by_level != null || body.variable_containers != null) {
     delta = unitsFromPackagingEntry(pkg, {
       boxes: body.boxes,
       packets: body.packets,
       loose: body.loose,
+      qty_by_level: body.qty_by_level,
+      variable_containers: body.variable_containers,
     });
   }
 

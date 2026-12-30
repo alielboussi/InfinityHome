@@ -6730,15 +6730,29 @@ body.enterprise-theme .warehouse-products-page button.warehouse-assembly-thumb__
   font-size: 0.72rem !important;
   padding: 0.2rem 0.15rem !important;
 }
-.warehouse-products-page .warehouse-assembly-thumb__img {
+.warehouse-products-page .warehouse-assembly-thumb__img,
+.warehouse-assembly-thumb__img,
+button.warehouse-assembly-thumb img {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  object-position: center;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: contain !important;
+  object-position: center center !important;
   display: block;
   background: #ffffff;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.warehouse-assembly-thumb-wrap {
+  position: relative;
+}
+.warehouse-assembly-thumb {
+  position: relative;
+  overflow: hidden;
+  padding: 0 !important;
 }
 /* Fixed flyout (portal to body) — not clipped by product card overflow */
 .warehouse-assembly-thumb-flyout {

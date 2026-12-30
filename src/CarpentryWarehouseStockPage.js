@@ -12,12 +12,11 @@ import {
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
 import FarmWarehouseFootprintAllSummary from './components/FarmWarehouseFootprintAllSummary';
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
-import { addAssemblySpaceToTotals } from './utils/warehouseAssemblySpecs';
 import {
   formatWarehouseVolumeM3,
-  readWarehouseFootprintCapacityM3,
-  warehouseUtilizationPercent,
+  readWarehouseFootprintM,
 } from './utils/farmWarehouseFootprint';
+import { estimatedOccupiedVolumeFromBaseQty, formatVolumeM3, locationCapacitySummary, occupiedVolumeFromEntry, sumStoreroomOccupiedVolume } from './utils/storeroomVolume';
 import { parseStoreroomMaterialMeta } from './utils/productionPortalCatalog';
 import { generateRandomWarehouseSku16 } from './utils/warehouseRandomSku';
 import { useMaterialUomOptions } from './hooks/useMaterialUomOptions';
@@ -866,32 +865,31 @@ export default function CarpentryWarehouseStockPage({
     [storerooms, warehouseIndex],
   );
 
-  const footprintStockVolume = useMemo(() => {
-    const totals = { stockM3: 0, stockM2: 0, linesMissingDims: 0, linesWithVolume: 0 };
-    rows.forEach((row) => {
-      const qty = Math.max(0, Number(row.quantity) || 0);
-      if (qty <= 0) return;
-      addAssemblySpaceToTotals(totals, row, qty);
-    });
-    return totals;
-  }, [rows]);
+  const footprintStockVolume = useMemo(() => sumStoreroomOccupiedVolume(rows), [rows]);
 
   const storeroomFootprintSummaries = useMemo(() => {
     if (!isAllRooms) return [];
     return storerooms.map((room) => {
-      const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
-      rows.forEach((row) => {
-        const qty = Math.max(0, Number(row.qty_by_location?.[room.id]) || 0);
-        if (qty <= 0) return;
-        addAssemblySpaceToTotals(totals, row, qty);
+      const locRows = rows.map((row) => ({
+        ...row,
+        quantity: Number(row.qty_by_location?.[room.id]) || 0,
+      }));
+      const totals = sumStoreroomOccupiedVolume(locRows);
+      const dims = readWarehouseFootprintM(room);
+      const cap = locationCapacitySummary({
+        lengthM: dims.lengthM,
+        widthM: dims.widthM,
+        heightM: dims.heightM,
+        occupiedM3: totals.occupiedM3,
+        missingCount: totals.linesMissingDims,
+        estimated: totals.estimated,
       });
-      const capacityM3 = readWarehouseFootprintCapacityM3(room);
       return {
         warehouse: { ...room, key: String(room.storeroom_index) },
-        stockM3: totals.stockM3,
-        stockM2: totals.stockM2,
-        capacityM3,
-        utilization: warehouseUtilizationPercent(totals.stockM3, capacityM3),
+        stockM3: totals.occupiedM3,
+        stockM2: 0,
+        capacityM3: cap.usableM3,
+        utilization: cap.utilizationPct,
       };
     });
   }, [isAllRooms, storerooms, rows]);
@@ -901,9 +899,24 @@ export default function CarpentryWarehouseStockPage({
     setStorerooms((prev) => prev.map((r) => (String(r.id) === lid ? { ...r, metadata } : r)));
   }, []);
 
-  const capacityM3 = !isAllRooms ? readWarehouseFootprintCapacityM3(activeStoreroom) : null;
-  const utilizationPct = warehouseUtilizationPercent(footprintStockVolume.stockM3, capacityM3);
+  const activeFootprint = !isAllRooms && activeStoreroom ? readWarehouseFootprintM(activeStoreroom) : {};
+  const capacitySummary = locationCapacitySummary({
+    lengthM: activeFootprint.lengthM,
+    widthM: activeFootprint.widthM,
+    heightM: activeFootprint.heightM,
+    excludedM3: activeFootprint.excludedM3 || 0,
+    occupiedM3: footprintStockVolume.occupiedM3,
+    missingCount: footprintStockVolume.linesMissingDims,
+    estimated: footprintStockVolume.estimated,
+  });
+  const capacityM3 = capacitySummary.usableM3;
+  const utilizationPct = capacitySummary.utilizationPct;
   const volumeIncomplete = footprintStockVolume.linesMissingDims > 0;
+  const utilTone = utilizationPct == null ? ''
+    : utilizationPct >= 100 ? 'is-over'
+      : utilizationPct >= 85 ? 'is-orange'
+        : utilizationPct >= 70 ? 'is-amber'
+          : 'is-ok';
   const receiveTarget = rows.find((r) => String(r.assembly_id) === String(receivePickId)) || null;
   const receiveFiltered = useMemo(() => {
     const q = receiveSearch.trim().toLowerCase();
@@ -995,26 +1008,39 @@ export default function CarpentryWarehouseStockPage({
               <span className="storeroom-summary__note">{totalQty.toLocaleString()} base units on hand</span>
             </div>
             <div className="storeroom-summary__card">
-              <span className="storeroom-summary__label">Capacity</span>
+              <span className="storeroom-summary__label">Total capacity</span>
               <div className="storeroom-summary__value">
-                {capacityM3 != null ? `${formatWarehouseVolumeM3(capacityM3)} m³` : '—'}
+                {capacitySummary.totalM3 != null ? `${formatWarehouseVolumeM3(capacitySummary.totalM3)} m³` : '—'}
               </div>
             </div>
             <div className="storeroom-summary__card">
-              <span className="storeroom-summary__label">Stock volume</span>
+              <span className="storeroom-summary__label">Occupied</span>
               <div className="storeroom-summary__value">
-                {formatWarehouseVolumeM3(footprintStockVolume.stockM3)} m³
+                {formatVolumeM3(footprintStockVolume.occupiedM3, { maxFractionDigits: 4 })} m³
               </div>
+              {footprintStockVolume.estimated ? (
+                <span className="storeroom-summary__note">Estimated occupied space</span>
+              ) : null}
               {volumeIncomplete ? (
-                <span className="storeroom-summary__note">
-                  {footprintStockVolume.linesMissingDims} item{footprintStockVolume.linesMissingDims === 1 ? '' : 's'} missing dimensions — not included
-                </span>
+                <details className="storeroom-summary__note">
+                  <summary>
+                    Capacity estimate incomplete — {footprintStockVolume.linesMissingDims} products require dimensions.
+                  </summary>
+                  <ul>
+                    {(footprintStockVolume.missingProducts || []).map((p) => (
+                      <li key={p.id}>{p.name} {p.sku ? `(${p.sku})` : ''}</li>
+                    ))}
+                  </ul>
+                </details>
               ) : null}
               {utilizationPct != null && capacityM3 > 0 ? (
                 <>
-                  <span className="storeroom-summary__note">Utilization {utilizationPct.toLocaleString('en-US', { maximumFractionDigits: 1 })}%</span>
-                  <div className="storeroom-summary__bar" role="meter" aria-valuenow={Math.min(100, utilizationPct)}>
-                    <div className={`storeroom-summary__bar-fill${utilizationPct > 100 ? ' is-over' : ''}`} style={{ width: `${Math.min(100, utilizationPct)}%` }} />
+                  <span className="storeroom-summary__note">
+                    Remaining {formatWarehouseVolumeM3(capacitySummary.remainingM3)} m³ · Utilization {utilizationPct.toLocaleString('en-US', { maximumFractionDigits: 2 })}%
+                    {capacitySummary.overCapacity ? ' — overcapacity' : ''}
+                  </span>
+                  <div className="storeroom-capacity-bar" role="meter" aria-valuenow={utilizationPct}>
+                    <div className={`storeroom-capacity-bar__fill ${utilTone}`} style={{ width: `${Math.min(100, utilizationPct)}%` }} />
                   </div>
                 </>
               ) : null}
@@ -1024,8 +1050,8 @@ export default function CarpentryWarehouseStockPage({
             <summary>Edit storeroom dimensions</summary>
             <FarmWarehouseFootprintPanel
               warehouse={activeStoreroom}
-              stockM3={footprintStockVolume.stockM3}
-              stockM2={footprintStockVolume.stockM2}
+              stockM3={footprintStockVolume.occupiedM3}
+              stockM2={0}
               linesWithVolume={footprintStockVolume.linesWithVolume}
               linesMissingDims={footprintStockVolume.linesMissingDims}
               canEdit
@@ -1069,7 +1095,7 @@ export default function CarpentryWarehouseStockPage({
               onClick={() => setCreateWithVariants(false)}
             >
               {!createWithVariants ? <FaCheck aria-hidden className="storeroom-segment__check" /> : null}
-              Product Without Variations
+              Without Variations
             </button>
             <button
               type="button"
@@ -1078,7 +1104,7 @@ export default function CarpentryWarehouseStockPage({
               onClick={() => setCreateWithVariants(true)}
             >
               {createWithVariants ? <FaCheck aria-hidden className="storeroom-segment__check" /> : null}
-              Product With Variations
+              With Variations
             </button>
           </div>
           <div className="storeroom-create-grid">
@@ -1492,6 +1518,18 @@ export default function CarpentryWarehouseStockPage({
                 : Number(draft.quantity) || 0;
             } catch { addQty = 0; }
             const current = Number(receiveTarget.quantity) || 0;
+            const unitDims = {
+              length: receiveTarget.dim_length,
+              width: receiveTarget.dim_width,
+              height: receiveTarget.dim_height,
+              dim_unit: receiveTarget.dim_unit || 'mm',
+            };
+            const nowVol = estimatedOccupiedVolumeFromBaseQty(pkg, current, unitDims);
+            const addVol = occupiedVolumeFromEntry(pkg, {
+              boxes: draft.boxes || 0,
+              packets: draft.packets || 0,
+              loose: packagingIsEnabled(pkg) ? (draft.loose || 0) : addQty,
+            }, unitDims);
             return (
               <div>
                 <div className="storeroom-receive-pick">
@@ -1538,6 +1576,11 @@ export default function CarpentryWarehouseStockPage({
                   <div><span>Current stock</span><strong>{current.toLocaleString()}</strong></div>
                   <div><span>Receiving</span><strong>+{addQty.toLocaleString()}</strong></div>
                   <div><span>New balance</span><strong>{(current + addQty).toLocaleString()}</strong></div>
+                </div>
+                <div className="storeroom-receive-math">
+                  <div><span>Current space</span><strong>{formatVolumeM3(nowVol.occupiedM3)} m³</strong></div>
+                  <div><span>Additional space</span><strong>{formatVolumeM3(addVol.occupiedM3)} m³</strong></div>
+                  <div><span>Resulting space</span><strong>{formatVolumeM3((nowVol.occupiedM3 || 0) + (addVol.occupiedM3 || 0))} m³</strong></div>
                 </div>
                 <button
                   type="button"

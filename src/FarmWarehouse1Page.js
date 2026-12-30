@@ -10,6 +10,7 @@ import {
 } from './mobile/mobileAccessManifest';
 import WarehouseFloor2WipThumbnail from './components/WarehouseFloor2WipThumbnail';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
+import { mergeAssemblyMetadataPreservingStoreroomPackaging } from './utils/storeroomPackaging';
 import {
   farmCatalogMetadata,
   farmImageUrl,
@@ -1028,7 +1029,10 @@ export default function FarmWarehouse1Page({
       if (nextColor || nextColor === '') {
         const { error: colorErr } = await db
           .from('warehouse_assemblies')
-          .update({ metadata, updated_at: new Date().toISOString() })
+          .update({
+            metadata: mergeAssemblyMetadataPreservingStoreroomPackaging(asm?.metadata, metadata),
+            updated_at: new Date().toISOString(),
+          })
           .eq('id', id);
         if (colorErr) throw colorErr;
       }

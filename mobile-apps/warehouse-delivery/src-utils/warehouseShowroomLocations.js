@@ -26,11 +26,14 @@ export function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
   if (p === 'warehouse-products' || p === 'warehouse-catalog-mobile') {
     return String(locationId) === WAREHOUSE_FACTORY_LOCATION_ID;
   }
+  if (p === 'warehouse-farm-1') {
+    return Boolean(String(locationId || '').trim());
+  }
   return false;
 }
 
 /**
- * Set recipes: Kitwe Products portal only. Floors, warehouses, and apps list product SKUs.
+ * Set create: Kitwe Products only. Warehouse catalog and farm warehouses use finished products.
  */
 export function warehouseCatalogAllowsSetCreate(portalOrOptions) {
   const portal = typeof portalOrOptions === 'string'

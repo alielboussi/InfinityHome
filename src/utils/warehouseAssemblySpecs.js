@@ -1,5 +1,8 @@
 /** Display / parse warehouse product specs on list cards. */
 
+import { packagingFromAssembly, packagingIsEnabled } from './storeroomPackaging.js';
+import { occupiedVolumeForAssembly } from './storeroomVolume.js';
+
 /** True when L/W/H exist on the assembly (Floor 1 / warehouse products list). */
 export function assemblyHasDimensions(assembly) {
   return [assembly?.dim_length, assembly?.dim_width, assembly?.dim_height].some(
@@ -72,6 +75,16 @@ export function assemblySpaceMeasure(assembly, stockQty) {
 export function addAssemblySpaceToTotals(vol, assembly, stockQty) {
   const next = vol || { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   if (next.stockM2 == null) next.stockM2 = 0;
+  const pkg = packagingFromAssembly(assembly);
+  if (packagingIsEnabled(pkg) && (pkg.levels || []).length) {
+    const result = occupiedVolumeForAssembly(assembly, stockQty);
+    if (result.occupiedM3 > 0) {
+      next.stockM3 += result.occupiedM3;
+      next.linesWithVolume += 1;
+    }
+    if (!result.complete) next.linesMissingDims += 1;
+    return next;
+  }
   const space = assemblySpaceMeasure(assembly, stockQty);
   if (!space) {
     next.linesMissingDims += 1;

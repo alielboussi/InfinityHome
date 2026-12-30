@@ -12,6 +12,15 @@ export function readWarehouseFloor2WipFamilyImageUrl(assembly) {
   return String(meta[FLOOR2_WIP_FAMILY_IMAGE_META_KEY] || '').trim();
 }
 
+/** Floor 2 production WIP only — never Floor 1 catalog image_url / thumbnail_url. */
+export function warehouseAssemblyFloor2WipImageUrl(assembly) {
+  return (
+    readWarehouseFloor2WipImageUrl(assembly)
+    || readWarehouseFloor2WipFamilyImageUrl(assembly)
+    || ''
+  );
+}
+
 /**
  * Rank product name for family base card cover fallback:
  * 3 Seater (0) → 2 Seater (1) → Single / 1 Seater (2) → other variants (3).

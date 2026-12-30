@@ -20,6 +20,10 @@ import { firestoreDb, firebaseStorage } from '../firebase';
 import { docIdForTable, docIdFromOnConflict, pickColumns, parseSelectSpec } from './docIds.js';
 import { attachRelationEmbeds } from './relationEmbeds.js';
 import { newUuid } from '../utils/uuid.js';
+import {
+  PACKAGING_HISTORY_COLLECTION,
+  packagingHistoryContentKey,
+} from '../utils/storeroomPackaging.js';
 import { decideOpeningInventoryWrite } from '../utils/warehouseProductGroups.js';
 import {
   executeStockOpTransaction,
@@ -790,6 +794,38 @@ export function createFirestoreClient(getAuthApi) {
         delete: () => new FirestoreDeleteQuery(table),
         upsert: (rows, opts) => new FirestoreUpsertQuery(table, rows, opts),
       };
+    },
+    async commitPackagingAssemblyAndHistory({ assemblyId, metadata, historyRecord, updatedAt } = {}) {
+      const aid = String(assemblyId || '').trim();
+      if (!aid) throw new Error('assembly_id is required');
+      if (!historyRecord?.operation_id) {
+        const { error } = await client.from('warehouse_assemblies').update({
+          metadata,
+          updated_at: updatedAt || new Date().toISOString(),
+        }).eq('id', aid);
+        if (error) throw new Error(error.message || 'Failed to update packaging');
+        return { ok: true };
+      }
+      await runTransaction(firestoreDb, async (tx) => {
+        const histRef = doc(firestoreDb, PACKAGING_HISTORY_COLLECTION, String(historyRecord.operation_id));
+        const histSnap = await tx.get(histRef);
+        if (histSnap.exists()) {
+          const existing = { id: histSnap.id, ...histSnap.data() };
+          if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
+            throw new Error('Packaging history operation id already used for a different configuration change.');
+          }
+        } else {
+          tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
+        }
+        const asmRef = doc(firestoreDb, 'warehouse_assemblies', aid);
+        const asmSnap = await tx.get(asmRef);
+        if (!asmSnap.exists()) throw new Error('Material not found');
+        tx.update(asmRef, {
+          metadata,
+          updated_at: updatedAt || new Date().toISOString(),
+        });
+      });
+      return { ok: true };
     },
     storage: {
       from: (bucket) => createStorageBucket(bucket),

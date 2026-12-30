@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { postSetFarmWarehouseFootprint } from '../services/carpentryCatalogApi';
 import {
   formatWarehouseVolumeM3,
+  parseExcludedCapacityM3,
   parseWarehouseFootprintMeters,
   readWarehouseFootprintM,
   warehouseFootprintCapacityM3,
   warehouseUtilizationPercent,
 } from '../utils/farmWarehouseFootprint';
+import { locationCapacitySummary } from '../utils/storeroomVolume';
 
 export default function FarmWarehouseFootprintPanel({
   warehouse,
@@ -27,6 +29,7 @@ export default function FarmWarehouseFootprintPanel({
   const [lengthM, setLengthM] = useState(saved.lengthM);
   const [widthM, setWidthM] = useState(saved.widthM);
   const [heightM, setHeightM] = useState(saved.heightM);
+  const [excludedM3, setExcludedM3] = useState(saved.excludedM3 || '');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(!footprintSet);
 
@@ -34,18 +37,22 @@ export default function FarmWarehouseFootprintPanel({
     setLengthM(saved.lengthM);
     setWidthM(saved.widthM);
     setHeightM(saved.heightM);
+    setExcludedM3(saved.excludedM3 || '');
     setEditing(!parseWarehouseFootprintMeters(saved.lengthM, saved.widthM, saved.heightM));
-  }, [saved.lengthM, saved.widthM, saved.heightM, warehouse?.id]);
+  }, [saved.lengthM, saved.widthM, saved.heightM, saved.excludedM3, warehouse?.id]);
 
   const footprintMeters = useMemo(
     () => parseWarehouseFootprintMeters(lengthM, widthM, heightM),
     [lengthM, widthM, heightM],
   );
-  const derivedCapacity = useMemo(
-    () => warehouseFootprintCapacityM3(footprintMeters),
-    [footprintMeters],
-  );
-  const capacityM3 = capacityOverride !== undefined ? capacityOverride : derivedCapacity;
+  const capSummary = locationCapacitySummary({
+    lengthM,
+    widthM,
+    heightM,
+    excludedM3: excludedM3 || 0,
+    occupiedM3: stockM3,
+  });
+  const capacityM3 = capacityOverride !== undefined ? capacityOverride : capSummary.usableM3;
   const utilization = warehouseUtilizationPercent(stockM3, capacityM3);
   const label = String(warehouse?.label || warehouse?.name || 'Warehouse').trim();
   const heading = title || `Warehouse space — ${label}`;
@@ -53,7 +60,7 @@ export default function FarmWarehouseFootprintPanel({
   const handleSave = useCallback(async () => {
     const id = String(warehouse?.id || '').trim();
     if (!id) return;
-    const parsed = parseWarehouseFootprintMeters(lengthM, widthM, heightM);
+    const parsed = footprintMeters || parseWarehouseFootprintMeters(lengthM, widthM, heightM);
     const anyDim = String(lengthM || '').trim()
       || String(widthM || '').trim()
       || String(heightM || '').trim();
@@ -67,11 +74,13 @@ export default function FarmWarehouseFootprintPanel({
       if (!parsed) {
         throw new Error('Enter length, width, and height in metres.');
       }
+      const excluded = parseExcludedCapacityM3(excludedM3, warehouseFootprintCapacityM3(parsed));
       const result = await postSetFarmWarehouseFootprint({
         locationId: id,
         lengthM: parsed.length_m,
         widthM: parsed.width_m,
         heightM: parsed.height_m,
+        excludedM3: excluded,
       });
       const metadata = result?.metadata || {
         warehouse_footprint: parsed,
@@ -83,15 +92,16 @@ export default function FarmWarehouseFootprintPanel({
     } finally {
       setSaving(false);
     }
-  }, [warehouse?.id, lengthM, widthM, heightM, onError, onSaved]);
+  }, [warehouse?.id, lengthM, widthM, heightM, excludedM3, footprintMeters, onError, onSaved]);
 
   const handleCancelEdit = useCallback(() => {
     setLengthM(saved.lengthM);
     setWidthM(saved.widthM);
     setHeightM(saved.heightM);
+    setExcludedM3(saved.excludedM3 || '');
     setEditing(false);
     onError?.('');
-  }, [saved.lengthM, saved.widthM, saved.heightM, onError]);
+  }, [saved.lengthM, saved.widthM, saved.heightM, saved.excludedM3, onError]);
 
   const fieldsLocked = !canEdit || saving || (footprintSet && !editing);
   const showSave = canEdit && (!footprintSet || editing);
@@ -103,7 +113,7 @@ export default function FarmWarehouseFootprintPanel({
       </h2>
       {hideDimensions ? null : (
       <p className="farm-warehouse-footprint__hint">
-        Set the warehouse interior in metres (L × W × H). Stock below uses each product&apos;s dimensions × on-hand qty (m³).
+        Set interior size in metres (L × W × H). Optional excluded m³ covers aisles, columns and access space (cannot exceed gross capacity). Geometric free volume does not guarantee physical fit or safe stacking.
       </p>
       )}
       {hideDimensions ? null : (
@@ -112,6 +122,7 @@ export default function FarmWarehouseFootprintPanel({
           <span>Length (m)</span>
           <span>Width (m)</span>
           <span>Height (m)</span>
+          <span>Excluded (m³)</span>
         </div>
         <div className="farm-warehouse-footprint__controls">
           <input
@@ -146,6 +157,18 @@ export default function FarmWarehouseFootprintPanel({
             readOnly={fieldsLocked}
             aria-label="Height (m)"
             onChange={(e) => setHeightM(e.target.value)}
+          />
+          <input
+            type="number"
+            min="0"
+            step="any"
+            className="kitwe-cell-input farm-warehouse-footprint__ctl"
+            value={excludedM3}
+            disabled={fieldsLocked}
+            readOnly={fieldsLocked}
+            aria-label="Excluded unusable space (m³)"
+            placeholder="Excluded m³"
+            onChange={(e) => setExcludedM3(e.target.value)}
           />
           {canEdit && footprintSet && !editing ? (
             <button
@@ -197,7 +220,7 @@ export default function FarmWarehouseFootprintPanel({
         <div>
           <span className="farm-warehouse-footprint__stat-label">Warehouse capacity</span>
           <strong className="farm-warehouse-footprint__stat-value">
-            {capacityM3 != null ? `${formatWarehouseVolumeM3(capacityM3)} m³` : '—'}
+            {capacityM3 != null ? `${formatWarehouseVolumeM3(capacityM3)} m³ usable` : '—'}
           </strong>
         </div>
         <div>

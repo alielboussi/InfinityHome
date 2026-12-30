@@ -506,6 +506,7 @@ var init_docIds = __esm({
       warehouse_assembly_colors: ["assembly_id", "color_id"],
       warehouse_assembly_packets: ["assembly_id", "packet_id"],
       warehouse_set_items: ["location_id", "set_assembly_id", "component_assembly_id"],
+      warehouse_packaging_history: "operation_id",
       stocktake_warehouse_counts: ["event_id", "packet_id", "user_email"],
       stocktake_assembly_counts: ["event_id", "assembly_id", "user_email"],
       stocktake_counts: ["event_id", "product_id", "user_email"]
@@ -1420,6 +1421,1056 @@ var init_uuid2 = __esm({
   }
 });
 
+// src/utils/storeroomPackaging.js
+var storeroomPackaging_exports = {};
+__export(storeroomPackaging_exports, {
+  PACKAGING_CONTAINER_TYPES: () => PACKAGING_CONTAINER_TYPES,
+  PACKAGING_HISTORY_CACHE_LIMIT: () => PACKAGING_HISTORY_CACHE_LIMIT,
+  PACKAGING_HISTORY_COLLECTION: () => PACKAGING_HISTORY_COLLECTION,
+  PACKAGING_HISTORY_INDEX_LIMIT: () => PACKAGING_HISTORY_INDEX_LIMIT,
+  PACKAGING_OCCUPANCY: () => PACKAGING_OCCUPANCY,
+  PACKAGING_PRESETS: () => PACKAGING_PRESETS,
+  PACKAGING_PRESET_OPTIONS: () => PACKAGING_PRESET_OPTIONS,
+  PACKAGING_SUPPLY_OPTIONS: () => PACKAGING_SUPPLY_OPTIONS,
+  PACKAGING_TYPE_LABELS: () => PACKAGING_TYPE_LABELS,
+  STOREROOM_PACKAGING_MODES: () => STOREROOM_PACKAGING_MODES,
+  STOREROOM_PACKAGING_SCHEMA_VERSION: () => STOREROOM_PACKAGING_SCHEMA_VERSION,
+  applyPackagingToStoreroomMetadata: () => applyPackagingToStoreroomMetadata,
+  applyPresetToPackaging: () => applyPresetToPackaging,
+  assertStoreroomPackaging: () => assertStoreroomPackaging,
+  breakdownFromBaseUnits: () => breakdownFromBaseUnits,
+  buildPackagingHistoryRecord: () => buildPackagingHistoryRecord,
+  buildPhysicalOccupancyRecord: () => buildPhysicalOccupancyRecord,
+  buildStoreroomOpeningPayload: () => buildStoreroomOpeningPayload,
+  emptyStoreroomPackaging: () => emptyStoreroomPackaging,
+  formatStoreroomPackagingSummary: () => formatStoreroomPackagingSummary,
+  levelsFromPreset: () => levelsFromPreset,
+  mergeAssemblyMetadataPreservingStoreroomPackaging: () => mergeAssemblyMetadataPreservingStoreroomPackaging,
+  normalizeStoreroomPackaging: () => normalizeStoreroomPackaging,
+  occupancyEntryFromAssembly: () => occupancyEntryFromAssembly,
+  occupancyIsValid: () => occupancyIsValid,
+  openingBaseQuantityFromBody: () => openingBaseQuantityFromBody,
+  packagingConfigReady: () => packagingConfigReady,
+  packagingFingerprint: () => packagingFingerprint,
+  packagingFromAssembly: () => packagingFromAssembly,
+  packagingHierarchyLines: () => packagingHierarchyLines,
+  packagingHistoryContentKey: () => packagingHistoryContentKey,
+  packagingIsEnabled: () => packagingIsEnabled,
+  packagingLevels: () => packagingLevels,
+  packagingTypeLabel: () => packagingTypeLabel,
+  persistPackagingChangeOrThrow: () => persistPackagingChangeOrThrow,
+  persistPackagingHistoryRecord: () => persistPackagingHistoryRecord,
+  stablePackagingOperationId: () => stablePackagingOperationId,
+  storeroomDisplayImageUrl: () => storeroomDisplayImageUrl,
+  takePendingPackagingHistory: () => takePendingPackagingHistory,
+  unitsFromPackagingEntry: () => unitsFromPackagingEntry,
+  unitsPerContainer: () => unitsPerContainer
+});
+function positiveInt(value, fallback = 0) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+function parseNonNegNumber(raw, label, { allowZero = true, allowFraction = true } = {}) {
+  if (raw == null || raw === "") {
+    if (allowZero) return 0;
+    throw new Error(`${label} is required.`);
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a valid number.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  if (!allowFraction && n !== Math.trunc(n)) throw new Error(`${label} must be a whole number.`);
+  if (!allowZero && n === 0) throw new Error(`${label} must be greater than zero.`);
+  return n;
+}
+function assertWholeNumber(raw, label, { allowZero = false } = {}) {
+  return parseNonNegNumber(raw, label, { allowZero, allowFraction: false });
+}
+function occupancyForType(type) {
+  if (RIGID_TYPES.has(type)) return PACKAGING_OCCUPANCY.RIGID;
+  if (type === PACKAGING_CONTAINER_TYPES.UNIT) return PACKAGING_OCCUPANCY.LOOSE;
+  if (FLEXIBLE_TYPES.has(type) || type === PACKAGING_CONTAINER_TYPES.ROLL) return PACKAGING_OCCUPANCY.FLEXIBLE;
+  return PACKAGING_OCCUPANCY.RIGID;
+}
+function packagingTypeLabel(type, customName = "") {
+  if (type === PACKAGING_CONTAINER_TYPES.CUSTOM && String(customName || "").trim()) {
+    return String(customName).trim();
+  }
+  return PACKAGING_TYPE_LABELS[type] || PACKAGING_TYPE_LABELS.custom;
+}
+function emptyDims() {
+  return {
+    length: "",
+    width: "",
+    height: "",
+    dim_unit: "cm",
+    shape: "rect",
+    diameter: "",
+    storage_method: "bounding_box"
+  };
+}
+function normalizeDims(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const unit = String(src.dim_unit || src.unit || "cm").toLowerCase();
+  const dim_unit = unit === "mm" || unit === "m" ? unit : "cm";
+  const shape = src.shape === "cylinder" ? "cylinder" : "rect";
+  const storage_method = src.storage_method === "cylinder_geometric" ? "cylinder_geometric" : "bounding_box";
+  const numOrBlank = (v) => {
+    if (v == null || v === "") return "";
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "";
+    if (n < 0) return "";
+    return n;
+  };
+  return {
+    length: numOrBlank(src.length ?? src.dim_length),
+    width: numOrBlank(src.width ?? src.dim_width),
+    height: numOrBlank(src.height ?? src.dim_height),
+    dim_unit,
+    shape,
+    diameter: numOrBlank(src.diameter),
+    storage_method
+  };
+}
+function makeLevel({ id, type, child_count, custom_name, occupancy, dims }) {
+  const t = Object.values(PACKAGING_CONTAINER_TYPES).includes(type) ? type : PACKAGING_CONTAINER_TYPES.CUSTOM;
+  return {
+    id: String(id || `lvl_${t}`),
+    type: t,
+    custom_name: t === PACKAGING_CONTAINER_TYPES.CUSTOM ? String(custom_name || "").trim() : "",
+    child_count: Number(child_count) > 0 ? Number(child_count) : 0,
+    occupancy: occupancy || occupancyForType(t),
+    ...emptyDims(),
+    ...normalizeDims(dims || {})
+  };
+}
+function packagingIsEnabled(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return src.enabled === true || src.enabled === "true";
+}
+function emptyStoreroomPackaging() {
+  return {
+    enabled: false,
+    version: STOREROOM_PACKAGING_SCHEMA_VERSION,
+    preset: PACKAGING_PRESETS.INDIVIDUAL_UNITS,
+    mode: STOREROOM_PACKAGING_MODES.UNIT,
+    packets_per_box: 0,
+    units_per_packet: 0,
+    units_per_box: 0,
+    levels: []
+  };
+}
+function legacyModeFromPreset(preset) {
+  if (preset === PACKAGING_PRESETS.PACKETS_UNITS || preset === PACKAGING_PRESETS.BAGS_UNITS || preset === PACKAGING_PRESETS.CARRIER_BAGS_UNITS || preset === PACKAGING_PRESETS.SACKS_UNITS || preset === PACKAGING_PRESETS.BUNDLES_UNITS || preset === PACKAGING_PRESETS.ROLLS_BASE) {
+    return STOREROOM_PACKAGING_MODES.PACKET_UNIT;
+  }
+  if (preset === PACKAGING_PRESETS.BOXES_PACKETS_UNITS || preset === PACKAGING_PRESETS.BAGS_PACKETS_UNITS || preset === PACKAGING_PRESETS.CARTONS_BOXES_PACKETS_UNITS) {
+    return STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT;
+  }
+  if (preset === PACKAGING_PRESETS.INDIVIDUAL_UNITS) return STOREROOM_PACKAGING_MODES.UNIT;
+  return STOREROOM_PACKAGING_MODES.BOX_UNIT;
+}
+function levelsFromPreset(presetId, ratios = {}) {
+  const preset = String(presetId || "");
+  const upp = Number(ratios.units_per_packet) || 0;
+  const ppb = Number(ratios.packets_per_box) || 0;
+  const upb = Number(ratios.units_per_box) || 0;
+  const bpc = Number(ratios.boxes_per_carton) || 0;
+  const cpp = Number(ratios.cartons_per_pallet) || 0;
+  if (preset === PACKAGING_PRESETS.PACKETS_UNITS) {
+    return [makeLevel({ id: "lvl_packet", type: "packet", child_count: upp })];
+  }
+  if (preset === PACKAGING_PRESETS.BOXES_UNITS) {
+    return [makeLevel({ id: "lvl_box", type: "box", child_count: upb })];
+  }
+  if (preset === PACKAGING_PRESETS.BOXES_PACKETS_UNITS) {
+    return [
+      makeLevel({ id: "lvl_box", type: "box", child_count: ppb }),
+      makeLevel({ id: "lvl_packet", type: "packet", child_count: upp })
+    ];
+  }
+  if (preset === PACKAGING_PRESETS.BAGS_UNITS) {
+    return [makeLevel({ id: "lvl_bag", type: "bag", child_count: upp || upb })];
+  }
+  if (preset === PACKAGING_PRESETS.BAGS_PACKETS_UNITS) {
+    return [
+      makeLevel({ id: "lvl_bag", type: "bag", child_count: ppb }),
+      makeLevel({ id: "lvl_packet", type: "packet", child_count: upp })
+    ];
+  }
+  if (preset === PACKAGING_PRESETS.CARRIER_BAGS_UNITS) {
+    return [makeLevel({ id: "lvl_carrier_bag", type: "carrier_bag", child_count: upp || upb })];
+  }
+  if (preset === PACKAGING_PRESETS.SACKS_UNITS) {
+    return [makeLevel({ id: "lvl_sack", type: "sack", child_count: upp || upb })];
+  }
+  if (preset === PACKAGING_PRESETS.BUNDLES_UNITS) {
+    return [makeLevel({ id: "lvl_bundle", type: "bundle", child_count: upp || upb })];
+  }
+  if (preset === PACKAGING_PRESETS.ROLLS_BASE) {
+    return [makeLevel({
+      id: "lvl_roll",
+      type: "roll",
+      child_count: upp || upb,
+      occupancy: PACKAGING_OCCUPANCY.FLEXIBLE
+    })];
+  }
+  if (preset === PACKAGING_PRESETS.CARTONS_BOXES_UNITS) {
+    return [
+      makeLevel({ id: "lvl_carton", type: "carton", child_count: bpc || ppb }),
+      makeLevel({ id: "lvl_box", type: "box", child_count: upb })
+    ];
+  }
+  if (preset === PACKAGING_PRESETS.CARTONS_BOXES_PACKETS_UNITS) {
+    return [
+      makeLevel({ id: "lvl_carton", type: "carton", child_count: bpc || 1 }),
+      makeLevel({ id: "lvl_box", type: "box", child_count: ppb }),
+      makeLevel({ id: "lvl_packet", type: "packet", child_count: upp })
+    ];
+  }
+  if (preset === PACKAGING_PRESETS.PALLETS_BOXES_UNITS) {
+    return [
+      makeLevel({ id: "lvl_pallet", type: "pallet", child_count: cpp || ppb }),
+      makeLevel({ id: "lvl_box", type: "box", child_count: upb })
+    ];
+  }
+  return [];
+}
+function levelsFromLegacy(mode, packetsPerBox, unitsPerPacket, unitsPerBox) {
+  if (mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    return levelsFromPreset(PACKAGING_PRESETS.PACKETS_UNITS, { units_per_packet: unitsPerPacket });
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    return levelsFromPreset(PACKAGING_PRESETS.BOXES_UNITS, { units_per_box: unitsPerBox });
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
+    return levelsFromPreset(PACKAGING_PRESETS.BOXES_PACKETS_UNITS, {
+      packets_per_box: packetsPerBox,
+      units_per_packet: unitsPerPacket
+    });
+  }
+  return [];
+}
+function presetFromLegacyMode(mode) {
+  if (mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) return PACKAGING_PRESETS.PACKETS_UNITS;
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) return PACKAGING_PRESETS.BOXES_UNITS;
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) return PACKAGING_PRESETS.BOXES_PACKETS_UNITS;
+  return PACKAGING_PRESETS.INDIVIDUAL_UNITS;
+}
+function seenTypeCycle(levels) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const lvl of levels) {
+    const key = `${lvl.type}:${lvl.id}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  const ids = levels.map((l) => l.id);
+  return new Set(ids).size !== ids.length;
+}
+function packagingLevels(raw) {
+  return normalizeStoreroomPackaging(raw).levels || [];
+}
+function unitsPerContainer(levels, index) {
+  const list = Array.isArray(levels) ? levels : [];
+  let units = 1;
+  for (let i = index; i < list.length; i += 1) {
+    const n = Number(list[i].child_count) || 0;
+    if (n <= 0) return 0;
+    units *= n;
+  }
+  return units;
+}
+function mirrorLegacyFields(levels) {
+  const packet = levels.find((l) => l.type === "packet");
+  const box = levels.find((l) => l.type === "box");
+  const outer = levels[0];
+  const packets_per_box = box && packet ? Number(box.child_count) || 0 : 0;
+  const units_per_packet = packet ? Number(packet.child_count) || 0 : 0;
+  let units_per_box = 0;
+  if (box && packet) units_per_box = packets_per_box * units_per_packet;
+  else if (box) units_per_box = Number(box.child_count) || 0;
+  else if (outer && outer.type !== "packet") units_per_box = Number(outer.child_count) || 0;
+  const units_per_outer = levels.length ? unitsPerContainer(levels, 0) : 0;
+  return { packets_per_box, units_per_packet, units_per_box, units_per_outer };
+}
+function normalizeStoreroomPackaging(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const enabled = src.enabled === true || src.enabled === "true";
+  if (!enabled) return { ...emptyStoreroomPackaging() };
+  let mode = String(src.mode || "").trim();
+  if (!Object.values(STOREROOM_PACKAGING_MODES).includes(mode)) {
+    mode = STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT;
+  }
+  const packetsPerBox = positiveInt(src.packets_per_box ?? src.packetsPerBox, 0);
+  const unitsPerPacket = positiveInt(src.units_per_packet ?? src.unitsPerPacket, 0);
+  let unitsPerBox = positiveInt(src.units_per_box ?? src.unitsPerBox, 0);
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT && packetsPerBox > 0 && unitsPerPacket > 0) {
+    unitsPerBox = packetsPerBox * unitsPerPacket;
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) unitsPerBox = 0;
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_UNIT && unitsPerBox < 1 && unitsPerPacket > 0) {
+    unitsPerBox = unitsPerPacket;
+  }
+  let levels = Array.isArray(src.levels) ? src.levels.map((lvl, i) => makeLevel({
+    id: lvl.id || `lvl_${i}`,
+    type: lvl.type,
+    child_count: lvl.child_count ?? lvl.childCount,
+    custom_name: lvl.custom_name,
+    occupancy: lvl.occupancy,
+    dims: lvl
+  })) : [];
+  if (seenTypeCycle(levels)) {
+    throw new Error("Packaging levels cannot repeat the same identifier.");
+  }
+  let preset = String(src.preset || "").trim();
+  if (!Object.values(PACKAGING_PRESETS).includes(preset)) {
+    preset = src.version >= 2 && levels.length ? PACKAGING_PRESETS.CUSTOM : presetFromLegacyMode(mode);
+  }
+  if (!levels.length && mode !== STOREROOM_PACKAGING_MODES.UNIT) {
+    levels = levelsFromLegacy(mode, packetsPerBox, unitsPerPacket, unitsPerBox);
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.UNIT && !levels.length) {
+    return { ...emptyStoreroomPackaging() };
+  }
+  const mirrored = mirrorLegacyFields(levels);
+  const resolvedMode = levels.length ? levels.length === 1 && levels[0].type === "packet" ? STOREROOM_PACKAGING_MODES.PACKET_UNIT : levels.some((l) => l.type === "packet") && levels.some((l) => l.type === "box") ? STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT : levels.length === 1 ? levels[0].type === "packet" ? STOREROOM_PACKAGING_MODES.PACKET_UNIT : STOREROOM_PACKAGING_MODES.BOX_UNIT : legacyModeFromPreset(preset) : mode;
+  return {
+    enabled: true,
+    version: STOREROOM_PACKAGING_SCHEMA_VERSION,
+    preset,
+    mode: resolvedMode,
+    packets_per_box: mirrored.packets_per_box || packetsPerBox,
+    units_per_packet: mirrored.units_per_packet || unitsPerPacket,
+    units_per_box: mirrored.units_per_box || unitsPerBox,
+    units_per_outer: mirrored.units_per_outer,
+    levels
+  };
+}
+function assertStoreroomPackaging(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  if (!packagingIsEnabled(src)) return emptyStoreroomPackaging();
+  if (src.packets_per_box != null && src.packets_per_box !== "") {
+    assertWholeNumber(src.packets_per_box, "Packets per box", { allowZero: true });
+  }
+  if (src.units_per_packet != null && src.units_per_packet !== "") {
+    assertWholeNumber(src.units_per_packet, "Units per packet", { allowZero: true });
+  }
+  if (src.units_per_box != null && src.units_per_box !== "") {
+    assertWholeNumber(src.units_per_box, "Units per box", { allowZero: true });
+  }
+  const pkg = normalizeStoreroomPackaging(raw);
+  if (!pkg.enabled || pkg.mode === STOREROOM_PACKAGING_MODES.UNIT && !pkg.levels.length) return pkg;
+  if (pkg.preset === PACKAGING_PRESETS.CUSTOM && pkg.levels.length < 1) {
+    throw new Error("Custom packaging requires at least one level.");
+  }
+  const rawLevels = Array.isArray(src.levels) ? src.levels : [];
+  rawLevels.forEach((lvl) => {
+    ["length", "width", "height", "diameter"].forEach((key) => {
+      if (lvl[key] === "" || lvl[key] == null) return;
+      const n = Number(lvl[key]);
+      if (Number.isFinite(n) && n < 0) throw new Error("Dimensions cannot be negative.");
+    });
+  });
+  pkg.levels.forEach((lvl, i) => {
+    ["length", "width", "height", "diameter"].forEach((key) => {
+      const n = Number(lvl[key]);
+      if (lvl[key] !== "" && lvl[key] != null && Number.isFinite(n) && n < 0) {
+        throw new Error("Dimensions cannot be negative.");
+      }
+    });
+    if (lvl.type === PACKAGING_CONTAINER_TYPES.CUSTOM && !lvl.custom_name) {
+      throw new Error("Custom packaging levels need a name.");
+    }
+    const allowFraction = lvl.type === PACKAGING_CONTAINER_TYPES.ROLL;
+    parseNonNegNumber(lvl.child_count, `${packagingTypeLabel(lvl.type, lvl.custom_name)} contents`, {
+      allowZero: false,
+      allowFraction
+    });
+    const next = pkg.levels[i + 1];
+    if (next && lvl.id === next.id) throw new Error("Invalid packaging hierarchy.");
+  });
+  if (!pkg.levels.length) {
+    if (pkg.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+      assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
+    }
+    if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+      assertWholeNumber(src.units_per_box ?? src.unitsPerBox ?? src.units_per_packet, "Units per box");
+    }
+    if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
+      assertWholeNumber(src.packets_per_box ?? src.packetsPerBox, "Packets per box");
+      assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
+    }
+  }
+  return pkg;
+}
+function packagingFromAssembly(row) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
+  return normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+}
+function packagingPayloadPresent(input) {
+  if (input == null || typeof input !== "object") return false;
+  return "enabled" in input || "mode" in input || "levels" in input || "preset" in input || "clear_packaging" in input;
+}
+function incomingIsLegacyShaped(src) {
+  return src && typeof src === "object" && !Array.isArray(src.levels) && src.preset == null && (src.version == null || Number(src.version) < 2);
+}
+function overlayLegacyRatiosOnLevels(prevPkg, incoming) {
+  const next = normalizeStoreroomPackaging({
+    ...prevPkg,
+    enabled: true,
+    packets_per_box: incoming.packets_per_box ?? prevPkg.packets_per_box,
+    units_per_packet: incoming.units_per_packet ?? prevPkg.units_per_packet,
+    units_per_box: incoming.units_per_box ?? prevPkg.units_per_box,
+    levels: (prevPkg.levels || []).map((lvl) => ({ ...lvl }))
+  });
+  if (next.levels.length === 2 && next.levels[0] && next.levels[1]) {
+    const ppb = Number(incoming.packets_per_box);
+    const upp = Number(incoming.units_per_packet);
+    if (ppb > 0) next.levels[0].child_count = ppb;
+    if (upp > 0) next.levels[1].child_count = upp;
+  } else if (next.levels.length === 1) {
+    const n = Number(incoming.units_per_box || incoming.units_per_packet);
+    if (n > 0) next.levels[0].child_count = n;
+  }
+  return next;
+}
+function fnv1aHex(text) {
+  let h = 2166136261;
+  const s = String(text || "");
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+function stablePackagingOperationId(context, prev, nextPkg) {
+  const given = String(context?.operation_id || context?.stock_op_id || "").trim();
+  if (given) return given;
+  return `pkg_${fnv1aHex(JSON.stringify({
+    assembly_id: context?.assembly_id || "",
+    variation_id: context?.variation_id || "",
+    sku: context?.sku || "",
+    previous: prev || null,
+    next: nextPkg || null
+  }))}`;
+}
+function buildPackagingHistoryRecord(store, prev, nextPkg, context = {}) {
+  const at = context.at || (/* @__PURE__ */ new Date()).toISOString();
+  const operationId = stablePackagingOperationId({ ...context, sku: context.sku || store.sku }, prev, nextPkg);
+  return {
+    operation_id: operationId,
+    assembly_id: String(context.assembly_id || store.assembly_id || "").trim(),
+    variation_id: String(context.variation_id || store.variation_id || "").trim(),
+    sku: String(context.sku || store.sku || "").trim(),
+    previous: prev && Object.keys(prev).length ? prev : null,
+    next: nextPkg,
+    actor: context.actor || "",
+    at,
+    version: nextPkg?.version || STOREROOM_PACKAGING_SCHEMA_VERSION
+  };
+}
+function historyHasOperation(store, operationId) {
+  const op = String(operationId || "");
+  if (!op) return false;
+  const ids = Array.isArray(store.packaging_history_ids) ? store.packaging_history_ids.map(String) : [];
+  const hist = Array.isArray(store.packaging_history) ? store.packaging_history : [];
+  return ids.includes(op) || hist.some((row) => String(row?.operation_id) === op);
+}
+function appendPackagingHistory(store, prev, nextPkg, context = {}) {
+  const same = JSON.stringify(prev || {}) === JSON.stringify(nextPkg || {});
+  if (same) return null;
+  const record = buildPackagingHistoryRecord(store, prev, nextPkg, context);
+  if (historyHasOperation(store, record.operation_id)) {
+    return { duplicate: true };
+  }
+  const ids = Array.isArray(store.packaging_history_ids) ? store.packaging_history_ids.map(String) : [];
+  const hist = Array.isArray(store.packaging_history) ? [...store.packaging_history] : [];
+  hist.push(record);
+  ids.push(record.operation_id);
+  store.packaging_history = hist.slice(-PACKAGING_HISTORY_CACHE_LIMIT);
+  store.packaging_history_ids = ids.slice(-PACKAGING_HISTORY_INDEX_LIMIT);
+  store.packaging_previous = prev && Object.keys(prev).length ? prev : store.packaging_previous;
+  store.packaging_history_pending = record;
+  return record;
+}
+function takePendingPackagingHistory(meta) {
+  const store = meta?.storeroom;
+  if (!store || typeof store !== "object") return { metadata: meta, historyRecord: null };
+  const historyRecord = store.packaging_history_pending || null;
+  if (!historyRecord) return { metadata: meta, historyRecord: null };
+  const nextStore = { ...store };
+  delete nextStore.packaging_history_pending;
+  return { metadata: { ...meta, storeroom: nextStore }, historyRecord };
+}
+function packagingHistoryContentKey(record) {
+  return JSON.stringify({
+    assembly_id: record?.assembly_id || "",
+    variation_id: record?.variation_id || "",
+    sku: record?.sku || "",
+    previous: record?.previous || null,
+    next: record?.next || null,
+    version: record?.version || null
+  });
+}
+async function persistPackagingHistoryRecord(sb, historyRecord) {
+  if (!historyRecord?.operation_id) {
+    return { ok: false, error: "Packaging history operation id is required." };
+  }
+  if (!sb) {
+    return { ok: false, error: "Database adapter is required to save packaging history." };
+  }
+  const id = String(historyRecord.operation_id);
+  const existingRes = await sb.from(PACKAGING_HISTORY_COLLECTION).select("*").eq("id", id).maybeSingle();
+  const existing = existingRes?.data || null;
+  if (existingRes?.error && !/not found|missing|no document/i.test(String(existingRes.error.message || ""))) {
+    return { ok: false, error: existingRes.error.message || String(existingRes.error) };
+  }
+  if (existing) {
+    if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
+      return {
+        ok: false,
+        error: "Packaging history operation id already used for a different configuration change."
+      };
+    }
+    return { ok: true, duplicate: true };
+  }
+  const { error } = await sb.from(PACKAGING_HISTORY_COLLECTION).insert({
+    ...historyRecord,
+    id
+  });
+  if (error) {
+    if (/already|exists/i.test(String(error.message || ""))) {
+      const retry = await sb.from(PACKAGING_HISTORY_COLLECTION).select("*").eq("id", id).maybeSingle();
+      if (retry?.data && packagingHistoryContentKey(retry.data) === packagingHistoryContentKey(historyRecord)) {
+        return { ok: true, duplicate: true };
+      }
+      return {
+        ok: false,
+        error: "Packaging history operation id already used for a different configuration change."
+      };
+    }
+    return { ok: false, error: error.message || String(error) };
+  }
+  return { ok: true };
+}
+async function persistPackagingChangeOrThrow(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+  if (historyRecord) {
+    if (typeof sb?.commitPackagingAssemblyAndHistory === "function") {
+      await sb.commitPackagingAssemblyAndHistory({
+        assemblyId,
+        metadata,
+        historyRecord,
+        updatedAt
+      });
+      return;
+    }
+    const hist = await persistPackagingHistoryRecord(sb, historyRecord);
+    if (!hist.ok) {
+      throw new Error(hist.error || "Failed to save packaging history.");
+    }
+  }
+  const { error } = await sb.from("warehouse_assemblies").update({
+    metadata,
+    updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+  }).eq("id", assemblyId);
+  if (error) throw new Error(error.message || "Failed to update packaging");
+}
+function mergeAssemblyMetadataPreservingStoreroomPackaging(existingMeta, nextMeta) {
+  const existing = existingMeta && typeof existingMeta === "object" ? existingMeta : {};
+  const next = nextMeta && typeof nextMeta === "object" ? { ...nextMeta } : {};
+  const exStore = existing.storeroom && typeof existing.storeroom === "object" ? existing.storeroom : {};
+  const nxStore = next.storeroom && typeof next.storeroom === "object" ? { ...next.storeroom } : {};
+  const incomingPkg = nxStore.packaging && typeof nxStore.packaging === "object" ? nxStore.packaging : null;
+  const incomingHasV2 = Boolean(
+    incomingPkg && (Number(incomingPkg.version) >= 2 || Array.isArray(incomingPkg.levels) && incomingPkg.levels.length)
+  );
+  if (!incomingHasV2 && exStore.packaging) nxStore.packaging = exStore.packaging;
+  if (!Array.isArray(nxStore.packaging_history) && Array.isArray(exStore.packaging_history)) {
+    nxStore.packaging_history = exStore.packaging_history;
+  }
+  if (!Array.isArray(nxStore.packaging_history_ids) && Array.isArray(exStore.packaging_history_ids)) {
+    nxStore.packaging_history_ids = exStore.packaging_history_ids;
+  }
+  if (nxStore.packaging_previous == null && exStore.packaging_previous != null) {
+    nxStore.packaging_previous = exStore.packaging_previous;
+  }
+  if (nxStore.physical_occupancy == null && exStore.physical_occupancy != null) {
+    nxStore.physical_occupancy = exStore.physical_occupancy;
+  }
+  if (existing.storeroom || next.storeroom) next.storeroom = nxStore;
+  return next;
+}
+function packagingFingerprint(pkg, unitDims = null) {
+  const conf = pkg && typeof pkg === "object" ? pkg : {};
+  return JSON.stringify({
+    levels: (conf.levels || []).map((lvl) => ({
+      id: lvl.id,
+      type: lvl.type,
+      child_count: lvl.child_count,
+      length: lvl.length ?? null,
+      width: lvl.width ?? null,
+      height: lvl.height ?? null,
+      dim_unit: lvl.dim_unit || "cm"
+    })),
+    unit: unitDims || null
+  });
+}
+function occupancyIsValid(occ, {
+  qty,
+  pkg,
+  unitDims,
+  inventoryRevision
+} = {}) {
+  if (!occ || typeof occ !== "object") return false;
+  if (!Number.isFinite(Number(occ.base_qty)) || Number(occ.base_qty) !== Number(qty)) return false;
+  if (occ.inventory_revision == null || Number(occ.inventory_revision) !== Number(inventoryRevision)) {
+    return false;
+  }
+  if (occ.packaging_fingerprint !== packagingFingerprint(pkg, unitDims)) return false;
+  return true;
+}
+function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
+  return {
+    base_qty: Number(baseQty),
+    boxes: entry.boxes ?? null,
+    packets: entry.packets ?? null,
+    loose: entry.loose ?? null,
+    qty_by_level: entry.qty_by_level || null,
+    variable_containers: entry.variable_containers || null,
+    recorded_at: extras.recorded_at || (/* @__PURE__ */ new Date()).toISOString(),
+    stock_op_id: extras.stock_op_id || extras.operation_id || "",
+    inventory_revision: extras.inventory_revision ?? null,
+    packaging_fingerprint: extras.packaging_fingerprint || ""
+  };
+}
+function occupancyEntryFromAssembly(row) {
+  const occ = row?.metadata?.storeroom?.physical_occupancy || row?.storeroom?.physical_occupancy;
+  if (!occ || typeof occ !== "object") return null;
+  return occ;
+}
+function applyPackagingToStoreroomMetadata(meta, packagingInput, context = {}) {
+  const next = meta && typeof meta === "object" ? { ...meta } : {};
+  const store = next.storeroom && typeof next.storeroom === "object" ? { ...next.storeroom } : {};
+  if (!packagingPayloadPresent(packagingInput)) {
+    next.storeroom = store;
+    return next;
+  }
+  const prev = store.packaging && typeof store.packaging === "object" ? store.packaging : {};
+  const intentionalClear = packagingInput.clear_packaging === true || packagingInput.enabled === false && packagingInput.replace === true || packagingInput.enabled === false && packagingInput.mode === "unit" && !Array.isArray(packagingInput.levels);
+  if (intentionalClear && packagingInput.enabled === false) {
+    const cleared = emptyStoreroomPackaging();
+    const histResult2 = appendPackagingHistory(store, prev, cleared, context);
+    if (!histResult2?.duplicate) store.packaging = cleared;
+    next.storeroom = store;
+    return next;
+  }
+  let resolvedInput = packagingInput;
+  if (incomingIsLegacyShaped(packagingInput) && Array.isArray(prev.levels) && prev.levels.length) {
+    resolvedInput = overlayLegacyRatiosOnLevels(prev, packagingInput);
+  } else if (incomingIsLegacyShaped(packagingInput) && prev.version >= 2) {
+    resolvedInput = {
+      ...prev,
+      ...packagingInput,
+      levels: prev.levels,
+      preset: prev.preset,
+      version: prev.version
+    };
+  }
+  const nextPkg = assertStoreroomPackaging(resolvedInput);
+  if (prev.levels && !nextPkg.levels?.length && nextPkg.enabled) {
+    nextPkg.levels = prev.levels;
+    nextPkg.preset = prev.preset || nextPkg.preset;
+  }
+  const histResult = appendPackagingHistory(store, prev, nextPkg, context);
+  if (!histResult?.duplicate) store.packaging = nextPkg;
+  next.storeroom = store;
+  return next;
+}
+function countForLegacyLevel(conf, entry, lvl, index) {
+  const byId = entry.qty_by_level && entry.qty_by_level[lvl.id];
+  if (byId != null && byId !== "") return byId;
+  if (index === 0) {
+    if (lvl.type === "packet" || lvl.type === "bag" || lvl.type === "carrier_bag" || lvl.type === "sack" || lvl.type === "bundle") {
+      return entry.packets ?? entry.bags ?? entry.boxes ?? 0;
+    }
+    return entry.boxes ?? entry.rolls ?? entry.bags ?? entry.pallets ?? entry.cartons ?? 0;
+  }
+  if (lvl.type === "packet" || lvl.type === "bag" || lvl.type === "carrier_bag") {
+    return entry.packets ?? entry.bags ?? 0;
+  }
+  return 0;
+}
+function unitsFromPackagingEntry(pkg, entry = {}) {
+  const conf = assertStoreroomPackaging(pkg);
+  const loose = parseNonNegNumber(entry.loose ?? 0, "Loose units", { allowZero: true, allowFraction: true });
+  if (!conf.enabled || !conf.levels.length && conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
+    const n = Number(entry.loose ?? 0);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Quantity must be a valid number.");
+    return n;
+  }
+  const variable = Array.isArray(entry.variable_containers) ? entry.variable_containers : [];
+  let fromVariable = 0;
+  variable.forEach((row, i) => {
+    fromVariable += parseNonNegNumber(row.base_qty ?? row.qty ?? row.pieces, `Container ${i + 1} quantity`, {
+      allowZero: true,
+      allowFraction: true
+    });
+  });
+  if (conf.levels.length) {
+    let total = loose + fromVariable;
+    conf.levels.forEach((lvl, index) => {
+      const raw = countForLegacyLevel(conf, entry, lvl, index);
+      const allowFraction = lvl.type === PACKAGING_CONTAINER_TYPES.ROLL;
+      const count = parseNonNegNumber(raw ?? 0, packagingTypeLabel(lvl.type, lvl.custom_name), {
+        allowZero: true,
+        allowFraction
+      });
+      const per = unitsPerContainer(conf.levels, index);
+      if (count && per <= 0) throw new Error("Enter packaging quantities to calculate totals.");
+      total += count * per;
+    });
+    return total;
+  }
+  const b = assertWholeNumber(entry.boxes ?? 0, "Boxes", { allowZero: true });
+  const p = assertWholeNumber(entry.packets ?? 0, "Packets", { allowZero: true });
+  const u = assertWholeNumber(entry.loose ?? 0, "Loose units", { allowZero: true });
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    return p * conf.units_per_packet + u + fromVariable;
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    return b * conf.units_per_box + u + fromVariable;
+  }
+  return b * conf.packets_per_box * conf.units_per_packet + p * conf.units_per_packet + u + fromVariable;
+}
+function buildStoreroomOpeningPayload({
+  packaging,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  quantityEntry = "packaging",
+  qty_by_level,
+  variable_containers
+} = {}) {
+  if (!packagingIsEnabled(packaging)) {
+    return { packaging: { enabled: false }, quantity };
+  }
+  if (String(quantityEntry || "") === "direct") {
+    return {
+      packaging,
+      quantity_entry: "direct",
+      quantity
+    };
+  }
+  return {
+    packaging,
+    quantity_entry: "packaging",
+    boxes,
+    packets,
+    loose,
+    qty_by_level,
+    variable_containers
+  };
+}
+function openingBaseQuantityFromBody(body = {}) {
+  const pkg = body.packaging;
+  if (!packagingIsEnabled(pkg)) {
+    const raw = body.quantity ?? body.qty ?? 0;
+    if (raw === "" || raw == null) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+    return n;
+  }
+  if (String(body.quantity_entry || body.entry_mode || "") === "direct") {
+    const n = Number(body.quantity);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+    return n;
+  }
+  return unitsFromPackagingEntry(pkg, {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers
+  });
+}
+function breakdownFromBaseUnits(totalUnits, pkg) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const total = Math.max(0, Number(totalUnits) || 0);
+  if (!conf.enabled || !conf.levels.length && conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
+    return {
+      boxes: 0,
+      packets: 0,
+      loose: total,
+      total,
+      units_per_box: 0,
+      packets_per_box: 0,
+      units_per_packet: 0,
+      enabled: false,
+      mode: STOREROOM_PACKAGING_MODES.UNIT,
+      counts: {}
+    };
+  }
+  if (conf.levels.length) {
+    let remaining2 = total;
+    const counts = {};
+    conf.levels.forEach((lvl, index) => {
+      const per = unitsPerContainer(conf.levels, index);
+      const n = per > 0 ? Math.floor(remaining2 / per) : 0;
+      counts[lvl.id] = n;
+      remaining2 -= n * per;
+    });
+    const box = conf.levels.find((l) => l.type === "box");
+    const packet = conf.levels.find((l) => l.type === "packet");
+    return {
+      boxes: box ? counts[box.id] : conf.levels[0] ? counts[conf.levels[0].id] : 0,
+      packets: packet ? counts[packet.id] : 0,
+      loose: remaining2,
+      total,
+      units_per_box: conf.units_per_box,
+      packets_per_box: conf.packets_per_box,
+      units_per_packet: conf.units_per_packet,
+      enabled: true,
+      mode: conf.mode,
+      counts
+    };
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    const upp = Math.max(1, conf.units_per_packet);
+    const packets2 = Math.floor(total / upp);
+    const loose2 = total % upp;
+    return {
+      boxes: 0,
+      packets: packets2,
+      loose: loose2,
+      total,
+      units_per_box: 0,
+      packets_per_box: 0,
+      units_per_packet: upp,
+      enabled: true,
+      mode: conf.mode,
+      counts: {}
+    };
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    const upb = Math.max(1, conf.units_per_box);
+    const boxes2 = Math.floor(total / upb);
+    const loose2 = total % upb;
+    return {
+      boxes: boxes2,
+      packets: 0,
+      loose: loose2,
+      total,
+      units_per_box: upb,
+      packets_per_box: 0,
+      units_per_packet: 0,
+      enabled: true,
+      mode: conf.mode,
+      counts: {}
+    };
+  }
+  const packetsPerBox = Math.max(1, conf.packets_per_box);
+  const unitsPerPacket = Math.max(1, conf.units_per_packet);
+  const unitsPerBox = packetsPerBox * unitsPerPacket;
+  const boxes = Math.floor(total / unitsPerBox);
+  const remaining = total % unitsPerBox;
+  const packets = Math.floor(remaining / unitsPerPacket);
+  const loose = remaining % unitsPerPacket;
+  return {
+    boxes,
+    packets,
+    loose,
+    total,
+    units_per_box: unitsPerBox,
+    packets_per_box: packetsPerBox,
+    units_per_packet: unitsPerPacket,
+    enabled: true,
+    mode: conf.mode,
+    counts: {}
+  };
+}
+function formatStoreroomPackagingSummary(pkg, uomLabel = "units") {
+  const conf = normalizeStoreroomPackaging(pkg);
+  if (!conf.enabled) return "";
+  const lines = packagingHierarchyLines(conf, uomLabel);
+  if (!lines.length) return "Enter packaging quantities to calculate totals.";
+  return lines.join(" \xB7 ");
+}
+function packagingHierarchyLines(pkg, uomLabel = "units") {
+  const conf = normalizeStoreroomPackaging(pkg);
+  if (!conf.enabled) return [];
+  const word = String(uomLabel || "Units").split(" ")[0] || "Units";
+  if (conf.levels.length) {
+    const lines = [];
+    conf.levels.forEach((lvl, i) => {
+      const n = Number(lvl.child_count) || 0;
+      if (n <= 0) return;
+      const parent = packagingTypeLabel(lvl.type, lvl.custom_name);
+      const child = conf.levels[i + 1] ? packagingTypeLabel(conf.levels[i + 1].type, conf.levels[i + 1].custom_name) : word;
+      const childWord = n === 1 ? child : `${child}s`.replace(/ss$/, "s");
+      lines.push(`1 ${parent} = ${n} ${childWord}`);
+    });
+    return lines;
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT && conf.units_per_packet > 0) {
+    return [`1 Packet = ${conf.units_per_packet} ${word}`];
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT && conf.units_per_box > 0) {
+    return [`1 Box = ${conf.units_per_box} ${word}`];
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT && conf.packets_per_box > 0 && conf.units_per_packet > 0) {
+    return [
+      `1 Box = ${conf.packets_per_box} Packets`,
+      `1 Packet = ${conf.units_per_packet} ${word}`
+    ];
+  }
+  return [];
+}
+function packagingConfigReady(pkg) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  if (!conf.enabled) return true;
+  if (conf.levels.length) return conf.levels.every((l) => Number(l.child_count) > 0);
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) return conf.units_per_packet > 0;
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) return conf.units_per_box > 0;
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
+    return conf.packets_per_box > 0 && conf.units_per_packet > 0;
+  }
+  return false;
+}
+function applyPresetToPackaging(current, presetId) {
+  const prev = current && typeof current === "object" ? current : emptyStoreroomPackaging();
+  if (presetId === PACKAGING_PRESETS.INDIVIDUAL_UNITS || !presetId) {
+    return emptyStoreroomPackaging();
+  }
+  const ratios = {
+    packets_per_box: prev.packets_per_box,
+    units_per_packet: prev.units_per_packet,
+    units_per_box: prev.units_per_box
+  };
+  const levels = levelsFromPreset(presetId, ratios);
+  return normalizeStoreroomPackaging({
+    enabled: true,
+    preset: presetId,
+    levels,
+    packets_per_box: prev.packets_per_box,
+    units_per_packet: prev.units_per_packet,
+    units_per_box: prev.units_per_box
+  });
+}
+function storeroomDisplayImageUrl(row, parentImageUrl = "") {
+  const own = String(row?.image_url || row?.metadata?.storeroom?.image_url || "").trim();
+  if (own) return own;
+  return String(parentImageUrl || row?.metadata?.parent_image_url || "").trim();
+}
+var STOREROOM_PACKAGING_SCHEMA_VERSION, STOREROOM_PACKAGING_MODES, PACKAGING_CONTAINER_TYPES, PACKAGING_OCCUPANCY, PACKAGING_PRESETS, RIGID_TYPES, FLEXIBLE_TYPES, PACKAGING_TYPE_LABELS, PACKAGING_PRESET_OPTIONS, PACKAGING_SUPPLY_OPTIONS, PACKAGING_HISTORY_COLLECTION, PACKAGING_HISTORY_CACHE_LIMIT, PACKAGING_HISTORY_INDEX_LIMIT;
+var init_storeroomPackaging = __esm({
+  "src/utils/storeroomPackaging.js"() {
+    STOREROOM_PACKAGING_SCHEMA_VERSION = 2;
+    STOREROOM_PACKAGING_MODES = Object.freeze({
+      UNIT: "unit",
+      PACKET_UNIT: "packet_unit",
+      BOX_UNIT: "box_unit",
+      BOX_PACKET_UNIT: "box_packet_unit"
+    });
+    PACKAGING_CONTAINER_TYPES = Object.freeze({
+      UNIT: "unit",
+      PACKET: "packet",
+      BOX: "box",
+      BAG: "bag",
+      CARRIER_BAG: "carrier_bag",
+      SACK: "sack",
+      BUNDLE: "bundle",
+      CARTON: "carton",
+      ROLL: "roll",
+      PALLET: "pallet",
+      CRATE: "crate",
+      DRUM: "drum",
+      CONTAINER: "container",
+      CUSTOM: "custom"
+    });
+    PACKAGING_OCCUPANCY = Object.freeze({
+      RIGID: "rigid",
+      FLEXIBLE: "flexible",
+      LOOSE: "loose"
+    });
+    PACKAGING_PRESETS = Object.freeze({
+      INDIVIDUAL_UNITS: "individual_units",
+      PACKETS_UNITS: "packets_units",
+      BOXES_UNITS: "boxes_units",
+      BOXES_PACKETS_UNITS: "boxes_packets_units",
+      BAGS_UNITS: "bags_units",
+      BAGS_PACKETS_UNITS: "bags_packets_units",
+      CARRIER_BAGS_UNITS: "carrier_bags_units",
+      SACKS_UNITS: "sacks_units",
+      BUNDLES_UNITS: "bundles_units",
+      CARTONS_BOXES_UNITS: "cartons_boxes_units",
+      CARTONS_BOXES_PACKETS_UNITS: "cartons_boxes_packets_units",
+      ROLLS_BASE: "rolls_base",
+      PALLETS_BOXES_UNITS: "pallets_boxes_units",
+      CUSTOM: "custom"
+    });
+    RIGID_TYPES = /* @__PURE__ */ new Set([
+      PACKAGING_CONTAINER_TYPES.BOX,
+      PACKAGING_CONTAINER_TYPES.CARTON,
+      PACKAGING_CONTAINER_TYPES.CRATE,
+      PACKAGING_CONTAINER_TYPES.DRUM,
+      PACKAGING_CONTAINER_TYPES.PALLET,
+      PACKAGING_CONTAINER_TYPES.CONTAINER
+    ]);
+    FLEXIBLE_TYPES = /* @__PURE__ */ new Set([
+      PACKAGING_CONTAINER_TYPES.PACKET,
+      PACKAGING_CONTAINER_TYPES.BAG,
+      PACKAGING_CONTAINER_TYPES.CARRIER_BAG,
+      PACKAGING_CONTAINER_TYPES.SACK,
+      PACKAGING_CONTAINER_TYPES.BUNDLE
+    ]);
+    PACKAGING_TYPE_LABELS = Object.freeze({
+      [PACKAGING_CONTAINER_TYPES.UNIT]: "Individual unit",
+      [PACKAGING_CONTAINER_TYPES.PACKET]: "Packet",
+      [PACKAGING_CONTAINER_TYPES.BOX]: "Box",
+      [PACKAGING_CONTAINER_TYPES.BAG]: "Bag",
+      [PACKAGING_CONTAINER_TYPES.CARRIER_BAG]: "Carrier bag",
+      [PACKAGING_CONTAINER_TYPES.SACK]: "Sack",
+      [PACKAGING_CONTAINER_TYPES.BUNDLE]: "Bundle",
+      [PACKAGING_CONTAINER_TYPES.CARTON]: "Carton",
+      [PACKAGING_CONTAINER_TYPES.ROLL]: "Roll",
+      [PACKAGING_CONTAINER_TYPES.PALLET]: "Pallet",
+      [PACKAGING_CONTAINER_TYPES.CRATE]: "Crate",
+      [PACKAGING_CONTAINER_TYPES.DRUM]: "Drum",
+      [PACKAGING_CONTAINER_TYPES.CONTAINER]: "Container",
+      [PACKAGING_CONTAINER_TYPES.CUSTOM]: "Custom"
+    });
+    PACKAGING_PRESET_OPTIONS = Object.freeze([
+      { id: PACKAGING_PRESETS.PACKETS_UNITS, label: "Packets", types: ["packet"], description: "Each packet contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.BOXES_UNITS, label: "Boxes", types: ["box"], description: "Each box contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.BOXES_PACKETS_UNITS, label: "Boxes + Packets", types: ["box", "packet"], description: "1 Box contains multiple packets." },
+      { id: PACKAGING_PRESETS.BAGS_UNITS, label: "Bags", types: ["bag"], description: "Each bag contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.BAGS_PACKETS_UNITS, label: "Bags + Packets", types: ["bag", "packet"], description: "1 Bag contains multiple packets." },
+      { id: PACKAGING_PRESETS.CARRIER_BAGS_UNITS, label: "Carrier Bags", types: ["carrier_bag"], description: "Each carrier bag contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.SACKS_UNITS, label: "Sacks", types: ["sack"], description: "Each sack contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.BUNDLES_UNITS, label: "Bundles", types: ["bundle"], description: "Each bundle contains loose individual pieces." },
+      { id: PACKAGING_PRESETS.ROLLS_BASE, label: "Rolls", types: ["roll"], description: "Each roll is counted in base units of length or quantity." },
+      { id: PACKAGING_PRESETS.CARTONS_BOXES_UNITS, label: "Cartons + Boxes", types: ["carton", "box"], description: "1 Carton contains multiple boxes." },
+      { id: PACKAGING_PRESETS.CARTONS_BOXES_PACKETS_UNITS, label: "Cartons + Boxes + Packets", types: ["carton", "box", "packet"], description: "Cartons contain boxes, and boxes contain packets." },
+      { id: PACKAGING_PRESETS.PALLETS_BOXES_UNITS, label: "Pallets + Boxes", types: ["pallet", "box"], description: "1 Pallet contains multiple boxes." },
+      { id: PACKAGING_PRESETS.CUSTOM, label: "Custom Packaging", types: [], description: "Create your own packaging hierarchy." }
+    ]);
+    PACKAGING_SUPPLY_OPTIONS = Object.freeze([
+      {
+        id: PACKAGING_PRESETS.INDIVIDUAL_UNITS,
+        label: "Individual Units",
+        description: "Each item is stored as a loose piece.",
+        types: []
+      },
+      ...PACKAGING_PRESET_OPTIONS
+    ]);
+    PACKAGING_HISTORY_COLLECTION = "warehouse_packaging_history";
+    PACKAGING_HISTORY_CACHE_LIMIT = 25;
+    PACKAGING_HISTORY_INDEX_LIMIT = 400;
+  }
+});
+
 // src/utils/warehouseAccessoryCatalog.js
 function readWarehouseCatalogRole(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
@@ -2278,6 +3329,38 @@ function createFirestoreClient(getAuthApi) {
         upsert: (rows, opts) => new FirestoreUpsertQuery2(table, rows, opts)
       };
     },
+    async commitPackagingAssemblyAndHistory({ assemblyId, metadata, historyRecord, updatedAt } = {}) {
+      const aid = String(assemblyId || "").trim();
+      if (!aid) throw new Error("assembly_id is required");
+      if (!historyRecord?.operation_id) {
+        const { error } = await client2.from("warehouse_assemblies").update({
+          metadata,
+          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+        }).eq("id", aid);
+        if (error) throw new Error(error.message || "Failed to update packaging");
+        return { ok: true };
+      }
+      await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
+        const histRef = (0, import_firestore3.doc)(firestoreDb, PACKAGING_HISTORY_COLLECTION, String(historyRecord.operation_id));
+        const histSnap = await tx.get(histRef);
+        if (histSnap.exists()) {
+          const existing = { id: histSnap.id, ...histSnap.data() };
+          if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
+            throw new Error("Packaging history operation id already used for a different configuration change.");
+          }
+        } else {
+          tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
+        }
+        const asmRef = (0, import_firestore3.doc)(firestoreDb, "warehouse_assemblies", aid);
+        const asmSnap = await tx.get(asmRef);
+        if (!asmSnap.exists()) throw new Error("Material not found");
+        tx.update(asmRef, {
+          metadata,
+          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+        });
+      });
+      return { ok: true };
+    },
     storage: {
       from: (bucket) => createStorageBucket(bucket),
       async getBucket() {
@@ -2481,6 +3564,7 @@ var init_firestoreAdapter = __esm({
     init_docIds();
     init_relationEmbeds();
     init_uuid2();
+    init_storeroomPackaging();
     init_warehouseProductGroups();
     init_storeroomInventoryAtomic();
     IN_CHUNK3 = 30;
@@ -3531,6 +4615,225 @@ var init_warehouseDeliveryBoxUnits = __esm({
   }
 });
 
+// src/utils/storeroomVolume.js
+function lengthToMetres(value, unit) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  const u = String(unit || "cm").toLowerCase();
+  if (u === "mm") return n / 1e3;
+  if (u === "m") return n;
+  if (u === "cm") return n / 100;
+  return null;
+}
+function rectangularVolumeM3({ length, width, height, unit } = {}) {
+  const l = lengthToMetres(length, unit);
+  const w = lengthToMetres(width, unit);
+  const h = lengthToMetres(height, unit);
+  if (l == null || w == null || h == null) return null;
+  if (l === 0 || w === 0 || h === 0) return null;
+  return l * w * h;
+}
+function cylinderGeometricVolumeM3({ diameter, height, unit } = {}) {
+  const d = lengthToMetres(diameter, unit);
+  const h = lengthToMetres(height, unit);
+  if (d == null || h == null || d === 0 || h === 0) return null;
+  const r = d / 2;
+  return Math.PI * r * r * h;
+}
+function storageEnvelopeVolumeM3(dims = {}) {
+  const unit = dims.dim_unit || dims.unit || "cm";
+  if (dims.shape === "cylinder" && dims.diameter) {
+    if (dims.storage_method === "cylinder_geometric") {
+      return cylinderGeometricVolumeM3({
+        diameter: dims.diameter,
+        height: dims.height || dims.length,
+        unit
+      });
+    }
+    return rectangularVolumeM3({
+      length: dims.diameter,
+      width: dims.diameter,
+      height: dims.height || dims.length,
+      unit
+    });
+  }
+  return rectangularVolumeM3({
+    length: dims.length ?? dims.dim_length,
+    width: dims.width ?? dims.dim_width,
+    height: dims.height ?? dims.dim_height,
+    unit
+  });
+}
+function productUnitDims(row) {
+  if (!row) return null;
+  return {
+    length: row.dim_length ?? row.length,
+    width: row.dim_width ?? row.width,
+    height: row.dim_height ?? row.height,
+    dim_unit: row.dim_unit || row.unit || "cm"
+  };
+}
+function occupiedVolumeFromEntry(pkg, entry = {}, unitDims = null) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const missing = [];
+  let occupied = 0;
+  let estimated = false;
+  const add = (vol, label) => {
+    if (vol == null) {
+      missing.push(label);
+      return;
+    }
+    occupied += vol;
+  };
+  if (!packagingIsEnabled(conf) || !conf.levels.length) {
+    const qty = Number(entry.loose ?? entry.quantity ?? 0) || 0;
+    const unitVol = storageEnvelopeVolumeM3(unitDims || {});
+    if (qty > 0) {
+      if (unitVol == null) missing.push("individual unit");
+      else occupied += unitVol * qty;
+    }
+    return { occupiedM3: occupied, missing, estimated: false, complete: missing.length === 0 };
+  }
+  conf.levels.forEach((lvl, index) => {
+    const raw = entry.qty_by_level?.[lvl.id];
+    const count = Number(raw != null ? raw : index === 0 ? entry.boxes ?? 0 : lvl.type === "packet" || lvl.type === "bag" ? entry.packets ?? 0 : 0) || 0;
+    if (count <= 0) return;
+    const vol = storageEnvelopeVolumeM3(lvl);
+    add(vol == null ? null : vol * count, packagingLabel(lvl));
+  });
+  const loose = Number(entry.loose ?? 0) || 0;
+  if (loose > 0) {
+    const unitVol = storageEnvelopeVolumeM3(unitDims || {});
+    add(unitVol == null ? null : unitVol * loose, "loose units");
+  }
+  const variable = Array.isArray(entry.variable_containers) ? entry.variable_containers : [];
+  variable.forEach((row, i) => {
+    const vol = storageEnvelopeVolumeM3(row);
+    if (vol != null) occupied += vol;
+    else {
+      const unitVol = storageEnvelopeVolumeM3(unitDims || {});
+      const q = Number(row.base_qty ?? row.qty ?? 0) || 0;
+      if (unitVol != null) {
+        occupied += unitVol * q;
+        estimated = true;
+      } else missing.push(`variable container ${i + 1}`);
+    }
+  });
+  return { occupiedM3: occupied, missing, estimated, complete: missing.length === 0 };
+}
+function packagingLabel(lvl) {
+  return String(lvl.custom_name || lvl.type || "package");
+}
+function estimatedOccupiedVolumeFromBaseQty(pkg, baseQty, unitDims = null) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const qty = Number(baseQty);
+  const safeQty = Number.isFinite(qty) && qty > 0 ? qty : 0;
+  const missing = [];
+  if (safeQty === 0) {
+    return { occupiedM3: 0, missing, estimated: true, complete: true, occupancyKind: "empty" };
+  }
+  if (!packagingIsEnabled(conf) || !conf.levels.length) {
+    const unitVol = storageEnvelopeVolumeM3(unitDims || {});
+    if (unitVol == null) {
+      return {
+        occupiedM3: 0,
+        missing: ["individual unit"],
+        estimated: true,
+        complete: false,
+        occupancyKind: "incomplete"
+      };
+    }
+    return {
+      occupiedM3: unitVol * safeQty,
+      missing: [],
+      estimated: true,
+      complete: true,
+      occupancyKind: "loose"
+    };
+  }
+  const outer = conf.levels[0];
+  const perOuter = unitsPerContainer(conf.levels, 0);
+  const outerVol = storageEnvelopeVolumeM3(outer);
+  const broken = breakdownFromBaseUnits(safeQty, conf);
+  if (outer.occupancy === "rigid" && perOuter > 0) {
+    if (outerVol == null) {
+      return {
+        occupiedM3: 0,
+        openRigidM3: null,
+        missing: [packagingLabel(outer)],
+        estimated: true,
+        complete: false,
+        occupancyKind: "incomplete",
+        presentation: "estimated"
+      };
+    }
+    const containers = Math.ceil(safeQty / perOuter);
+    return {
+      occupiedM3: containers * outerVol,
+      openRigidM3: containers * outerVol,
+      missing: [],
+      estimated: true,
+      complete: true,
+      occupancyKind: "estimated_rigid_retained",
+      presentation: "estimated",
+      containers
+    };
+  }
+  let occupied = 0;
+  conf.levels.forEach((lvl) => {
+    const count = Number(broken.counts?.[lvl.id] || 0);
+    if (count <= 0) return;
+    const vol = storageEnvelopeVolumeM3(lvl);
+    if (vol == null) missing.push(packagingLabel(lvl));
+    else occupied += vol * count;
+  });
+  const loose = Number(broken.loose || 0);
+  if (loose > 0) {
+    const unitVol = storageEnvelopeVolumeM3(unitDims || {});
+    if (unitVol == null) missing.push("loose units");
+    else occupied += unitVol * loose;
+  }
+  if (outerVol == null && occupied === 0) missing.push(packagingLabel(outer));
+  return {
+    occupiedM3: occupied,
+    openRigidM3: null,
+    missing,
+    estimated: true,
+    complete: missing.length === 0,
+    occupancyKind: outer.occupancy === "flexible" ? "estimated_flexible" : "estimated_nested",
+    presentation: missing.length ? "incomplete" : "estimated"
+  };
+}
+function occupiedVolumeForAssembly(row, qty) {
+  const pkg = packagingFromAssembly(row);
+  const unitDims = productUnitDims(row);
+  const store = row?.metadata?.storeroom;
+  const occ = store?.physical_occupancy;
+  if (occupancyIsValid(occ, {
+    qty,
+    pkg,
+    unitDims,
+    inventoryRevision: store?.inventory_revision
+  })) {
+    const measured = occupiedVolumeFromEntry(pkg, occ, unitDims);
+    return {
+      ...measured,
+      occupancyKind: measured.estimated ? "recorded_mixed_partial" : "recorded_mixed",
+      presentation: measured.estimated ? "estimated" : "measured"
+    };
+  }
+  return estimatedOccupiedVolumeFromBaseQty(pkg, qty, unitDims);
+}
+var MM3_PER_M3, CM3_PER_M3, VOLUME_UNITS;
+var init_storeroomVolume = __esm({
+  "src/utils/storeroomVolume.js"() {
+    init_storeroomPackaging();
+    MM3_PER_M3 = 1e9;
+    CM3_PER_M3 = 1e6;
+    VOLUME_UNITS = Object.freeze({ MM3_PER_M3, CM3_PER_M3 });
+  }
+});
+
 // src/utils/warehouseAssemblySpecs.js
 function formatAssemblyDimensions(assembly) {
   const l = assembly?.dim_length;
@@ -3585,6 +4888,16 @@ function assemblySpaceMeasure(assembly, stockQty) {
 function addAssemblySpaceToTotals(vol, assembly, stockQty) {
   const next = vol || { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   if (next.stockM2 == null) next.stockM2 = 0;
+  const pkg = packagingFromAssembly(assembly);
+  if (packagingIsEnabled(pkg) && (pkg.levels || []).length) {
+    const result = occupiedVolumeForAssembly(assembly, stockQty);
+    if (result.occupiedM3 > 0) {
+      next.stockM3 += result.occupiedM3;
+      next.linesWithVolume += 1;
+    }
+    if (!result.complete) next.linesMissingDims += 1;
+    return next;
+  }
   const space = assemblySpaceMeasure(assembly, stockQty);
   if (!space) {
     next.linesMissingDims += 1;
@@ -3604,6 +4917,8 @@ function assemblyVolumeM3(assembly, stockQty) {
 }
 var init_warehouseAssemblySpecs = __esm({
   "src/utils/warehouseAssemblySpecs.js"() {
+    init_storeroomPackaging();
+    init_storeroomVolume();
   }
 });
 
@@ -3975,6 +5290,9 @@ function farmGroupWarehouseDefForLocation(location) {
   if (meta.farm_group_warehouse === true) return FARM_GROUP_WAREHOUSE_DEFS[0] || null;
   return null;
 }
+function isFarmGroupWarehouseLocation(location) {
+  return Boolean(farmGroupWarehouseDefForLocation(location));
+}
 function listFarmWarehouseLocations(allLocations) {
   return (allLocations || []).filter(isFarmWarehouseLocation).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), void 0, { numeric: true }));
 }
@@ -4297,17 +5615,25 @@ var init_warehouseCatalogSetCandidates = __esm({
 // src/constants/warehouseFloorLocations.js
 var warehouseFloorLocations_exports = {};
 __export(warehouseFloorLocations_exports, {
+  WAREHOUSE_FLOOR_1_LOCATION_NAME: () => WAREHOUSE_FLOOR_1_LOCATION_NAME,
   WAREHOUSE_FLOOR_2_LOCATION_NAME: () => WAREHOUSE_FLOOR_2_LOCATION_NAME,
+  resolveWarehouseFloor1Location: () => resolveWarehouseFloor1Location,
   resolveWarehouseFloor2Location: () => resolveWarehouseFloor2Location
 });
-function resolveWarehouseFloor2Location(allLocations) {
-  const target = WAREHOUSE_FLOOR_2_LOCATION_NAME;
-  const row = (allLocations || []).find((l) => String(l.name || "").trim() === target);
-  return row || null;
+function findLocationByName(allLocations, target) {
+  const want = String(target || "").trim();
+  return (allLocations || []).find((l) => String(l.name || "").trim() === want) || null;
 }
-var WAREHOUSE_FLOOR_2_LOCATION_NAME;
+function resolveWarehouseFloor1Location(allLocations) {
+  return findLocationByName(allLocations, WAREHOUSE_FLOOR_1_LOCATION_NAME);
+}
+function resolveWarehouseFloor2Location(allLocations) {
+  return findLocationByName(allLocations, WAREHOUSE_FLOOR_2_LOCATION_NAME);
+}
+var WAREHOUSE_FLOOR_1_LOCATION_NAME, WAREHOUSE_FLOOR_2_LOCATION_NAME;
 var init_warehouseFloorLocations = __esm({
   "src/constants/warehouseFloorLocations.js"() {
+    WAREHOUSE_FLOOR_1_LOCATION_NAME = "Warehouse Floor 1";
     WAREHOUSE_FLOOR_2_LOCATION_NAME = "Warehouse Floor 2";
   }
 });
@@ -6283,7 +7609,7 @@ function matchProductionGirlNameFromPool(raw) {
 function requireProductionGirlBaseName(raw) {
   const hit = matchProductionGirlNameFromPool(raw);
   if (!hit) {
-    throw new Error("Name must be a feminine first name or place name from the production name list.");
+    throw new Error("Name must be a feminine first name from the production name list.");
   }
   return hit;
 }
@@ -6309,7 +7635,7 @@ async function fetchUniqueRandomProductionBaseName(checkNameTaken) {
   if (typeof checkNameTaken !== "function") {
     return pickRandomProductionBaseName();
   }
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+  for (let attempt = 0; attempt < 35; attempt += 1) {
     const candidate = pickRandomProductionBaseName();
     const taken = await checkNameTaken(candidate);
     if (!taken) return candidate;
@@ -6381,7 +7707,7 @@ function extractProductionBaseName(productName) {
   }
   return n;
 }
-var PRODUCTION_SEATER_PRESETS, PRODUCTION_CARPENTRY_PRESETS, PRODUCTION_LEGACY_PRESET_SUFFIXES, PRODUCTION_ITEM_PRESETS, PRODUCTION_SEAT_PRESETS, PRODUCTION_GIRL_NAME_POOL_RAW, PRODUCTION_GIRL_NAME_POOL, GIRL_NAME_BY_KEY;
+var PRODUCTION_SEATER_PRESETS, PRODUCTION_CARPENTRY_PRESETS, PRODUCTION_LEGACY_PRESET_SUFFIXES, PRODUCTION_ITEM_PRESETS, PRODUCTION_SEAT_PRESETS, PRODUCTION_GIRL_NAME_POOL, GIRL_NAME_BY_KEY;
 var init_productionItemName = __esm({
   "src/utils/productionItemName.js"() {
     init_titleCaseWords();
@@ -6413,7 +7739,7 @@ var init_productionItemName = __esm({
       ...PRODUCTION_CARPENTRY_PRESETS
     ]);
     PRODUCTION_SEAT_PRESETS = PRODUCTION_ITEM_PRESETS;
-    PRODUCTION_GIRL_NAME_POOL_RAW = [
+    PRODUCTION_GIRL_NAME_POOL = Object.freeze([
       "Aisha",
       "Amara",
       "Anika",
@@ -6483,188 +7809,8 @@ var init_productionItemName = __esm({
       "Rania",
       "Sana",
       "Tara",
-      "Yasmin",
-      "Adeline",
-      "Alina",
-      "Althea",
-      "Amelia",
-      "Anastasia",
-      "Angelica",
-      "Annika",
-      "Astrid",
-      "Athena",
-      "Aurelia",
-      "Beatrice",
-      "Brielle",
-      "Calliope",
-      "Camille",
-      "Catalina",
-      "Cecilia",
-      "Chloe",
-      "Clara",
-      "Daphne",
-      "Delphine",
-      "Diana",
-      "Eliana",
-      "Elodie",
-      "Emilia",
-      "Estelle",
-      "Eva",
-      "Fiona",
-      "Flora",
-      "Francesca",
-      "Genevieve",
-      "Gloria",
-      "Grace",
-      "Hazel",
-      "Ingrid",
-      "Irene",
-      "Iris",
-      "Isabella",
-      "Isadora",
-      "Isolde",
-      "Ivy",
-      "Josephine",
-      "Juliet",
-      "Kalina",
-      "Kamila",
-      "Karina",
-      "Katarina",
-      "Lila",
-      "Liliana",
-      "Lily",
-      "Livia",
-      "Lola",
-      "Louise",
-      "Luciana",
-      "Lyra",
-      "Magdalena",
-      "Margot",
-      "Marina",
-      "Marisol",
-      "Matilda",
-      "Melina",
-      "Mia",
-      "Miranda",
-      "Nadine",
-      "Natalia",
-      "Natasha",
-      "Naomi",
-      "Nour",
-      "Octavia",
-      "Odette",
-      "Paloma",
-      "Paola",
-      "Paulina",
-      "Penelope",
-      "Phoebe",
-      "Rafaela",
-      "Renata",
-      "Rhiannon",
-      "Romina",
-      "Roxana",
-      "Salma",
-      "Samira",
-      "Selene",
-      "Seraphina",
-      "Serena",
-      "Sofia",
-      "Solene",
-      "Sonia",
-      "Sophie",
-      "Sylvia",
-      "Tatiana",
-      "Thalia",
-      "Thea",
-      "Valeria",
-      "Vanessa",
-      "Violet",
-      "Violetta",
-      "Vivienne",
-      "Willow",
-      "Xiomara",
-      "Zahra",
-      "Zola",
-      "Zoya",
-      "Amalfi",
-      "Antibes",
-      "Assisi",
-      "Bagan",
-      "Bali",
-      "Bonifacio",
-      "Bukhara",
-      "Calvi",
-      "Cannes",
-      "Capri",
-      "Cartagena",
-      "Casablanca",
-      "Chiang Mai",
-      "Corfu",
-      "Corsica",
-      "Dubrovnik",
-      "Essaouira",
-      "Fez",
-      "Firenze",
-      "Florence",
-      "Goa",
-      "Granada",
-      "Havana",
-      "Hoi An",
-      "Hydra",
-      "Ibiza",
-      "Isfahan",
-      "Jaipur",
-      "Kanazawa",
-      "Kotor",
-      "Kyoto",
-      "Lisbon",
-      "Lombok",
-      "Luang Prabang",
-      "Lucca",
-      "Lucerne",
-      "Mallorca",
-      "Marrakech",
-      "Menton",
-      "Milos",
-      "Monaco",
-      "Mykonos",
-      "Nara",
-      "Naxos",
-      "Ohrid",
-      "Oaxaca",
-      "Palermo",
-      "Paros",
-      "Petra",
-      "Phuket",
-      "Portofino",
-      "Positano",
-      "Ravello",
-      "Rhodes",
-      "Samarkand",
-      "Santorini",
-      "Sardinia",
-      "Savannah",
-      "Sevilla",
-      "Seychelles",
-      "Shiraz",
-      "Siena",
-      "Siem Reap",
-      "Sorrento",
-      "Split",
-      "St Tropez",
-      "Taormina",
-      "Tbilisi",
-      "Tulum",
-      "Udaipur",
-      "Valencia",
-      "Venezia",
-      "Verona",
-      "Vienna",
-      "Zanzibar"
-    ];
-    PRODUCTION_GIRL_NAME_POOL = Object.freeze(
-      [...new Set(PRODUCTION_GIRL_NAME_POOL_RAW.map((n) => String(n).trim()).filter(Boolean))]
-    );
+      "Yasmin"
+    ]);
     GIRL_NAME_BY_KEY = Object.freeze(
       Object.fromEntries(PRODUCTION_GIRL_NAME_POOL.map((n) => [n.toLowerCase(), n]))
     );
@@ -7291,6 +8437,7 @@ async function ensureWarehouseFloor2FromFarmCatalogCreate(sb, { farmAssemblyId, 
   if (farmPhoto) {
     nextMeta = mergeWarehouseFloor2WipImageMetadata(nextMeta, farmPhoto);
   }
+  nextMeta = mergeAssemblyMetadataPreservingStoreroomPackaging(whRow?.metadata, nextMeta);
   await sb.from(ASSEMBLIES2).update({
     name: farmAsm.name,
     category_id: farmAsm.category_id || null,
@@ -7355,6 +8502,7 @@ var init_carpentryCatalogMutations = __esm({
     init_farmWarehouseCatalogView();
     init_warehouseSetItems();
     init_warehouseFloor2WipImage();
+    init_storeroomPackaging();
     ASSEMBLIES2 = "warehouse_assemblies";
     ASSEMBLY_INVENTORY2 = "warehouse_assembly_inventory";
     SET_ITEMS2 = "warehouse_set_items";
@@ -7939,6 +9087,7 @@ __export(farmWarehouseFootprint_exports, {
   coerceLocationMetadata: () => coerceLocationMetadata,
   formatWarehouseVolumeM3: () => formatWarehouseVolumeM3,
   mergeWarehouseFootprintMetadata: () => mergeWarehouseFootprintMetadata,
+  parseExcludedCapacityM3: () => parseExcludedCapacityM3,
   parseWarehouseFootprintMeters: () => parseWarehouseFootprintMeters,
   readWarehouseFootprintCapacityM3: () => readWarehouseFootprintCapacityM3,
   readWarehouseFootprintM: () => readWarehouseFootprintM,
@@ -7982,7 +9131,8 @@ function readWarehouseFootprintM(location) {
   return {
     lengthM: fmt(fp.length_m ?? fp.lengthM ?? fp.length),
     widthM: fmt(fp.width_m ?? fp.widthM ?? fp.width),
-    heightM: fmt(fp.height_m ?? fp.heightM ?? fp.height)
+    heightM: fmt(fp.height_m ?? fp.heightM ?? fp.height),
+    excludedM3: fmt(fp.excluded_m3 ?? fp.excludedM3 ?? fp.unusable_m3)
   };
 }
 function parseWarehouseFootprintMeters(lengthM, widthM, heightM) {
@@ -7991,6 +9141,17 @@ function parseWarehouseFootprintMeters(lengthM, widthM, heightM) {
   const height_m = parsePositiveM(heightM);
   if (length_m == null || width_m == null || height_m == null) return null;
   return { length_m, width_m, height_m };
+}
+function parseExcludedCapacityM3(raw, grossM3) {
+  if (raw == null || raw === "") return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error("Excluded space must be zero or a positive number of cubic metres.");
+  }
+  if (grossM3 != null && Number.isFinite(grossM3) && n > grossM3) {
+    throw new Error("Excluded space cannot exceed total warehouse capacity.");
+  }
+  return n;
 }
 function warehouseFootprintCapacityM3(footprint) {
   if (!footprint) return null;
@@ -8003,6 +9164,7 @@ function warehouseFootprintCapacityM3(footprint) {
 }
 function mergeWarehouseFootprintMetadata(existingMeta, footprintMeters) {
   const base = coerceLocationMetadata(existingMeta);
+  const prev = base[WAREHOUSE_FOOTPRINT_META_KEY] && typeof base[WAREHOUSE_FOOTPRINT_META_KEY] === "object" ? base[WAREHOUSE_FOOTPRINT_META_KEY] : {};
   if (!footprintMeters) {
     const next = { ...base };
     delete next[WAREHOUSE_FOOTPRINT_META_KEY];
@@ -8010,7 +9172,7 @@ function mergeWarehouseFootprintMetadata(existingMeta, footprintMeters) {
   }
   return {
     ...base,
-    [WAREHOUSE_FOOTPRINT_META_KEY]: footprintMeters
+    [WAREHOUSE_FOOTPRINT_META_KEY]: { ...prev, ...footprintMeters }
   };
 }
 function sumFarmWarehouseStockVolumeM3(stockFamilyGroups, {
@@ -9593,6 +10755,171 @@ var init_staleCache = __esm({
   }
 });
 
+// src/utils/loadProductionPortalCatalogInputs.js
+var loadProductionPortalCatalogInputs_exports = {};
+__export(loadProductionPortalCatalogInputs_exports, {
+  fetchSharedProductionPortalSnapshot: () => fetchSharedProductionPortalSnapshot,
+  getCachedProductionPortalSnapshot: () => getCachedProductionPortalSnapshot,
+  invalidateProductionPortalSnapshotCache: () => invalidateProductionPortalSnapshotCache,
+  loadProductionPortalCatalogInputs: () => loadProductionPortalCatalogInputs,
+  prefetchPortalCatalogOnIdle: () => prefetchPortalCatalogOnIdle
+});
+function invalidateProductionPortalSnapshotCache() {
+  inFlightSnapshot = null;
+  cacheClear(PORTAL_SNAPSHOT_CACHE_KEY);
+}
+function getCachedProductionPortalSnapshot() {
+  return cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
+}
+async function loadProductionPortalCatalogInputs(customDb = dataClient_default) {
+  const [
+    { data: inventory, error: invErr },
+    { data: locations, error: locErr },
+    { data: assemblyPackets, error: apErr },
+    { data: packets, error: pktErr },
+    { data: categories, error: catErr }
+  ] = await Promise.all([
+    customDb.from("warehouse_assembly_inventory").select("assembly_id, location_id, quantity"),
+    customDb.from("locations").select("id, name, metadata"),
+    customDb.from("warehouse_assembly_packets").select("assembly_id, packet_id, quantity_per_unit"),
+    customDb.from("warehouse_packets").select("id"),
+    customDb.from("categories").select("id, name").order("name")
+  ]);
+  if (invErr) throw new Error(invErr.message || "Failed to load warehouse assembly inventory");
+  if (locErr) throw new Error(locErr.message || "Failed to load locations");
+  if (apErr) throw new Error(apErr.message || "Failed to load assembly packet links");
+  if (pktErr) throw new Error(pktErr.message || "Failed to load warehouse packets");
+  if (catErr) throw new Error(catErr.message || "Failed to load categories");
+  return {
+    inventory: inventory || [],
+    locations: locations || [],
+    assemblyPackets: assemblyPackets || [],
+    packets: packets || [],
+    categories: categories || []
+  };
+}
+async function refreshProductionPortalSnapshot() {
+  if (inFlightSnapshot) return inFlightSnapshot;
+  inFlightSnapshot = (async () => {
+    const [
+      { data: assemblies, error: asmErr },
+      { data: setItems, error: setItemsErr },
+      portalInputs
+    ] = await Promise.all([
+      dataClient_default.from("warehouse_assemblies").select(
+        "id, name, family_sku, item_kind, category_id, metadata, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton"
+      ),
+      dataClient_default.from("warehouse_set_items").select("set_assembly_id, component_assembly_id, quantity, location_id"),
+      loadProductionPortalCatalogInputs(dataClient_default)
+    ]);
+    if (asmErr) throw new Error(asmErr.message || "Failed to load warehouse catalog");
+    if (setItemsErr) throw new Error(setItemsErr.message || "Failed to load warehouse set lines");
+    const snapshot = {
+      assemblies: assemblies || [],
+      setItems: setItems || [],
+      portalInputs
+    };
+    cacheSet(PORTAL_SNAPSHOT_CACHE_KEY, snapshot, PORTAL_SNAPSHOT_TTL_MS);
+    return snapshot;
+  })().finally(() => {
+    inFlightSnapshot = null;
+  });
+  return inFlightSnapshot;
+}
+async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
+  const peek = cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
+  if (!forceFresh && peek && Array.isArray(peek.assemblies) && cacheGet(PORTAL_SNAPSHOT_CACHE_KEY)) {
+    return peek;
+  }
+  if (!forceFresh && peek && Array.isArray(peek.assemblies)) {
+    const pending = refreshProductionPortalSnapshot();
+    const raced = await Promise.race([
+      pending,
+      new Promise((resolve) => {
+        setTimeout(() => resolve(peek), 1600);
+      })
+    ]);
+    return raced && Array.isArray(raced.assemblies) ? raced : peek;
+  }
+  return refreshProductionPortalSnapshot();
+}
+function prefetchPortalCatalogOnIdle() {
+  if (typeof window === "undefined") return;
+  const run2 = () => {
+    void fetchSharedProductionPortalSnapshot({ forceFresh: false });
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(run2, { timeout: 2500 });
+    return;
+  }
+  setTimeout(run2, 120);
+}
+var PORTAL_SNAPSHOT_CACHE_KEY, PORTAL_SNAPSHOT_TTL_MS, inFlightSnapshot;
+var init_loadProductionPortalCatalogInputs = __esm({
+  "src/utils/loadProductionPortalCatalogInputs.js"() {
+    init_dataClient();
+    init_staleCache();
+    PORTAL_SNAPSHOT_CACHE_KEY = "warehouse:productionPortalSnapshot:v1";
+    PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
+    inFlightSnapshot = null;
+  }
+});
+
+// src/utils/apiUrl.js
+var apiUrl_exports = {};
+__export(apiUrl_exports, {
+  apiUrl: () => apiUrl,
+  getApiBase: () => getApiBase,
+  isLocalDev: () => isLocalDev,
+  shouldUseRemoteApi: () => shouldUseRemoteApi,
+  withApiHeaders: () => withApiHeaders
+});
+function getApiBase() {
+  return String(process.env.REACT_APP_API_BASE || "").trim().replace(/\/+$/, "");
+}
+function isLocalDev() {
+  try {
+    const host = typeof window !== "undefined" ? window.location.hostname : "";
+    return /^(localhost|127\.0\.0\.1)$/i.test(host);
+  } catch {
+    return false;
+  }
+}
+function apiUrl(path3) {
+  const p = path3.startsWith("/") ? path3 : `/${path3}`;
+  if (/^https?:\/\//i.test(path3)) return path3;
+  if (!isLocalDev()) return p;
+  const base = getApiBase();
+  if (!base) {
+    if (!warnedMissingBase && process.env.NODE_ENV === "development") {
+      warnedMissingBase = true;
+      console.warn(
+        "[apiUrl] Set REACT_APP_API_BASE in .env.local (e.g. https://www.infinity-home.online) so localhost can call production APIs."
+      );
+    }
+    return p;
+  }
+  return `${base}${p}`;
+}
+function withApiHeaders(headers = {}) {
+  const out = { ...headers };
+  const bypass = String(process.env.REACT_APP_VERCEL_BYPASS || "").trim();
+  if (bypass) out["x-vercel-protection-bypass"] = bypass;
+  return out;
+}
+function shouldUseRemoteApi() {
+  const forceApi = String(process.env.REACT_APP_FORCE_API || "").trim() === "1";
+  if (forceApi) return true;
+  if (isLocalDev()) return Boolean(getApiBase());
+  return process.env.NODE_ENV === "production" || Boolean(getApiBase());
+}
+var warnedMissingBase;
+var init_apiUrl = __esm({
+  "src/utils/apiUrl.js"() {
+    warnedMissingBase = false;
+  }
+});
+
 // src/utils/stocktakeLocationSlug.js
 var init_stocktakeLocationSlug = __esm({
   "src/utils/stocktakeLocationSlug.js"() {
@@ -10475,9 +11802,7 @@ var init_accessControl = __esm({
         "/warehouse-returns",
         "/warehouse-returns-trackage",
         "/warehouse-storage",
-        "/aluminum-measurements",
-        "/returns",
-        "/follow-up"
+        "/aluminum-measurements"
       ]),
       quotationerOnly: true,
       canManageLaybys: false,
@@ -10581,61 +11906,6 @@ var init_accessControl = __esm({
     LOCKED_LOCATION_BY_USER = /* @__PURE__ */ new Map([
       [HASSAN_AWAD.id, HASSAN_AWAD.lockedStockReportLocationId]
     ]);
-  }
-});
-
-// src/utils/apiUrl.js
-var apiUrl_exports = {};
-__export(apiUrl_exports, {
-  apiUrl: () => apiUrl,
-  getApiBase: () => getApiBase,
-  isLocalDev: () => isLocalDev,
-  shouldUseRemoteApi: () => shouldUseRemoteApi,
-  withApiHeaders: () => withApiHeaders
-});
-function getApiBase() {
-  return String(process.env.REACT_APP_API_BASE || "").trim().replace(/\/+$/, "");
-}
-function isLocalDev() {
-  try {
-    const host = typeof window !== "undefined" ? window.location.hostname : "";
-    return /^(localhost|127\.0\.0\.1)$/i.test(host);
-  } catch {
-    return false;
-  }
-}
-function apiUrl(path3) {
-  const p = path3.startsWith("/") ? path3 : `/${path3}`;
-  if (/^https?:\/\//i.test(path3)) return path3;
-  if (!isLocalDev()) return p;
-  const base = getApiBase();
-  if (!base) {
-    if (!warnedMissingBase && process.env.NODE_ENV === "development") {
-      warnedMissingBase = true;
-      console.warn(
-        "[apiUrl] Set REACT_APP_API_BASE in .env.local (e.g. https://www.infinity-home.online) so localhost can call production APIs."
-      );
-    }
-    return p;
-  }
-  return `${base}${p}`;
-}
-function withApiHeaders(headers = {}) {
-  const out = { ...headers };
-  const bypass = String(process.env.REACT_APP_VERCEL_BYPASS || "").trim();
-  if (bypass) out["x-vercel-protection-bypass"] = bypass;
-  return out;
-}
-function shouldUseRemoteApi() {
-  const forceApi = String(process.env.REACT_APP_FORCE_API || "").trim() === "1";
-  if (forceApi) return true;
-  if (isLocalDev()) return Boolean(getApiBase());
-  return process.env.NODE_ENV === "production" || Boolean(getApiBase());
-}
-var warnedMissingBase;
-var init_apiUrl = __esm({
-  "src/utils/apiUrl.js"() {
-    warnedMissingBase = false;
   }
 });
 
@@ -10824,119 +12094,6 @@ var init_firebaseAuthApi = __esm({
   }
 });
 
-// src/utils/loadProductionPortalCatalogInputs.js
-var loadProductionPortalCatalogInputs_exports = {};
-__export(loadProductionPortalCatalogInputs_exports, {
-  fetchSharedProductionPortalSnapshot: () => fetchSharedProductionPortalSnapshot,
-  getCachedProductionPortalSnapshot: () => getCachedProductionPortalSnapshot,
-  invalidateProductionPortalSnapshotCache: () => invalidateProductionPortalSnapshotCache,
-  loadProductionPortalCatalogInputs: () => loadProductionPortalCatalogInputs,
-  prefetchPortalCatalogOnIdle: () => prefetchPortalCatalogOnIdle
-});
-function invalidateProductionPortalSnapshotCache() {
-  inFlightSnapshot = null;
-  cacheClear(PORTAL_SNAPSHOT_CACHE_KEY);
-}
-function getCachedProductionPortalSnapshot() {
-  return cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
-}
-async function loadProductionPortalCatalogInputs(customDb = dataClient_default) {
-  await waitForFirebaseAuthReady(8e3);
-  const [
-    { data: inventory, error: invErr },
-    { data: locations, error: locErr },
-    { data: assemblyPackets, error: apErr },
-    { data: packets, error: pktErr },
-    { data: categories, error: catErr }
-  ] = await Promise.all([
-    customDb.from("warehouse_assembly_inventory").select("assembly_id, location_id, quantity"),
-    customDb.from("locations").select("id, name, metadata"),
-    customDb.from("warehouse_assembly_packets").select("assembly_id, packet_id, quantity_per_unit"),
-    customDb.from("warehouse_packets").select("id"),
-    customDb.from("categories").select("id, name").order("name")
-  ]);
-  if (invErr) throw new Error(invErr.message || "Failed to load warehouse assembly inventory");
-  if (locErr) throw new Error(locErr.message || "Failed to load locations");
-  if (apErr) throw new Error(apErr.message || "Failed to load assembly packet links");
-  if (pktErr) throw new Error(pktErr.message || "Failed to load warehouse packets");
-  if (catErr) throw new Error(catErr.message || "Failed to load categories");
-  return {
-    inventory: inventory || [],
-    locations: locations || [],
-    assemblyPackets: assemblyPackets || [],
-    packets: packets || [],
-    categories: categories || []
-  };
-}
-async function refreshProductionPortalSnapshot() {
-  if (inFlightSnapshot) return inFlightSnapshot;
-  inFlightSnapshot = (async () => {
-    const [
-      { data: assemblies, error: asmErr },
-      { data: setItems, error: setItemsErr },
-      portalInputs
-    ] = await Promise.all([
-      dataClient_default.from("warehouse_assemblies").select(
-        "id, name, family_sku, item_kind, category_id, metadata, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton"
-      ),
-      dataClient_default.from("warehouse_set_items").select("set_assembly_id, component_assembly_id, quantity, location_id"),
-      loadProductionPortalCatalogInputs(dataClient_default)
-    ]);
-    if (asmErr) throw new Error(asmErr.message || "Failed to load warehouse catalog");
-    if (setItemsErr) throw new Error(setItemsErr.message || "Failed to load warehouse set lines");
-    const snapshot = {
-      assemblies: assemblies || [],
-      setItems: setItems || [],
-      portalInputs
-    };
-    cacheSet(PORTAL_SNAPSHOT_CACHE_KEY, snapshot, PORTAL_SNAPSHOT_TTL_MS);
-    return snapshot;
-  })().finally(() => {
-    inFlightSnapshot = null;
-  });
-  return inFlightSnapshot;
-}
-async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) {
-  const peek = cachePeek(PORTAL_SNAPSHOT_CACHE_KEY);
-  if (!forceFresh && peek && Array.isArray(peek.assemblies) && cacheGet(PORTAL_SNAPSHOT_CACHE_KEY)) {
-    return peek;
-  }
-  if (!forceFresh && peek && Array.isArray(peek.assemblies)) {
-    const pending = refreshProductionPortalSnapshot();
-    const raced = await Promise.race([
-      pending,
-      new Promise((resolve) => {
-        setTimeout(() => resolve(peek), 1600);
-      })
-    ]);
-    return raced && Array.isArray(raced.assemblies) ? raced : peek;
-  }
-  return refreshProductionPortalSnapshot();
-}
-function prefetchPortalCatalogOnIdle() {
-  if (typeof window === "undefined") return;
-  const run2 = () => {
-    void fetchSharedProductionPortalSnapshot({ forceFresh: false }).catch(() => {
-    });
-  };
-  if (typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run2, { timeout: 2500 });
-    return;
-  }
-  setTimeout(run2, 120);
-}
-var PORTAL_SNAPSHOT_CACHE_KEY, PORTAL_SNAPSHOT_TTL_MS, inFlightSnapshot;
-var init_loadProductionPortalCatalogInputs = __esm({
-  "src/utils/loadProductionPortalCatalogInputs.js"() {
-    init_dataClient();
-    init_firebaseAuthApi();
-    init_staleCache();
-    PORTAL_SNAPSHOT_CACHE_KEY = "warehouse:productionPortalSnapshot:v1";
-    PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
-    inFlightSnapshot = null;
-  }
-});
-
 // src/utils/storeroomMinQty.js
 function parseStoreroomMinQty(raw) {
   const n = Number(raw);
@@ -11037,7 +12194,13 @@ async function patchStoreroomAlertFlag(sb, assembly, alerted) {
     delete storeroom.low_stock_alerted_at;
   }
   const { error } = await sb.from(ASSEMBLIES5).update({
-    metadata: { ...prev, storeroom },
+    metadata: {
+      ...prev,
+      storeroom: {
+        ...prev.storeroom && typeof prev.storeroom === "object" ? prev.storeroom : {},
+        ...storeroom
+      }
+    },
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", String(assembly.id));
   if (error) throw new Error(error.message || "Failed to update low-stock flag");
@@ -11092,273 +12255,6 @@ var init_storeroomLowStockAlert = __esm({
   }
 });
 
-// src/utils/storeroomPackaging.js
-var storeroomPackaging_exports = {};
-__export(storeroomPackaging_exports, {
-  STOREROOM_PACKAGING_MODES: () => STOREROOM_PACKAGING_MODES,
-  applyPackagingToStoreroomMetadata: () => applyPackagingToStoreroomMetadata,
-  assertStoreroomPackaging: () => assertStoreroomPackaging,
-  breakdownFromBaseUnits: () => breakdownFromBaseUnits,
-  buildStoreroomOpeningPayload: () => buildStoreroomOpeningPayload,
-  emptyStoreroomPackaging: () => emptyStoreroomPackaging,
-  formatStoreroomPackagingSummary: () => formatStoreroomPackagingSummary,
-  normalizeStoreroomPackaging: () => normalizeStoreroomPackaging,
-  openingBaseQuantityFromBody: () => openingBaseQuantityFromBody,
-  packagingFromAssembly: () => packagingFromAssembly,
-  packagingIsEnabled: () => packagingIsEnabled,
-  storeroomDisplayImageUrl: () => storeroomDisplayImageUrl,
-  unitsFromPackagingEntry: () => unitsFromPackagingEntry
-});
-function positiveInt(value, fallback = 0) {
-  const n = Math.floor(Number(value));
-  if (!Number.isFinite(n) || n < 0) return fallback;
-  return n;
-}
-function assertWholeNumber(raw, label, { allowZero = false } = {}) {
-  if (raw == null || raw === "") {
-    if (allowZero) return 0;
-    throw new Error(`${label} must be a positive whole number.`);
-  }
-  const n = Number(raw);
-  if (!Number.isFinite(n)) throw new Error(`${label} must be a valid number.`);
-  if (n !== Math.trunc(n)) throw new Error(`${label} must be a whole number.`);
-  if (n < 0) throw new Error(`${label} cannot be negative.`);
-  if (!allowZero && n < 1) throw new Error(`${label} must be a positive whole number.`);
-  return n;
-}
-function packagingIsEnabled(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return src.enabled === true || src.enabled === "true";
-}
-function emptyStoreroomPackaging() {
-  return {
-    enabled: false,
-    mode: STOREROOM_PACKAGING_MODES.UNIT,
-    packets_per_box: 0,
-    units_per_packet: 0,
-    units_per_box: 0
-  };
-}
-function normalizeStoreroomPackaging(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const enabled = src.enabled === true || src.enabled === "true";
-  let mode = String(src.mode || "").trim();
-  if (!Object.values(STOREROOM_PACKAGING_MODES).includes(mode)) {
-    mode = enabled ? STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT : STOREROOM_PACKAGING_MODES.UNIT;
-  }
-  const packetsPerBox = positiveInt(src.packets_per_box ?? src.packetsPerBox, 0);
-  const unitsPerPacket = positiveInt(src.units_per_packet ?? src.unitsPerPacket, 0);
-  let unitsPerBox = positiveInt(src.units_per_box ?? src.unitsPerBox, 0);
-  if (mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT && packetsPerBox > 0 && unitsPerPacket > 0) {
-    unitsPerBox = packetsPerBox * unitsPerPacket;
-  }
-  if (mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    unitsPerBox = 0;
-  }
-  if (mode === STOREROOM_PACKAGING_MODES.BOX_UNIT && unitsPerBox < 1 && unitsPerPacket > 0) {
-    unitsPerBox = unitsPerPacket;
-  }
-  const next = {
-    enabled,
-    mode,
-    packets_per_box: packetsPerBox,
-    units_per_packet: unitsPerPacket,
-    units_per_box: unitsPerBox
-  };
-  if (!enabled || mode === STOREROOM_PACKAGING_MODES.UNIT) {
-    return { ...emptyStoreroomPackaging() };
-  }
-  return next;
-}
-function assertStoreroomPackaging(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  if (!packagingIsEnabled(src)) return emptyStoreroomPackaging();
-  const pkg = normalizeStoreroomPackaging(raw);
-  if (!pkg.enabled || pkg.mode === STOREROOM_PACKAGING_MODES.UNIT) return pkg;
-  if (pkg.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
-  }
-  if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
-    assertWholeNumber(src.units_per_box ?? src.unitsPerBox ?? src.units_per_packet, "Units per box");
-  }
-  if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
-    assertWholeNumber(src.packets_per_box ?? src.packetsPerBox, "Packets per box");
-    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
-  }
-  return pkg;
-}
-function packagingFromAssembly(row) {
-  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
-  const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
-  return normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
-}
-function applyPackagingToStoreroomMetadata(meta, packagingInput) {
-  const next = meta && typeof meta === "object" ? { ...meta } : {};
-  const store = next.storeroom && typeof next.storeroom === "object" ? { ...next.storeroom } : {};
-  if (packagingInput == null) return next;
-  store.packaging = assertStoreroomPackaging(packagingInput);
-  next.storeroom = store;
-  return next;
-}
-function unitsFromPackagingEntry(pkg, { boxes = 0, packets = 0, loose = 0 } = {}) {
-  const conf = assertStoreroomPackaging(pkg);
-  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
-    const n = Number(loose ?? 0);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Quantity must be a valid number.");
-    return n;
-  }
-  const b = assertWholeNumber(boxes ?? 0, "Boxes", { allowZero: true });
-  const p = assertWholeNumber(packets ?? 0, "Packets", { allowZero: true });
-  const u = assertWholeNumber(loose ?? 0, "Loose units", { allowZero: true });
-  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    return p * conf.units_per_packet + u;
-  }
-  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
-    return b * conf.units_per_box + u;
-  }
-  return b * conf.packets_per_box * conf.units_per_packet + p * conf.units_per_packet + u;
-}
-function buildStoreroomOpeningPayload({
-  packaging,
-  quantity,
-  boxes,
-  packets,
-  loose,
-  quantityEntry = "packaging"
-} = {}) {
-  if (!packagingIsEnabled(packaging)) {
-    return { packaging: { enabled: false }, quantity };
-  }
-  if (String(quantityEntry || "") === "direct") {
-    return {
-      packaging,
-      quantity_entry: "direct",
-      quantity
-    };
-  }
-  return {
-    packaging,
-    quantity_entry: "packaging",
-    boxes,
-    packets,
-    loose
-  };
-}
-function openingBaseQuantityFromBody(body = {}) {
-  const pkg = body.packaging;
-  if (!packagingIsEnabled(pkg)) {
-    const raw = body.quantity ?? body.qty ?? 0;
-    if (raw === "" || raw == null) return 0;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
-    return n;
-  }
-  if (String(body.quantity_entry || body.entry_mode || "") === "direct") {
-    const n = Number(body.quantity);
-    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
-    return n;
-  }
-  return unitsFromPackagingEntry(pkg, {
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose
-  });
-}
-function breakdownFromBaseUnits(totalUnits, pkg) {
-  const conf = normalizeStoreroomPackaging(pkg);
-  const total = Math.max(0, Number(totalUnits) || 0);
-  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
-    return {
-      boxes: 0,
-      packets: 0,
-      loose: total,
-      total,
-      units_per_box: 0,
-      packets_per_box: 0,
-      units_per_packet: 0,
-      enabled: false,
-      mode: STOREROOM_PACKAGING_MODES.UNIT
-    };
-  }
-  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    const upp = Math.max(1, conf.units_per_packet);
-    const packets2 = Math.floor(total / upp);
-    const loose2 = total % upp;
-    return {
-      boxes: 0,
-      packets: packets2,
-      loose: loose2,
-      total,
-      units_per_box: 0,
-      packets_per_box: 0,
-      units_per_packet: upp,
-      enabled: true,
-      mode: conf.mode
-    };
-  }
-  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
-    const upb = Math.max(1, conf.units_per_box);
-    const boxes2 = Math.floor(total / upb);
-    const loose2 = total % upb;
-    return {
-      boxes: boxes2,
-      packets: 0,
-      loose: loose2,
-      total,
-      units_per_box: upb,
-      packets_per_box: 0,
-      units_per_packet: 0,
-      enabled: true,
-      mode: conf.mode
-    };
-  }
-  const packetsPerBox = Math.max(1, conf.packets_per_box);
-  const unitsPerPacket = Math.max(1, conf.units_per_packet);
-  const unitsPerBox = packetsPerBox * unitsPerPacket;
-  const boxes = Math.floor(total / unitsPerBox);
-  const remaining = total % unitsPerBox;
-  const packets = Math.floor(remaining / unitsPerPacket);
-  const loose = remaining % unitsPerPacket;
-  return {
-    boxes,
-    packets,
-    loose,
-    total,
-    units_per_box: unitsPerBox,
-    packets_per_box: packetsPerBox,
-    units_per_packet: unitsPerPacket,
-    enabled: true,
-    mode: conf.mode
-  };
-}
-function formatStoreroomPackagingSummary(pkg) {
-  const conf = normalizeStoreroomPackaging(pkg);
-  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) return "";
-  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    return `1 packet = ${conf.units_per_packet} units`;
-  }
-  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
-    return `1 box = ${conf.units_per_box} units`;
-  }
-  return `1 box = ${conf.packets_per_box} packets \xB7 1 packet = ${conf.units_per_packet} units \xB7 1 box = ${conf.packets_per_box * conf.units_per_packet} units`;
-}
-function storeroomDisplayImageUrl(row, parentImageUrl = "") {
-  const own = String(row?.image_url || row?.metadata?.storeroom?.image_url || "").trim();
-  if (own) return own;
-  return String(parentImageUrl || row?.metadata?.parent_image_url || "").trim();
-}
-var STOREROOM_PACKAGING_MODES;
-var init_storeroomPackaging = __esm({
-  "src/utils/storeroomPackaging.js"() {
-    STOREROOM_PACKAGING_MODES = Object.freeze({
-      UNIT: "unit",
-      PACKET_UNIT: "packet_unit",
-      BOX_UNIT: "box_unit",
-      BOX_PACKET_UNIT: "box_packet_unit"
-    });
-  }
-});
-
 // src/utils/storeroomStockMutations.js
 var storeroomStockMutations_exports = {};
 __export(storeroomStockMutations_exports, {
@@ -11372,6 +12268,53 @@ __export(storeroomStockMutations_exports, {
 });
 function createAbsent(table, id, data) {
   return getCreateDocIfAbsent(createDocIfAbsent)(table, id, data);
+}
+function commitPackagingMetadata(metadata, { assemblyId, sku, actor } = {}) {
+  const taken = takePendingPackagingHistory(metadata);
+  const historyRecord = taken.historyRecord ? {
+    ...taken.historyRecord,
+    assembly_id: taken.historyRecord.assembly_id || String(assemblyId || ""),
+    sku: taken.historyRecord.sku || sku || "",
+    actor: taken.historyRecord.actor || actor || ""
+  } : null;
+  return { metadata: taken.metadata, historyRecord };
+}
+async function persistHistoryOnly(sb, historyRecord) {
+  if (!historyRecord) return;
+  const hist = await persistPackagingHistoryRecord(sb, historyRecord);
+  if (!hist.ok) throw new Error(hist.error || "Failed to save packaging history.");
+}
+async function persistCommittedPackaging(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+  await persistPackagingChangeOrThrow(sb, {
+    assemblyId,
+    metadata,
+    historyRecord,
+    updatedAt
+  });
+}
+async function bumpStoreroomInventoryRevision(sb, assemblyId, { occupancy = void 0, pkg = null, unitDims = null, stockOpId = "" } = {}) {
+  const aid = String(assemblyId || "").trim();
+  if (!aid) return;
+  const { data: row, error } = await sb.from(ASSEMBLIES6).select("metadata").eq("id", aid).maybeSingle();
+  if (error) throw new Error(error.message || "Failed to read occupancy metadata");
+  const prev = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const store = prev.storeroom && typeof prev.storeroom === "object" ? { ...prev.storeroom } : {};
+  const nextRev = (Number(store.inventory_revision) || 0) + 1;
+  store.inventory_revision = nextRev;
+  if (occupancy) {
+    store.physical_occupancy = {
+      ...occupancy,
+      inventory_revision: nextRev,
+      stock_op_id: occupancy.stock_op_id || stockOpId,
+      packaging_fingerprint: occupancy.packaging_fingerprint || packagingFingerprint(pkg || store.packaging, unitDims)
+    };
+  }
+  const metadata = mergeAssemblyMetadataPreservingStoreroomPackaging(prev, { ...prev, storeroom: store });
+  const { error: updErr } = await sb.from(ASSEMBLIES6).update({
+    metadata,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  }).eq("id", aid);
+  if (updErr) throw new Error(updErr.message || "Failed to update occupancy");
 }
 async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, excludeAssemblyIds, reservationOwner } = {}) {
   const key = normalizeWarehouseSkuKey(sku);
@@ -11803,7 +12746,16 @@ async function createStoreroomMaterial(sb, rawBody) {
           parentImageUrl: parentImageUrl || "",
           createOperationId: operationId2,
           clientKey
-        }), variant), variant.packaging);
+        }), variant), variant.packaging, {
+          sku: variant.family_sku || variant.sku,
+          actor: body.actor,
+          operation_id: operationId2,
+          variation_id: variant.id
+        });
+        const committedVariant = commitPackagingMetadata(metadata2, {
+          sku: variant.family_sku
+        });
+        await persistHistoryOnly(sb, committedVariant.historyRecord);
         let assemblyId2 = String(variant.id || "").trim();
         let sku = String(variant.family_sku || "").trim();
         if (assemblyId2) {
@@ -11932,7 +12884,7 @@ async function createStoreroomMaterial(sb, rawBody) {
               dim_length: variant.dim_length ?? null,
               dim_width: variant.dim_width ?? null,
               dim_height: variant.dim_height ?? null,
-              metadata: metadata2,
+              metadata: committedVariant.metadata,
               created_at: now3,
               updated_at: now3
             };
@@ -12113,7 +13065,13 @@ async function createStoreroomMaterial(sb, rawBody) {
       create_operation_id: operationId,
       client_key: STANDALONE_CREATE_CLIENT_KEY
     } : {}
-  }, body), body.packaging);
+  }, body), body.packaging, {
+    sku: familySku,
+    actor: body.actor,
+    operation_id: operationId
+  });
+  const committedCreate = commitPackagingMetadata(metadata, { sku: familySku });
+  await persistHistoryOnly(sb, committedCreate.historyRecord);
   const insertRow = {
     name: materialName,
     family_sku: familySku,
@@ -12123,7 +13081,7 @@ async function createStoreroomMaterial(sb, rawBody) {
     dim_length: body.dim_length ?? null,
     dim_width: body.dim_width ?? null,
     dim_height: body.dim_height ?? null,
-    metadata,
+    metadata: committedCreate.metadata,
     created_at: now2,
     updated_at: now2
   };
@@ -12230,12 +13188,21 @@ async function updateStoreroomMaterial(sb, body = {}) {
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
   if (body.packaging_only === true) {
-    const metadata = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging);
-    const { error } = await sb.from(ASSEMBLIES6).update({
+    const rawMeta = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging, {
+      assembly_id: aid,
+      sku: row.family_sku || body.family_sku,
+      actor: body.actor,
+      operation_id: body.packaging_op_id || body.stock_op_id
+    });
+    const { metadata, historyRecord } = commitPackagingMetadata(rawMeta, {
+      assemblyId: aid,
+      sku: row.family_sku
+    });
+    await persistCommittedPackaging(sb, {
+      assemblyId: aid,
       metadata,
-      updated_at: (/* @__PURE__ */ new Date()).toISOString()
-    }).eq("id", aid);
-    if (error) throw new Error(error.message || "Failed to update packaging");
+      historyRecord
+    });
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
   const materialName = String(name ?? row.name ?? "").trim();
@@ -12273,12 +13240,26 @@ async function updateStoreroomMaterial(sb, body = {}) {
     }, String(target.id) === aid ? countryPayload : {});
     const metadataWithPack = applyPackagingToStoreroomMetadata(
       metadata,
-      String(target.id) === aid && body.packaging != null ? body.packaging : void 0
+      String(target.id) === aid && body.packaging != null ? body.packaging : void 0,
+      {
+        assembly_id: String(target.id),
+        sku: newSku,
+        actor: body.actor,
+        operation_id: body.packaging_op_id || body.stock_op_id
+      }
     );
+    const committed = commitPackagingMetadata(metadataWithPack, {
+      assemblyId: String(target.id),
+      sku: newSku
+    });
+    if (committed.historyRecord) {
+      const hist = await persistPackagingHistoryRecord(sb, committed.historyRecord);
+      if (!hist.ok) throw new Error(hist.error || "Failed to save packaging history.");
+    }
     const { error: updErr } = await sb.from(ASSEMBLIES6).update({
       name: materialName,
       family_sku: newSku,
-      metadata: metadataWithPack,
+      metadata: committed.metadata,
       updated_at: now2
     }).eq("id", String(target.id));
     if (updErr) throw new Error(updErr.message || "Failed to update material");
@@ -12366,11 +13347,13 @@ async function setStoreroomMaterialStockQty(sb, {
     };
   }
   const invRow = result?.inventory?.[0];
+  const nextQty = Number(invRow?.quantity) ?? qty;
+  await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,
     location_id: locId,
-    quantity: Number(invRow?.quantity) ?? qty,
+    quantity: nextQty,
     previous: Number(invRow?.previous) || 0
   };
 }
@@ -12398,10 +13381,12 @@ async function receiveStoreroomMaterial(sb, body) {
   const locId = String(body.location_id || "").trim();
   const { data: asm } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", aid).maybeSingle();
   const pkg = body.packaging != null ? body.packaging : asm?.metadata?.storeroom?.packaging;
-  const delta = packagingIsEnabled(pkg) && String(body.quantity_entry || body.entry_mode || "") !== "direct" && (body.boxes != null || body.packets != null || body.loose != null) ? unitsFromPackagingEntry(pkg, {
+  const delta = packagingIsEnabled(pkg) && String(body.quantity_entry || body.entry_mode || "") !== "direct" && (body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level != null || body.variable_containers != null) ? unitsFromPackagingEntry(pkg, {
     boxes: body.boxes,
     packets: body.packets,
-    loose: body.loose ?? 0
+    loose: body.loose ?? 0,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers
   }) : Math.max(0, Number(body.quantity) || 0);
   if (!aid) throw new Error("assembly_id required");
   if (!locId) throw new Error("location_id required");
@@ -12427,7 +13412,18 @@ async function receiveStoreroomMaterial(sb, body) {
           delta,
           expected: body.expected_quantity
         }],
-        extra: { received: delta, previous: prev }
+        extra: {
+          received: delta,
+          previous: prev,
+          packaging_receipt: {
+            boxes: body.boxes ?? null,
+            packets: body.packets ?? null,
+            loose: body.loose ?? null,
+            qty_by_level: body.qty_by_level || null,
+            variable_containers: body.variable_containers || null,
+            packaging: pkg || null
+          }
+        }
       };
     }
   });
@@ -12442,6 +13438,20 @@ async function receiveStoreroomMaterial(sb, body) {
     };
   }
   const invRow = result?.inventory?.[0];
+  const extra = result?.extra || {};
+  const receipt = extra.packaging_receipt;
+  const mixed = receipt && (receipt.boxes != null || receipt.packets != null || receipt.loose != null || receipt.qty_by_level || receipt.variable_containers);
+  const prevQty = Number(extra.previous) || 0;
+  const nextQty = Number(invRow?.quantity) || 0;
+  if (mixed && prevQty === 0 && nextQty > 0 && !result?.duplicate) {
+    await bumpStoreroomInventoryRevision(sb, aid, {
+      occupancy: buildPhysicalOccupancyRecord(receipt, nextQty, { stock_op_id: op }),
+      pkg: pkg || receipt.packaging,
+      stockOpId: op
+    });
+  } else if (!result?.duplicate) {
+    await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
+  }
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,
@@ -12902,7 +13912,7 @@ async function postSetFarmDeliveryRoutes(assemblyId, routes) {
   }
   throw new Error(payload?.error || `Farm routes save failed (${resp.status})`);
 }
-async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heightM }) {
+async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heightM, excludedM3 }) {
   const id = String(locationId || "").trim();
   if (!id) throw new Error("location_id is required.");
   const headers = {
@@ -12917,7 +13927,8 @@ async function postSetFarmWarehouseFootprint({ locationId, lengthM, widthM, heig
       location_id: id,
       length_m: lengthM,
       width_m: widthM,
-      height_m: heightM
+      height_m: heightM,
+      excluded_m3: excludedM3
     })
   });
   const { payload } = await parseResponse(resp);
@@ -14414,6 +15425,13 @@ async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, deferOpe
   }
   let assemblyId = id;
   if (id) {
+    if (row.metadata) {
+      const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+      row.metadata = mergeAssemblyMetadataPreservingStoreroomPackaging(
+        existingMetaRow?.metadata,
+        row.metadata
+      );
+    }
     const { error } = await db.from(ASSEMBLIES7).update(row).eq("id", id);
     if (error) throw new Error(error.message || "Failed to update product");
   } else if (canonicalId) {
@@ -15336,6 +16354,7 @@ var init_warehouseCatalog = __esm({
     init_farmBoardCatalogNumber();
     init_warehouseSkuFamilyIdentity();
     init_warehouseSkuDimensionVariants();
+    init_storeroomPackaging();
     init_docIds();
     init_countryOfOrigin();
     db = dataClient_default;
@@ -20794,7 +21813,6 @@ function parseWasenderKinds() {
       "production",
       "productionCarpentry",
       "productionAluminum",
-      "aluminumOrders",
       "factoryNew",
       "storeroomLowStock"
     ];
@@ -22470,12 +23488,11 @@ async function handleWhatsAppProduction(body) {
   const whatsappKindRaw = String(body.whatsappKind || body.whatsapp_kind || "").trim();
   const presetGroup = String(body.presetGroup || body.preset_group || "").trim().toLowerCase();
   const carpentryFlow = kind.startsWith("carpentry") || whatsappKindRaw === "productionCarpentry" || presetGroup === "carpentry";
-  const aluminumFlow = kind.startsWith("aluminum") || whatsappKindRaw === "productionAluminum" || presetGroup === "aluminum";
-  const workshopFlow = kind === "upholsteryFloor2Debit" || kind === "upholsteryOrderComplete" || kind === "carpentryFloor2Debit" || kind === "carpentryOrderComplete" || kind === "carpentrySentToPainting" || kind === "carpentryFloor2Credit" || kind === "floor2Debit" || kind === "floor2Credit" || kind === "orderComplete" || kind === "aluminumOrderComplete" || kind === "sentToPainting";
+  const workshopFlow = kind === "upholsteryFloor2Debit" || kind === "upholsteryOrderComplete" || kind === "carpentryFloor2Debit" || kind === "carpentryOrderComplete" || kind === "carpentrySentToPainting" || kind === "carpentryFloor2Credit" || kind === "floor2Debit" || kind === "floor2Credit" || kind === "orderComplete" || kind === "sentToPainting";
   let message = String(body.message || "").trim();
   if (workshopFlow && !message) {
     const { buildWorkshopProductionWhatsAppText: buildWorkshopProductionWhatsAppText2 } = await Promise.resolve().then(() => (init_workshopProductionWhatsAppMessage(), workshopProductionWhatsAppMessage_exports));
-    const mappedKind = kind === "upholsteryOrderComplete" || kind === "carpentryOrderComplete" || kind === "aluminumOrderComplete" || kind === "orderComplete" ? "orderComplete" : kind === "carpentrySentToPainting" || kind === "sentToPainting" ? "sentToPainting" : kind === "carpentryFloor2Credit" || kind === "floor2Credit" ? "floor2Credit" : "floor2Debit";
+    const mappedKind = kind === "upholsteryOrderComplete" || kind === "carpentryOrderComplete" || kind === "orderComplete" ? "orderComplete" : kind === "carpentrySentToPainting" || kind === "sentToPainting" ? "sentToPainting" : kind === "carpentryFloor2Credit" || kind === "floor2Credit" ? "floor2Credit" : "floor2Debit";
     message = buildWorkshopProductionWhatsAppText2({
       kind: mappedKind,
       orderSource: body.orderSource || body.order_source,
@@ -22504,9 +23521,7 @@ async function handleWhatsAppProduction(body) {
     });
   }
   let routingKind = "production";
-  if (aluminumFlow) {
-    routingKind = "productionAluminum";
-  } else if (carpentryFlow) {
+  if (carpentryFlow) {
     routingKind = "productionCarpentry";
   }
   let routing = resolveDeliveryTargets(routingKind, null);
@@ -22609,7 +23624,7 @@ async function deliverWarehouseDeliveryGroupMessage(body) {
 }
 function resolveFactoryOrderWhatsAppKinds(route) {
   const r = String(route || "").trim().toLowerCase();
-  if (r === "aluminum") return ["aluminumOrders"];
+  if (r === "aluminum") return ["productionAluminum"];
   if (r === "carpentry") return ["factoryNew"];
   if (r === "upholstery") return ["factoryNew", "production"];
   return ["factoryNew"];
@@ -23157,7 +24172,6 @@ var init_notify = __esm({
       production: "WHATSAPP_PRODUCTION_GROUP_ID",
       productionCarpentry: "WHATSAPP_PRODUCTION_CARPENTRY_GROUP_ID",
       productionAluminum: "WHATSAPP_PRODUCTION_ALUMINUM_GROUP_ID",
-      aluminumOrders: "WHATSAPP_ALUMINUM_ORDERS_GROUP_ID",
       factoryNew: "WHATSAPP_FACTORY_NEW_GROUP_ID"
     };
     DOCUMENTED_WHATSAPP_GROUP_IDS = {
@@ -23172,8 +24186,7 @@ var init_notify = __esm({
       warehouseDelivery: "120363410583418058@g.us",
       production: "120363430993260511@g.us",
       productionCarpentry: "120363432968895012@g.us",
-      productionAluminum: "120363415103240368@g.us",
-      aluminumOrders: "120363432781462963@g.us",
+      productionAluminum: "120363281191795439@g.us",
       factoryNew: "120363201559496504@g.us"
     };
     normalizeCurrency5 = (raw) => {
@@ -23208,35 +24221,55 @@ var init_notify = __esm({
 });
 
 // src/utils/zambiaDateTime.js
+function parseInstantMs(value) {
+  if (value == null || value === "") return Date.now();
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "object" && value.seconds != null) {
+    return Number(value.seconds) * 1e3 + Math.floor(Number(value.nanoseconds || 0) / 1e6);
+  }
+  const s = String(value).trim();
+  if (!s) return Date.now();
+  if (/[zZ]$/.test(s) || /[+-]\d{2}:\d{2}$/.test(s)) {
+    const t2 = Date.parse(s);
+    return Number.isFinite(t2) ? t2 : Date.now();
+  }
+  const normalized = s.includes("T") ? s : s.replace(" ", "T");
+  const withOffset = normalized.length <= 10 ? `${normalized}T00:00:00${ZAMBIA_OFFSET}` : `${normalized}${ZAMBIA_OFFSET}`;
+  const t = Date.parse(withOffset);
+  return Number.isFinite(t) ? t : Date.now();
+}
+function formatWithTimeZone(ms, options) {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: ZAMBIA_TIME_ZONE, ...options }).format(ms);
+  } catch {
+    const z = new Date(ms + 2 * 60 * 60 * 1e3);
+    const pad = (n) => String(n).padStart(2, "0");
+    if (options.hour !== void 0 && options.minute !== void 0) {
+      return `${pad(z.getUTCHours())}:${pad(z.getUTCMinutes())}`;
+    }
+    return `${pad(z.getUTCDate())}/${pad(z.getUTCMonth() + 1)}/${z.getUTCFullYear()}`;
+  }
+}
 function formatZambiaDate(value) {
-  if (!value) return "Unavailable";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "Unavailable";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: TZ,
+  return formatWithTimeZone(parseInstantMs(value), {
     day: "2-digit",
     month: "2-digit",
     year: "numeric"
-  }).formatToParts(d);
-  const get = (t) => parts.find((p) => p.type === t)?.value || "";
-  return `${get("day")}/${get("month")}/${get("year")}`;
+  });
 }
 function formatZambiaTime(value) {
-  if (!value) return "Unavailable";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "Unavailable";
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: TZ,
+  return formatWithTimeZone(parseInstantMs(value), {
     hour: "2-digit",
     minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23"
-  }).format(d);
+    hour12: false
+  });
 }
-var TZ;
+var ZAMBIA_TIME_ZONE, ZAMBIA_OFFSET;
 var init_zambiaDateTime = __esm({
   "src/utils/zambiaDateTime.js"() {
-    TZ = "Africa/Lusaka";
+    ZAMBIA_TIME_ZONE = "Africa/Lusaka";
+    ZAMBIA_OFFSET = "+02:00";
   }
 });
 
@@ -26945,9 +27978,9 @@ async function notifyProductionNewStorageSend(row) {
 }
 async function notifyProductionQuoteOrderSent({ route, quoteNumber, customerName, quoteId } = {}) {
   const r = String(route || "").trim().toLowerCase();
-  const targets = r === "aluminum" ? ["aluminum"] : r === "carpentry" ? ["carpentry"] : ["upholstery"];
+  const targets = r === "carpentry" || r === "aluminum" ? ["carpentry"] : ["upholstery"];
   const label = r === "carpentry" ? "Carpentry" : r === "aluminum" ? "Aluminum" : "Upholstery";
-  const screen = r === "aluminum" ? "Jobs" : r === "carpentry" ? "Quotes" : "UpholsteryQuotes";
+  const screen = r === "carpentry" || r === "aluminum" ? "Quotes" : "UpholsteryQuotes";
   return sendProductionOperatorPush({
     title: `New ${label} order`,
     body: `${quoteNumber || "Quote"}${customerName ? ` \u2014 ${customerName}` : ""}`.trim(),
@@ -27021,7 +28054,7 @@ var init_productionExpoPush = __esm({
   "server/lib/productionExpoPush.js"() {
     init_firestoreDb();
     TOKENS_COLLECTION = "warehouse_production_push_tokens";
-    VALID_APP_TARGETS = /* @__PURE__ */ new Set(["upholstery", "carpentry", "painting", "delivery", "aluminum"]);
+    VALID_APP_TARGETS = /* @__PURE__ */ new Set(["upholstery", "carpentry", "painting", "delivery"]);
   }
 });
 
@@ -30384,321 +31417,6 @@ var init_warehouseDeliveryAdminQueue2 = __esm({
   }
 });
 
-// server/lib/deliveryFollowUp.js
-var deliveryFollowUp_exports = {};
-__export(deliveryFollowUp_exports, {
-  FOLLOWUP_ACTIVITIES: () => FOLLOWUP_ACTIVITIES,
-  FOLLOWUP_CASES: () => FOLLOWUP_CASES,
-  FOLLOWUP_STATUSES: () => FOLLOWUP_STATUSES,
-  canAccessFollowUp: () => canAccessFollowUp,
-  ensureFollowUpCasesForReturnedDeliveryLines: () => ensureFollowUpCasesForReturnedDeliveryLines,
-  ensureFollowUpCasesForWarehouseReturns: () => ensureFollowUpCasesForWarehouseReturns,
-  listDeliveryFollowUp: () => listDeliveryFollowUp,
-  updateDeliveryFollowUp: () => updateDeliveryFollowUp
-});
-function canAccessFollowUp(user) {
-  if (!user) return false;
-  if (isHassanAwadUser(user)) return true;
-  return canManageCatalog(user);
-}
-function aliasFromUser(user) {
-  return String(
-    user?.user_metadata?.full_name || user?.full_name || user?.displayName || user?.name || (isHassanAwadUser(user) ? HASSAN_AWAD.displayName : "") || user?.email || ""
-  ).trim();
-}
-function normalizeStatus(raw) {
-  const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
-  if (s === "in-progress" || s === "inprogress") return "in_progress";
-  if (FOLLOWUP_STATUSES.includes(s)) return s;
-  return "pending";
-}
-function caseIdForSource(source, sourceId) {
-  return `fu_${source}_${String(sourceId || "").trim()}`.slice(0, 120);
-}
-async function loadActivities(sb, caseId) {
-  const { data } = await sb.from(FOLLOWUP_ACTIVITIES).select("*").eq("case_id", caseId).order("created_at", { ascending: false }).limit(200);
-  return data || [];
-}
-async function appendActivity(sb, caseId, {
-  action,
-  status,
-  note,
-  user
-}) {
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const row = {
-    id: newUuid(),
-    case_id: caseId,
-    action: String(action || "note").trim(),
-    status: normalizeStatus(status),
-    note: String(note || "").trim() || null,
-    user_id: user?.id || user?.uid || null,
-    user_alias: aliasFromUser(user) || null,
-    user_email: user?.email || null,
-    created_at: now2
-  };
-  await sb.from(FOLLOWUP_ACTIVITIES).insert(row);
-  return row;
-}
-async function upsertCase(sb, payload) {
-  const id = payload.id;
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", id).maybeSingle();
-  if (existing?.id) {
-    const next = {
-      ...existing,
-      ...payload,
-      followup_status: existing.followup_status || "pending",
-      updated_at: now2
-    };
-    await sb.from(FOLLOWUP_CASES).update(next).eq("id", id);
-    return next;
-  }
-  const row = {
-    followup_status: "pending",
-    followup_notes: "",
-    created_at: now2,
-    updated_at: now2,
-    ...payload,
-    id
-  };
-  await sb.from(FOLLOWUP_CASES).insert(row);
-  return row;
-}
-async function ensureFollowUpCasesForReturnedDeliveryLines(sb, session, lines, user) {
-  const cards = [];
-  for (const line of lines || []) {
-    if (!deliveryEntryReturnedToSource(line)) continue;
-    const sourceId = String(line.id);
-    const id = caseIdForSource("delivery_line", sourceId);
-    const meta = line.metadata && typeof line.metadata === "object" ? line.metadata : {};
-    const sessMeta = session?.metadata && typeof session.metadata === "object" ? session.metadata : {};
-    const row = await upsertCase(sb, {
-      id,
-      source: "delivery_return",
-      source_id: sourceId,
-      session_id: session?.id || null,
-      delivery_number: session?.delivery_number || null,
-      driver_name: sessMeta.driver_name || session?.driver_name || null,
-      driver_alias: sessMeta.driver_alias || null,
-      driver_phone: sessMeta.driver_phone || sessMeta.customer_driver_phone || null,
-      customer_name: sessMeta.customer_name || sessMeta.quote_customer_name || null,
-      customer_phone: sessMeta.customer_phone || sessMeta.quote_customer_phone || null,
-      delivery_location: sessMeta.delivery_location || sessMeta.destination_label || session?.to_location_name || "Kitwe",
-      product_name: line.name || meta.quote_order_name || meta.assembly_name || meta.quote_product_name || null,
-      sku: meta.family_sku || meta.sku || line.sku || null,
-      quantity: Number(line.edited_quantity ?? line.quantity ?? 0) || 0,
-      uom: meta.uom || meta.uom_label || null,
-      return_reason: meta.return_reason || "Returned to factory from delivery receive",
-      original_delivered_at: session?.submitted_at || session?.created_at || null,
-      returned_at: meta.returned_to_source_at || meta.received_at || null,
-      recorded_by: meta.returned_to_source_by_email || user?.email || null
-    });
-    cards.push(row);
-  }
-  return cards;
-}
-async function ensureFollowUpCasesForWarehouseReturns(sb, returnOrders) {
-  const out = [];
-  for (const order of returnOrders || []) {
-    const sourceId = String(order.id);
-    const id = caseIdForSource("warehouse_return", sourceId);
-    const row = await upsertCase(sb, {
-      id,
-      source: "warehouse_return",
-      source_id: sourceId,
-      session_id: order.delivery_session_id || null,
-      delivery_number: order.return_number || order.delivery_number || null,
-      driver_name: order.driver_name || null,
-      driver_alias: null,
-      driver_phone: order.driver_phone || null,
-      customer_name: order.customer_name || null,
-      customer_phone: order.customer_phone || null,
-      delivery_location: "Kitwe return",
-      product_name: order.assembly_name || order.product_name || null,
-      sku: order.assembly_sku || order.sku || null,
-      quantity: Number(order.quantity) || 1,
-      uom: order.unit_label || "ea",
-      return_reason: order.reason || order.reason_group || null,
-      original_delivered_at: order.sale_date || null,
-      returned_at: order.created_at || null,
-      recorded_by: order.created_by_name || order.created_by_email || null
-    });
-    out.push(row);
-  }
-  return out;
-}
-async function hydrateCases(sb, cases) {
-  const out = [];
-  for (const row of cases || []) {
-    const activities = await loadActivities(sb, row.id);
-    out.push({
-      ...row,
-      followup_status: normalizeStatus(row.followup_status),
-      activities
-    });
-  }
-  return out;
-}
-function groupByDelivery(cases) {
-  const map = /* @__PURE__ */ new Map();
-  for (const row of cases || []) {
-    const key = String(row.delivery_number || row.session_id || row.id);
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(row);
-  }
-  const groups = [];
-  for (const [key, products] of map.entries()) {
-    const first = products[0];
-    const returnedAt = products.map((p) => Date.parse(p.returned_at || p.created_at || 0)).reduce((a, b) => Math.max(a, b), 0);
-    groups.push({
-      group_key: key,
-      delivery_number: first.delivery_number,
-      driver_name: first.driver_name,
-      driver_alias: first.driver_alias,
-      driver_phone: first.driver_phone,
-      customer_name: first.customer_name,
-      customer_phone: first.customer_phone,
-      delivery_location: first.delivery_location,
-      original_delivered_at: first.original_delivered_at,
-      returned_at: first.returned_at,
-      recorded_by: first.recorded_by,
-      products,
-      newest_ms: returnedAt
-    });
-  }
-  groups.sort((a, b) => b.newest_ms - a.newest_ms);
-  return groups;
-}
-function matchGroup(group, filters) {
-  const q = String(filters.q || "").trim().toLowerCase();
-  const status = String(filters.status || "").trim().toLowerCase();
-  const start = filters.start_date ? Date.parse(`${filters.start_date}T00:00:00+02:00`) : null;
-  const end = filters.end_date ? Date.parse(`${filters.end_date}T23:59:59+02:00`) : null;
-  const products = group.products.filter((p) => {
-    if (status && status !== "all" && normalizeStatus(p.followup_status) !== normalizeStatus(status)) {
-      return false;
-    }
-    if (start != null && p.returned_at && Date.parse(p.returned_at) < start) return false;
-    if (end != null && p.returned_at && Date.parse(p.returned_at) > end) return false;
-    if (q) {
-      const hay = [
-        group.delivery_number,
-        group.driver_name,
-        group.driver_alias,
-        group.customer_name,
-        p.product_name,
-        p.sku,
-        p.return_reason
-      ].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    if (filters.delivery_number) {
-      if (!String(group.delivery_number || "").toLowerCase().includes(String(filters.delivery_number).toLowerCase())) {
-        return false;
-      }
-    }
-    if (filters.driver) {
-      const d = String(filters.driver).toLowerCase();
-      if (!`${group.driver_name || ""} ${group.driver_alias || ""}`.toLowerCase().includes(d)) return false;
-    }
-    if (filters.customer) {
-      if (!String(group.customer_name || "").toLowerCase().includes(String(filters.customer).toLowerCase())) {
-        return false;
-      }
-    }
-    if (filters.product_name) {
-      if (!String(p.product_name || "").toLowerCase().includes(String(filters.product_name).toLowerCase())) {
-        return false;
-      }
-    }
-    if (filters.sku) {
-      if (!String(p.sku || "").toLowerCase().includes(String(filters.sku).toLowerCase())) return false;
-    }
-    return true;
-  });
-  if (!products.length) return null;
-  return { ...group, products };
-}
-async function listDeliveryFollowUp(sb, filters = {}) {
-  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
-  let cases = existing || [];
-  const { data: returnedLines } = await sb.from("warehouse_delivery_entries").select("*").eq("returned_to_source", true).limit(2e3);
-  const lines = returnedLines || [];
-  const sessionIds = [...new Set(lines.map((l) => String(l.session_id || "")).filter(Boolean))];
-  const sessionsById = /* @__PURE__ */ new Map();
-  for (const sid of sessionIds) {
-    const { data: session } = await sb.from("warehouse_delivery_sessions").select("*").eq("id", sid).maybeSingle();
-    if (session) sessionsById.set(sid, session);
-  }
-  const bySession = /* @__PURE__ */ new Map();
-  for (const line of lines) {
-    const sid = String(line.session_id || "");
-    if (!bySession.has(sid)) bySession.set(sid, []);
-    bySession.get(sid).push(line);
-  }
-  for (const [sid, sessLines] of bySession.entries()) {
-    await ensureFollowUpCasesForReturnedDeliveryLines(sb, sessionsById.get(sid) || { id: sid }, sessLines, null);
-  }
-  try {
-    const payload = await listWarehouseReturnOrders(sb, { hassanOnly: false, limit: 400 });
-    const orders = payload?.return_orders || payload?.repairs || [];
-    await ensureFollowUpCasesForWarehouseReturns(sb, orders);
-  } catch (err) {
-    console.warn("[follow-up] warehouse returns list failed:", err?.message || err);
-  }
-  const { data: refreshed } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
-  cases = refreshed || cases;
-  const hydrated = await hydrateCases(sb, cases);
-  let groups = groupByDelivery(hydrated).map((g) => matchGroup(g, filters)).filter(Boolean);
-  const allProducts = groups.flatMap((g) => g.products);
-  const summary = {
-    total_returned_deliveries: groups.length,
-    total_returned_qty: allProducts.reduce((n, p) => n + (Number(p.quantity) || 0), 0),
-    pending: allProducts.filter((p) => normalizeStatus(p.followup_status) === "pending").length,
-    in_progress: allProducts.filter((p) => normalizeStatus(p.followup_status) === "in_progress").length,
-    resolved: allProducts.filter((p) => normalizeStatus(p.followup_status) === "resolved").length
-  };
-  return { groups, summary };
-}
-async function updateDeliveryFollowUp(sb, body, user) {
-  const caseId = String(body.case_id || body.id || "").trim();
-  if (!caseId) throw new Error("case_id is required");
-  const { data: row } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
-  if (!row) throw new Error("Follow-up case not found.");
-  const nextStatus = body.followup_status != null ? normalizeStatus(body.followup_status) : normalizeStatus(row.followup_status);
-  const note = String(body.note || body.followup_notes || "").trim();
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const patch = {
-    followup_status: nextStatus,
-    updated_at: now2
-  };
-  if (note) patch.followup_notes = note;
-  await sb.from(FOLLOWUP_CASES).update(patch).eq("id", caseId);
-  const action = body.followup_status != null && nextStatus !== normalizeStatus(row.followup_status) ? "status" : "note";
-  await appendActivity(sb, caseId, {
-    action,
-    status: nextStatus,
-    note,
-    user
-  });
-  const { data: updated } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
-  const activities = await loadActivities(sb, caseId);
-  return { case: { ...updated, activities } };
-}
-var FOLLOWUP_CASES, FOLLOWUP_ACTIVITIES, FOLLOWUP_STATUSES;
-var init_deliveryFollowUp = __esm({
-  "server/lib/deliveryFollowUp.js"() {
-    init_uuid();
-    init_accessControl();
-    init_warehouseDelivery();
-    init_warehouseReturnOrders();
-    FOLLOWUP_CASES = "delivery_followup_cases";
-    FOLLOWUP_ACTIVITIES = "delivery_followup_activities";
-    FOLLOWUP_STATUSES = Object.freeze(["pending", "in_progress", "resolved"]);
-  }
-});
-
 // server/lib/warehouseReturnCustomerLabelPrint.js
 var warehouseReturnCustomerLabelPrint_exports = {};
 __export(warehouseReturnCustomerLabelPrint_exports, {
@@ -31060,12 +31778,6 @@ async function createWarehouseReturnOrder(sb, body, user) {
     }
     throw err;
   }
-  try {
-    const { ensureFollowUpCasesForWarehouseReturns: ensureFollowUpCasesForWarehouseReturns2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
-    await ensureFollowUpCasesForWarehouseReturns2(sb, inserted);
-  } catch (err) {
-    console.warn("[follow-up] warehouse return cases:", err?.message || err);
-  }
   return {
     return_number: returnNumber,
     return_orders: inserted,
@@ -31188,12 +31900,6 @@ async function createWarehouseReturnOrdersFromReceipt(sb, body, user) {
       }
     }
     throw err;
-  }
-  try {
-    const { ensureFollowUpCasesForWarehouseReturns: ensureFollowUpCasesForWarehouseReturns2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
-    await ensureFollowUpCasesForWarehouseReturns2(sb, inserted);
-  } catch (err) {
-    console.warn("[follow-up] warehouse return receipt cases:", err?.message || err);
   }
   return {
     return_number: returnNumber,
@@ -33520,7 +34226,6 @@ function allowedFinishDestinationsForRoute(route) {
   if (r === PRODUCTION_ROUTE.CARPENTRY) return [...CARPENTRY_ALLOWED];
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) return [...UPHOLSTERY_ALLOWED];
   if (r === PRODUCTION_ROUTE.PAINTING) return [...PAINTING_ALLOWED];
-  if (r === PRODUCTION_ROUTE.ALUMINUM) return [...ALUMINUM_ALLOWED];
   return [];
 }
 function isProductionFinishDestinationAllowed(route, destination, options = {}) {
@@ -33529,7 +34234,6 @@ function isProductionFinishDestinationAllowed(route, destination, options = {}) 
   if (r === PRODUCTION_ROUTE.CARPENTRY) return CARPENTRY_ALLOWED.has(dest);
   if (r === PRODUCTION_ROUTE.UPHOLSTERY) return UPHOLSTERY_ALLOWED.has(dest);
   if (r === PRODUCTION_ROUTE.PAINTING) return PAINTING_ALLOWED.has(dest);
-  if (r === PRODUCTION_ROUTE.ALUMINUM) return ALUMINUM_ALLOWED.has(dest);
   return false;
 }
 function assertProductionFinishDestinationAllowed(route, destination, options = {}) {
@@ -33556,13 +34260,9 @@ function assertProductionHandoffTargetAllowed(route, target) {
     if (t === FINISH_DESTINATION.FLOOR1 || t === FINISH_DESTINATION.DELIVERY) return t;
     throw new Error("Painting completions may only go to Floor 1 or Delivery Queue.");
   }
-  if (r === PRODUCTION_ROUTE.ALUMINUM) {
-    if (t === FINISH_DESTINATION.DELIVERY) return t;
-    throw new Error("Aluminum completions may only go to Delivery Queue.");
-  }
   throw new Error("Invalid production handoff for this workshop.");
 }
-var PRODUCTION_ROUTE, FINISH_DESTINATION, CARPENTRY_ALLOWED, UPHOLSTERY_ALLOWED, PAINTING_ALLOWED, ALUMINUM_ALLOWED;
+var PRODUCTION_ROUTE, FINISH_DESTINATION, CARPENTRY_ALLOWED, UPHOLSTERY_ALLOWED, PAINTING_ALLOWED;
 var init_productionFinishDestination = __esm({
   "src/utils/productionFinishDestination.js"() {
     PRODUCTION_ROUTE = Object.freeze({
@@ -33581,7 +34281,6 @@ var init_productionFinishDestination = __esm({
     CARPENTRY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.PAINTING, FINISH_DESTINATION.DELIVERY, FINISH_DESTINATION.LABELS]);
     UPHOLSTERY_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
     PAINTING_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.FLOOR1, FINISH_DESTINATION.DELIVERY]);
-    ALUMINUM_ALLOWED = /* @__PURE__ */ new Set([FINISH_DESTINATION.DELIVERY]);
   }
 });
 
@@ -35754,38 +36453,6 @@ var init_quoteProductionPartialComplete = __esm({
   }
 });
 
-// server/lib/aluminumProductionWhatsAppNotify.js
-var aluminumProductionWhatsAppNotify_exports = {};
-__export(aluminumProductionWhatsAppNotify_exports, {
-  hassanOrderSourceFromMeta: () => hassanOrderSourceFromMeta,
-  queueAluminumProductionWhatsApp: () => queueAluminumProductionWhatsApp,
-  resolveAluminumWhatsAppAlias: () => resolveUpholsteryWhatsAppAlias
-});
-function queueAluminumProductionWhatsApp(input = {}) {
-  try {
-    const kind = input.kind === "orderComplete" ? "orderComplete" : "orderComplete";
-    const message = buildWorkshopProductionWhatsAppText({ ...input, kind });
-    if (!message) return;
-    sendWarehouseProductionWhatsApp({
-      kind: "aluminumOrderComplete",
-      message,
-      whatsappKind: "productionAluminum",
-      presetGroup: "aluminum"
-    }).catch((err) => {
-      console.warn("[aluminum-whatsapp]", err?.message || err);
-    });
-  } catch (err) {
-    console.warn("[aluminum-whatsapp] build failed:", err?.message || err);
-  }
-}
-var init_aluminumProductionWhatsAppNotify = __esm({
-  "server/lib/aluminumProductionWhatsAppNotify.js"() {
-    init_workshopProductionWhatsAppMessage();
-    init_sendWarehouseProductionWhatsApp();
-    init_upholsteryProductionWhatsAppNotify();
-  }
-});
-
 // server/lib/quoteProductionRouting.js
 var quoteProductionRouting_exports = {};
 __export(quoteProductionRouting_exports, {
@@ -36769,8 +37436,8 @@ async function completeQuoteProductionOrder(sb, {
           orderSource: hassanOrderSourceFromMeta2(routeMeta)
         });
       } else if (routeName === "aluminum") {
-        const { queueAluminumProductionWhatsApp: queueAluminumProductionWhatsApp2, hassanOrderSourceFromMeta: hassanOrderSourceFromMeta2 } = await Promise.resolve().then(() => (init_aluminumProductionWhatsAppNotify(), aluminumProductionWhatsAppNotify_exports));
-        queueAluminumProductionWhatsApp2({
+        const { queueAluminumProductionWhatsApp, hassanOrderSourceFromMeta: hassanOrderSourceFromMeta2 } = await import("./aluminumProductionWhatsAppNotify.js");
+        queueAluminumProductionWhatsApp({
           ...payload,
           orderSource: hassanOrderSourceFromMeta2(routeMeta)
         });
@@ -39010,13 +39677,17 @@ async function autoSelectProductionPortalCatalog(sb, assemblyId, {
     } catch (err) {
       throw new Error(err?.message || "Failed to save Floor 2 quantity on the web portal.");
     }
-    const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
-    await addFloor2ProductToFloor12(sb, {
-      assemblyId: id,
-      productQty: 0,
-      userId,
-      ensureInventoryRow: true
-    });
+    try {
+      const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+      await addFloor2ProductToFloor12(sb, {
+        assemblyId: id,
+        productQty: 0,
+        userId,
+        ensureInventoryRow: true
+      });
+    } catch (mirrorErr) {
+      console.warn("[productionPortalAutoSelect] Floor 1 mirror failed:", mirrorErr?.message || mirrorErr);
+    }
     return {
       applied: "carpentry",
       floor2_added,
@@ -39045,13 +39716,17 @@ async function autoSelectProductionPortalCatalog(sb, assemblyId, {
     } catch (err) {
       throw new Error(err?.message || "Failed to save Floor 2 quantity on the web portal.");
     }
-    const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
-    await addFloor2ProductToFloor12(sb, {
-      assemblyId: id,
-      productQty: 0,
-      userId,
-      ensureInventoryRow: true
-    });
+    try {
+      const { addFloor2ProductToFloor1: addFloor2ProductToFloor12 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+      await addFloor2ProductToFloor12(sb, {
+        assemblyId: id,
+        productQty: 0,
+        userId,
+        ensureInventoryRow: true
+      });
+    } catch (mirrorErr) {
+      console.warn("[productionPortalAutoSelect] Floor 1 mirror failed:", mirrorErr?.message || mirrorErr);
+    }
     return {
       applied: "upholstery",
       floor2_added,
@@ -40819,6 +41494,57 @@ var init_warehouseMaterialRolls = __esm({
   }
 });
 
+// src/utils/physicalInventoryLocations.js
+var physicalInventoryLocations_exports = {};
+__export(physicalInventoryLocations_exports, {
+  catalogScreenIdForPhysicalLocation: () => catalogScreenIdForPhysicalLocation,
+  isPhysicalInventoryLocation: () => isPhysicalInventoryLocation
+});
+function locationMeta(location) {
+  return location?.metadata && typeof location.metadata === "object" && !Array.isArray(location.metadata) ? location.metadata : {};
+}
+function isPhysicalInventoryLocation(location) {
+  if (!location?.id) return false;
+  const id = String(location.id);
+  if (NON_PHYSICAL_LOCATION_IDS.has(id)) return false;
+  const meta = locationMeta(location);
+  if (meta.physical_inventory === false || meta.physical_warehouse === false) return false;
+  if (meta.physical_inventory === true || meta.physical_warehouse === true) return true;
+  if (meta.warehouse_footprint && typeof meta.warehouse_footprint === "object") return true;
+  if (Number(meta.warehouse_floor) === 1 || Number(meta.warehouse_floor) === 2) return true;
+  if (isFarmGroupWarehouseLocation(location)) return true;
+  if (parseStoreroomIndexFromLocationName(location.name) >= 1) return true;
+  if (id === String(WAREHOUSE_FACTORY_LOCATION_ID)) return true;
+  const name = String(location.name || "").trim();
+  if (name === WAREHOUSE_FLOOR_1_LOCATION_NAME || name === WAREHOUSE_FLOOR_2_LOCATION_NAME) return true;
+  return false;
+}
+function catalogScreenIdForPhysicalLocation(location) {
+  if (parseStoreroomIndexFromLocationName(location?.name) >= 1) return "warehouse_storerooms";
+  const meta = locationMeta(location);
+  if (Number(meta.warehouse_floor) === 2) return "warehouse_floor_2";
+  if (Number(meta.warehouse_floor) === 1) return "warehouse_products";
+  const name = String(location?.name || "").trim();
+  if (name === WAREHOUSE_FLOOR_2_LOCATION_NAME) return "warehouse_floor_2";
+  if (name === WAREHOUSE_FLOOR_1_LOCATION_NAME) return "warehouse_products";
+  if (isFarmGroupWarehouseLocation(location)) return "warehouse_farm_1";
+  if (String(location?.id) === String(WAREHOUSE_FACTORY_LOCATION_ID)) return "warehouse_products";
+  return "warehouse_farm_1";
+}
+var NON_PHYSICAL_LOCATION_IDS;
+var init_physicalInventoryLocations = __esm({
+  "src/utils/physicalInventoryLocations.js"() {
+    init_carpentryWarehouses();
+    init_farmWarehouseLocations();
+    init_warehouseFloorLocations();
+    init_warehouseShowroomLocations();
+    NON_PHYSICAL_LOCATION_IDS = /* @__PURE__ */ new Set([
+      String(KITWE_LOCATION_ID),
+      String(LUSAKA_LOCATION_ID)
+    ]);
+  }
+});
+
 // src/utils/farmWarehouseSetDisplay.js
 var farmWarehouseSetDisplay_exports = {};
 __export(farmWarehouseSetDisplay_exports, {
@@ -41279,17 +42005,18 @@ async function setFarmWarehouseFootprint(sb, {
   heightM,
   length_m,
   width_m,
-  height_m
+  height_m,
+  excludedM3,
+  excluded_m3: excludedArg
 } = {}) {
   const id = String(locationId || "").trim();
   if (!id) throw new Error("location_id is required.");
   const { data: loc, error: loadErr } = await sb.from("locations").select("id, name, metadata").eq("id", id).maybeSingle();
   if (loadErr) throw new Error(loadErr.message || "Failed to load warehouse");
   if (!loc?.id) throw new Error("Warehouse location not found.");
-  const isFarmGroup = Boolean(farmGroupWarehouseDefForLocation(loc));
-  const isStoreroom = parseStoreroomIndexFromLocationName(loc.name) >= 1;
-  if (!isFarmGroup && !isStoreroom) {
-    throw new Error("Size can only be set on farm warehouses or carpentry storerooms.");
+  const { isPhysicalInventoryLocation: isPhysicalInventoryLocation2 } = await Promise.resolve().then(() => (init_physicalInventoryLocations(), physicalInventoryLocations_exports));
+  if (!isPhysicalInventoryLocation2(loc)) {
+    throw new Error("Size can only be set on physical inventory locations.");
   }
   const anyDim = [lengthM, widthM, heightM, length_m, width_m, height_m].some(
     (v) => String(v ?? "").trim() !== ""
@@ -41302,7 +42029,11 @@ async function setFarmWarehouseFootprint(sb, {
   if (anyDim && !parsed) {
     throw new Error("Warehouse size must be three positive numbers in metres (length \xD7 width \xD7 height).");
   }
-  const metadata = mergeWarehouseFootprintMetadata(loc.metadata, parsed);
+  const gross = warehouseFootprintCapacityM3(parsed);
+  const excludedRaw = excludedM3 ?? excludedArg;
+  const excluded_m3 = excludedRaw === void 0 ? void 0 : parseExcludedCapacityM3(excludedRaw, gross);
+  const footprint = parsed ? { ...parsed, ...excluded_m3 !== void 0 ? { excluded_m3 } : {} } : parsed;
+  const metadata = mergeWarehouseFootprintMetadata(loc.metadata, footprint);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const { error: updErr } = await sb.from("locations").update({ metadata, updated_at: now2 }).eq("id", id);
   if (updErr) throw new Error(updErr.message || "Failed to save warehouse size");
@@ -42389,7 +43120,6 @@ var init_farmWarehouseDelivery = __esm({
     init_ensureFarmWarehouseLocation();
     init_warehouseShowroomLocations();
     init_warehouseDeliveryBoxUnits();
-    init_carpentryWarehouses();
     init_farmBoardCatalogNumber();
     init_warehousePalletLocation();
     init_warehouseMaterialRolls();
@@ -45618,22 +46348,8 @@ function uomCountWord(uomDisplay) {
   return base || "Units";
 }
 function packagingLines(packaging, uomDisplay) {
-  const conf = normalizeStoreroomPackaging(packaging);
-  if (!packagingIsEnabled(conf)) return [];
-  const word = uomCountWord(uomDisplay);
-  if (conf.mode === "packet_unit") {
-    return [`1 Packet = ${conf.units_per_packet} ${word}`];
-  }
-  if (conf.mode === "box_unit") {
-    return [`1 Box = ${conf.units_per_box} ${word}`];
-  }
-  if (conf.mode === "box_packet_unit") {
-    return [
-      `1 Packet = ${conf.units_per_packet} ${word}`,
-      `1 Box = ${conf.packets_per_box} Packets`
-    ];
-  }
-  return [];
+  if (!packagingIsEnabled(packaging)) return [];
+  return packagingHierarchyLines(packaging, uomCountWord(uomDisplay)).slice(0, 3);
 }
 function buildStoreroomLabelPayload(input = {}) {
   const sku = exactStoreroomLabelSku(input.sku);
@@ -46446,6 +47162,321 @@ var init_warehouseSetPartialDelivery2 = __esm({
     init_warehouseReturnStock();
     init_warehouseDeliveryStock();
     init_warehouseLocationStockRecompute();
+  }
+});
+
+// server/lib/deliveryFollowUp.js
+var deliveryFollowUp_exports = {};
+__export(deliveryFollowUp_exports, {
+  FOLLOWUP_ACTIVITIES: () => FOLLOWUP_ACTIVITIES,
+  FOLLOWUP_CASES: () => FOLLOWUP_CASES,
+  FOLLOWUP_STATUSES: () => FOLLOWUP_STATUSES,
+  canAccessFollowUp: () => canAccessFollowUp,
+  ensureFollowUpCasesForReturnedDeliveryLines: () => ensureFollowUpCasesForReturnedDeliveryLines,
+  ensureFollowUpCasesForWarehouseReturns: () => ensureFollowUpCasesForWarehouseReturns,
+  listDeliveryFollowUp: () => listDeliveryFollowUp,
+  updateDeliveryFollowUp: () => updateDeliveryFollowUp
+});
+function canAccessFollowUp(user) {
+  if (!user) return false;
+  if (isHassanAwadUser(user)) return true;
+  return canManageCatalog(user);
+}
+function aliasFromUser(user) {
+  return String(
+    user?.user_metadata?.full_name || user?.full_name || user?.displayName || user?.name || (isHassanAwadUser(user) ? HASSAN_AWAD.displayName : "") || user?.email || ""
+  ).trim();
+}
+function normalizeStatus(raw) {
+  const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "_");
+  if (s === "in-progress" || s === "inprogress") return "in_progress";
+  if (FOLLOWUP_STATUSES.includes(s)) return s;
+  return "pending";
+}
+function caseIdForSource(source, sourceId) {
+  return `fu_${source}_${String(sourceId || "").trim()}`.slice(0, 120);
+}
+async function loadActivities(sb, caseId) {
+  const { data } = await sb.from(FOLLOWUP_ACTIVITIES).select("*").eq("case_id", caseId).order("created_at", { ascending: false }).limit(200);
+  return data || [];
+}
+async function appendActivity(sb, caseId, {
+  action,
+  status,
+  note,
+  user
+}) {
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const row = {
+    id: newUuid(),
+    case_id: caseId,
+    action: String(action || "note").trim(),
+    status: normalizeStatus(status),
+    note: String(note || "").trim() || null,
+    user_id: user?.id || user?.uid || null,
+    user_alias: aliasFromUser(user) || null,
+    user_email: user?.email || null,
+    created_at: now2
+  };
+  await sb.from(FOLLOWUP_ACTIVITIES).insert(row);
+  return row;
+}
+async function upsertCase(sb, payload) {
+  const id = payload.id;
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", id).maybeSingle();
+  if (existing?.id) {
+    const next = {
+      ...existing,
+      ...payload,
+      followup_status: existing.followup_status || "pending",
+      updated_at: now2
+    };
+    await sb.from(FOLLOWUP_CASES).update(next).eq("id", id);
+    return next;
+  }
+  const row = {
+    followup_status: "pending",
+    followup_notes: "",
+    created_at: now2,
+    updated_at: now2,
+    ...payload,
+    id
+  };
+  await sb.from(FOLLOWUP_CASES).insert(row);
+  return row;
+}
+async function ensureFollowUpCasesForReturnedDeliveryLines(sb, session, lines, user) {
+  const cards = [];
+  for (const line of lines || []) {
+    if (!deliveryEntryReturnedToSource(line)) continue;
+    const sourceId = String(line.id);
+    const id = caseIdForSource("delivery_line", sourceId);
+    const meta = line.metadata && typeof line.metadata === "object" ? line.metadata : {};
+    const sessMeta = session?.metadata && typeof session.metadata === "object" ? session.metadata : {};
+    const row = await upsertCase(sb, {
+      id,
+      source: "delivery_return",
+      source_id: sourceId,
+      session_id: session?.id || null,
+      delivery_number: session?.delivery_number || null,
+      driver_name: sessMeta.driver_name || session?.driver_name || null,
+      driver_alias: sessMeta.driver_alias || null,
+      driver_phone: sessMeta.driver_phone || sessMeta.customer_driver_phone || null,
+      customer_name: sessMeta.customer_name || sessMeta.quote_customer_name || null,
+      customer_phone: sessMeta.customer_phone || sessMeta.quote_customer_phone || null,
+      delivery_location: sessMeta.delivery_location || sessMeta.destination_label || session?.to_location_name || "Kitwe",
+      product_name: line.name || meta.quote_order_name || meta.assembly_name || meta.quote_product_name || null,
+      sku: meta.family_sku || meta.sku || line.sku || null,
+      quantity: Number(line.edited_quantity ?? line.quantity ?? 0) || 0,
+      uom: meta.uom || meta.uom_label || null,
+      return_reason: meta.return_reason || "Returned to factory from delivery receive",
+      original_delivered_at: session?.submitted_at || session?.created_at || null,
+      returned_at: meta.returned_to_source_at || meta.received_at || null,
+      recorded_by: meta.returned_to_source_by_email || user?.email || null
+    });
+    cards.push(row);
+  }
+  return cards;
+}
+async function ensureFollowUpCasesForWarehouseReturns(sb, returnOrders) {
+  const out = [];
+  for (const order of returnOrders || []) {
+    const sourceId = String(order.id);
+    const id = caseIdForSource("warehouse_return", sourceId);
+    const row = await upsertCase(sb, {
+      id,
+      source: "warehouse_return",
+      source_id: sourceId,
+      session_id: order.delivery_session_id || null,
+      delivery_number: order.return_number || order.delivery_number || null,
+      driver_name: order.driver_name || null,
+      driver_alias: null,
+      driver_phone: order.driver_phone || null,
+      customer_name: order.customer_name || null,
+      customer_phone: order.customer_phone || null,
+      delivery_location: "Kitwe return",
+      product_name: order.assembly_name || order.product_name || null,
+      sku: order.assembly_sku || order.sku || null,
+      quantity: Number(order.quantity) || 1,
+      uom: order.unit_label || "ea",
+      return_reason: order.reason || order.reason_group || null,
+      original_delivered_at: order.sale_date || null,
+      returned_at: order.created_at || null,
+      recorded_by: order.created_by_name || order.created_by_email || null
+    });
+    out.push(row);
+  }
+  return out;
+}
+async function hydrateCases(sb, cases) {
+  const out = [];
+  for (const row of cases || []) {
+    const activities = await loadActivities(sb, row.id);
+    out.push({
+      ...row,
+      followup_status: normalizeStatus(row.followup_status),
+      activities
+    });
+  }
+  return out;
+}
+function groupByDelivery(cases) {
+  const map = /* @__PURE__ */ new Map();
+  for (const row of cases || []) {
+    const key = String(row.delivery_number || row.session_id || row.id);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  const groups = [];
+  for (const [key, products] of map.entries()) {
+    const first = products[0];
+    const returnedAt = products.map((p) => Date.parse(p.returned_at || p.created_at || 0)).reduce((a, b) => Math.max(a, b), 0);
+    groups.push({
+      group_key: key,
+      delivery_number: first.delivery_number,
+      driver_name: first.driver_name,
+      driver_alias: first.driver_alias,
+      driver_phone: first.driver_phone,
+      customer_name: first.customer_name,
+      customer_phone: first.customer_phone,
+      delivery_location: first.delivery_location,
+      original_delivered_at: first.original_delivered_at,
+      returned_at: first.returned_at,
+      recorded_by: first.recorded_by,
+      products,
+      newest_ms: returnedAt
+    });
+  }
+  groups.sort((a, b) => b.newest_ms - a.newest_ms);
+  return groups;
+}
+function matchGroup(group, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const status = String(filters.status || "").trim().toLowerCase();
+  const start = filters.start_date ? Date.parse(`${filters.start_date}T00:00:00+02:00`) : null;
+  const end = filters.end_date ? Date.parse(`${filters.end_date}T23:59:59+02:00`) : null;
+  const products = group.products.filter((p) => {
+    if (status && status !== "all" && normalizeStatus(p.followup_status) !== normalizeStatus(status)) {
+      return false;
+    }
+    if (start != null && p.returned_at && Date.parse(p.returned_at) < start) return false;
+    if (end != null && p.returned_at && Date.parse(p.returned_at) > end) return false;
+    if (q) {
+      const hay = [
+        group.delivery_number,
+        group.driver_name,
+        group.driver_alias,
+        group.customer_name,
+        p.product_name,
+        p.sku,
+        p.return_reason
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (filters.delivery_number) {
+      if (!String(group.delivery_number || "").toLowerCase().includes(String(filters.delivery_number).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.driver) {
+      const d = String(filters.driver).toLowerCase();
+      if (!`${group.driver_name || ""} ${group.driver_alias || ""}`.toLowerCase().includes(d)) return false;
+    }
+    if (filters.customer) {
+      if (!String(group.customer_name || "").toLowerCase().includes(String(filters.customer).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.product_name) {
+      if (!String(p.product_name || "").toLowerCase().includes(String(filters.product_name).toLowerCase())) {
+        return false;
+      }
+    }
+    if (filters.sku) {
+      if (!String(p.sku || "").toLowerCase().includes(String(filters.sku).toLowerCase())) return false;
+    }
+    return true;
+  });
+  if (!products.length) return null;
+  return { ...group, products };
+}
+async function listDeliveryFollowUp(sb, filters = {}) {
+  const { data: existing } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
+  let cases = existing || [];
+  const { data: returnedLines } = await sb.from("warehouse_delivery_entries").select("*").eq("returned_to_source", true).limit(2e3);
+  const lines = returnedLines || [];
+  const sessionIds = [...new Set(lines.map((l) => String(l.session_id || "")).filter(Boolean))];
+  const sessionsById = /* @__PURE__ */ new Map();
+  for (const sid of sessionIds) {
+    const { data: session } = await sb.from("warehouse_delivery_sessions").select("*").eq("id", sid).maybeSingle();
+    if (session) sessionsById.set(sid, session);
+  }
+  const bySession = /* @__PURE__ */ new Map();
+  for (const line of lines) {
+    const sid = String(line.session_id || "");
+    if (!bySession.has(sid)) bySession.set(sid, []);
+    bySession.get(sid).push(line);
+  }
+  for (const [sid, sessLines] of bySession.entries()) {
+    await ensureFollowUpCasesForReturnedDeliveryLines(sb, sessionsById.get(sid) || { id: sid }, sessLines, null);
+  }
+  try {
+    const payload = await listWarehouseReturnOrders(sb, { hassanOnly: false, limit: 400 });
+    const orders = payload?.return_orders || payload?.repairs || [];
+    await ensureFollowUpCasesForWarehouseReturns(sb, orders);
+  } catch (err) {
+    console.warn("[follow-up] warehouse returns list failed:", err?.message || err);
+  }
+  const { data: refreshed } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
+  cases = refreshed || cases;
+  const hydrated = await hydrateCases(sb, cases);
+  let groups = groupByDelivery(hydrated).map((g) => matchGroup(g, filters)).filter(Boolean);
+  const allProducts = groups.flatMap((g) => g.products);
+  const summary = {
+    total_returned_deliveries: groups.length,
+    total_returned_qty: allProducts.reduce((n, p) => n + (Number(p.quantity) || 0), 0),
+    pending: allProducts.filter((p) => normalizeStatus(p.followup_status) === "pending").length,
+    in_progress: allProducts.filter((p) => normalizeStatus(p.followup_status) === "in_progress").length,
+    resolved: allProducts.filter((p) => normalizeStatus(p.followup_status) === "resolved").length
+  };
+  return { groups, summary };
+}
+async function updateDeliveryFollowUp(sb, body, user) {
+  const caseId = String(body.case_id || body.id || "").trim();
+  if (!caseId) throw new Error("case_id is required");
+  const { data: row } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
+  if (!row) throw new Error("Follow-up case not found.");
+  const nextStatus = body.followup_status != null ? normalizeStatus(body.followup_status) : normalizeStatus(row.followup_status);
+  const note = String(body.note || body.followup_notes || "").trim();
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const patch = {
+    followup_status: nextStatus,
+    updated_at: now2
+  };
+  if (note) patch.followup_notes = note;
+  await sb.from(FOLLOWUP_CASES).update(patch).eq("id", caseId);
+  const action = body.followup_status != null && nextStatus !== normalizeStatus(row.followup_status) ? "status" : "note";
+  await appendActivity(sb, caseId, {
+    action,
+    status: nextStatus,
+    note,
+    user
+  });
+  const { data: updated } = await sb.from(FOLLOWUP_CASES).select("*").eq("id", caseId).maybeSingle();
+  const activities = await loadActivities(sb, caseId);
+  return { case: { ...updated, activities } };
+}
+var FOLLOWUP_CASES, FOLLOWUP_ACTIVITIES, FOLLOWUP_STATUSES;
+var init_deliveryFollowUp = __esm({
+  "server/lib/deliveryFollowUp.js"() {
+    init_uuid();
+    init_accessControl();
+    init_warehouseDelivery();
+    init_warehouseReturnOrders();
+    FOLLOWUP_CASES = "delivery_followup_cases";
+    FOLLOWUP_ACTIVITIES = "delivery_followup_activities";
+    FOLLOWUP_STATUSES = Object.freeze(["pending", "in_progress", "resolved"]);
   }
 });
 
@@ -47879,7 +48910,7 @@ init_productionItemName();
 async function suggestUniqueProductionBaseName(isNameTaken, preset = "", isBaseTaken = null) {
   const p = String(preset || "").trim();
   const tryBases = [];
-  for (let i = 0; i < 80; i += 1) {
+  for (let i = 0; i < 40; i += 1) {
     tryBases.push(pickRandomProductionBaseName());
   }
   for (const base of tryBases) {
@@ -49905,18 +50936,36 @@ async function opCatalogFarmUpdateDimensions(body, user) {
   });
 }
 async function opCatalogFarmSetWarehouseFootprint(body, user) {
-  const grant = await assertCatalogScreenViewUser(user, "warehouse_farm_1");
-  if (!isCatalogLocationStockIncreaseAllowed(grant, "warehouse_farm_1", user?.email) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
+  const locationId = String(body.location_id || body.locationId || "").trim();
+  if (!locationId) {
+    const err = new Error("location_id is required.");
+    err.status = 400;
+    throw err;
+  }
+  const sb = getService2();
+  const { data: loc, error: locErr } = await sb.from("locations").select("id, name, metadata").eq("id", locationId).maybeSingle();
+  if (locErr) throw new Error(locErr.message || "Failed to load warehouse");
+  if (!loc?.id) throw new Error("Warehouse location not found.");
+  const { catalogScreenIdForPhysicalLocation: catalogScreenIdForPhysicalLocation2, isPhysicalInventoryLocation: isPhysicalInventoryLocation2 } = await Promise.resolve().then(() => (init_physicalInventoryLocations(), physicalInventoryLocations_exports));
+  if (!isPhysicalInventoryLocation2(loc)) {
+    const err = new Error("Size can only be set on physical inventory locations.");
+    err.status = 403;
+    throw err;
+  }
+  const screenId = catalogScreenIdForPhysicalLocation2(loc);
+  const grant = await assertCatalogScreenViewUser(user, screenId);
+  if (!isCatalogLocationStockIncreaseAllowed(grant, screenId, user?.email) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
     const err = new Error("Setting warehouse size is disabled for your account in User Access.");
     err.status = 403;
     throw err;
   }
   const { setFarmWarehouseFootprint: setFarmWarehouseFootprint2 } = await Promise.resolve().then(() => (init_farmWarehouseDelivery(), farmWarehouseDelivery_exports));
-  return setFarmWarehouseFootprint2(getService2(), {
-    locationId: body.location_id || body.locationId,
+  return setFarmWarehouseFootprint2(sb, {
+    locationId,
     lengthM: body.length_m ?? body.lengthM,
     widthM: body.width_m ?? body.widthM,
-    heightM: body.height_m ?? body.heightM
+    heightM: body.height_m ?? body.heightM,
+    excludedM3: body.excluded_m3 ?? body.excludedM3
   });
 }
 async function opCatalogFarmSetDeliveryRoutes(body, user) {
@@ -50294,11 +51343,13 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
   const canCorrect = isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
   let delta = Number(body.delta ?? body.quantity ?? 0);
-  if (body.boxes != null || body.packets != null || body.loose != null) {
+  if (body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level != null || body.variable_containers != null) {
     delta = unitsFromPackagingEntry2(pkg, {
       boxes: body.boxes,
       packets: body.packets,
-      loose: body.loose
+      loose: body.loose,
+      qty_by_level: body.qty_by_level,
+      variable_containers: body.variable_containers
     });
   }
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();

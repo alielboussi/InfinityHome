@@ -43,9 +43,15 @@ import {
 import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
 import {
   applyPackagingToStoreroomMetadata,
+  buildPhysicalOccupancyRecord,
+  mergeAssemblyMetadataPreservingStoreroomPackaging,
+  packagingFingerprint,
   openingBaseQuantityFromBody,
   packagingFromAssembly,
   packagingIsEnabled,
+  persistPackagingChangeOrThrow,
+  persistPackagingHistoryRecord,
+  takePendingPackagingHistory,
   unitsFromPackagingEntry,
 } from './storeroomPackaging.js';
 import { applyStoreroomInventoryPlan, stockKey } from './storeroomInventoryAtomic.js';
@@ -55,6 +61,59 @@ const INVENTORY = 'warehouse_assembly_inventory';
 
 function createAbsent(table, id, data) {
   return getCreateDocIfAbsent(defaultCreateDocIfAbsent)(table, id, data);
+}
+
+function commitPackagingMetadata(metadata, { assemblyId, sku, actor } = {}) {
+  const taken = takePendingPackagingHistory(metadata);
+  const historyRecord = taken.historyRecord
+    ? {
+      ...taken.historyRecord,
+      assembly_id: taken.historyRecord.assembly_id || String(assemblyId || ''),
+      sku: taken.historyRecord.sku || sku || '',
+      actor: taken.historyRecord.actor || actor || '',
+    }
+    : null;
+  return { metadata: taken.metadata, historyRecord };
+}
+
+async function persistHistoryOnly(sb, historyRecord) {
+  if (!historyRecord) return;
+  const hist = await persistPackagingHistoryRecord(sb, historyRecord);
+  if (!hist.ok) throw new Error(hist.error || 'Failed to save packaging history.');
+}
+
+async function persistCommittedPackaging(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+  await persistPackagingChangeOrThrow(sb, {
+    assemblyId,
+    metadata,
+    historyRecord,
+    updatedAt,
+  });
+}
+
+async function bumpStoreroomInventoryRevision(sb, assemblyId, { occupancy = undefined, pkg = null, unitDims = null, stockOpId = '' } = {}) {
+  const aid = String(assemblyId || '').trim();
+  if (!aid) return;
+  const { data: row, error } = await sb.from(ASSEMBLIES).select('metadata').eq('id', aid).maybeSingle();
+  if (error) throw new Error(error.message || 'Failed to read occupancy metadata');
+  const prev = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  const store = prev.storeroom && typeof prev.storeroom === 'object' ? { ...prev.storeroom } : {};
+  const nextRev = (Number(store.inventory_revision) || 0) + 1;
+  store.inventory_revision = nextRev;
+  if (occupancy) {
+    store.physical_occupancy = {
+      ...occupancy,
+      inventory_revision: nextRev,
+      stock_op_id: occupancy.stock_op_id || stockOpId,
+      packaging_fingerprint: occupancy.packaging_fingerprint || packagingFingerprint(pkg || store.packaging, unitDims),
+    };
+  }
+  const metadata = mergeAssemblyMetadataPreservingStoreroomPackaging(prev, { ...prev, storeroom: store });
+  const { error: updErr } = await sb.from(ASSEMBLIES).update({
+    metadata,
+    updated_at: new Date().toISOString(),
+  }).eq('id', aid);
+  if (updErr) throw new Error(updErr.message || 'Failed to update occupancy');
 }
 
 async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, excludeAssemblyIds, reservationOwner } = {}) {
@@ -575,7 +634,16 @@ export async function createStoreroomMaterial(sb, rawBody) {
           parentImageUrl: parentImageUrl || '',
           createOperationId: operationId,
           clientKey,
-        }), variant), variant.packaging);
+        }), variant), variant.packaging, {
+          sku: variant.family_sku || variant.sku,
+          actor: body.actor,
+          operation_id: operationId,
+          variation_id: variant.id,
+        });
+        const committedVariant = commitPackagingMetadata(metadata, {
+          sku: variant.family_sku,
+        });
+        await persistHistoryOnly(sb, committedVariant.historyRecord);
         let assemblyId = String(variant.id || '').trim();
         let sku = String(variant.family_sku || '').trim();
         if (assemblyId) {
@@ -721,7 +789,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
               dim_length: variant.dim_length ?? null,
               dim_width: variant.dim_width ?? null,
               dim_height: variant.dim_height ?? null,
-              metadata,
+              metadata: committedVariant.metadata,
               created_at: now,
               updated_at: now,
             };
@@ -927,7 +995,13 @@ export async function createStoreroomMaterial(sb, rawBody) {
       create_operation_id: operationId,
       client_key: STANDALONE_CREATE_CLIENT_KEY,
     } : {}),
-  }, body), body.packaging);
+  }, body), body.packaging, {
+    sku: familySku,
+    actor: body.actor,
+    operation_id: operationId,
+  });
+  const committedCreate = commitPackagingMetadata(metadata, { sku: familySku });
+  await persistHistoryOnly(sb, committedCreate.historyRecord);
 
   const insertRow = {
     name: materialName,
@@ -938,7 +1012,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
     dim_length: body.dim_length ?? null,
     dim_width: body.dim_width ?? null,
     dim_height: body.dim_height ?? null,
-    metadata,
+    metadata: committedCreate.metadata,
     created_at: now,
     updated_at: now,
   };
@@ -1081,11 +1155,21 @@ export async function updateStoreroomMaterial(sb, body = {}) {
   }
 
   if (body.packaging_only === true) {
-    const metadata = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging);
-    const { error } = await sb.from(ASSEMBLIES).update({
-      metadata, updated_at: new Date().toISOString(),
-    }).eq('id', aid);
-    if (error) throw new Error(error.message || 'Failed to update packaging');
+    const rawMeta = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging, {
+      assembly_id: aid,
+      sku: row.family_sku || body.family_sku,
+      actor: body.actor,
+      operation_id: body.packaging_op_id || body.stock_op_id,
+    });
+    const { metadata, historyRecord } = commitPackagingMetadata(rawMeta, {
+      assemblyId: aid,
+      sku: row.family_sku,
+    });
+    await persistCommittedPackaging(sb, {
+      assemblyId: aid,
+      metadata,
+      historyRecord,
+    });
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
 
@@ -1138,11 +1222,25 @@ export async function updateStoreroomMaterial(sb, body = {}) {
     const metadataWithPack = applyPackagingToStoreroomMetadata(
       metadata,
       String(target.id) === aid && body.packaging != null ? body.packaging : undefined,
+      {
+        assembly_id: String(target.id),
+        sku: newSku,
+        actor: body.actor,
+        operation_id: body.packaging_op_id || body.stock_op_id,
+      },
     );
+    const committed = commitPackagingMetadata(metadataWithPack, {
+      assemblyId: String(target.id),
+      sku: newSku,
+    });
+    if (committed.historyRecord) {
+      const hist = await persistPackagingHistoryRecord(sb, committed.historyRecord);
+      if (!hist.ok) throw new Error(hist.error || 'Failed to save packaging history.');
+    }
     const { error: updErr } = await sb.from(ASSEMBLIES).update({
       name: materialName,
       family_sku: newSku,
-      metadata: metadataWithPack,
+      metadata: committed.metadata,
       updated_at: now,
     }).eq('id', String(target.id));
     if (updErr) throw new Error(updErr.message || 'Failed to update material');
@@ -1240,11 +1338,13 @@ export async function setStoreroomMaterialStockQty(sb, {
     };
   }
   const invRow = result?.inventory?.[0];
+  const nextQty = Number(invRow?.quantity) ?? qty;
+  await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,
     location_id: locId,
-    quantity: Number(invRow?.quantity) ?? qty,
+    quantity: nextQty,
     previous: Number(invRow?.previous) || 0,
   };
 }
@@ -1288,11 +1388,14 @@ export async function receiveStoreroomMaterial(sb, body) {
   const pkg = body.packaging != null ? body.packaging : asm?.metadata?.storeroom?.packaging;
   const delta = packagingIsEnabled(pkg)
     && String(body.quantity_entry || body.entry_mode || '') !== 'direct'
-    && (body.boxes != null || body.packets != null || body.loose != null)
+    && (body.boxes != null || body.packets != null || body.loose != null
+      || body.qty_by_level != null || body.variable_containers != null)
     ? unitsFromPackagingEntry(pkg, {
       boxes: body.boxes,
       packets: body.packets,
       loose: body.loose ?? 0,
+      qty_by_level: body.qty_by_level,
+      variable_containers: body.variable_containers,
     })
     : Math.max(0, Number(body.quantity) || 0);
   if (!aid) throw new Error('assembly_id required');
@@ -1326,7 +1429,18 @@ export async function receiveStoreroomMaterial(sb, body) {
           delta,
           expected: body.expected_quantity,
         }],
-        extra: { received: delta, previous: prev },
+        extra: {
+          received: delta,
+          previous: prev,
+          packaging_receipt: {
+            boxes: body.boxes ?? null,
+            packets: body.packets ?? null,
+            loose: body.loose ?? null,
+            qty_by_level: body.qty_by_level || null,
+            variable_containers: body.variable_containers || null,
+            packaging: pkg || null,
+          },
+        },
       };
     },
   });
@@ -1341,6 +1455,26 @@ export async function receiveStoreroomMaterial(sb, body) {
     };
   }
   const invRow = result?.inventory?.[0];
+  const extra = result?.extra || {};
+  const receipt = extra.packaging_receipt;
+  const mixed = receipt && (
+    receipt.boxes != null
+    || receipt.packets != null
+    || receipt.loose != null
+    || receipt.qty_by_level
+    || receipt.variable_containers
+  );
+  const prevQty = Number(extra.previous) || 0;
+  const nextQty = Number(invRow?.quantity) || 0;
+  if (mixed && prevQty === 0 && nextQty > 0 && !result?.duplicate) {
+    await bumpStoreroomInventoryRevision(sb, aid, {
+      occupancy: buildPhysicalOccupancyRecord(receipt, nextQty, { stock_op_id: op }),
+      pkg: pkg || receipt.packaging,
+      stockOpId: op,
+    });
+  } else if (!result?.duplicate) {
+    await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
+  }
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,

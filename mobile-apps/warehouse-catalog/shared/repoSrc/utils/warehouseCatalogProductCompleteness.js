@@ -76,12 +76,38 @@ export function isUncategorizedWarehouseProduct(assembly, categories) {
   return !known;
 }
 
-/** Production “Add stock” — finished units only, no carton/packet BOM. */
+/**
+ * Carton/packet checklist is Floor 1 warehouse send only.
+ * Quote jobs, repairs, and farm send finished units even if the catalog row has packets.
+ */
+export function deliveryGroupSkipsFloor1PacketBom(group) {
+  if (!group || typeof group !== 'object') return false;
+  if (String(group.quote_id || group.quoteId || '').trim()) return true;
+  if (String(group.production_job_id || group.productionJobId || '').trim()) return true;
+  if (String(group.partial_quote_hold_id || group.partialQuoteHoldId || '').trim()) return true;
+  if (String(group.return_order_id || group.returnOrderId || '').trim()) return true;
+  return false;
+}
+
+export function deliverySessionSkipsFloor1PacketBom({
+  documentKind,
+  isFarmDelivery,
+  returnOrderId,
+} = {}) {
+  if (isFarmDelivery) return true;
+  const dk = String(documentKind || '').trim().toLowerCase();
+  if (dk === 'order_delivery' || dk === 'showroom_delivery' || dk === 'repair_delivery') return true;
+  if (String(returnOrderId || '').trim()) return true;
+  return false;
+}
+
+/** Quote customer-order Floor 1 holding SKU (synthetic packet #1 is not a carton BOM). */
 export function isCustomerOrderTempFloor1Assembly(assembly) {
   const m = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
   return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
 }
 
+/** Production “Add stock” — finished units only, no carton/packet BOM. */
 export function isFinishedProductWithoutPacketBom(assembly, pktList) {
   if (!assembly || isSetAssembly(assembly)) return false;
   if (isStoreroomMaterialAssembly(assembly)) return false;

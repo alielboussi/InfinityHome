@@ -101,17 +101,39 @@ export function isTuFinishedMultiUnitLabelSku(sku) {
 }
 
 /** Extra keys so TU20… packet matches 20… scan body and vice versa. */
+export function compactWarehouseSkuAlphanumeric(value) {
+  return normalizeWarehouseSku(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 export function expandWarehouseSkuMatchKeys(sku) {
   const keys = new Set();
   const key = normalizeWarehouseSkuKey(sku);
   if (!key) return keys;
   keys.add(key);
+  const compact = compactWarehouseSkuAlphanumeric(sku);
+  if (compact) keys.add(compact);
   if (key.startsWith('tu') && key.length > 2) {
     keys.add(key.slice(2));
   } else if (/^\d{2}[a-z0-9]/.test(key)) {
     keys.add(`tu${key}`);
   }
   return keys;
+}
+
+/** Code 128 / typed SKU match: ignore spaces and allow the stored family SKU inside the scan. */
+export function warehouseSkuScanMatchesStored(scan, stored) {
+  const a = compactWarehouseSkuAlphanumeric(scan);
+  const b = compactWarehouseSkuAlphanumeric(stored);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 10 && b.includes(a)) return true;
+  if (b.length >= 10 && a.includes(b)) return true;
+  const scanKeys = expandWarehouseSkuMatchKeys(scan);
+  const storedKeys = expandWarehouseSkuMatchKeys(stored);
+  for (const k of scanKeys) {
+    if (k && storedKeys.has(k)) return true;
+  }
+  return false;
 }
 
 /**
@@ -218,4 +240,70 @@ export function resolvePacketFromScan(scan, packets) {
     }
   }
   return null;
+}
+
+function addWarehouseScanSkuKeys(keys, sku) {
+  const s = sanitizeWarehouseScannerInput(sku);
+  if (!s) return;
+  keys.add(s.toLowerCase());
+  expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehouseCatalogSearchQuery(s)).forEach((k) => keys.add(k));
+}
+
+function skuFromProductPhotoQr(raw) {
+  const trimmed = String(raw || '').trim();
+  const m = trimmed.match(/[?&]sku=([^&\s#]+)/i);
+  if (!m) return '';
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return String(m[1] || '').trim();
+  }
+}
+
+/** Keys to match a warehouse / storeroom barcode or QR against catalog SKUs. */
+export function collectWarehouseScanMatchKeys(raw) {
+  const keys = new Set();
+  addWarehouseScanSkuKeys(keys, raw);
+  const photoSku = skuFromProductPhotoQr(raw);
+  if (photoSku) addWarehouseScanSkuKeys(keys, photoSku);
+  return keys;
+}
+
+export function warehouseCatalogRowScanKeys(row) {
+  const keys = new Set();
+  addWarehouseScanSkuKeys(keys, row?.family_sku);
+  addWarehouseScanSkuKeys(keys, row?.sku);
+  (row?.packet_skus || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  (row?.sku_aliases || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  return keys;
+}
+
+export function matchWarehouseCatalogRowByScan(rows, raw) {
+  const scanKeys = [...collectWarehouseScanMatchKeys(raw)].filter((k) => k && k.length >= 3);
+  if (!scanKeys.length) return null;
+  const q = sanitizeWarehouseScannerInput(raw).toLowerCase();
+  let nameHit = null;
+  let containsHit = null;
+  for (const row of rows || []) {
+    const stored = warehouseCatalogRowScanKeys(row);
+    for (const k of scanKeys) {
+      if (stored.has(k)) return row;
+    }
+    if (!containsHit) {
+      const storedList = [...stored].filter((s) => s && s.length >= 6);
+      outer: for (const k of scanKeys) {
+        for (const s of storedList) {
+          if (k.includes(s) || (k.length >= 6 && s.includes(k))) {
+            containsHit = row;
+            break outer;
+          }
+        }
+      }
+    }
+    const name = String(row?.name || row?.raw_name || '').toLowerCase();
+    if (!nameHit && q.length >= 2 && name.includes(q)) nameHit = row;
+  }
+  return containsHit || nameHit;
 }

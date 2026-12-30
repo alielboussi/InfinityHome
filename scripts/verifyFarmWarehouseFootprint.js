@@ -15,7 +15,7 @@ assert.strictEqual(warehouseUtilizationPercent(75, 150), 50);
 assert.strictEqual(parseWarehouseFootprintMeters('0', '5', '3'), null);
 
 const loc = { metadata: { warehouse_footprint: { length_m: 2, width_m: 4, height_m: 1 } } };
-assert.deepStrictEqual(readWarehouseFootprintM(loc), { lengthM: '2', widthM: '4', heightM: '1' });
+assert.deepStrictEqual(readWarehouseFootprintM(loc), { lengthM: '2', widthM: '4', heightM: '1', excludedM3: '' });
 
 const merged = mergeWarehouseFootprintMetadata({ a: 1 }, fp);
 assert.deepStrictEqual(merged.warehouse_footprint, fp);

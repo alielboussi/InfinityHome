@@ -9,7 +9,7 @@ import { COMPANY_NAME } from './warehouseProductionLabelLayout.js';
 import { dejavuSansFontPath } from './dejavuSansFontPath.js';
 import { buildProductPhotoQrUrl, resolveProductImageUrlForSku } from './productPhotoBySku.js';
 import { packMonoBitmapToGfaHex, decodeGfaHexToPixels, buildGfaZplField } from './zebraGraphicGfa.js';
-import { normalizeStoreroomPackaging, packagingIsEnabled } from '../../src/utils/storeroomPackaging.js';
+import { packagingHierarchyLines, packagingIsEnabled } from '../../src/utils/storeroomPackaging.js';
 import { labelFromMaterialUomCode } from '../../src/constants/carpentryUom.js';
 import {
   STOREROOM_LABEL_KIND,
@@ -117,22 +117,8 @@ function uomCountWord(uomDisplay) {
 }
 
 function packagingLines(packaging, uomDisplay) {
-  const conf = normalizeStoreroomPackaging(packaging);
-  if (!packagingIsEnabled(conf)) return [];
-  const word = uomCountWord(uomDisplay);
-  if (conf.mode === 'packet_unit') {
-    return [`1 Packet = ${conf.units_per_packet} ${word}`];
-  }
-  if (conf.mode === 'box_unit') {
-    return [`1 Box = ${conf.units_per_box} ${word}`];
-  }
-  if (conf.mode === 'box_packet_unit') {
-    return [
-      `1 Packet = ${conf.units_per_packet} ${word}`,
-      `1 Box = ${conf.packets_per_box} Packets`,
-    ];
-  }
-  return [];
+  if (!packagingIsEnabled(packaging)) return [];
+  return packagingHierarchyLines(packaging, uomCountWord(uomDisplay)).slice(0, 3);
 }
 
 export function buildStoreroomLabelPayload(input = {}) {

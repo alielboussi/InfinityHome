@@ -76,6 +76,8 @@ export function firebasePublicUrlForObject(bucketFolder, objectPath, bucketName)
 export function rewriteLegacyStorageUrl(rawUrl, options = {}) {
   const raw = String(rawUrl || '').trim();
   if (!raw) return raw;
+  if (/^(data:|blob:)/i.test(raw)) return raw;
+  if (/^(\.\/|\.\.\/)/.test(raw)) return raw;
   if (/firebasestorage\.googleapis\.com/i.test(raw)) return raw;
   if (/\.firebasestorage\.app/i.test(raw) && /\/o\//i.test(raw)) return raw;
 

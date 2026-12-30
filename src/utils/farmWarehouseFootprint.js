@@ -43,6 +43,7 @@ export function readWarehouseFootprintM(location) {
     lengthM: fmt(fp.length_m ?? fp.lengthM ?? fp.length),
     widthM: fmt(fp.width_m ?? fp.widthM ?? fp.width),
     heightM: fmt(fp.height_m ?? fp.heightM ?? fp.height),
+    excludedM3: fmt(fp.excluded_m3 ?? fp.excludedM3 ?? fp.unusable_m3),
   };
 }
 
@@ -52,6 +53,18 @@ export function parseWarehouseFootprintMeters(lengthM, widthM, heightM) {
   const height_m = parsePositiveM(heightM);
   if (length_m == null || width_m == null || height_m == null) return null;
   return { length_m, width_m, height_m };
+}
+
+export function parseExcludedCapacityM3(raw, grossM3) {
+  if (raw == null || raw === '') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error('Excluded space must be zero or a positive number of cubic metres.');
+  }
+  if (grossM3 != null && Number.isFinite(grossM3) && n > grossM3) {
+    throw new Error('Excluded space cannot exceed total warehouse capacity.');
+  }
+  return n;
 }
 
 export function warehouseFootprintCapacityM3(footprint) {
@@ -66,6 +79,9 @@ export function warehouseFootprintCapacityM3(footprint) {
 
 export function mergeWarehouseFootprintMetadata(existingMeta, footprintMeters) {
   const base = coerceLocationMetadata(existingMeta);
+  const prev = (base[WAREHOUSE_FOOTPRINT_META_KEY] && typeof base[WAREHOUSE_FOOTPRINT_META_KEY] === 'object')
+    ? base[WAREHOUSE_FOOTPRINT_META_KEY]
+    : {};
   if (!footprintMeters) {
     const next = { ...base };
     delete next[WAREHOUSE_FOOTPRINT_META_KEY];
@@ -73,7 +89,7 @@ export function mergeWarehouseFootprintMetadata(existingMeta, footprintMeters) {
   }
   return {
     ...base,
-    [WAREHOUSE_FOOTPRINT_META_KEY]: footprintMeters,
+    [WAREHOUSE_FOOTPRINT_META_KEY]: { ...prev, ...footprintMeters },
   };
 }
 

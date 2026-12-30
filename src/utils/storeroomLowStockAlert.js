@@ -69,7 +69,13 @@ async function patchStoreroomAlertFlag(sb, assembly, alerted) {
     delete storeroom.low_stock_alerted_at;
   }
   const { error } = await sb.from(ASSEMBLIES).update({
-    metadata: { ...prev, storeroom },
+    metadata: {
+      ...prev,
+      storeroom: {
+        ...(prev.storeroom && typeof prev.storeroom === 'object' ? prev.storeroom : {}),
+        ...storeroom,
+      },
+    },
     updated_at: new Date().toISOString(),
   }).eq('id', String(assembly.id));
   if (error) throw new Error(error.message || 'Failed to update low-stock flag');

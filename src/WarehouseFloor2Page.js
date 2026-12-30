@@ -8,6 +8,7 @@ import { deleteWarehouseAssembly, duplicateWarehouseCatalogAssembly } from './se
 import WarehouseAssemblyInlineSpecs from './components/WarehouseAssemblyInlineSpecs';
 import { mergeWarehouseFloor2WipImageMetadata } from './utils/warehouseFloor2WipImage';
 import { overlaySkuFamilyIdentity } from './utils/warehouseSkuFamilyIdentity';
+import { mergeAssemblyMetadataPreservingStoreroomPackaging } from './utils/storeroomPackaging';
 import {
   dimensionQtyLinesForVariants,
   groupStockRowsByProductSku,
@@ -340,7 +341,10 @@ export default function WarehouseFloor2Page({
     try {
       const patch = hasSetName
         ? {
-          metadata: { ...(asm.metadata || {}), floor2_set_name: trimmed },
+          metadata: mergeAssemblyMetadataPreservingStoreroomPackaging(
+            asm.metadata,
+            { ...(asm.metadata || {}), floor2_set_name: trimmed },
+          ),
           updated_at: now,
         }
         : { name: trimmed, updated_at: now };

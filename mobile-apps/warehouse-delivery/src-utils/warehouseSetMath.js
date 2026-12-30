@@ -21,13 +21,29 @@ export function isWarehouseSetAssembly(assembly) {
   return isSetAssembly(assembly);
 }
 
-/** Factory warehouse catalog — buildable sets from component finished stock at Warehouse. */
-export function computeWarehouseFactorySetBuildableQty(setAssemblyId, setItems, resolveComponentQty) {
+/** Buildable sets from component stock at a recipe location. */
+export function computeWarehouseSetBuildableQty(
+  setAssemblyId,
+  setItems,
+  resolveComponentQty,
+  locationId = WAREHOUSE_FACTORY_LOCATION_ID,
+) {
+  const loc = String(locationId || '').trim() || WAREHOUSE_FACTORY_LOCATION_ID;
   const lines = expandWarehouseSetItemsRows(setItems || []).filter(
     (row) => String(row.set_assembly_id) === String(setAssemblyId)
-      && String(row.location_id) === String(WAREHOUSE_FACTORY_LOCATION_ID),
+      && String(row.location_id) === loc,
   );
   return assemblableSetUnits(lines, resolveComponentQty);
+}
+
+/** Factory warehouse catalog — buildable sets from component finished stock at Warehouse. */
+export function computeWarehouseFactorySetBuildableQty(setAssemblyId, setItems, resolveComponentQty) {
+  return computeWarehouseSetBuildableQty(
+    setAssemblyId,
+    setItems,
+    resolveComponentQty,
+    WAREHOUSE_FACTORY_LOCATION_ID,
+  );
 }
 
 /** Portal / catalog card: `1 Set` vs `4 Sets`. */

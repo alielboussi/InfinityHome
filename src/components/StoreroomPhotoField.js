@@ -11,6 +11,7 @@ export default function StoreroomPhotoField({
   const inputRef = useRef(null);
   const [dragOn, setDragOn] = useState(false);
   const [enlarge, setEnlarge] = useState(false);
+  const [zoom, setZoom] = useState(1);
 
   const takeFile = async (file) => {
     if (!file || disabled) return;
@@ -77,10 +78,21 @@ export default function StoreroomPhotoField({
         <div
           className="storeroom-lightbox"
           role="dialog"
-          onClick={() => setEnlarge(false)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setEnlarge(false); }}
+          tabIndex={-1}
+          onClick={() => { setEnlarge(false); setZoom(1); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') { setEnlarge(false); setZoom(1); } }}
         >
-          <img src={previewUrl} alt="" />
+          <div className="storeroom-lightbox__tools" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="kitwe-btn-secondary" onClick={() => setZoom((z) => Math.min(4, z + 0.25))}>Zoom in</button>
+            <button type="button" className="kitwe-btn-secondary" onClick={() => setZoom((z) => Math.max(1, z - 0.25))}>Zoom out</button>
+            <button type="button" className="kitwe-btn-secondary" onClick={() => { setEnlarge(false); setZoom(1); }}>Close</button>
+          </div>
+          <img
+            src={previewUrl}
+            alt=""
+            style={{ transform: `scale(${zoom})`, transformOrigin: 'center center', background: '#ffffff' }}
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       ) : null}
     </div>

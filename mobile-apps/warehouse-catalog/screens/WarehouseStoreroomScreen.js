@@ -26,9 +26,12 @@ import {
   breakdownFromBaseUnits,
   formatStoreroomPackagingSummary,
   packagingFromAssembly,
+  packagingHierarchyLines,
   packagingIsEnabled,
+  packagingTypeLabel,
   unitsFromPackagingEntry,
 } from '../shared/storeroomPackaging';
+import { estimatedOccupiedVolumeFromBaseQty, formatVolumeM3 } from '../shared/storeroomVolume';
 import {
   clearPendingStockOp,
   fingerprintStockOpPayload,
@@ -115,6 +118,7 @@ const STOCK_I18N = {
     correct: 'Correct stock',
     reason: 'Correction reason',
     addUnits: 'Add units',
+    occupied: 'Occupied space',
   },
   ar: {
     boxes: 'كراتين كاملة',
@@ -129,6 +133,7 @@ const STOCK_I18N = {
     correct: 'تصحيح المخزون',
     reason: 'سبب التصحيح',
     addUnits: 'إضافة وحدات',
+    occupied: 'المساحة المشغولة',
   },
 };
 
@@ -234,6 +239,8 @@ export default function WarehouseStoreroomScreen() {
   const [receiveBoxesById, setReceiveBoxesById] = useState({});
   const [receivePacketsById, setReceivePacketsById] = useState({});
   const [receiveLooseById, setReceiveLooseById] = useState({});
+  const [receiveLevelQtyById, setReceiveLevelQtyById] = useState({});
+  const [receiveVariableById, setReceiveVariableById] = useState({});
   const [correctQtyById, setCorrectQtyById] = useState({});
   const [correctReasonById, setCorrectReasonById] = useState({});
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
@@ -554,6 +561,9 @@ export default function WarehouseStoreroomScreen() {
         payload.boxes = boxes || 0;
         payload.packets = packets || 0;
         payload.loose = loose || 0;
+        payload.qty_by_level = receiveLevelQtyById[locKey] || undefined;
+        const variable = (receiveVariableById[locKey] || []).filter((row) => Number(row.base_qty) > 0);
+        if (variable.length) payload.variable_containers = variable;
         try {
           units = unitsFromPackagingEntry(pkg, payload);
         } catch (err) {
@@ -985,6 +995,20 @@ export default function WarehouseStoreroomScreen() {
                             <Text style={styles.routeHint}>
                               {`${br.boxes} boxes · ${br.packets} packets · ${br.loose} loose · ${br.total} units`}
                             </Text>
+                            {(() => {
+                              const vol = estimatedOccupiedVolumeFromBaseQty(pkg, br.total, {
+                                length: row.dim_length,
+                                width: row.dim_width,
+                                height: row.dim_height,
+                                dim_unit: row.dim_unit || 'cm',
+                              });
+                              return (
+                                <Text style={styles.routeHint}>
+                                  Occupied space: {vol.complete ? `${formatVolumeM3(vol.occupiedM3)} m³` : 'estimate incomplete'}
+                                  {vol.estimated ? ' (estimate)' : ''}
+                                </Text>
+                              );
+                            })()}
                           </>
                         );
                       })()}
@@ -1010,10 +1034,36 @@ export default function WarehouseStoreroomScreen() {
                           <View style={{ gap: 8, marginTop: 8 }}>
                             {(() => {
                               const pkg = packagingFromAssembly(row);
-                              if (!packagingIsEnabled(pkg) || pkg.mode === 'unit') return null;
+                              if (!packagingIsEnabled(pkg) || (pkg.mode === 'unit' && !(pkg.levels || []).length)) return null;
+                              const levels = pkg.levels || [];
+                              if (levels.length) {
+                                return (
+                              <>
+                                {packagingHierarchyLines(pkg).map((line) => (
+                                  <Text key={line} style={styles.routeHint}>{line}</Text>
+                                ))}
+                                {levels.map((lvl, index) => (
+                                  <TextInput
+                                    key={lvl.id}
+                                    style={[styles.searchInput, { minHeight: 40 }]}
+                                    keyboardType="number-pad"
+                                    placeholder={`${packagingTypeLabel(lvl.type, lvl.custom_name)}${index === 0 ? '' : ' additional'}`}
+                                    placeholderTextColor={theme.textMuted}
+                                    value={(receiveLevelQtyById[locKey] || {})[lvl.id] || ''}
+                                    onChangeText={(v) => setReceiveLevelQtyById((prev) => ({
+                                      ...prev,
+                                      [locKey]: { ...(prev[locKey] || {}), [lvl.id]: v },
+                                    }))}
+                                  />
+                                ))}
+                              </>
+                                );
+                              }
+                              const showOuter = pkg.mode === 'box_unit' || pkg.mode === 'box_packet_unit';
+                              const showInner = pkg.mode === 'packet_unit' || pkg.mode === 'box_packet_unit';
                               return (
                               <>
-                                {pkg.mode === 'box_unit' || pkg.mode === 'box_packet_unit' ? (
+                                {showOuter ? (
                                 <TextInput
                                   style={[styles.searchInput, { minHeight: 40 }]}
                                   keyboardType="number-pad"
@@ -1023,7 +1073,7 @@ export default function WarehouseStoreroomScreen() {
                                   onChangeText={(v) => setReceiveBoxesById((prev) => ({ ...prev, [locKey]: v }))}
                                 />
                                 ) : null}
-                                {pkg.mode === 'packet_unit' || pkg.mode === 'box_packet_unit' ? (
+                                {showInner ? (
                                 <TextInput
                                   style={[styles.searchInput, { minHeight: 40 }]}
                                   keyboardType="number-pad"

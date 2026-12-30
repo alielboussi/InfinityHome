@@ -102,7 +102,14 @@ export default function WarehouseAssemblyThumbnail({
       <div
         ref={wrapRef}
         className={`warehouse-assembly-thumb-wrap${displayUrl ? ' has-image' : ''}`}
-        style={thumbSize ? { '--warehouse-assembly-thumb-size': thumbSize } : undefined}
+        style={thumbSize
+          ? {
+            '--warehouse-assembly-thumb-size': thumbSize,
+            width: thumbSize,
+            minWidth: thumbSize,
+            maxWidth: thumbSize,
+          }
+          : undefined}
         onMouseEnter={displayUrl ? showZoom : undefined}
         onMouseLeave={displayUrl ? hideZoom : undefined}
         onFocus={displayUrl ? showZoom : undefined}
@@ -121,6 +128,18 @@ export default function WarehouseAssemblyThumbnail({
               src={displayUrl}
               alt=""
               className="warehouse-assembly-thumb__img"
+              style={{
+                width: '100%',
+                height: '100%',
+                maxWidth: '100%',
+                maxHeight: '100%',
+                objectFit: 'contain',
+                objectPosition: 'center',
+                padding: 0,
+                margin: 0,
+                background: '#ffffff',
+                display: 'block',
+              }}
             />
           ) : (
           <span className="warehouse-assembly-thumb__placeholder">
