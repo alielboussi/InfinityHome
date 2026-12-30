@@ -3999,6 +3999,9 @@ export async function deliverStoreroomLowStockMessage(body) {
 }
 
 async function handleWhatsAppStoreroomLowStock(body) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    return { ok: false, skipped: true, reason: 'emulator' };
+  }
   const rawMessage = String(body?.message || '').trim();
   if (!rawMessage) {
     const err = new Error('Missing message');

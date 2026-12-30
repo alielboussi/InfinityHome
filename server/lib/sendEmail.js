@@ -40,6 +40,11 @@ export async function sendEmail({
   pdfBuffer,
   pdfFilename,
 } = {}) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    const err = new Error('TEST ENVIRONMENT — SMTP is disabled.');
+    err.status = 503;
+    throw err;
+  }
   const cfg = getSmtpConfig();
   if (!cfg) {
     const err = new Error('SMTP not configured (SMTP_HOST, SMTP_USER, SMTP_PASS)');

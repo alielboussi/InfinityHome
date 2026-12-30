@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom'; 
 import App from './App';
+import EnvironmentBanner from './components/EnvironmentBanner';
 import QueryProvider from './query/QueryProvider'; 
 import { isPublicAppRoute } from './accessControl';
 import 'font-awesome/css/font-awesome.min.css';
@@ -121,6 +122,7 @@ installNumberInputWheelGuard();
 root.render(
   <BrowserRouter>
     <QueryProvider>
+      <EnvironmentBanner />
       <App />
     </QueryProvider>
   </BrowserRouter>

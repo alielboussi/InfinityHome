@@ -12,6 +12,9 @@ const ASSEMBLIES = 'warehouse_assemblies';
 const INVENTORY = 'warehouse_assembly_inventory';
 
 async function postStoreroomLowStockWhatsApp(message) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    return { ok: false, skipped: true, reason: 'emulator' };
+  }
   const path = '/api/notify?action=whatsapp-storeroom-low-stock';
   let url = apiUrl(path);
   if (typeof window === 'undefined' && url.startsWith('/')) {

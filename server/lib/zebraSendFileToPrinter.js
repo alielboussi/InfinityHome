@@ -16,6 +16,9 @@ function zebraPrintConfig() {
  * Print via Zebra Data Services (printer must use Weblink to Savanna — see docs).
  */
 export async function sendZplToZebraPrinter({ zpl, serialNumbers } = {}) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    throw new Error('TEST ENVIRONMENT — printing is disabled.');
+  }
   const cfg = zebraPrintConfig();
   if (!cfg) {
     throw new Error('Zebra cloud print is not configured (ZEBRA_PRINT_API_KEY, ZEBRA_PRINT_TENANT, ZEBRA_PRINTER_SERIAL).');

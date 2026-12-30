@@ -31,6 +31,9 @@ export async function resolveAppUserFromSession() {
   if (!accessToken) {
     return { ok: false, error: 'No Google session found.' };
   }
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    return local;
+  }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;

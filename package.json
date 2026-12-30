@@ -35,6 +35,9 @@
   },
   "scripts": {
     "start": "react-scripts start",
+    "start:emulator": "node scripts/startLocalEmulator.js",
+    "test:emulator-adapters": "node --import ./scripts/registerEsmJsOnly.mjs scripts/verifyStoreroomEmulatorAdapters.mjs",
+    "test:product-group-save": "node --import ./scripts/registerEsmJsHook.mjs scripts/verifyWarehouseProductGroupSaveIntegrity.js",
     "build": "react-scripts build",
     "prebuild": "node scripts/checkEnv.js",
     "postinstall": "node scripts/silenceHtml5QrcodeSourceMaps.js && node scripts/patchWebpackDevServerMiddleware.js && node scripts/bundleWarehouseMobileApi.js",

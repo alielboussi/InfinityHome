@@ -87,5 +87,10 @@ label-worker/installer/dist-installer/
 
 .vercel
 
+firestore-debug.log
+firebase-debug.log
+storage-debug.log
+pubsub-debug.log
+
 # Written per `npm run eas:build:android` — eas-cli reads git-root .easignore only.
 /.easignore

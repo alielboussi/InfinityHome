@@ -4,6 +4,12 @@ const fs = require('fs');
 const path = require('path');
 
 const VERCEL_ENV = String(process.env.VERCEL_ENV || '').trim().toLowerCase();
+if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+  if (VERCEL_ENV === 'production' || String(process.env.VERCEL || '') === '1') {
+    console.error('[env:fail] REACT_APP_FIREBASE_EMULATOR is not allowed in production/Vercel builds.');
+    process.exit(1);
+  }
+}
 
 function firstEnv(...keys) {
   for (const key of keys) {

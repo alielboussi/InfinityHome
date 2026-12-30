@@ -16,6 +16,10 @@ export function useAuthProfileMobileGrant() {
           if (alive) setLoading(false);
           return;
         }
+        if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+          if (alive) setLoading(false);
+          return;
+        }
         const response = await fetch(apiUrl('/api/auth-profile'), {
           method: 'GET',
           headers: withApiHeaders({ Authorization: `Bearer ${token}` }),

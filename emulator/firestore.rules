@@ -1,0 +1,57 @@
+rules_version = '2';
+// LOCAL EMULATOR ONLY — not for firebase deploy.
+// Catch-all must not match protected storeroom collections (any true allow wins).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function packagingMap(data) {
+      return data.get('metadata', {}).get('storeroom', {}).get('packaging', {});
+    }
+
+    function packagingVersion(data) {
+      return packagingMap(data).get('version', 0);
+    }
+
+    // Do not compare nested packaging maps (lists cause rules evaluation errors).
+    // Require that v2 packaging remain present (version >= 2). Exact level
+    // payloads are enforced in API merge helpers, not in rules.
+    function packagingPreserved() {
+      return packagingVersion(resource.data) < 2
+        || packagingVersion(request.resource.data) >= 2;
+    }
+
+    function otherAppCollection(col) {
+      return col != 'warehouse_assemblies'
+        && col != 'warehouse_assembly_inventory'
+        && col != 'warehouse_stock_operations'
+        && col != 'warehouse_packaging_history';
+    }
+
+    match /warehouse_assemblies/{id} {
+      allow read: if signedIn();
+      allow create, delete: if signedIn();
+      allow update: if signedIn() && packagingPreserved();
+    }
+
+    match /warehouse_assembly_inventory/{id} {
+      allow read, write: if signedIn();
+    }
+    match /warehouse_stock_operations/{id} {
+      allow read, write: if signedIn();
+    }
+    match /warehouse_packaging_history/{id} {
+      allow read, write: if signedIn();
+    }
+
+    // POS, stocktake, transfers, manufacturing — signed-in only, not storeroom locks.
+    match /{col}/{docId} {
+      allow read, write: if signedIn() && otherAppCollection(col);
+    }
+    match /{col}/{docId}/{rest=**} {
+      allow read, write: if signedIn() && otherAppCollection(col);
+    }
+  }
+}

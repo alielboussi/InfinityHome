@@ -32,6 +32,9 @@ export function userFromFirebaseAuth(firebaseUser) {
 
 async function verifyLoginAccessFromToken(token) {
   if (!token) return { ok: true };
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    return { ok: true };
+  }
   try {
     const response = await fetch(apiUrl('/api/auth-profile'), {
       method: 'GET',

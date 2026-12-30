@@ -123,6 +123,13 @@ export async function executeStockOpTransaction(io, args = {}) {
       delta,
     });
   }
+  if (Array.isArray(planned.relatedSets) && planned.relatedSets.length && typeof io.getRelated === 'function') {
+    await io.getRelated(planned.relatedSets.map((s) => ({
+      table: s.table,
+      id: s.id,
+      key: String(s.id || ''),
+    })));
+  }
   await io.setInventory(writes);
   if (Array.isArray(planned.relatedSets) && planned.relatedSets.length) {
     await io.setRelated(planned.relatedSets);

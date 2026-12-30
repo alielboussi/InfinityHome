@@ -29,6 +29,9 @@ async function sendStoreroomLowStockWhatsAppHttp(body) {
  * Personal WhatsApp (not a group). Recipient is WHATSAPP_STOREROOM_LOW_STOCK_TO.
  */
 export async function sendStoreroomLowStockWhatsApp(payload) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || '').trim() === '1') {
+    return { ok: false, skipped: true, reason: 'emulator' };
+  }
   const message = String(payload?.message || '').trim();
   if (!message) return { ok: false, skipped: true, reason: 'empty_message' };
 

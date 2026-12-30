@@ -1,9 +1,13 @@
 /**
  * Resolve /api paths for fetch. On localhost, uses REACT_APP_API_BASE (production Vercel host).
  * On the deployed site, same-origin relative paths are used.
+ * Emulator mode never uses production API hosts.
  */
 
+import { isFirebaseEmulatorMode } from './firebaseEmulatorMode.js';
+
 export function getApiBase() {
+  if (isFirebaseEmulatorMode()) return '';
   return String(process.env.REACT_APP_API_BASE || '').trim().replace(/\/+$/, '');
 }
 
@@ -19,6 +23,9 @@ export function isLocalDev() {
 let warnedMissingBase = false;
 
 export function apiUrl(path) {
+  if (isFirebaseEmulatorMode()) {
+    throw new Error('TEST ENVIRONMENT — production API requests are disabled.');
+  }
   const p = path.startsWith('/') ? path : `/${path}`;
   if (/^https?:\/\//i.test(path)) return path;
   if (!isLocalDev()) return p;
@@ -45,6 +52,7 @@ export function withApiHeaders(headers = {}) {
 
 /** True when localhost should call remote /api instead of direct Firestore helpers. */
 export function shouldUseRemoteApi() {
+  if (isFirebaseEmulatorMode()) return false;
   const forceApi = String(process.env.REACT_APP_FORCE_API || '').trim() === '1';
   if (forceApi) return true;
   if (isLocalDev()) return Boolean(getApiBase());
