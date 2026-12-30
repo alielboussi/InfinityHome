@@ -43,6 +43,8 @@ import {
 import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
 import {
   applyPackagingToStoreroomMetadata,
+  openingBaseQuantityFromBody,
+  packagingIsEnabled,
   unitsFromPackagingEntry,
 } from './storeroomPackaging.js';
 import { applyStoreroomInventoryPlan, stockKey } from './storeroomInventoryAtomic.js';
@@ -399,13 +401,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
     create_operation_id: createOperationIdInput,
   } = body;
   const locId = String(locationId || '').trim();
-  const qty = body.packaging
-    ? unitsFromPackagingEntry(body.packaging, {
-      boxes: body.boxes,
-      packets: body.packets,
-      loose: body.loose ?? quantity,
-    })
-    : Math.max(0, Number(quantity) || 0);
+  const qty = openingBaseQuantityFromBody(body);
   const minQty = minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
     ? parseStoreroomMinQty(minQtyInput)
     : null;
@@ -491,7 +487,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
         if (!variant.id && peer?.id) {
           persistedChildren.push({ id: peer.id, sku: peer.family_sku });
           if (!isVariantCreationComplete(peer)) {
-            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, Math.max(0, Number(variant.quantity ?? variant.qty ?? 0) || 0), now, operationId);
+            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now, operationId);
             await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
               committed_assembly_id: peer.id,
               committed_at: now,
@@ -514,13 +510,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
           uomAllowed.size ? uomAllowed : undefined,
         );
         if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
-        const variantQty = variant.packaging
-          ? unitsFromPackagingEntry(variant.packaging, {
-            boxes: variant.boxes,
-            packets: variant.packets,
-            loose: variant.loose ?? variant.quantity ?? variant.qty,
-          })
-          : Math.max(0, Number(variant.quantity ?? variant.qty ?? 0) || 0);
+        const variantQty = openingBaseQuantityFromBody(variant);
         const variantName = String(variant.variant_name || variant.name || '').trim();
         const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
@@ -1097,6 +1087,8 @@ export async function setStoreroomMaterialStockQty(sb, {
   const op = String(stockOpId || '').trim();
   const result = await applyStoreroomInventoryPlan({
     operationId: op,
+    action: 'correct',
+    fingerprint: op ? `correct:${aid}:${locId}:${qty}` : '',
     reason,
     keys: [{ assemblyId: aid, locationId: locId }],
     compute: (qtyMap) => {
@@ -1168,14 +1160,15 @@ export async function receiveStoreroomMaterial(sb, body) {
   const aid = String(body.assembly_id || '').trim();
   const locId = String(body.location_id || '').trim();
   const { data: asm } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', aid).maybeSingle();
-  const delta = body.packaging || asm
-    ? (body.boxes != null || body.packets != null || body.loose != null
-      ? unitsFromPackagingEntry(body.packaging || asm?.metadata?.storeroom?.packaging, {
-        boxes: body.boxes,
-        packets: body.packets,
-        loose: body.loose ?? 0,
-      })
-      : Math.max(0, Number(body.quantity) || 0))
+  const pkg = body.packaging != null ? body.packaging : asm?.metadata?.storeroom?.packaging;
+  const delta = packagingIsEnabled(pkg)
+    && String(body.quantity_entry || body.entry_mode || '') !== 'direct'
+    && (body.boxes != null || body.packets != null || body.loose != null)
+    ? unitsFromPackagingEntry(pkg, {
+      boxes: body.boxes,
+      packets: body.packets,
+      loose: body.loose ?? 0,
+    })
     : Math.max(0, Number(body.quantity) || 0);
   if (!aid) throw new Error('assembly_id required');
   if (!locId) throw new Error('location_id required');
@@ -1196,6 +1189,8 @@ export async function receiveStoreroomMaterial(sb, body) {
   const op = String(body.stock_op_id || body.receive_operation_id || '').trim();
   const result = await applyStoreroomInventoryPlan({
     operationId: op,
+    action: 'receive',
+    fingerprint: op ? `receive:${aid}:${locId}:${delta}` : '',
     keys: [{ assemblyId: aid, locationId: locId }],
     compute: (qtyMap) => {
       const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);

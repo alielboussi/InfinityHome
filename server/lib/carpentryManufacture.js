@@ -31,6 +31,7 @@ export async function completeCarpentryCatalogManufacture(sb, {
   producedBy = '',
   carpentryJobId = null,
   preferredStoreroomLocationId = null,
+  stock_op_id: stockOpId = null,
 }) {
   const productId = String(assemblyId || '').trim();
   const qty = Math.max(1, Math.floor(Number(productQty) || 1));
@@ -59,9 +60,10 @@ export async function completeCarpentryCatalogManufacture(sb, {
     if (!storeroomLocs.length) {
       throw new Error('Storerooms not configured — run seedCarpentryWarehouseLocations.js');
     }
+    const manufactureOpId = String(stockOpId || '').trim() || newUuid();
     materialUsageRows = await deductStoreroomBomMaterials(sb, bomMaterials, qty, storeroomLocs, {
       preferredStoreroomLocationId,
-      stock_op_id: carpentryJobId ? `carpentry-mfg-${carpentryJobId}` : undefined,
+      stock_op_id: manufactureOpId,
       scanOut: {
         department: 'carpentry',
         user_id: userId,

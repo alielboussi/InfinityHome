@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  I18nManager,
   Modal,
   Pressable,
   ScrollView,
@@ -17,6 +18,7 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
   isCatalogLocationPhotoUploadAllowed,
+  isCatalogLocationStockCorrectAllowed,
   isCatalogLocationStockIncreaseAllowed,
   isCatalogPageLabelPrintAllowed,
 } from '../shared/mobileAccessManifest';
@@ -24,6 +26,8 @@ import {
   breakdownFromBaseUnits,
   formatStoreroomPackagingSummary,
   packagingFromAssembly,
+  packagingIsEnabled,
+  unitsFromPackagingEntry,
 } from '../shared/storeroomPackaging';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
@@ -89,6 +93,43 @@ function itemScopeQty(item, locationFilterId) {
   if (sum > 0) return sum;
   const grand = Number(item?.grand_qty);
   return Number.isFinite(grand) && grand > 0 ? grand : 0;
+}
+
+const STOCK_I18N = {
+  en: {
+    boxes: 'Full boxes',
+    packets: 'Additional packets',
+    loose: 'Additional loose units',
+    direct: 'Direct units',
+    liveTotal: 'Calculated total',
+    current: 'Current stock',
+    resulting: 'Resulting stock',
+    receive: 'Receive stock',
+    confirmReceive: 'Confirm receive',
+    correct: 'Correct stock',
+    reason: 'Correction reason',
+    addUnits: 'Add units',
+  },
+  ar: {
+    boxes: 'كراتين كاملة',
+    packets: 'عبوات إضافية',
+    loose: 'وحدات سائبة إضافية',
+    direct: 'وحدات مباشرة',
+    liveTotal: 'الإجمالي المحسوب',
+    current: 'المخزون الحالي',
+    resulting: 'المخزون بعد العملية',
+    receive: 'استلام مخزون',
+    confirmReceive: 'تأكيد الاستلام',
+    correct: 'تصحيح المخزون',
+    reason: 'سبب التصحيح',
+    addUnits: 'إضافة وحدات',
+  },
+};
+
+function stockLabel(key) {
+  const ar = STOCK_I18N.ar[key] || key;
+  const en = STOCK_I18N.en[key] || key;
+  return I18nManager.isRTL ? `${ar} / ${en}` : `${en} / ${ar}`;
 }
 
 function formatQty(value) {
@@ -160,6 +201,11 @@ export default function WarehouseStoreroomScreen() {
     || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_1', userEmail)
     || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_2', userEmail)
     || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_3', userEmail);
+  const canCorrectStock = isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storerooms', userEmail)
+    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_1', userEmail)
+    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_2', userEmail)
+    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_3', userEmail);
+  const receiveOpIdRef = useRef({});
   const [labelPrintItem, setLabelPrintItem] = useState(null);
 
   const [loading, setLoading] = useState(true);
@@ -179,6 +225,11 @@ export default function WarehouseStoreroomScreen() {
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
   const [addUnitsById, setAddUnitsById] = useState({});
   const [receiveBusyId, setReceiveBusyId] = useState('');
+  const [receiveBoxesById, setReceiveBoxesById] = useState({});
+  const [receivePacketsById, setReceivePacketsById] = useState({});
+  const [receiveLooseById, setReceiveLooseById] = useState({});
+  const [correctQtyById, setCorrectQtyById] = useState({});
+  const [correctReasonById, setCorrectReasonById] = useState({});
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const allStoreroomsTab = !locationFilterId;
@@ -472,26 +523,106 @@ export default function WarehouseStoreroomScreen() {
     }
   };
 
-  const submitReceiveUnits = async (assemblyId, room) => {
+  const submitReceiveUnits = async (assemblyId, room, item) => {
     if (!canReceiveStock || receiveBusyId) return;
     const aid = String(assemblyId || '').trim();
-    const units = Number(addUnitsById[aid] || 0);
+    const pkg = packagingFromAssembly(item);
+    const opKey = `recv:${aid}:${room?.storeroom_index}`;
+    if (!receiveOpIdRef.current[opKey]) receiveOpIdRef.current[opKey] = opKey;
+    const current = Number(item?.qty_by_location?.[room.id] || 0);
+    let units = 0;
+    const payload = {
+      storeroom_index: room.storeroom_index,
+      assembly_id: aid,
+      expected_quantity: current,
+      stock_op_id: receiveOpIdRef.current[opKey],
+    };
+    if (packagingIsEnabled(pkg)) {
+      const boxes = receiveBoxesById[aid];
+      const packets = receivePacketsById[aid];
+      const loose = receiveLooseById[aid];
+      const direct = addUnitsById[aid];
+      if (String(direct || '').trim()) {
+        units = Number(direct);
+        payload.quantity = units;
+      } else {
+        payload.boxes = boxes || 0;
+        payload.packets = packets || 0;
+        payload.loose = loose || 0;
+        try {
+          units = unitsFromPackagingEntry(pkg, payload);
+        } catch (err) {
+          Alert.alert(stockLabel('receive'), err?.message || 'Invalid packaging quantity');
+          return;
+        }
+      }
+    } else {
+      units = Number(addUnitsById[aid] || 0);
+      payload.quantity = units;
+    }
     if (!aid || !room?.storeroom_index || !(units > 0)) {
-      Alert.alert('Add stock', 'Enter a quantity greater than zero.');
+      Alert.alert(stockLabel('receive'), 'Enter a quantity greater than zero.');
       return;
     }
+    Alert.alert(
+      stockLabel('confirmReceive'),
+      `${stockLabel('current')}: ${formatQty(current)}\n${stockLabel('liveTotal')}: ${formatQty(units)}\n${stockLabel('resulting')}: ${formatQty(current + units)}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: stockLabel('receive'),
+          onPress: async () => {
+            try {
+              setReceiveBusyId(aid);
+              await warehouseMobileRequest('catalog-storeroom-stock-increase', payload);
+              setAddUnitsById((prev) => ({ ...prev, [aid]: '' }));
+              setReceiveBoxesById((prev) => ({ ...prev, [aid]: '' }));
+              setReceivePacketsById((prev) => ({ ...prev, [aid]: '' }));
+              setReceiveLooseById((prev) => ({ ...prev, [aid]: '' }));
+              await loadMaterials();
+            } catch (e) {
+              Alert.alert('Stock receive failed', e?.message || 'Could not add stock.');
+            } finally {
+              setReceiveBusyId('');
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const submitCorrectUnits = async (assemblyId, room, item) => {
+    if (!canCorrectStock || receiveBusyId) return;
+    const aid = String(assemblyId || '').trim();
+    const nextQty = Number(correctQtyById[aid]);
+    const reason = String(correctReasonById[aid] || '').trim();
+    if (!Number.isFinite(nextQty) || nextQty < 0) {
+      Alert.alert(stockLabel('correct'), 'Enter a quantity of zero or more.');
+      return;
+    }
+    if (!reason) {
+      Alert.alert(stockLabel('correct'), stockLabel('reason'));
+      return;
+    }
+    const current = Number(item?.qty_by_location?.[room.id] || 0);
+    const opKey = `correct:${aid}:${room?.storeroom_index}:${current}:${nextQty}`;
+    if (!receiveOpIdRef.current[opKey]) receiveOpIdRef.current[opKey] = opKey;
     try {
       setReceiveBusyId(aid);
       await warehouseMobileRequest('catalog-storeroom-stock-increase', {
         storeroom_index: room.storeroom_index,
         assembly_id: aid,
-        quantity: units,
-        stock_op_id: `recv_${Date.now()}_${aid}`,
+        quantity: nextQty,
+        correct: true,
+        reason,
+        expected_quantity: current,
+        stock_op_id: receiveOpIdRef.current[opKey],
       });
-      setAddUnitsById((prev) => ({ ...prev, [aid]: '' }));
+      setCorrectQtyById((prev) => ({ ...prev, [aid]: '' }));
+      setCorrectReasonById((prev) => ({ ...prev, [aid]: '' }));
       await loadMaterials();
     } catch (e) {
-      Alert.alert('Stock receive failed', e?.message || 'Could not add stock.');
+      Alert.alert('Stock correction failed', e?.message || 'Could not correct stock.');
     } finally {
       setReceiveBusyId('');
     }
@@ -853,21 +984,78 @@ export default function WarehouseStoreroomScreen() {
                           <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{formatQty(qty)}</Text>
                         </View>
                         {showReceive ? (
-                          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                          <View style={{ gap: 8, marginTop: 8 }}>
+                            {packagingIsEnabled(packagingFromAssembly(row)) ? (
+                              <>
+                                <TextInput
+                                  style={[styles.searchInput, { minHeight: 40 }]}
+                                  keyboardType="number-pad"
+                                  placeholder={stockLabel('boxes')}
+                                  placeholderTextColor={theme.textMuted}
+                                  value={receiveBoxesById[aid] || ''}
+                                  onChangeText={(v) => setReceiveBoxesById((prev) => ({ ...prev, [aid]: v }))}
+                                />
+                                <TextInput
+                                  style={[styles.searchInput, { minHeight: 40 }]}
+                                  keyboardType="number-pad"
+                                  placeholder={stockLabel('packets')}
+                                  placeholderTextColor={theme.textMuted}
+                                  value={receivePacketsById[aid] || ''}
+                                  onChangeText={(v) => setReceivePacketsById((prev) => ({ ...prev, [aid]: v }))}
+                                />
+                                <TextInput
+                                  style={[styles.searchInput, { minHeight: 40 }]}
+                                  keyboardType="number-pad"
+                                  placeholder={stockLabel('loose')}
+                                  placeholderTextColor={theme.textMuted}
+                                  value={receiveLooseById[aid] || ''}
+                                  onChangeText={(v) => setReceiveLooseById((prev) => ({ ...prev, [aid]: v }))}
+                                />
+                              </>
+                            ) : null}
                             <TextInput
-                              style={[styles.searchInput, { flex: 1, minHeight: 40 }]}
+                              style={[styles.searchInput, { minHeight: 40 }]}
                               keyboardType="decimal-pad"
-                              placeholder="Add units"
+                              placeholder={stockLabel('direct')}
                               placeholderTextColor={theme.textMuted}
                               value={addUnitsById[aid] || ''}
                               onChangeText={(v) => setAddUnitsById((prev) => ({ ...prev, [aid]: v }))}
                             />
+                            <Text style={styles.routeHint}>
+                              {`${stockLabel('current')}: ${formatQty(qty)}`}
+                            </Text>
                             <Pressable
                               style={styles.photoBtn}
                               disabled={Boolean(receiveBusyId)}
-                              onPress={() => submitReceiveUnits(aid, room)}
+                              onPress={() => submitReceiveUnits(aid, room, row)}
                             >
-                              <Text style={styles.photoBtnText}>{receiveBusyId === aid ? 'Saving…' : 'Add stock'}</Text>
+                              <Text style={styles.photoBtnText}>{receiveBusyId === aid ? 'Saving…' : stockLabel('confirmReceive')}</Text>
+                            </Pressable>
+                          </View>
+                        ) : null}
+                        {canCorrectStock && (!locationFilterId || String(room.id) === String(locationFilterId)) ? (
+                          <View style={{ gap: 8, marginTop: 8 }}>
+                            <TextInput
+                              style={[styles.searchInput, { minHeight: 40 }]}
+                              keyboardType="decimal-pad"
+                              placeholder={stockLabel('correct')}
+                              placeholderTextColor={theme.textMuted}
+                              value={correctQtyById[aid] || ''}
+                              onChangeText={(v) => setCorrectQtyById((prev) => ({ ...prev, [aid]: v }))}
+                            />
+                            <TextInput
+                              style={[styles.searchInput, { minHeight: 40 }]}
+                              placeholder={stockLabel('reason')}
+                              placeholderTextColor={theme.textMuted}
+                              value={correctReasonById[aid] || ''}
+                              onChangeText={(v) => setCorrectReasonById((prev) => ({ ...prev, [aid]: v }))}
+                            />
+                            <Pressable
+                              style={styles.photoBtn}
+                              disabled={Boolean(receiveBusyId)}
+                              onPress={() => submitCorrectUnits(aid, room, row)}
+                            >
+                              <Text style={styles.photoBtnText}>{stockLabel('correct')}</Text>
                             </Pressable>
                           </View>
                         ) : null}

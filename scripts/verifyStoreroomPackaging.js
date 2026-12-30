@@ -2,11 +2,16 @@ import assert from 'node:assert/strict';
 import {
   STOREROOM_PACKAGING_MODES,
   applyPackagingToStoreroomMetadata,
+  assertStoreroomPackaging,
   breakdownFromBaseUnits,
+  buildStoreroomOpeningPayload,
+  openingBaseQuantityFromBody,
   packagingFromAssembly,
   storeroomDisplayImageUrl,
   unitsFromPackagingEntry,
 } from '../src/utils/storeroomPackaging.js';
+import { executeStockOpTransaction } from '../src/utils/storeroomInventoryAtomic.js';
+import { assertStoreroomReceiveOrCorrectAccess } from '../src/utils/storeroomStockPermissions.js';
 import { storeroomEditPayload } from '../src/utils/storeroomEditPayload.js';
 import { deductStoreroomBomMaterials } from '../server/lib/storeroomBomDeduction.js';
 import { setWarehouseCatalogPersistence } from '../src/utils/warehouseCatalogPersistence.js';
@@ -422,6 +427,279 @@ function bindConcurrentAtomic(sb) {
   const web = breakdownFromBaseUnits(4925, PKG);
   const mobile = breakdownFromBaseUnits(4925, PKG);
   assert.deepEqual(web, mobile);
+}
+
+{
+  const payload = buildStoreroomOpeningPayload({
+    packaging: { enabled: false },
+    quantity: 37,
+    boxes: 9,
+    packets: 9,
+    loose: '0',
+  });
+  assert.equal(payload.quantity, 37);
+  assert.equal(payload.boxes, undefined);
+  assert.equal(openingBaseQuantityFromBody({ ...payload, loose: '0' }), 37);
+  assert.equal(openingBaseQuantityFromBody({
+    packaging: { enabled: false },
+    quantity: 37,
+    loose: '0',
+  }), 37);
+  assert.equal(openingBaseQuantityFromBody({
+    packaging: { enabled: false },
+    quantity: 37,
+    qty: 1,
+  }), 37);
+}
+
+{
+  const variantBody = buildStoreroomOpeningPayload({
+    packaging: { enabled: false },
+    quantity: 37,
+    loose: '0',
+  });
+  assert.equal(openingBaseQuantityFromBody(variantBody), 37);
+}
+
+{
+  assert.equal(openingBaseQuantityFromBody({ packaging: { enabled: false }, quantity: 1.75 }), 1.75);
+  assert.throws(() => assertStoreroomPackaging({
+    enabled: true,
+    mode: STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT,
+    packets_per_box: 20.7,
+    units_per_packet: 50,
+  }));
+  assert.throws(() => unitsFromPackagingEntry(PKG, { boxes: 1.5, packets: 0, loose: 0 }));
+  assert.throws(() => unitsFromPackagingEntry(PKG, { boxes: 'x', packets: 0, loose: 0 }));
+}
+
+{
+  const ops = new Map();
+  const qty = new Map([['m1:s1', 0]]);
+  const usage = [];
+  const io = {
+    async getOp(id) { return ops.get(id) || null; },
+    async setOp(id, payload) { ops.set(id, { ...payload }); },
+    async getQtyMap() { return new Map(qty); },
+    async setInventory(writes) {
+      for (const w of writes) qty.set(`${w.assemblyId}:${w.locationId}`, w.quantity);
+    },
+    async getRelated() { return {}; },
+    async setRelated(sets) {
+      for (const s of sets || []) {
+        if (s.fail) throw new Error('job history write failed');
+        usage.push(s);
+      }
+    },
+  };
+  await executeStockOpTransaction(io, {
+    operationId: 'A',
+    action: 'receive',
+    fingerprint: 'receive:m1:s1:100',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 100 }] }),
+  });
+  await executeStockOpTransaction(io, {
+    operationId: 'B',
+    action: 'receive',
+    fingerprint: 'receive:m1:s1:50',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 50 }] }),
+  });
+  const retryA = await executeStockOpTransaction(io, {
+    operationId: 'A',
+    action: 'receive',
+    fingerprint: 'receive:m1:s1:100',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 100 }] }),
+  });
+  assert.equal(retryA.duplicate, true);
+  assert.equal(qty.get('m1:s1'), 150);
+  let conflict = false;
+  try {
+    await executeStockOpTransaction(io, {
+      operationId: 'A',
+      action: 'receive',
+      fingerprint: 'receive:m1:s1:999',
+      keys: [{ assemblyId: 'm1', locationId: 's1' }],
+      compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 999 }] }),
+    });
+  } catch (e) {
+    conflict = e.code === 'stock-op-conflict';
+  }
+  assert.equal(conflict, true);
+  assert.equal(qty.get('m1:s1'), 150);
+}
+
+{
+  let denied = false;
+  try {
+    assertStoreroomReceiveOrCorrectAccess({ delta: -5, canReceive: true, canCorrect: false });
+  } catch (e) {
+    denied = e.status === 403;
+  }
+  assert.equal(denied, true);
+  assert.equal(assertStoreroomReceiveOrCorrectAccess({
+    correct: true,
+    quantity: 0,
+    canCorrect: true,
+    reason: 'count to zero',
+  }), 'correct');
+}
+
+{
+  const qty = new Map([['m1:s1', 10]]);
+  const io = {
+    async getOp() { return null; },
+    async setOp() {},
+    async getQtyMap() { return new Map(qty); },
+    async setInventory() {},
+    async getRelated() { return {}; },
+    async setRelated() {},
+  };
+  let stale = false;
+  try {
+    await executeStockOpTransaction(io, {
+      operationId: 'stale-1',
+      action: 'correct',
+      compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: -10, expected: 3 }] }),
+    });
+  } catch (e) {
+    stale = /Stock changed/.test(e.message);
+  }
+  assert.equal(stale, true);
+}
+
+{
+  const ops = new Map();
+  const qty = new Map([['m1:s1', 40]]);
+  let jobWrites = 0;
+  const io = {
+    async getOp(id) { return ops.get(id) || null; },
+    async setOp(id, payload) { ops.set(id, { ...payload }); },
+    async getQtyMap() { return new Map(qty); },
+    async setInventory(writes) {
+      for (const w of writes) qty.set(`${w.assemblyId}:${w.locationId}`, w.quantity);
+    },
+    async getRelated() { return { job: { data: { materials_fp: 'v1' } } }; },
+    async setRelated() { jobWrites += 1; },
+  };
+  await executeStockOpTransaction(io, {
+    operationId: 'job-1',
+    action: 'job-materials',
+    fingerprint: 'job-1:v1',
+    compute: () => ({
+      moves: [{ assemblyId: 'm1', locationId: 's1', delta: -5 }],
+      relatedSets: [{ table: 'jobs', id: 'j1', data: { materials_fp: 'v2' } }],
+    }),
+  });
+  assert.equal(qty.get('m1:s1'), 35);
+  assert.equal(jobWrites, 1);
+  const retry = await executeStockOpTransaction(io, {
+    operationId: 'job-1',
+    action: 'job-materials',
+    fingerprint: 'job-1:v1',
+    compute: () => ({
+      moves: [{ assemblyId: 'm1', locationId: 's1', delta: -5 }],
+      relatedSets: [{ table: 'jobs', id: 'j1', data: { materials_fp: 'v2' } }],
+    }),
+  });
+  assert.equal(retry.duplicate, true);
+  assert.equal(qty.get('m1:s1'), 35);
+  assert.equal(jobWrites, 1);
+}
+
+{
+  const ops = new Map();
+  const qty = new Map([['m1:s1', 20]]);
+  const ioFail = {
+    async getOp() { return null; },
+    async setOp() {},
+    async getQtyMap() { return new Map(qty); },
+    async setInventory(writes) {
+      for (const w of writes) qty.set(`${w.assemblyId}:${w.locationId}`, w.quantity);
+    },
+    async getRelated() { return {}; },
+    async setRelated() { throw new Error('job history write failed'); },
+  };
+  let historyFail = false;
+  try {
+    await executeStockOpTransaction(ioFail, {
+      operationId: 'job-fail',
+      action: 'job-materials',
+      compute: () => ({
+        moves: [{ assemblyId: 'm1', locationId: 's1', delta: -2 }],
+        relatedSets: [{ table: 'jobs', id: 'j1', data: {} }],
+      }),
+    });
+  } catch (e) {
+    historyFail = /job history/.test(e.message);
+  }
+  assert.equal(historyFail, true);
+}
+
+{
+  assert.equal(storeroomDisplayImageUrl({ image_url: 'variant.jpg' }, 'parent.jpg'), 'variant.jpg');
+  const saved = [{ client_key: 'k2', assembly_id: 'a2' }, { client_key: 'k1', assembly_id: 'a1' }];
+  const drafts = [{ key: 'k1' }, { key: 'k2' }];
+  const mapped = drafts.map((d) => saved.find((s) => s.client_key === d.key)?.assembly_id);
+  assert.deepEqual(mapped, ['a1', 'a2']);
+}
+
+function bindExecuteAtomic(sb) {
+  const ops = new Map();
+  async function applyStoreroomStockOpsAtomic(args) {
+    const inv = sb._tables.get('warehouse_assembly_inventory') || [];
+    const io = {
+      async getOp(id) { return ops.get(id) || null; },
+      async setOp(id, payload) { ops.set(id, { ...payload }); },
+      async getQtyMap(keys) {
+        const qtyMap = new Map();
+        for (const k of keys || []) {
+          const aid = String(k.assemblyId || k.assembly_id || '').trim();
+          const loc = String(k.locationId || k.location_id || '').trim();
+          const row = inv.find((r) => String(r.assembly_id) === aid && String(r.location_id) === loc);
+          qtyMap.set(stockKey(aid, loc), Math.max(0, Number(row?.quantity) || 0));
+        }
+        return qtyMap;
+      },
+      async setInventory(writes) {
+        for (const w of writes || []) {
+          const existing = inv.find((r) => String(r.assembly_id) === String(w.assemblyId)
+            && String(r.location_id) === String(w.locationId));
+          if (existing) existing.quantity = w.quantity;
+          else inv.push({ assembly_id: w.assemblyId, location_id: w.locationId, quantity: w.quantity });
+        }
+      },
+      async getRelated() { return {}; },
+      async setRelated(sets) {
+        for (const s of sets || []) {
+          if (s.fail) throw new Error('job history write failed');
+        }
+      },
+    };
+    try {
+      const data = await executeStockOpTransaction(io, args);
+      return { data, error: null };
+    } catch (err) {
+      return { data: null, error: { message: err.message, code: err.code } };
+    }
+  }
+  setWarehouseCatalogPersistence({ applyStoreroomStockOpsAtomic });
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'wood', loc: 's1', qty: 1000, packaging: { enabled: false } });
+  bindExecuteAtomic(sb);
+  const loc = [{ id: 's1', name: 'Storeroom 1' }];
+  const bom = [{ material_assembly_id: 'wood', quantity: 1, uom: 'pcs', name: 'Wood' }];
+  await deductStoreroomBomMaterials(sb, bom, 20, loc, { stock_op_id: 'jobA-batch-1' });
+  await deductStoreroomBomMaterials(sb, bom, 20, loc, { stock_op_id: 'jobA-batch-2' });
+  const retry = await deductStoreroomBomMaterials(sb, bom, 20, loc, { stock_op_id: 'jobA-batch-2' });
+  const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'wood');
+  assert.equal(Number(inv.quantity), 960);
+  assert.equal(retry[0]?.quantity, 20);
 }
 
 console.log('verifyStoreroomPackaging: ok');

@@ -21,6 +21,10 @@ import { docIdForTable, docIdFromOnConflict, pickColumns, parseSelectSpec } from
 import { attachRelationEmbeds } from './relationEmbeds.js';
 import { newUuid } from '../utils/uuid.js';
 import { decideOpeningInventoryWrite } from '../utils/warehouseProductGroups.js';
+import {
+  executeStockOpTransaction,
+  stockKey,
+} from '../utils/storeroomInventoryAtomic.js';
 
 const IN_CHUNK = 30;
 
@@ -909,113 +913,72 @@ export async function applyOpeningInventoryIfSafe({
   }
 }
 
-function stockKey(assemblyId, locationId) {
-  return `${assemblyId}:${locationId}`;
-}
-
-/**
- * One Firestore transaction: claim durable operation id, read all inventory
- * docs, compute deltas, write all or none. Duplicate operation ids return
- * the first result without applying again.
- */
-export async function applyStoreroomStockOpsAtomic({
-  operationId,
-  keys = [],
-  compute,
-  reason,
-} = {}) {
-  const op = String(operationId || '').trim();
-  const unique = [];
-  const seen = new Set();
-  for (const k of keys) {
-    const aid = String(k.assemblyId || k.assembly_id || '').trim();
-    const loc = String(k.locationId || k.location_id || '').trim();
-    if (!aid || !loc) continue;
-    const key = stockKey(aid, loc);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push({ assemblyId: aid, locationId: loc, key });
-  }
-  if (typeof compute !== 'function') {
+export async function applyStoreroomStockOpsAtomic(args = {}) {
+  if (typeof args.compute !== 'function') {
     return fail('Stock compute function is required', 'invalid');
   }
   try {
     const result = await runTransaction(firestoreDb, async (tx) => {
-      let opRef = null;
-      if (op) {
-        opRef = doc(firestoreDb, 'warehouse_stock_operations', op);
-        const opSnap = await tx.get(opRef);
-        if (opSnap.exists()) {
-          return { duplicate: true, ...(opSnap.data() || {}) };
-        }
-      }
-      const qtyMap = new Map();
-      const refs = new Map();
-      for (const item of unique) {
-        const rowForId = { assembly_id: item.assemblyId, location_id: item.locationId };
-        const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
-        const ref = doc(firestoreDb, 'warehouse_assembly_inventory', docId);
-        const snap = await tx.get(ref);
-        const data = snap.exists() ? snap.data() : null;
-        refs.set(item.key, { ref, docId, data });
-        qtyMap.set(item.key, Math.max(0, Number(data?.quantity) || 0));
-      }
-      const planned = compute(qtyMap) || {};
-      const moves = Array.isArray(planned.moves) ? planned.moves : [];
-      const now = new Date().toISOString();
-      const inventory = [];
-      for (const move of moves) {
-        const aid = String(move.assemblyId || move.assembly_id || '').trim();
-        const loc = String(move.locationId || move.location_id || '').trim();
-        const key = stockKey(aid, loc);
-        const delta = Number(move.delta) || 0;
-        if (!aid || !loc || !delta) continue;
-        const current = Number(qtyMap.get(key) || 0);
-        const next = current + delta;
-        if (next < -0.000001) {
-          const err = new Error(`Insufficient material stock (available ${current})`);
-          err.code = 'insufficient-stock';
-          throw err;
-        }
-        if (move.expected != null && String(move.expected).trim() !== ''
-          && Number(move.expected) !== current) {
-          throw new Error('Stock changed. Refresh and try again.');
-        }
-        let slot = refs.get(key);
-        if (!slot) {
-          const rowForId = { assembly_id: aid, location_id: loc };
-          const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
-          slot = { ref: doc(firestoreDb, 'warehouse_assembly_inventory', docId), docId, data: null };
-        }
-        const quantity = Math.max(0, next);
-        tx.set(slot.ref, {
-          id: slot.docId,
-          assembly_id: aid,
-          location_id: loc,
-          quantity,
-          updated_at: now,
-          ...(reason ? { last_stock_reason: String(reason).trim() } : {}),
-        }, { merge: true });
-        qtyMap.set(key, quantity);
-        inventory.push({
-          assembly_id: aid,
-          location_id: loc,
-          previous: current,
-          quantity,
-          delta,
-        });
-      }
-      const payload = {
-        id: op || null,
-        duplicate: false,
-        inventory,
-        extra: planned.extra || null,
-        created_at: now,
+      const io = {
+        async getOp(id) {
+          const snap = await tx.get(doc(firestoreDb, 'warehouse_stock_operations', id));
+          return snap.exists() ? snap.data() : null;
+        },
+        async setOp(id, payload) {
+          tx.set(doc(firestoreDb, 'warehouse_stock_operations', id), payload);
+        },
+        async getQtyMap(keys) {
+          const qtyMap = new Map();
+          for (const k of keys || []) {
+            const aid = String(k.assemblyId || k.assembly_id || '').trim();
+            const loc = String(k.locationId || k.location_id || '').trim();
+            if (!aid || !loc) continue;
+            const rowForId = { assembly_id: aid, location_id: loc };
+            const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+            const snap = await tx.get(doc(firestoreDb, 'warehouse_assembly_inventory', docId));
+            const data = snap.exists() ? snap.data() : null;
+            qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+          }
+          return qtyMap;
+        },
+        async setInventory(writes) {
+          const now = new Date().toISOString();
+          for (const w of writes || []) {
+            const rowForId = { assembly_id: w.assemblyId, location_id: w.locationId };
+            const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+            tx.set(doc(firestoreDb, 'warehouse_assembly_inventory', docId), {
+              id: docId,
+              assembly_id: w.assemblyId,
+              location_id: w.locationId,
+              quantity: w.quantity,
+              updated_at: now,
+              ...(w.reason ? { last_stock_reason: String(w.reason).trim() } : {}),
+            }, { merge: true });
+          }
+        },
+        async getRelated(gets) {
+          const related = {};
+          for (const g of gets || []) {
+            const id = String(g.id || '').trim();
+            const table = String(g.table || '').trim();
+            if (!id || !table) continue;
+            const ref = doc(firestoreDb, table, id);
+            const snap = await tx.get(ref);
+            related[g.key || id] = { ref, id, table, data: snap.exists() ? { id, ...snap.data() } : null };
+          }
+          return related;
+        },
+        async setRelated(sets) {
+          const now = new Date().toISOString();
+          for (const s of sets || []) {
+            const table = String(s.table || '').trim();
+            const id = String(s.id || '').trim();
+            if (!table || !id || !s.data) continue;
+            tx.set(doc(firestoreDb, table, id), { ...s.data, updated_at: now }, { merge: true });
+          }
+        },
       };
-      if (opRef) {
-        tx.set(opRef, payload);
-      }
-      return payload;
+      return executeStockOpTransaction(io, args);
     });
     return { data: result, error: null };
   } catch (err) {

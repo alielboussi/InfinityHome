@@ -105,8 +105,11 @@ export async function deductStoreroomBomMaterials(sb, materials, productQty, sto
     family_sku: String(line.family_sku || line.sku || '').trim(),
   })).filter((row) => row.need > 0);
 
+  const deductOp = String(options.stock_op_id || options.deduct_operation_id || '').trim();
   const result = await applyStoreroomInventoryPlan({
-    operationId: options.stock_op_id || options.deduct_operation_id,
+    operationId: deductOp,
+    action: 'deduct',
+    fingerprint: deductOp ? `deduct:${plannedLines.map((l) => `${l.mid}:${l.need}`).join(',')}` : '',
     keys,
     compute: (qtyMap) => {
       const moves = [];

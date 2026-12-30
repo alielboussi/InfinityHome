@@ -361,6 +361,7 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
   const [timerBusyId, setTimerBusyId] = useState('');
   const timerOpsRef = useRef(new Set());
   const jobsSnapshotRef = useRef([]);
+  const finishOpRef = useRef({});
   const [materialsTarget, setMaterialsTarget] = useState(null);
   const [search, setSearch] = useState('');
   const [storerooms, setStorerooms] = useState([]);
@@ -529,10 +530,15 @@ export default function JobsScreen({ route, navigation, allowed, accessHint, onR
   };
 
   const completeFinishJob = async (jobId, preferredStoreroomLocationId, destination) => {
+    if (!finishOpRef.current[jobId]) {
+      finishOpRef.current[jobId] = `carp-fin-${jobId}-${Math.random().toString(16).slice(2)}-${Date.now()}`;
+    }
     const result = await finishCarpentryProductionJob(jobId, {
       preferredStoreroomLocationId,
       destination,
+      stockOpId: finishOpRef.current[jobId],
     });
+    delete finishOpRef.current[jobId];
     const dest = result?.finish_destination || destination;
     const warn = String(result?.label_print_warning || '').trim();
     if (warn) {

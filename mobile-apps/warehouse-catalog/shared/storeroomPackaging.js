@@ -13,6 +13,24 @@ function positiveInt(value, fallback = 0) {
   return n;
 }
 
+function assertWholeNumber(raw, label, { allowZero = false } = {}) {
+  if (raw == null || raw === '') {
+    if (allowZero) return 0;
+    throw new Error(`${label} must be a positive whole number.`);
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a valid number.`);
+  if (n !== Math.trunc(n)) throw new Error(`${label} must be a whole number.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  if (!allowZero && n < 1) throw new Error(`${label} must be a positive whole number.`);
+  return n;
+}
+
+export function packagingIsEnabled(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return src.enabled === true || src.enabled === 'true';
+}
+
 export function emptyStoreroomPackaging() {
   return {
     enabled: false,
@@ -56,17 +74,19 @@ export function normalizeStoreroomPackaging(raw) {
 }
 
 export function assertStoreroomPackaging(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  if (!packagingIsEnabled(src)) return emptyStoreroomPackaging();
   const pkg = normalizeStoreroomPackaging(raw);
   if (!pkg.enabled || pkg.mode === STOREROOM_PACKAGING_MODES.UNIT) return pkg;
   if (pkg.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
-    if (pkg.units_per_packet < 1) throw new Error('Units per packet must be a positive whole number.');
+    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, 'Units per packet');
   }
   if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
-    if (pkg.units_per_box < 1) throw new Error('Units per box must be a positive whole number.');
+    assertWholeNumber(src.units_per_box ?? src.unitsPerBox ?? src.units_per_packet, 'Units per box');
   }
   if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
-    if (pkg.packets_per_box < 1) throw new Error('Packets per box must be a positive whole number.');
-    if (pkg.units_per_packet < 1) throw new Error('Units per packet must be a positive whole number.');
+    assertWholeNumber(src.packets_per_box ?? src.packetsPerBox, 'Packets per box');
+    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, 'Units per packet');
   }
   return pkg;
 }
@@ -88,13 +108,14 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput) {
 
 export function unitsFromPackagingEntry(pkg, { boxes = 0, packets = 0, loose = 0 } = {}) {
   const conf = assertStoreroomPackaging(pkg);
-  const b = Number(boxes) || 0;
-  const p = Number(packets) || 0;
-  const u = Number(loose) || 0;
-  if (b < 0 || p < 0 || u < 0) throw new Error('Stock quantities cannot be negative.');
   if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
-    return u + p + b;
+    const n = Number(loose ?? 0);
+    if (!Number.isFinite(n) || n < 0) throw new Error('Quantity must be a valid number.');
+    return n;
   }
+  const b = assertWholeNumber(boxes ?? 0, 'Boxes', { allowZero: true });
+  const p = assertWholeNumber(packets ?? 0, 'Packets', { allowZero: true });
+  const u = assertWholeNumber(loose ?? 0, 'Loose units', { allowZero: true });
   if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
     return (p * conf.units_per_packet) + u;
   }
@@ -102,6 +123,56 @@ export function unitsFromPackagingEntry(pkg, { boxes = 0, packets = 0, loose = 0
     return (b * conf.units_per_box) + u;
   }
   return (b * conf.packets_per_box * conf.units_per_packet) + (p * conf.units_per_packet) + u;
+}
+
+/** Form payload: packaging-off never carries hidden box/packet/loose counts. */
+export function buildStoreroomOpeningPayload({
+  packaging,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  quantityEntry = 'packaging',
+} = {}) {
+  if (!packagingIsEnabled(packaging)) {
+    return { packaging: { enabled: false }, quantity };
+  }
+  if (String(quantityEntry || '') === 'direct') {
+    return {
+      packaging,
+      quantity_entry: 'direct',
+      quantity,
+    };
+  }
+  return {
+    packaging,
+    quantity_entry: 'packaging',
+    boxes,
+    packets,
+    loose,
+  };
+}
+
+/** Opening/create quantity: packaging-off uses base quantity only. */
+export function openingBaseQuantityFromBody(body = {}) {
+  const pkg = body.packaging;
+  if (!packagingIsEnabled(pkg)) {
+    const raw = body.quantity ?? body.qty ?? 0;
+    if (raw === '' || raw == null) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
+    return n;
+  }
+  if (String(body.quantity_entry || body.entry_mode || '') === 'direct') {
+    const n = Number(body.quantity);
+    if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
+    return n;
+  }
+  return unitsFromPackagingEntry(pkg, {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+  });
 }
 
 export function breakdownFromBaseUnits(totalUnits, pkg) {

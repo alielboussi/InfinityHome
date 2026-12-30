@@ -361,6 +361,7 @@ export async function finishUpholsteryProductionJob(sb, {
   user = null,
   labelPrintedBy = 'Upholstery production',
   destination = 'delivery',
+  stock_op_id: stockOpId = null,
 }) {
   const job = await loadJob(sb, jobId);
   if (!ACTIVE_STATUSES.has(normalizeJobStatus(job.status))) throw new Error('Job is not active');
@@ -391,11 +392,16 @@ export async function finishUpholsteryProductionJob(sb, {
     }
   }
   if (deductRawOnFinish) {
+    const finishOpId = String(stockOpId || meta.pending_manufacture_stock_op_id || '').trim() || newUuid();
     const { storeroomLocsForRecompute: storeroomLocs } = await consumeUpholsteryRawAndMaterials(
       sb,
       ctx,
       qty,
-      { deductStoreroomBom: false },
+      {
+        deductStoreroomBom: false,
+        job_id: job.id,
+        stock_op_id: finishOpId,
+      },
     );
     storeroomLocsForRecompute = storeroomLocs || [];
   }

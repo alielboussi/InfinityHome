@@ -86,6 +86,9 @@ export default async function handler(req, res) {
     }
 
     if (op === 'set-storeroom-stock') {
+      if (!String(body.reason || '').trim()) {
+        throw new Error('A reason is required for stock corrections.');
+      }
       const result = await setStoreroomMaterialStockQty(db, body);
       res.status(200).json({ ok: true, ...result });
       return;

@@ -732,11 +732,30 @@ export async function saveProductionJobMaterials(sb, {
     }
   }
 
+  const jobDocId = String(entity.id || jobId);
+  const prevFingerprint = JSON.stringify([...prevMap.entries()].sort());
+  const durableOpId = String(stockOpId || '').trim() || newUuid();
+  const enrichedLines = await enrichManualMaterialLines(sb, desired);
+  const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
+  const quoteRunId = kind === 'quote' ? await findActiveQuoteRunId(sb, jobId) : '';
+  let historyInTx = false;
+
   if (plannedMoves.length) {
     const txResult = await applyStoreroomInventoryPlan({
-      operationId: stockOpId,
+      operationId: durableOpId,
+      action: `job-mat:${kind}:${jobDocId}`,
+      fingerprint: `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(';')}`,
       keys: txKeys,
-      compute: (qtyMap) => {
+      relatedGets: table && jobDocId ? [{ key: 'job', table, id: jobDocId }] : [],
+      compute: (qtyMap, related) => {
+        const liveMeta = related?.job?.data?.metadata;
+        if (liveMeta && typeof liveMeta === 'object') {
+          const livePrev = new Map(normalizeLines(liveMeta.manual_material_lines || []).map((r) => [lineKey(r), r.quantity]));
+          const liveFp = JSON.stringify([...livePrev.entries()].sort());
+          if (liveFp !== prevFingerprint) {
+            throw new Error('Job materials changed. Refresh and try again.');
+          }
+        }
         const working = new Map(qtyMap);
         const usage = [];
         const moves = [];
@@ -759,11 +778,52 @@ export async function saveProductionJobMaterials(sb, {
             qty_after: after,
           });
         }
-        return { moves, extra: { usageRows: usage } };
+        const mergedUsage = [...normalizeLines(meta.material_usage_rows || [])];
+        for (const row of usage) {
+          if (row.quantity < 0) continue;
+          mergedUsage.push(row);
+        }
+        const nextMeta = {
+          ...meta,
+          manual_material_lines: enrichedLines,
+          material_usage_rows: mergedUsage,
+          storeroom_location_ids: storeroomLocs.map((l) => l.id).filter(Boolean),
+          floor1_order_fulfillment: usedFloor1,
+        };
+        const relatedSets = [];
+        if (table && jobDocId) {
+          relatedSets.push({ table, id: jobDocId, data: { metadata: nextMeta } });
+        }
+        if (quoteRunId) {
+          for (const row of usage) {
+            if (row.quantity <= 0) continue;
+            relatedSets.push({
+              table: QUOTE_USAGE,
+              id: row.event_id || newUuid(),
+              data: {
+                run_id: quoteRunId,
+                material_assembly_id: row.material_assembly_id,
+                warehouse_location_id: row.warehouse_location_id,
+                quantity: row.quantity,
+                uom: row.uom,
+                created_at: new Date().toISOString(),
+              },
+            });
+          }
+        }
+        return { moves, extra: { usageRows: usage, nextMeta }, relatedSets };
       },
     });
-    if (!txResult?.duplicate) {
-      usageRows.push(...(txResult?.extra?.usageRows || []));
+    if (txResult?.duplicate && txResult?.job_history_applied) {
+      return { ok: true, duplicate: true, job_id: jobDocId };
+    }
+    if (txResult?.duplicate && !txResult?.job_history_applied) {
+      throw new Error('Stock applied but job material history is incomplete. Retry this save.');
+    }
+    usageRows.push(...(txResult?.extra?.usageRows || []));
+    historyInTx = Boolean(txResult?.job_history_applied);
+    if (!historyInTx) {
+      throw new Error('Stock applied but job material history is incomplete. Retry this save.');
     }
   }
 
@@ -773,9 +833,6 @@ export async function saveProductionJobMaterials(sb, {
     mergedUsage.push(row);
   }
 
-  const enrichedLines = await enrichManualMaterialLines(sb, desired);
-
-  const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
   const nextMeta = {
     ...meta,
     manual_material_lines: enrichedLines,
@@ -785,29 +842,17 @@ export async function saveProductionJobMaterials(sb, {
   };
 
   const now = new Date().toISOString();
-  if (kind === 'quote') {
-    const { error: qErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('quote_id', jobId);
-    if (qErr) throw new Error(qErr.message || 'Failed to save quote materials');
-    const runId = await findActiveQuoteRunId(sb, jobId);
-    if (runId) {
-      for (const row of usageRows) {
-        if (row.quantity <= 0) continue;
-        const { error: uErr } = await sb.from(QUOTE_USAGE).insert({
-          id: newUuid(),
-          run_id: runId,
-          material_assembly_id: row.material_assembly_id,
-          warehouse_location_id: row.warehouse_location_id,
-          quantity: row.quantity,
-          uom: row.uom,
-          created_at: now,
-        });
-        if (uErr) throw new Error(uErr.message || 'Failed to record quote material usage');
-      }
+  if (!historyInTx) {
+    if (kind === 'quote') {
+      const { error: qErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('quote_id', jobId);
+      if (qErr) throw new Error(qErr.message || 'Failed to save quote materials');
+    } else if (kind === 'repair') {
+      const { error: rErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
+      if (rErr) throw new Error(rErr.message || 'Failed to save repair materials');
+    } else {
+      const { error: jErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
+      if (jErr) throw new Error(jErr.message || 'Failed to save job materials');
     }
-  } else if (kind === 'repair') {
-    await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
-  } else {
-    await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
   }
 
   try {
@@ -835,7 +880,7 @@ export async function saveProductionJobMaterials(sb, {
       remarks: 'Job materials scan-out',
     });
   } catch (err) {
-    console.warn('[storeroom-scan-out] job materials:', err?.message || err);
+    throw new Error(err?.message || 'Failed to record storeroom scan-out history');
   }
 
   for (const loc of storeroomLocs) {

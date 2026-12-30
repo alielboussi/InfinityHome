@@ -6,7 +6,14 @@ import {
 } from './warehouseScanResolver.js';
 import { readWarehouseFloor2WipImageUrl } from './warehouseFloor2WipImage.js';
 import { parseCarpentryMeta } from './carpentryCatalogView.js';
-import { assembliesWithMatchingSkuFromList } from './warehouseSkuFamilyIdentity.js';
+
+function assembliesWithMatchingSkuFromList(assemblies, sku) {
+  const key = normalizeWarehouseSkuKey(sku);
+  if (!key) return [];
+  return (assemblies || []).filter(
+    (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === key,
+  );
+}
 
 function isFarmCatalogRow(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
@@ -170,7 +177,7 @@ export async function syncWarehouseSkuFamilyFloor1CatalogImage(sb, originAssembl
   if (!skuKey) return { updated: 0 };
   const { data: rows, error: listErr } = await sb
     .from(ASSEMBLIES_TABLE)
-    .select('id, family_sku, metadata');
+    .select('id, family_sku, metadata, image_url');
   if (listErr) throw new Error(listErr.message || 'Failed to list catalog for image sync');
   const peers = (rows || []).filter(
     (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === skuKey,
@@ -180,6 +187,7 @@ export async function syncWarehouseSkuFamilyFloor1CatalogImage(sb, originAssembl
   for (const row of peers) {
     if (isFarmCatalogRow(row)) continue;
     if (String(row.id) === id) continue;
+    if (String(row.image_url || '').trim()) continue;
     const { error: updErr } = await sb.from(ASSEMBLIES_TABLE).update({
       image_url: url,
       updated_at: now,

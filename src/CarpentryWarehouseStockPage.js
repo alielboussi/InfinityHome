@@ -24,6 +24,7 @@ import {
   postStoreroomCreate,
   postStoreroomDeleteStock,
   postStoreroomLookupSku,
+  postStoreroomReceive,
   postStoreroomSetStock,
   postStoreroomUpdateMaterial,
 } from './services/carpentryCatalogApi';
@@ -36,11 +37,12 @@ import StoreroomPhotoField from './components/StoreroomPhotoField';
 import WarehouseAssemblyThumbnail from './components/WarehouseAssemblyThumbnail';
 import {
   breakdownFromBaseUnits,
+  buildStoreroomOpeningPayload,
   emptyStoreroomPackaging,
   formatStoreroomPackagingSummary,
   packagingFromAssembly,
+  packagingIsEnabled,
   storeroomDisplayImageUrl,
-  unitsFromPackagingEntry,
 } from './utils/storeroomPackaging';
 import {
   uploadWarehouseAssemblyImage,
@@ -105,6 +107,7 @@ export default function CarpentryWarehouseStockPage({
   const [createUom, setCreateUom] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [qtyDrafts, setQtyDrafts] = useState({});
+  const [receiveDrafts, setReceiveDrafts] = useState({});
   const [stockBusyId, setStockBusyId] = useState('');
   const [stockSearch, setStockSearch] = useState('');
   const [stockPickId, setStockPickId] = useState('');
@@ -118,6 +121,10 @@ export default function CarpentryWarehouseStockPage({
   const [skuLookupBusy, setSkuLookupBusy] = useState(false);
   const [createWithVariants, setCreateWithVariants] = useState(false);
   const createOperationIdRef = useRef('');
+  const receiveOpIdRef = useRef({});
+  const correctOpIdRef = useRef({});
+  const [createQtyEntry, setCreateQtyEntry] = useState('direct');
+  const [imageUploadNotice, setImageUploadNotice] = useState('');
   const [storeroomVariantDrafts, setStoreroomVariantDrafts] = useState(() => ([{
     key: generateVariantClientKey(),
     variant_name: '',
@@ -262,17 +269,66 @@ export default function CarpentryWarehouseStockPage({
 
   const saveRowQty = async (assemblyId) => {
     if (!locationId) return;
+    const row = rows.find((r) => String(r.assembly_id) === String(assemblyId));
+    const displayed = Number(row?.quantity) || 0;
+    const nextQty = Number(qtyDrafts[assemblyId]);
+    if (!Number.isFinite(nextQty) || nextQty < 0) {
+      setError('Enter a valid stock quantity.');
+      return;
+    }
+    const reason = window.prompt('Reason for this stock correction (required):');
+    if (reason == null) return;
+    if (!String(reason).trim()) {
+      setError('A reason is required for stock corrections.');
+      return;
+    }
+    const opKey = `${assemblyId}:${locationId}:${displayed}:${nextQty}`;
+    if (!correctOpIdRef.current[opKey]) {
+      correctOpIdRef.current[opKey] = `correct_${opKey}_${Date.now()}`;
+    }
     setStockBusyId(String(assemblyId));
     setError('');
     try {
       await postStoreroomSetStock({
         assembly_id: assemblyId,
         location_id: locationId,
-        quantity: qtyDrafts[assemblyId],
+        quantity: nextQty,
+        expected_quantity: displayed,
+        reason: String(reason).trim(),
+        stock_op_id: correctOpIdRef.current[opKey],
       });
       await load();
     } catch (err) {
       setError(err?.message || 'Failed to update stock');
+    } finally {
+      setStockBusyId('');
+    }
+  };
+
+  const receiveRowStock = async (row) => {
+    if (!locationId) return;
+    const id = String(row.assembly_id);
+    const draft = receiveDrafts[id] || {};
+    const pkg = row.packaging;
+    const opKey = `recv:${id}:${locationId}`;
+    if (!receiveOpIdRef.current[opKey]) receiveOpIdRef.current[opKey] = opKey;
+    setStockBusyId(`recv-${id}`);
+    setError('');
+    try {
+      await postStoreroomReceive({
+        assembly_id: id,
+        location_id: locationId,
+        expected_quantity: Number(row.quantity) || 0,
+        stock_op_id: receiveOpIdRef.current[opKey],
+        packaging: pkg,
+        ...(packagingIsEnabled(pkg)
+          ? { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 }
+          : { quantity: draft.quantity }),
+      });
+      setReceiveDrafts((prev) => ({ ...prev, [id]: {} }));
+      await load();
+    } catch (err) {
+      setError(err?.message || 'Failed to receive stock');
     } finally {
       setStockBusyId('');
     }
@@ -353,10 +409,18 @@ export default function CarpentryWarehouseStockPage({
     setStockBusyId(`pick-${stockPickId}`);
     setError('');
     try {
-      await postStoreroomSetStock({
+      const picked = rows.find((r) => String(r.assembly_id) === String(stockPickId));
+      const displayed = Number(picked?.quantity) || 0;
+      const opKey = `recv:${stockPickId}:${locationId}`;
+      if (!receiveOpIdRef.current[opKey]) {
+        receiveOpIdRef.current[opKey] = `recv_${opKey}`;
+      }
+      await postStoreroomReceive({
         assembly_id: stockPickId,
         location_id: locationId,
         quantity: stockPickQty,
+        expected_quantity: displayed,
+        stock_op_id: receiveOpIdRef.current[opKey],
       });
       setStockSearch('');
       setStockPickId('');
@@ -451,25 +515,41 @@ export default function CarpentryWarehouseStockPage({
             dim_height: v.dim_height,
             default_uom: createUom,
             country_of_origin: v.country_of_origin || '',
-            packaging: v.packaging,
-            boxes: v.boxes,
-            packets: v.packets,
-            loose: v.loose,
-            quantity: v.packaging?.enabled
-              ? unitsFromPackagingEntry(v.packaging, { boxes: v.boxes, packets: v.packets, loose: v.loose })
-              : v.quantity,
+            ...buildStoreroomOpeningPayload({
+              packaging: v.packaging,
+              quantity: v.quantity,
+              boxes: v.boxes,
+              packets: v.packets,
+              loose: v.loose,
+              quantityEntry: packagingIsEnabled(v.packaging) ? 'packaging' : 'direct',
+            }),
           })),
         });
+        const photoFailures = [];
         if (createPhotoFile && result?.product_group_id) {
-          try { await uploadWarehouseProductGroupImage(result.product_group_id, createPhotoFile); } catch { /* retry later */ }
+          try {
+            await uploadWarehouseProductGroupImage(result.product_group_id, createPhotoFile);
+          } catch (uploadErr) {
+            photoFailures.push(`parent: ${uploadErr?.message || 'upload failed'}`);
+          }
         }
         const savedVars = result?.variants || [];
         for (let i = 0; i < variantRows.length; i += 1) {
           const file = variantRows[i].photoFile;
-          const aid = savedVars[i]?.assembly_id || savedVars.find((s) => s.client_key === variantRows[i].key)?.assembly_id;
-          if (file && aid) {
-            try { await uploadWarehouseAssemblyImage(aid, file); } catch { /* image retry via row thumb */ }
+          const aid = savedVars.find((s) => s.client_key === variantRows[i].key)?.assembly_id;
+          if (file && !aid) {
+            photoFailures.push(`${variantRows[i].variant_name || 'variant'}: missing saved id`);
           }
+          if (file && aid) {
+            try {
+              await uploadWarehouseAssemblyImage(aid, file);
+            } catch (uploadErr) {
+              photoFailures.push(`${variantRows[i].variant_name || 'variant'}: ${uploadErr?.message || 'upload failed'}`);
+            }
+          }
+        }
+        if (photoFailures.length) {
+          setImageUploadNotice(`Material saved. Photo upload incomplete (${photoFailures.join('; ')}). Retry from the row thumbnail — do not recreate the product.`);
         }
         if (result?.linked_existing_storeroom_material) {
           setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
@@ -485,19 +565,26 @@ export default function CarpentryWarehouseStockPage({
         const result = await postStoreroomCreate({
           name: materialName.trim(),
           location_id: locationId,
-          quantity: createQty,
           default_uom: createUom,
           min_qty: createMinQty,
           ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
           country_of_origin: defaultCountryOfOrigin || '',
           require_country_of_origin: true,
-          packaging: createPackaging,
-          boxes: createBoxes,
-          packets: createPackets,
-          loose: createLoose || createQty,
+          ...buildStoreroomOpeningPayload({
+            packaging: createPackaging,
+            quantity: createQty,
+            boxes: createBoxes,
+            packets: createPackets,
+            loose: createLoose,
+            quantityEntry: packagingIsEnabled(createPackaging) ? createQtyEntry : 'direct',
+          }),
         });
         if (createPhotoFile && result?.assembly_id) {
-          try { await uploadWarehouseAssemblyImage(result.assembly_id, createPhotoFile); } catch { /* retry via row thumb */ }
+          try {
+            await uploadWarehouseAssemblyImage(result.assembly_id, createPhotoFile);
+          } catch (uploadErr) {
+            setImageUploadNotice(`Material saved. Photo upload failed (${uploadErr?.message || 'upload failed'}). Retry from the row thumbnail — do not recreate the product.`);
+          }
         }
         if (result?.linked_existing_storeroom_material) {
           setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
@@ -603,6 +690,9 @@ export default function CarpentryWarehouseStockPage({
       <p className="storeroom-stock-page__lede">
         One SKU is the same material everywhere (photo, UOM, name). Qty and min qty are per storeroom. Workshop BOMs deduct from this stock.
       </p>
+      {imageUploadNotice ? (
+        <p className="warehouse-field-hint" role="status">{imageUploadNotice}</p>
+      ) : null}
 
       {embedInHub ? null : (
       <div className="catalog-location-chip-row" role="tablist" aria-label="Storeroom">
@@ -705,15 +795,18 @@ export default function CarpentryWarehouseStockPage({
           {!createWithVariants ? (
             <StoreroomPackagingFields
               packaging={createPackaging}
-              onChange={setCreatePackaging}
+              onChange={(pkg) => {
+                setCreatePackaging(pkg);
+                if (packagingIsEnabled(pkg)) setCreateQtyEntry('packaging');
+                else setCreateQtyEntry('direct');
+              }}
               boxes={createBoxes}
               packets={createPackets}
-              loose={createLoose || createQty}
+              loose={createLoose}
               onStockChange={({ boxes, packets, loose }) => {
                 setCreateBoxes(boxes);
                 setCreatePackets(packets);
                 setCreateLoose(loose);
-                setCreateQty(String(unitsFromPackagingEntry({ ...createPackaging, enabled: createPackaging.enabled }, { boxes, packets, loose }) || loose || '0'));
               }}
             />
           ) : null}
@@ -764,9 +857,9 @@ export default function CarpentryWarehouseStockPage({
                     )))}
                     boxes={row.boxes || '0'}
                     packets={row.packets || '0'}
-                    loose={row.loose || row.quantity}
+                    loose={row.loose || '0'}
                     onStockChange={({ boxes, packets, loose }) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
-                      i === index ? { ...v, boxes, packets, loose, quantity: String(loose) } : v
+                      i === index ? { ...v, boxes, packets, loose } : v
                     )))}
                   />
                 </div>
@@ -822,7 +915,8 @@ export default function CarpentryWarehouseStockPage({
               value={createQty}
               onChange={(e) => setCreateQty(e.target.value)}
               placeholder="Opening qty at this storeroom"
-              required
+              required={!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct'}
+              disabled={packagingIsEnabled(createPackaging) && createQtyEntry !== 'direct'}
             />
             <input
               type="number"
@@ -1092,6 +1186,21 @@ export default function CarpentryWarehouseStockPage({
                           </div>
                         );
                       })() : null}
+                      <div className="warehouse-field-hint" style={{ marginTop: 6 }}>
+                        Receive
+                        {row.packaging?.enabled ? (
+                          <>
+                            <input className="kitwe-form-control kitwe-form-control--qty" placeholder="Boxes" value={receiveDrafts[id]?.boxes || ''} onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], boxes: e.target.value } }))} />
+                            <input className="kitwe-form-control kitwe-form-control--qty" placeholder="Packets" value={receiveDrafts[id]?.packets || ''} onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], packets: e.target.value } }))} />
+                            <input className="kitwe-form-control kitwe-form-control--qty" placeholder="Loose" value={receiveDrafts[id]?.loose || ''} onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], loose: e.target.value } }))} />
+                          </>
+                        ) : (
+                          <input className="kitwe-form-control kitwe-form-control--qty" placeholder="Add units" value={receiveDrafts[id]?.quantity || ''} onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], quantity: e.target.value } }))} />
+                        )}
+                        <button type="button" className="kitwe-btn-secondary kitwe-btn-compact" disabled={stockBusyId === `recv-${id}` || Boolean(editingId)} onClick={() => receiveRowStock(row)}>
+                          {stockBusyId === `recv-${id}` ? '…' : 'Receive'}
+                        </button>
+                      </div>
                       </>
                     )}
                   </td>
@@ -1139,7 +1248,7 @@ export default function CarpentryWarehouseStockPage({
                             disabled={busy || rowLocked || Boolean(editingId)}
                             onClick={() => saveRowQty(id)}
                           >
-                            {busy ? '…' : 'Save'}
+                            {busy ? '…' : 'Correct'}
                           </button>
                           <button
                             type="button"

@@ -12,6 +12,7 @@ import {
   resolveCarpentryStoreroomLocations,
 } from './storeroomBomDeduction.js';
 import { recomputeWarehouseLocationStockServer } from './warehouseLocationStockRecompute.js';
+import { newUuid } from './uuid.js';
 import { saveAssemblyForMobile } from './warehouseCatalogMobile.js';
 import {
   readWarehouseFloor2WipFamilyImageUrl,
@@ -227,6 +228,8 @@ export async function loadUpholsteryManufactureContext(sb, rawAssemblyId) {
 /** Deduct Floor 2 raw; optional storeroom BOM (BOM is job/order wrench only — not manufacture). */
 export async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
   deductStoreroomBom = false,
+  stock_op_id: stockOpId = null,
+  job_id: jobId = null,
 } = {}) {
   const qty = Math.max(1, Math.floor(Number(productQty) || 1));
   const { rawId, floor2Loc, upholsteryMaterials } = ctx;
@@ -248,7 +251,7 @@ export async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
       qty,
       storeroomLocsForRecompute,
       {
-        stock_op_id: undefined,
+        stock_op_id: String(stockOpId || '').trim() || newUuid(),
         scanOut: {
           department: 'upholstery',
           job_kind: 'upholstery',

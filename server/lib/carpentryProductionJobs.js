@@ -322,6 +322,7 @@ export async function finishCarpentryProductionJob(sb, {
   producedBy = '',
   preferredStoreroomLocationId = null,
   destination = 'delivery',
+  stock_op_id: stockOpId = null,
 }) {
   const destRaw = String(destination || 'delivery').trim().toLowerCase();
   const job = await loadJob(sb, jobId);
@@ -348,6 +349,13 @@ export async function finishCarpentryProductionJob(sb, {
   if (catalogManufacture) {
     if (meta.catalog_manufacture === true) {
       const { completeCarpentryCatalogManufacture } = await import('./carpentryManufacture.js');
+      const finishOpId = String(stockOpId || meta.pending_manufacture_stock_op_id || '').trim() || newUuid();
+      if (finishOpId !== meta.pending_manufacture_stock_op_id) {
+        await sb.from(JOBS).update({
+          metadata: { ...meta, pending_manufacture_stock_op_id: finishOpId },
+          updated_at: new Date().toISOString(),
+        }).eq('id', job.id);
+      }
       manufactureResult = await completeCarpentryCatalogManufacture(sb, {
         assemblyId: productId,
         productQty: qty,
@@ -355,6 +363,7 @@ export async function finishCarpentryProductionJob(sb, {
         producedBy,
         carpentryJobId: job.id,
         preferredStoreroomLocationId,
+        stock_op_id: finishOpId,
       });
       runId = manufactureResult.run_id;
     } else if (productId && outputLocationId) {

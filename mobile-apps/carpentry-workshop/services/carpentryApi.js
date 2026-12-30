@@ -66,7 +66,7 @@ export async function resumeCarpentryProductionJob(jobId) {
   return warehouseMobileRequest('carpentry-job-resume', { job_id: jobId });
 }
 
-export async function finishCarpentryProductionJob(jobId, { preferredStoreroomLocationId, destination = 'delivery' } = {}) {
+export async function finishCarpentryProductionJob(jobId, { preferredStoreroomLocationId, destination = 'delivery', stockOpId } = {}) {
   const raw = String(destination || 'delivery').trim().toLowerCase();
   const dest = (raw === 'floor2' || raw === 'painting' || raw === 'delivery' || raw === 'floor1')
     ? raw
@@ -75,6 +75,7 @@ export async function finishCarpentryProductionJob(jobId, { preferredStoreroomLo
     job_id: jobId,
     preferred_storeroom_location_id: preferredStoreroomLocationId || undefined,
     destination: dest,
+    stock_op_id: stockOpId || undefined,
   });
 }
 

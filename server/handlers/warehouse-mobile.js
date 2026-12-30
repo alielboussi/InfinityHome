@@ -1920,15 +1920,6 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error('storeroom_index must be 1, 2, or 3.');
   const grant = await assertStoreroomsCatalogUser(user);
-  if (
-    !isStoreroomLocationStockAllowed(grant, screenId, user?.email)
-    && !canManageCatalog(user)
-    && !isLoginAccessAdmin(user?.email)
-  ) {
-    const err = new Error('Storeroom stock qty adjustment is disabled for your account in User Access.');
-    err.status = 403;
-    throw err;
-  }
 
   const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
   if (!assemblyId) throw new Error('assembly_id is required.');
@@ -1947,6 +1938,14 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 
   const { data: asm } = await sb.from('warehouse_assemblies').select('id, metadata').eq('id', assemblyId).maybeSingle();
   const pkg = packagingFromAssembly(asm);
+  const { assertStoreroomReceiveOrCorrectAccess } = await import('../../src/utils/storeroomStockPermissions.js');
+  const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email)
+    || canManageCatalog(user)
+    || isLoginAccessAdmin(user?.email);
+  const canCorrect = isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email)
+    || canManageCatalog(user)
+    || isLoginAccessAdmin(user?.email);
+
   let delta = Number(body.delta ?? body.quantity ?? 0);
   if (body.boxes != null || body.packets != null || body.loose != null) {
     delta = unitsFromPackagingEntry(pkg, {
@@ -1955,64 +1954,42 @@ async function opCatalogStoreroomStockIncrease(body, user) {
       loose: body.loose,
     });
   }
-  if (!Number.isFinite(delta) || delta === 0) {
-    throw new Error('Enter a non-zero quantity to add or decrease.');
-  }
 
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
   const expected = body.expected_quantity;
 
   if (body.correct === true) {
-    if (
-      !isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email)
-      && !canManageCatalog(user)
-      && !isLoginAccessAdmin(user?.email)
-    ) {
-      const err = new Error('Storeroom stock correction is disabled for your account in User Access.');
-      err.status = 403;
-      throw err;
-    }
-    const reason = String(body.reason || '').trim();
-    if (!reason) throw new Error('A reason is required for stock corrections.');
+    assertStoreroomReceiveOrCorrectAccess({
+      correct: true,
+      quantity: delta,
+      canReceive,
+      canCorrect,
+      reason: body.reason,
+    });
     return setStoreroomMaterialStockQty(sb, {
       assembly_id: assemblyId,
       location_id: locId,
-      quantity: Math.max(0, delta),
+      quantity: Math.max(0, Number(delta) || 0),
       expected_quantity: expected,
       stock_op_id: stockOpId,
-      reason,
+      reason: String(body.reason || '').trim(),
     });
   }
 
-  if (delta > 0) {
-    return receiveStoreroomMaterial(sb, {
-      assembly_id: assemblyId,
-      location_id: locId,
-      quantity: delta,
-      packaging: pkg,
-      boxes: body.boxes,
-      packets: body.packets,
-      loose: body.loose,
-      expected_quantity: expected,
-      stock_op_id: stockOpId,
-    });
-  }
-
-  const { data: existing } = await sb
-    .from('warehouse_assembly_inventory')
-    .select('quantity')
-    .eq('assembly_id', assemblyId)
-    .eq('location_id', locId)
-    .maybeSingle();
-  const currentQty = Math.max(0, Number(existing?.quantity) || 0);
-  const nextQty = currentQty + delta;
-  if (nextQty < -0.000001) {
-    throw new Error(`Insufficient material stock (available ${currentQty})`);
-  }
-  return setStoreroomMaterialStockQty(sb, {
+  assertStoreroomReceiveOrCorrectAccess({
+    correct: false,
+    delta,
+    canReceive,
+    canCorrect,
+  });
+  return receiveStoreroomMaterial(sb, {
     assembly_id: assemblyId,
     location_id: locId,
-    quantity: Math.max(0, nextQty),
+    quantity: delta,
+    packaging: pkg,
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
     expected_quantity: expected,
     stock_op_id: stockOpId,
   });
@@ -2210,6 +2187,7 @@ async function opUpholsteryJobFinish(body, user) {
     user,
     labelPrintedBy: printedBy,
     destination,
+    stock_op_id: String(body.stock_op_id || body.manufacture_operation_id || '').trim() || null,
   });
 }
 
@@ -2317,6 +2295,7 @@ async function opCarpentryJobFinish(body, user) {
     producedBy,
     preferredStoreroomLocationId,
     destination,
+    stock_op_id: String(body.stock_op_id || body.manufacture_operation_id || '').trim() || null,
   });
 }
 
