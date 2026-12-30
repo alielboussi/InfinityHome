@@ -64,6 +64,7 @@ import {
   isMobileScreenAccessAllowed,
   isStoreroomsCatalogPageAllowed,
   isWarehouseCatalogAddProductAllowed,
+  isCatalogPageLabelPrintAllowed,
   isWarehouseCatalogLabelPrintAllowed,
   isWarehouseFloor2CreateProductAllowed,
   isWarehouseFloor2CreateSetAllowed,
@@ -3675,6 +3676,36 @@ async function opProductionLabelPrint(body, user) {
   };
 }
 
+async function assertStoreroomLabelPrintUser(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
+    return;
+  }
+  const grant = await mobileAccessGrantForUser(user);
+  if (isCatalogPageLabelPrintAllowed(grant, 'warehouse_storerooms', user?.email)) {
+    return;
+  }
+  const err = new Error('You do not have permission to print storeroom labels.');
+  err.status = 403;
+  throw err;
+}
+
+async function opStoreroomLabelPreview(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const { previewStoreroomLabels } = await import('../lib/storeroomLabelPrint.js');
+  return previewStoreroomLabels(getService(), body, {
+    calibration: body.calibration === true || body.kind === 'calibration',
+  });
+}
+
+async function opStoreroomLabelPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const { printStoreroomLabels } = await import('../lib/storeroomLabelPrint.js');
+  return printStoreroomLabels(getService(), {
+    ...body,
+    client_source: String(body.client_source || '').trim() || 'storeroom_portal',
+  });
+}
+
 async function opProductionSuggestBaseName(body, user) {
   await assertProductionKioskUser(user);
   const sb = getService();
@@ -6694,6 +6725,12 @@ export default async function handler(req, res) {
         break;
       case 'production-label-print':
         result = await opProductionLabelPrint(body, user);
+        break;
+      case 'storeroom-label-preview':
+        result = await opStoreroomLabelPreview(body, user);
+        break;
+      case 'storeroom-label-print':
+        result = await opStoreroomLabelPrint(body, user);
         break;
       case 'production-packet-create':
         result = await opProductionPacketCreate(body, user);

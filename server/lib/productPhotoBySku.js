@@ -71,6 +71,7 @@ function isFarmCatalogAssemblyRow(assembly) {
 
 function assemblyCatalogImageUrl(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === 'object' ? assembly.metadata : {};
+  const store = meta.storeroom && typeof meta.storeroom === 'object' ? meta.storeroom : {};
   const candidates = [
     assembly?.image_url,
     assembly?.cover_image_url,
@@ -79,6 +80,8 @@ function assemblyCatalogImageUrl(assembly) {
     meta.image_url,
     meta.photo_url,
     meta.thumbnail_url,
+    store.image_url,
+    meta.parent_image_url,
   ];
   const raw = candidates.map((v) => String(v || '').trim()).find(Boolean) || '';
   if (!raw) return '';

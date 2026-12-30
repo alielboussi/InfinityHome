@@ -138,15 +138,15 @@ function docIdForRow(table, row) {
   if (row.id != null && row.id !== "") return String(row.id);
   throw new Error(`No document id for ${table}`);
 }
-function collectionRef(db, table) {
-  return db.collection(table);
+function collectionRef(db2, table) {
+  return db2.collection(table);
 }
-function docRef(db, table, rowOrId) {
+function docRef(db2, table, rowOrId) {
   const id = typeof rowOrId === "object" ? docIdForRow(table, rowOrId) : String(rowOrId);
-  return db.collection(table).doc(id);
+  return db2.collection(table).doc(id);
 }
-async function scanMaxNumericId(db, table) {
-  const snap = await db.collection(table).get();
+async function scanMaxNumericId(db2, table) {
+  const snap = await db2.collection(table).get();
   let max = 0;
   snap.forEach((doc2) => {
     const value = Number(doc2.data()?.id ?? doc2.id);
@@ -154,18 +154,18 @@ async function scanMaxNumericId(db, table) {
   });
   return max;
 }
-async function ensureSequenceInitialized(db, table) {
-  const seqRef = db.collection("_sequences").doc(table);
+async function ensureSequenceInitialized(db2, table) {
+  const seqRef = db2.collection("_sequences").doc(table);
   const existing = await seqRef.get();
   if (existing.exists && Number.isFinite(Number(existing.data()?.value))) {
     return Number(existing.data().value);
   }
-  const max = await scanMaxNumericId(db, table);
+  const max = await scanMaxNumericId(db2, table);
   await seqRef.set({ value: max, initialized_at: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
   return max;
 }
-async function allocateNumericId(db, table, tx) {
-  const [id] = await allocateNumericIds(db, table, 1, tx);
+async function allocateNumericId(db2, table, tx) {
+  const [id] = await allocateNumericIds(db2, table, 1, tx);
   return id;
 }
 function reserveNumericIdsFromSnap(seqSnap, table, count) {
@@ -177,8 +177,8 @@ function reserveNumericIdsFromSnap(seqSnap, table, count) {
   const ids = Array.from({ length: needed }, (_, index) => start + index + 1);
   return { ids, nextValue: start + needed };
 }
-async function allocateNumericIds(db, table, count, tx) {
-  const seqRef = db.collection("_sequences").doc(table);
+async function allocateNumericIds(db2, table, count, tx) {
+  const seqRef = db2.collection("_sequences").doc(table);
   const seqSnap = await tx.get(seqRef);
   const { ids, nextValue } = reserveNumericIdsFromSnap(seqSnap, table, count);
   if (count > 0) {
@@ -186,52 +186,52 @@ async function allocateNumericIds(db, table, count, tx) {
   }
   return ids;
 }
-async function queryCollectionWhere(db, table, filters = []) {
-  let q = db.collection(table);
+async function queryCollectionWhere(db2, table, filters = []) {
+  let q = db2.collection(table);
   for (const filter of filters) {
     q = q.where(filter.field, filter.op, filter.value);
   }
   const snap = await q.get();
   return snap.docs.map((doc2) => ({ id: doc2.id, ...doc2.data() }));
 }
-async function queryWhereIn(db, table, field, values = []) {
+async function queryWhereIn(db2, table, field, values = []) {
   const unique = [...new Set((values || []).filter((v) => v != null && v !== ""))];
   if (!unique.length) return [];
   const results = [];
   const chunkSize = 30;
   for (let i = 0; i < unique.length; i += chunkSize) {
     const chunk = unique.slice(i, i + chunkSize);
-    const snap = await db.collection(table).where(field, "in", chunk).get();
+    const snap = await db2.collection(table).where(field, "in", chunk).get();
     snap.forEach((doc2) => results.push({ id: doc2.id, ...doc2.data() }));
   }
   return results;
 }
-async function insertRows(db, table, rows = []) {
-  const batch = db.batch();
+async function insertRows(db2, table, rows = []) {
+  const batch = db2.batch();
   const written = [];
   for (const row of rows) {
     const id = docIdForRow(table, row);
-    const ref2 = db.collection(table).doc(id);
+    const ref2 = db2.collection(table).doc(id);
     batch.set(ref2, row);
     written.push({ ...row, id: row.id ?? id });
   }
   await batch.commit();
   return written;
 }
-async function deleteWhereIn(db, table, field, values = []) {
-  const rows = await queryWhereIn(db, table, field, values);
+async function deleteWhereIn(db2, table, field, values = []) {
+  const rows = await queryWhereIn(db2, table, field, values);
   if (!rows.length) return 0;
-  const batch = db.batch();
-  rows.forEach((row) => batch.delete(db.collection(table).doc(String(row.id))));
+  const batch = db2.batch();
+  rows.forEach((row) => batch.delete(db2.collection(table).doc(String(row.id))));
   await batch.commit();
   return rows.length;
 }
-async function updateWhereIn(db, table, field, values, patch) {
-  const rows = await queryWhereIn(db, table, field, values);
+async function updateWhereIn(db2, table, field, values, patch) {
+  const rows = await queryWhereIn(db2, table, field, values);
   if (!rows.length) return 0;
-  const batch = db.batch();
+  const batch = db2.batch();
   rows.forEach((row) => {
-    batch.set(db.collection(table).doc(String(row.id)), { ...row, ...patch }, { merge: true });
+    batch.set(db2.collection(table).doc(String(row.id)), { ...row, ...patch }, { merge: true });
   });
   await batch.commit();
   return rows.length;
@@ -389,15 +389,15 @@ function groupByField(rows, field) {
 }
 async function attachRelationEmbeds(parentTable, rows, embeds) {
   if (!embeds?.length || !rows?.length) return rows;
-  const db = getFirestore();
-  if (!db) return rows;
+  const db2 = getFirestore();
+  if (!db2) return rows;
   let enriched = rows.map((row) => ({ ...row }));
   for (const embed of embeds) {
     if (embed.type === "belongsTo") {
       const fk = embed.fk || BELONGS_TO_FK2[embed.table];
       if (!fk) continue;
       const parentIds2 = enriched.map((row) => row[fk]).filter((v) => v != null && v !== "");
-      const related = parentIds2.length ? await queryWhereIn(db, embed.table, "id", parentIds2) : [];
+      const related = parentIds2.length ? await queryWhereIn(db2, embed.table, "id", parentIds2) : [];
       const byId = new Map(related.map((row) => [String(row.id), row]));
       enriched = enriched.map((row) => {
         const parent = byId.get(String(row[fk]));
@@ -413,7 +413,7 @@ async function attachRelationEmbeds(parentTable, rows, embeds) {
     const childFk = embed.fk || CHILD_FK2[embed.table];
     if (!childFk) continue;
     const parentIds = enriched.map((row) => row.id).filter((v) => v != null && v !== "");
-    const children = parentIds.length ? await queryWhereIn(db, embed.table, childFk, parentIds) : [];
+    const children = parentIds.length ? await queryWhereIn(db2, embed.table, childFk, parentIds) : [];
     const byParent = groupByField(children, childFk);
     const key = embed.alias || embed.table;
     enriched = enriched.map((row) => {
@@ -668,12 +668,12 @@ function sortRows(rows, orderSpec) {
     return ascending === false ? -cmp : cmp;
   });
 }
-async function fetchAllDocs(db, table) {
-  const snap = await db.collection(table).get();
+async function fetchAllDocs(db2, table) {
+  const snap = await db2.collection(table).get();
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
-function buildServerQuery(db, table, filters, orderSpec, limitN) {
-  let q = db.collection(table);
+function buildServerQuery(db2, table, filters, orderSpec, limitN) {
+  let q = db2.collection(table);
   for (const filter of filters) {
     if (filter.op === "eq") {
       q = q.where(filter.col, "==", filter.val);
@@ -702,10 +702,10 @@ function buildServerQuery(db, table, filters, orderSpec, limitN) {
 function findIdEqualityFilter(filters) {
   return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
 }
-async function fetchRowsByDocumentId(db, table, id, extraFilters = [], orExpr = null) {
+async function fetchRowsByDocumentId(db2, table, id, extraFilters = [], orExpr = null) {
   const docId = String(id ?? "").trim();
   if (!docId) return [];
-  const snap = await db.collection(table).doc(docId).get();
+  const snap = await db2.collection(table).doc(docId).get();
   if (!snap.exists) return [];
   const rows = [{ id: snap.id, ...snap.data() }];
   if (!extraFilters.length && !orExpr) return rows;
@@ -719,19 +719,19 @@ function needsClientFiltering(filters, orExpr) {
   return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
 }
 function createFirestoreServerClient() {
-  const db = getFirestore();
-  if (!db) return null;
+  const db2 = getFirestore();
+  if (!db2) return null;
   const client2 = {
     schema() {
       return client2;
     },
     from(table) {
       return {
-        select: (columns, opts) => new FirestoreSelectQuery(db, table).select(columns, opts),
-        insert: (rows, opts) => new FirestoreInsertQuery(db, table, rows, opts),
-        update: (patch) => new FirestoreUpdateQuery(db, table, patch),
-        delete: () => new FirestoreDeleteQuery(db, table),
-        upsert: (rows, opts) => new FirestoreUpsertQuery(db, table, rows, opts)
+        select: (columns, opts) => new FirestoreSelectQuery(db2, table).select(columns, opts),
+        insert: (rows, opts) => new FirestoreInsertQuery(db2, table, rows, opts),
+        update: (patch) => new FirestoreUpdateQuery(db2, table, patch),
+        delete: () => new FirestoreDeleteQuery(db2, table),
+        upsert: (rows, opts) => new FirestoreUpsertQuery(db2, table, rows, opts)
       };
     }
   };
@@ -782,8 +782,8 @@ var init_firestoreServerClient = __esm({
     ]);
     IN_CHUNK = 30;
     FirestoreSelectQuery = class _FirestoreSelectQuery {
-      constructor(db, table) {
-        this.db = db;
+      constructor(db2, table) {
+        this.db = db2;
         this.table = table;
         this.filters = [];
         this.orExpr = null;
@@ -958,8 +958,8 @@ var init_firestoreServerClient = __esm({
       }
     };
     FirestoreInsertQuery = class {
-      constructor(db, table, rows, opts = {}) {
-        this.db = db;
+      constructor(db2, table, rows, opts = {}) {
+        this.db = db2;
         this.table = table;
         this.rows = rows;
         this.opts = opts;
@@ -1038,8 +1038,8 @@ var init_firestoreServerClient = __esm({
       }
     };
     FirestoreUpdateQuery = class {
-      constructor(db, table, patch) {
-        this.db = db;
+      constructor(db2, table, patch) {
+        this.db = db2;
         this.table = table;
         this.patch = patch;
         this.filters = [];
@@ -1117,8 +1117,8 @@ var init_firestoreServerClient = __esm({
       }
     };
     FirestoreDeleteQuery = class {
-      constructor(db, table) {
-        this.db = db;
+      constructor(db2, table) {
+        this.db = db2;
         this.table = table;
         this.filters = [];
         this.selectSpec = null;
@@ -1170,8 +1170,8 @@ var init_firestoreServerClient = __esm({
       }
     };
     FirestoreUpsertQuery = class {
-      constructor(db, table, rows, opts = {}) {
-        this.db = db;
+      constructor(db2, table, rows, opts = {}) {
+        this.db = db2;
         this.table = table;
         this.rows = Array.isArray(rows) ? rows : [rows];
         this.onConflict = opts.onConflict || "id";
@@ -1237,6 +1237,1917 @@ var init_firestoreServerClient = __esm({
         return this.execute().then(resolve, reject);
       }
     };
+  }
+});
+
+// src/utils/warehouseCatalogPersistence.js
+function setWarehouseCatalogPersistence(opts = {}) {
+  if (Object.prototype.hasOwnProperty.call(opts, "db")) {
+    catalogDb = opts.db || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(opts, "createDocIfAbsent")) {
+    createDocIfAbsentImpl = opts.createDocIfAbsent || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(opts, "applyOpeningInventoryIfSafe")) {
+    applyOpeningInventoryImpl = opts.applyOpeningInventoryIfSafe || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(opts, "applyStoreroomStockOpsAtomic")) {
+    applyStoreroomStockOpsImpl = opts.applyStoreroomStockOpsAtomic || null;
+  }
+}
+function getWarehouseCatalogDb(fallback) {
+  return catalogDb || fallback;
+}
+function getCreateDocIfAbsent(fallback) {
+  return createDocIfAbsentImpl || fallback;
+}
+function getApplyOpeningInventoryIfSafe(fallback) {
+  return applyOpeningInventoryImpl || fallback;
+}
+function getApplyStoreroomStockOpsAtomic(fallback) {
+  return applyStoreroomStockOpsImpl || fallback;
+}
+var catalogDb, createDocIfAbsentImpl, applyOpeningInventoryImpl, applyStoreroomStockOpsImpl;
+var init_warehouseCatalogPersistence = __esm({
+  "src/utils/warehouseCatalogPersistence.js"() {
+    catalogDb = null;
+    createDocIfAbsentImpl = null;
+    applyOpeningInventoryImpl = null;
+    applyStoreroomStockOpsImpl = null;
+  }
+});
+
+// src/firebase.js
+function getFirebaseApp() {
+  if ((0, import_app.getApps)().length) return (0, import_app.getApps)()[0];
+  return (0, import_app.initializeApp)(firebaseConfig);
+}
+var import_app, import_auth, import_firestore, import_storage, firebaseConfig, app, firebaseAuth, firestoreDb, firebaseStorage;
+var init_firebase = __esm({
+  "src/firebase.js"() {
+    import_app = require("firebase/app");
+    import_auth = require("firebase/auth");
+    import_firestore = require("firebase/firestore");
+    import_storage = require("firebase/storage");
+    firebaseConfig = {
+      apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
+      authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
+      projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
+      storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
+      messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
+      appId: process.env.REACT_APP_FIREBASE_APP_ID
+    };
+    app = getFirebaseApp();
+    firebaseAuth = (0, import_auth.getAuth)(app);
+    firestoreDb = (0, import_firestore.getFirestore)(app);
+    firebaseStorage = (0, import_storage.getStorage)(app);
+  }
+});
+
+// src/db/relationEmbeds.js
+async function fetchByFieldIn(table, field, values) {
+  const unique = [...new Set((values || []).filter((v) => v != null && v !== "").map(String))];
+  if (!unique.length) return [];
+  const results = [];
+  for (let i = 0; i < unique.length; i += IN_CHUNK2) {
+    const chunk = unique.slice(i, i + IN_CHUNK2);
+    const q = (0, import_firestore2.query)((0, import_firestore2.collection)(firestoreDb, table), (0, import_firestore2.where)(field, "in", chunk));
+    const snap = await (0, import_firestore2.getDocs)(q);
+    results.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+  }
+  return results;
+}
+async function fetchAllDocs2(table) {
+  const snap = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(firestoreDb, table));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+function groupByField2(rows, field) {
+  const map = /* @__PURE__ */ new Map();
+  for (const row of rows || []) {
+    const key = String(row[field] ?? "");
+    if (!key) continue;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(row);
+  }
+  return map;
+}
+async function attachRelationEmbeds2(parentTable, rows, embeds) {
+  if (!embeds?.length || !rows?.length) return rows;
+  let enriched = rows.map((row) => ({ ...row }));
+  for (const embed of embeds) {
+    if (embed.type === "belongsTo") {
+      const fk = embed.fk || BELONGS_TO_FK3[embed.table];
+      if (!fk) continue;
+      const parentIds2 = enriched.map((row) => row[fk]).filter((v) => v != null && v !== "");
+      const related = parentIds2.length ? await fetchByFieldIn(embed.table, "id", parentIds2) : [];
+      const byId = new Map(related.map((row) => [String(row.id), row]));
+      enriched = enriched.map((row) => {
+        const parent = byId.get(String(row[fk]));
+        const key2 = embed.alias || embed.table;
+        if (!parent) return { ...row, [key2]: null };
+        return {
+          ...row,
+          [key2]: pickColumns(parent, embed.cols)
+        };
+      });
+      continue;
+    }
+    const childFk = embed.fk || CHILD_FK3[embed.table];
+    if (!childFk) continue;
+    const parentIds = enriched.map((row) => row.id).filter((v) => v != null && v !== "");
+    let children = [];
+    if (parentIds.length <= IN_CHUNK2 * 3) {
+      children = await fetchByFieldIn(embed.table, childFk, parentIds);
+    } else {
+      const parentIdSet = new Set(parentIds.map(String));
+      const allChildren = await fetchAllDocs2(embed.table);
+      children = allChildren.filter((row) => parentIdSet.has(String(row[childFk])));
+    }
+    const byParent = groupByField2(children, childFk);
+    const key = embed.alias || embed.table;
+    enriched = enriched.map((row) => {
+      const related = (byParent.get(String(row.id)) || []).map((child) => pickColumns(child, embed.cols));
+      return { ...row, [key]: related };
+    });
+  }
+  return enriched;
+}
+var import_firestore2, IN_CHUNK2, CHILD_FK3, BELONGS_TO_FK3;
+var init_relationEmbeds = __esm({
+  "src/db/relationEmbeds.js"() {
+    import_firestore2 = require("firebase/firestore");
+    init_firebase();
+    init_selectSpec();
+    init_selectSpec();
+    IN_CHUNK2 = 30;
+    CHILD_FK3 = {
+      product_locations: "product_id",
+      product_images: "product_id",
+      combo_locations: "combo_id",
+      combo_items: "combo_id",
+      warehouse_packets: "assembly_id",
+      warehouse_assembly_locations: "assembly_id",
+      warehouse_assembly_colors: "assembly_id",
+      sale_items: "sale_id",
+      layby_payments: "layby_id",
+      quotation_items: "quotation_id"
+    };
+    BELONGS_TO_FK3 = {
+      unit_of_measure: "unit_of_measure_id",
+      categories: "category_id",
+      customers: "customer_id",
+      users: "user_id",
+      locations: "location_id",
+      warehouse_assemblies: "assembly_id"
+    };
+  }
+});
+
+// src/utils/uuid.js
+function newUuid2() {
+  try {
+    const root = typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : {};
+    const cryptoRef = root.crypto;
+    if (cryptoRef && typeof cryptoRef.randomUUID === "function") {
+      return cryptoRef.randomUUID();
+    }
+  } catch {
+  }
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+var init_uuid2 = __esm({
+  "src/utils/uuid.js"() {
+  }
+});
+
+// src/utils/warehouseAccessoryCatalog.js
+function readWarehouseCatalogRole(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  return String(meta.catalog_role || meta.catalogRole || "").trim().toLowerCase();
+}
+function isWarehouseAccessory(assembly) {
+  return readWarehouseCatalogRole(assembly) === WAREHOUSE_CATALOG_ROLE.ACCESSORY;
+}
+function isWarehouseAccessorySubcategory(assembly) {
+  return readWarehouseCatalogRole(assembly) === WAREHOUSE_CATALOG_ROLE.ACCESSORY_SUBCATEGORY;
+}
+function normalizeAccessoryPicks(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const assembly_id = String(row.assembly_id || row.id || "").trim();
+    const name = String(row.name || "").trim();
+    if (!assembly_id && !name) continue;
+    const slot = Math.max(1, Math.floor(Number(row.slot) || 1));
+    out.push({
+      subcategory_id: String(row.subcategory_id || "").trim(),
+      subcategory_name: String(row.subcategory_name || "").trim(),
+      slot,
+      assembly_id,
+      name,
+      sku: String(row.sku || "").trim(),
+      image_url: String(row.image_url || "").trim()
+    });
+  }
+  return out.sort((a, b) => {
+    const n = String(a.subcategory_name || a.subcategory_id).localeCompare(String(b.subcategory_name || b.subcategory_id));
+    if (n) return n;
+    return a.slot - b.slot;
+  });
+}
+function accessoryPicksToAccessoriesList(picks) {
+  const labeled = normalizeAccessoryPicks(picks).map((p) => {
+    const sub = p.subcategory_name || "Accessory";
+    return `${p.slot}. ${sub}: ${p.name}`;
+  });
+  return labeled;
+}
+function normalizeAccessorySubcategoryFields(raw, catalogSubs = []) {
+  const byId = new Map((catalogSubs || []).map((s) => [String(s.id), s]));
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const row of list) {
+    if (row == null || row === "") continue;
+    const id = String(typeof row === "object" ? row.id || row.subcategory_id : row).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const named = typeof row === "object" ? String(row.name || row.subcategory_name || "").trim() : "";
+    out.push({
+      id,
+      name: named || byId.get(id)?.name || "Accessory"
+    });
+  }
+  return out;
+}
+var WAREHOUSE_CATALOG_ROLE;
+var init_warehouseAccessoryCatalog = __esm({
+  "src/utils/warehouseAccessoryCatalog.js"() {
+    WAREHOUSE_CATALOG_ROLE = Object.freeze({
+      ACCESSORY: "accessory",
+      ACCESSORY_SUBCATEGORY: "accessory_subcategory"
+    });
+  }
+});
+
+// src/utils/warehouseCatalogHierarchy.js
+var warehouseCatalogHierarchy_exports = {};
+__export(warehouseCatalogHierarchy_exports, {
+  WAREHOUSE_CATALOG_LEVEL: () => WAREHOUSE_CATALOG_LEVEL,
+  isWarehouseProductAssembly: () => isWarehouseProductAssembly,
+  isWarehouseSetAssembly: () => isWarehouseSetAssembly,
+  normalizeWarehouseItemKind: () => normalizeWarehouseItemKind,
+  validateSetComponentAssembly: () => validateSetComponentAssembly
+});
+function normalizeWarehouseItemKind(assembly) {
+  return String(assembly?.item_kind || WAREHOUSE_CATALOG_LEVEL.PRODUCT).toLowerCase();
+}
+function isWarehouseProductAssembly(assembly) {
+  if (isWarehouseAccessory(assembly) || isWarehouseAccessorySubcategory(assembly)) return false;
+  if (assembly?.metadata?.retired_at) return false;
+  return normalizeWarehouseItemKind(assembly) === WAREHOUSE_CATALOG_LEVEL.PRODUCT;
+}
+function isWarehouseSetAssembly(assembly) {
+  return normalizeWarehouseItemKind(assembly) === WAREHOUSE_CATALOG_LEVEL.SET;
+}
+function validateSetComponentAssembly(component, { setAssemblyId } = {}) {
+  if (!component) {
+    throw new Error("Set components must be warehouse products (built from packets).");
+  }
+  if (setAssemblyId && String(component.id) === String(setAssemblyId)) {
+    throw new Error("A set cannot include itself.");
+  }
+  if (isWarehouseSetAssembly(component)) {
+    throw new Error("Sets combine products only \u2014 not other sets.");
+  }
+  if (isWarehouseAccessory(component) || isWarehouseAccessorySubcategory(component)) {
+    throw new Error("Sets combine products only \u2014 not accessories.");
+  }
+  if (!isWarehouseProductAssembly(component)) {
+    throw new Error("Sets combine products only \u2014 link packets on a product, not on a set.");
+  }
+}
+var WAREHOUSE_CATALOG_LEVEL;
+var init_warehouseCatalogHierarchy = __esm({
+  "src/utils/warehouseCatalogHierarchy.js"() {
+    init_warehouseAccessoryCatalog();
+    WAREHOUSE_CATALOG_LEVEL = Object.freeze({
+      PACKET: "packet",
+      PRODUCT: "product",
+      SET: "set"
+    });
+  }
+});
+
+// src/utils/warehouseScanResolver.js
+var warehouseScanResolver_exports = {};
+__export(warehouseScanResolver_exports, {
+  collectWarehouseScanMatchKeys: () => collectWarehouseScanMatchKeys,
+  compactWarehouseSkuAlphanumeric: () => compactWarehouseSkuAlphanumeric,
+  expandWarehouseSkuMatchKeys: () => expandWarehouseSkuMatchKeys,
+  isTuFinishedMultiUnitLabelSku: () => isTuFinishedMultiUnitLabelSku,
+  isWarehousePacketCartonSku: () => isWarehousePacketCartonSku,
+  matchWarehouseCatalogRowByScan: () => matchWarehouseCatalogRowByScan,
+  normalizeWarehouseCatalogSearchQuery: () => normalizeWarehouseCatalogSearchQuery,
+  normalizeWarehouseCatalogSku: () => normalizeWarehouseCatalogSku,
+  normalizeWarehousePacketScan: () => normalizeWarehousePacketScan,
+  normalizeWarehouseProductSku: () => normalizeWarehouseProductSku,
+  normalizeWarehouseScan: () => normalizeWarehouseScan,
+  normalizeWarehouseSku: () => normalizeWarehouseSku,
+  normalizeWarehouseSkuKey: () => normalizeWarehouseSkuKey,
+  normalizeWarehouseWedgeScanInput: () => normalizeWarehouseWedgeScanInput,
+  resolvePacketFromScan: () => resolvePacketFromScan,
+  sanitizeWarehouseScannerInput: () => sanitizeWarehouseScannerInput,
+  warehouseCatalogRowScanKeys: () => warehouseCatalogRowScanKeys,
+  warehouseSkuScanMatchesStored: () => warehouseSkuScanMatchesStored
+});
+function sanitizeWarehouseScannerInput(value) {
+  let s = String(value ?? "");
+  s = s.replace(/[\x00-\x1F\x7F-\x9F]/g, "");
+  s = s.replace(/^\][A-Z]\d/i, "");
+  return s.trim();
+}
+function normalizeWarehouseSku(value) {
+  return sanitizeWarehouseScannerInput(value);
+}
+function normalizeWarehouseSkuKey(value) {
+  return normalizeWarehouseSku(value).toLowerCase();
+}
+function canonicalWarehouseSku(code) {
+  return normalizeWarehouseSku(code).toUpperCase();
+}
+function stripFactoryLotSuffix(code) {
+  const raw = normalizeWarehouseSku(code);
+  if (!raw) return "";
+  const dash = raw.indexOf("-");
+  if (dash < 0) return raw;
+  const suffix = raw.slice(dash + 1);
+  if (/^\d{6,}$/.test(suffix)) return raw.slice(0, dash);
+  return raw;
+}
+function stripProductLotPrefix(code) {
+  const raw = normalizeWarehouseSku(code);
+  if (!raw) return "";
+  if (raw.length >= 20 && PRODUCT_LABEL_LOT_SCAN.test(raw)) {
+    return raw.slice(14);
+  }
+  return raw;
+}
+function stripIstikbalXDigitScanPrefix(code) {
+  const raw = normalizeWarehouseSku(code);
+  if (!raw || raw.length < 3 || !/^X\d/i.test(raw)) return raw;
+  const wedgeDigit = raw[1];
+  let body = raw.slice(1);
+  if (body.length && body[0] === wedgeDigit) {
+    const withoutLeadingWedge = body.slice(1);
+    if (/^\d{2}[A-Z]/i.test(withoutLeadingWedge)) {
+      body = withoutLeadingWedge;
+    } else if (body[1] === wedgeDigit) {
+      body = body.slice(1);
+    }
+  }
+  return body;
+}
+function isWarehousePacketCartonSku(sku) {
+  const s = canonicalWarehouseSku(String(sku || "").trim());
+  if (!s) return false;
+  return /P\d{2}/i.test(s);
+}
+function isTuFinishedMultiUnitLabelSku(sku) {
+  const s = canonicalWarehouseSku(String(sku || "").trim());
+  if (!s) return false;
+  return /^TU\d{2}[A-Z0-9]{8,}$/i.test(s);
+}
+function compactWarehouseSkuAlphanumeric(value) {
+  return normalizeWarehouseSku(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+function expandWarehouseSkuMatchKeys(sku) {
+  const keys = /* @__PURE__ */ new Set();
+  const key = normalizeWarehouseSkuKey(sku);
+  if (!key) return keys;
+  keys.add(key);
+  const compact = compactWarehouseSkuAlphanumeric(sku);
+  if (compact) keys.add(compact);
+  if (key.startsWith("tu") && key.length > 2) {
+    keys.add(key.slice(2));
+  } else if (/^\d{2}[a-z0-9]/.test(key)) {
+    keys.add(`tu${key}`);
+  }
+  return keys;
+}
+function warehouseSkuScanMatchesStored(scan, stored) {
+  const a = compactWarehouseSkuAlphanumeric(scan);
+  const b = compactWarehouseSkuAlphanumeric(stored);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 10 && b.includes(a)) return true;
+  if (b.length >= 10 && a.includes(b)) return true;
+  const scanKeys = expandWarehouseSkuMatchKeys(scan);
+  const storedKeys = expandWarehouseSkuMatchKeys(stored);
+  for (const k of scanKeys) {
+    if (k && storedKeys.has(k)) return true;
+  }
+  return false;
+}
+function normalizeWarehouseProductSku(raw) {
+  let code = stripFactoryLotSuffix(normalizeWarehouseSku(raw));
+  if (!code) return "";
+  code = stripProductLotPrefix(code);
+  const yyFamily = code.match(/^YY\d+(\d{2}[A-Z0-9]+)$/i);
+  if (yyFamily) {
+    return canonicalWarehouseSku(yyFamily[1]);
+  }
+  return canonicalWarehouseSku(code);
+}
+function normalizeWarehouseCatalogSearchQuery(raw) {
+  const trimmed = normalizeWarehouseSku(raw);
+  if (!trimmed) return "";
+  if (trimmed.length > 14 && /^\d{14}/.test(trimmed)) {
+    return normalizeWarehouseProductSku(trimmed);
+  }
+  if (/^X/i.test(trimmed)) {
+    return normalizeWarehousePacketScan(trimmed);
+  }
+  const upper = canonicalWarehouseSku(trimmed);
+  const product = normalizeWarehouseProductSku(trimmed);
+  const packet = normalizeWarehousePacketScan(trimmed);
+  if (product !== upper) return product;
+  if (packet !== upper) return packet;
+  return product;
+}
+function normalizeWarehouseWedgeScanInput(raw, mode = "auto") {
+  if (mode === "packet") return normalizeWarehousePacketScan(raw);
+  if (mode === "product") return normalizeWarehouseProductSku(raw);
+  return normalizeWarehouseCatalogSearchQuery(raw);
+}
+function normalizeWarehousePacketScan(raw) {
+  let code = stripFactoryLotSuffix(normalizeWarehouseSku(raw));
+  if (!code) return "";
+  if (/^X\d/i.test(code)) {
+    code = stripIstikbalXDigitScanPrefix(code);
+  } else if (/^X{2,}/i.test(code)) {
+    code = normalizeWarehouseSku(code.replace(/^X+/i, ""));
+  }
+  const yyFamily = code.match(/^YY\d+(\d{2}[A-Z0-9]+)$/i);
+  if (yyFamily) {
+    return canonicalWarehouseSku(yyFamily[1]);
+  }
+  return canonicalWarehouseSku(code);
+}
+function normalizeWarehouseScan(raw) {
+  return normalizeWarehousePacketScan(raw);
+}
+function normalizeWarehouseCatalogSku(raw) {
+  return normalizeWarehousePacketScan(raw);
+}
+function collectPacketScanCandidateKeys(scan) {
+  const keys = /* @__PURE__ */ new Set();
+  const raw = normalizeWarehouseSku(scan);
+  const normalized = normalizeWarehousePacketScan(scan);
+  [raw, normalized].forEach((value) => {
+    expandWarehouseSkuMatchKeys(value).forEach((k) => keys.add(k));
+  });
+  return keys;
+}
+function resolvePacketFromScan(scan, packets) {
+  const candidates = collectPacketScanCandidateKeys(scan);
+  for (const packet of packets || []) {
+    const keys = /* @__PURE__ */ new Set();
+    expandWarehouseSkuMatchKeys(packet.sku).forEach((k) => keys.add(k));
+    (packet.sku_aliases || []).forEach((alias) => {
+      expandWarehouseSkuMatchKeys(alias).forEach((k) => keys.add(k));
+    });
+    for (const key of candidates) {
+      if (key && keys.has(key)) return packet;
+    }
+  }
+  return null;
+}
+function addWarehouseScanSkuKeys(keys, sku) {
+  const s = sanitizeWarehouseScannerInput(sku);
+  if (!s) return;
+  keys.add(s.toLowerCase());
+  expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(s)).forEach((k) => keys.add(k));
+  expandWarehouseSkuMatchKeys(normalizeWarehouseCatalogSearchQuery(s)).forEach((k) => keys.add(k));
+}
+function skuFromProductPhotoQr(raw) {
+  const trimmed = String(raw || "").trim();
+  const m = trimmed.match(/[?&]sku=([^&\s#]+)/i);
+  if (!m) return "";
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return String(m[1] || "").trim();
+  }
+}
+function collectWarehouseScanMatchKeys(raw) {
+  const keys = /* @__PURE__ */ new Set();
+  addWarehouseScanSkuKeys(keys, raw);
+  const photoSku = skuFromProductPhotoQr(raw);
+  if (photoSku) addWarehouseScanSkuKeys(keys, photoSku);
+  return keys;
+}
+function warehouseCatalogRowScanKeys(row) {
+  const keys = /* @__PURE__ */ new Set();
+  addWarehouseScanSkuKeys(keys, row?.family_sku);
+  addWarehouseScanSkuKeys(keys, row?.sku);
+  (row?.packet_skus || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  (row?.sku_aliases || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
+  return keys;
+}
+function matchWarehouseCatalogRowByScan(rows, raw) {
+  const scanKeys = [...collectWarehouseScanMatchKeys(raw)].filter((k) => k && k.length >= 3);
+  if (!scanKeys.length) return null;
+  const q = sanitizeWarehouseScannerInput(raw).toLowerCase();
+  let nameHit = null;
+  let containsHit = null;
+  for (const row of rows || []) {
+    const stored = warehouseCatalogRowScanKeys(row);
+    for (const k of scanKeys) {
+      if (stored.has(k)) return row;
+    }
+    if (!containsHit) {
+      const storedList = [...stored].filter((s) => s && s.length >= 6);
+      outer: for (const k of scanKeys) {
+        for (const s of storedList) {
+          if (k.includes(s) || k.length >= 6 && s.includes(k)) {
+            containsHit = row;
+            break outer;
+          }
+        }
+      }
+    }
+    const name = String(row?.name || row?.raw_name || "").toLowerCase();
+    if (!nameHit && q.length >= 2 && name.includes(q)) nameHit = row;
+  }
+  return containsHit || nameHit;
+}
+var PRODUCT_LABEL_LOT_SCAN;
+var init_warehouseScanResolver = __esm({
+  "src/utils/warehouseScanResolver.js"() {
+    PRODUCT_LABEL_LOT_SCAN = /^\d{14}[A-Z][A-Z0-9]{5,}$/i;
+  }
+});
+
+// src/utils/warehouseProductGroups.js
+function dimKey(assembly) {
+  const n = (v) => {
+    if (v == null || v === "") return "";
+    const num = Number(v);
+    return Number.isFinite(num) ? String(num) : "";
+  };
+  return `${n(assembly?.dim_length)}|${n(assembly?.dim_width)}|${n(assembly?.dim_height)}`;
+}
+function childCreateRecordId(operationId, clientKey) {
+  return `${String(operationId || "").trim()}:${String(clientKey || "").trim()}`;
+}
+function canonicalVariantAssemblyId(operationId, clientKey) {
+  const op = String(operationId || "").trim();
+  const ck = String(clientKey || "").trim();
+  if (!op || !ck) return "";
+  return `asm_${op}_${ck}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 180);
+}
+function isAlreadyExistsError(err) {
+  const msg = String(err?.message || err || "");
+  const code = String(err?.code || "");
+  return msg.includes("ALREADY_EXISTS") || code === "already-exists" || /already exists/i.test(msg);
+}
+function isOpeningPlaceholderRow(row) {
+  if (!row) return false;
+  if (row.opening_placeholder !== true) return false;
+  return Math.max(0, Number(row.quantity) || 0) === 0 && !String(row.opening_create_operation_id || "").trim();
+}
+function decideOpeningInventoryWrite(existing, {
+  assemblyId,
+  locationId,
+  quantity,
+  operationId
+} = {}) {
+  const op = String(operationId || "").trim();
+  const qty = Math.max(0, Number(quantity) || 0);
+  const aid = String(assemblyId || "").trim();
+  const loc = String(locationId || "").trim();
+  const base = {
+    assembly_id: aid,
+    location_id: loc,
+    quantity: qty,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString(),
+    opening_create_operation_id: op,
+    opening_placeholder: false
+  };
+  if (!op) {
+    return { action: "write", row: { assembly_id: aid, location_id: loc, quantity: qty } };
+  }
+  if (!existing?.assembly_id && !existing?.id) {
+    return { action: "write", row: base };
+  }
+  const existingOp = String(existing.opening_create_operation_id || "").trim();
+  if (existingOp && existingOp === op) return { action: "skip" };
+  if (existingOp && existingOp !== op) return { action: "skip" };
+  if (isOpeningPlaceholderRow(existing)) {
+    return { action: "write", row: base };
+  }
+  const current = Number(existing.quantity);
+  const currentQty = Number.isFinite(current) ? current : 0;
+  return {
+    action: "conflict",
+    currentQty,
+    message: `Opening stock was not applied because inventory already exists (qty ${currentQty}). Stock was not overwritten.`
+  };
+}
+function openingInventoryAlreadyApplied(inventoryRows, operationId) {
+  const op = String(operationId || "").trim();
+  if (!op) return false;
+  return (inventoryRows || []).some(
+    (row) => String(row?.opening_create_operation_id || "").trim() === op
+  );
+}
+function isVariantCreationComplete(row) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  return meta.creation_complete === true;
+}
+function findProductGroupPeer(peers, {
+  clientKey,
+  operationId,
+  defKey,
+  groupId
+} = {}) {
+  const gid = String(groupId || "").trim();
+  const ck = String(clientKey || "").trim();
+  const op = String(operationId || "").trim();
+  const list = (peers || []).filter((row) => String(readProductGroupId(row) || "") === gid);
+  const canonicalId = canonicalVariantAssemblyId(op, ck);
+  if (canonicalId) {
+    const byId = (peers || []).find((row) => String(row.id) === canonicalId);
+    if (byId) {
+      const byGid = String(readProductGroupId(byId) || "");
+      if (!byGid || byGid === gid) return byId;
+    }
+  }
+  if (ck && op) {
+    const byOpClient = list.find((row) => {
+      const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+      return String(meta.client_key || "") === ck && String(meta.create_operation_id || "") === op;
+    });
+    if (byOpClient) return byOpClient;
+  }
+  if (!defKey) return null;
+  return list.find((row) => {
+    const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    const candidateKey = variantDefinitionKey({
+      ...row,
+      variant_name: meta.variant_name
+    });
+    return candidateKey === defKey && isVariantCreationComplete(row);
+  }) || null;
+}
+function authorizedCreateChildMatches(row, {
+  operationId,
+  clientKey,
+  groupId,
+  canonicalId
+} = {}) {
+  if (!row?.id) return false;
+  if (canonicalId && String(row.id) !== String(canonicalId)) return false;
+  const gid = String(readProductGroupId(row) || "");
+  const wantGroup = String(groupId || "").trim();
+  if (wantGroup && gid && gid !== wantGroup) return false;
+  const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const op = String(meta.create_operation_id || "").trim();
+  const ck = String(meta.client_key || "").trim();
+  const wantOp = String(operationId || "").trim();
+  const wantCk = String(clientKey || "").trim();
+  if (wantOp && op && op !== wantOp) return false;
+  if (wantCk && ck && ck !== wantCk) return false;
+  return true;
+}
+function stripExternalTestHooks(payload) {
+  const next = { ...payload && typeof payload === "object" ? payload : {} };
+  Object.keys(next).forEach((key) => {
+    if (key.startsWith("__")) delete next[key];
+  });
+  return next;
+}
+function warehouseProductGroupImageFolder(groupId) {
+  return `warehouse-product-groups/${String(groupId || "").trim()}`;
+}
+function warehouseVariantImageFolder(assemblyId) {
+  return `warehouse-assemblies/${String(assemblyId || "").trim()}`;
+}
+function readProductGroupId(row) {
+  if (!row) return "";
+  const direct = String(row.product_group_id || "").trim();
+  if (direct) return direct;
+  const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  return String(meta.product_group_id || "").trim();
+}
+function readVariantName(row) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  return String(row?.variant_name || meta.variant_name || "").trim();
+}
+function productGroupUpdatePatch(existing, payload) {
+  const prev = existing && typeof existing === "object" ? { ...existing } : {};
+  const next = { ...prev };
+  const name = String(payload?.name || "").trim();
+  if (name) next.name = name;
+  const setIfPresent = (key, transform) => {
+    if (!payload || !Object.prototype.hasOwnProperty.call(payload, key)) return;
+    if (payload[key] === void 0) return;
+    next[key] = transform ? transform(payload[key]) : payload[key];
+  };
+  setIfPresent("category_id", (v) => v || null);
+  setIfPresent("image_url", (v) => v == null || v === "" ? null : v);
+  setIfPresent("description", (v) => {
+    if (v == null) return null;
+    const s = String(v).trim();
+    return s || null;
+  });
+  setIfPresent("catalog_scope", (v) => String(v || "").trim() || null);
+  setIfPresent("active", (v) => v !== false);
+  next.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+  return next;
+}
+function shouldDeleteNewParentGroup({ createdThisCall, persistedChildIds, queriedChildIds }) {
+  if (!createdThisCall) return false;
+  const persisted = (persistedChildIds || []).filter(Boolean);
+  const queried = (queriedChildIds || []).filter(Boolean);
+  return persisted.length === 0 && queried.length === 0;
+}
+function reservationsSafeToRelease(reservedSkus, persistedChildren) {
+  const keep = new Set((persistedChildren || []).map((row) => String(row?.sku || "").trim()).filter(Boolean));
+  return (reservedSkus || []).filter((sku) => !keep.has(String(sku)));
+}
+function variantDefinitionKey(row) {
+  const name = String(readVariantName(row) || row?.name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const dim = dimKey(row);
+  const color = String(row?.color || row?.color_id || "").trim().toLowerCase();
+  return `${name}|${dim}|${color}`;
+}
+function mergeProductGroupMetadata(existing, {
+  productGroupId,
+  variantName,
+  parentName,
+  parentImageUrl,
+  createOperationId,
+  clientKey,
+  openingStockApplied,
+  reservationCommitted,
+  creationComplete
+} = {}) {
+  const meta = existing && typeof existing === "object" ? { ...existing } : {};
+  if (productGroupId) meta.product_group_id = String(productGroupId);
+  if (variantName != null) meta.variant_name = String(variantName || "").trim();
+  if (parentName != null) meta.parent_name = String(parentName || "").trim();
+  if (parentImageUrl != null) meta.parent_image_url = String(parentImageUrl || "").trim();
+  if (createOperationId) meta.create_operation_id = String(createOperationId);
+  if (clientKey) meta.client_key = String(clientKey);
+  if (openingStockApplied === true) meta.opening_stock_applied = true;
+  if (reservationCommitted === true) meta.reservation_committed = true;
+  if (creationComplete === true) meta.creation_complete = true;
+  return meta;
+}
+var WAREHOUSE_PRODUCT_GROUPS_TABLE, WAREHOUSE_SKU_RESERVATIONS_TABLE, WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE;
+var init_warehouseProductGroups = __esm({
+  "src/utils/warehouseProductGroups.js"() {
+    init_warehouseCatalogHierarchy();
+    init_warehouseScanResolver();
+    init_uuid2();
+    WAREHOUSE_PRODUCT_GROUPS_TABLE = "warehouse_product_groups";
+    WAREHOUSE_SKU_RESERVATIONS_TABLE = "warehouse_sku_reservations";
+    WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE = "warehouse_product_create_children";
+  }
+});
+
+// src/db/firestoreAdapter.js
+var firestoreAdapter_exports = {};
+__export(firestoreAdapter_exports, {
+  applyOpeningInventoryIfSafe: () => applyOpeningInventoryIfSafe,
+  applyStoreroomStockOpsAtomic: () => applyStoreroomStockOpsAtomic,
+  createDocIfAbsent: () => createDocIfAbsent,
+  createFirestoreClient: () => createFirestoreClient,
+  getDocById: () => getDocById
+});
+function ok2(data) {
+  return { data, error: null };
+}
+function fail2(message, code) {
+  return { data: null, error: { message, code: code || "firestore" } };
+}
+function compareValues2(a, b) {
+  if (a === b) return 0;
+  if (a == null) return -1;
+  if (b == null) return 1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b));
+}
+function applyClientFilters2(rows, filters, orExpr) {
+  let out = rows;
+  for (const filter of filters) {
+    if (filter.op === "eq") {
+      out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
+    } else if (filter.op === "in") {
+      out = out.filter((row) => (filter.vals || []).some(
+        (val) => val === row[filter.col] || String(val) === String(row[filter.col])
+      ));
+    } else if (filter.op === "gte") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) >= 0);
+    } else if (filter.op === "lte") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) <= 0);
+    } else if (filter.op === "gt") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) > 0);
+    } else if (filter.op === "lt") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) < 0);
+    } else if (filter.op === "neq") {
+      out = out.filter((row) => row[filter.col] !== filter.val && String(row[filter.col]) !== String(filter.val));
+    } else if (filter.op === "is") {
+      if (filter.val === null) {
+        out = out.filter((row) => row[filter.col] == null || row[filter.col] === "");
+      } else {
+        out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
+      }
+    } else if (filter.op === "not") {
+      if (filter.mode === "is" && filter.val === null) {
+        out = out.filter((row) => row[filter.col] != null && row[filter.col] !== "");
+      } else if (filter.mode === "eq") {
+        out = out.filter((row) => row[filter.col] !== filter.val);
+      }
+    }
+  }
+  if (orExpr) {
+    out = out.filter((row) => matchOrExpression2(orExpr, row));
+  }
+  return out;
+}
+function matchOrExpression2(expr, row) {
+  return String(expr || "").split(",").map((part) => part.trim()).filter(Boolean).some((part) => {
+    if (part.endsWith(".not.is.null")) {
+      const col = part.replace(/\.not\.is\.null$/, "");
+      return row[col] != null && row[col] !== "";
+    }
+    if (part.endsWith(".is.null")) {
+      const col = part.replace(/\.is\.null$/, "");
+      return row[col] == null || row[col] === "";
+    }
+    const ilikeMatch = part.match(/^(.+)\.ilike\.(.+)$/);
+    if (ilikeMatch) {
+      const [, col, pattern] = ilikeMatch;
+      const needle = String(pattern).replace(/^%+|%+$/g, "").toLowerCase();
+      if (!needle) return true;
+      return String(row[col] ?? "").toLowerCase().includes(needle);
+    }
+    const eqMatch = part.match(/^(.+)\.eq\.(.+)$/);
+    if (eqMatch) {
+      const [, col, val] = eqMatch;
+      return row[col] === val || String(row[col]) === String(val);
+    }
+    return false;
+  });
+}
+function sortRows2(rows, orderSpec) {
+  if (!orderSpec) return rows;
+  const { col, ascending } = orderSpec;
+  return [...rows].sort((a, b) => {
+    const cmp = compareValues2(a[col], b[col]);
+    return ascending === false ? -cmp : cmp;
+  });
+}
+async function fetchAllDocs3(table) {
+  const snap = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(firestoreDb, table));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+function buildServerQuery2(table, filters, orderSpec, limitN) {
+  const colRef = (0, import_firestore3.collection)(firestoreDb, table);
+  const constraints = [];
+  for (const filter of filters) {
+    if (filter.op === "eq") {
+      constraints.push((0, import_firestore3.where)(filter.col, "==", filter.val));
+    } else if (filter.op === "in" && filter.vals?.length) {
+      constraints.push((0, import_firestore3.where)(filter.col, "in", filter.vals.slice(0, IN_CHUNK3)));
+    } else if (filter.op === "gte") {
+      constraints.push((0, import_firestore3.where)(filter.col, ">=", filter.val));
+    } else if (filter.op === "lte") {
+      constraints.push((0, import_firestore3.where)(filter.col, "<=", filter.val));
+    } else if (filter.op === "gt") {
+      constraints.push((0, import_firestore3.where)(filter.col, ">", filter.val));
+    } else if (filter.op === "lt") {
+      constraints.push((0, import_firestore3.where)(filter.col, "<", filter.val));
+    } else if (filter.op === "neq" || filter.op === "not" && filter.mode === "eq") {
+      constraints.push((0, import_firestore3.where)(filter.col, "!=", filter.val));
+    }
+  }
+  if (orderSpec) {
+    constraints.push((0, import_firestore3.orderBy)(orderSpec.col, orderSpec.ascending === false ? "desc" : "asc"));
+  }
+  if (limitN != null) {
+    constraints.push((0, import_firestore3.limit)(limitN));
+  }
+  return (0, import_firestore3.query)(colRef, ...constraints);
+}
+function findIdEqualityFilter2(filters) {
+  return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
+}
+async function fetchRowsByDocumentId2(table, id, extraFilters = [], orExpr = null) {
+  const docId = String(id ?? "").trim();
+  if (!docId) return [];
+  const snap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(firestoreDb, table, docId));
+  if (!snap.exists()) return [];
+  const rows = [{ id: snap.id, ...snap.data() }];
+  if (!extraFilters.length && !orExpr) return rows;
+  return applyClientFilters2(rows, extraFilters, orExpr);
+}
+function needsClientFiltering2(filters, orExpr) {
+  if (orExpr) return true;
+  if (filters.some((f) => f.op === "eq" && f.col === "id")) return true;
+  const inequality = filters.filter((f) => ["gte", "lte", "gt", "lt", "neq"].includes(f.op) || f.op === "not" && f.mode === "eq");
+  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
+}
+function storagePublicUrl(bucket, objectPath) {
+  const bucketName = String(process.env.REACT_APP_FIREBASE_STORAGE_BUCKET || bucket).trim();
+  const encodedPath = encodeURIComponent(`${bucket}/${objectPath}`);
+  return `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encodedPath}?alt=media`;
+}
+function createStorageBucket(bucketName) {
+  const root = firebaseStorage;
+  return {
+    async upload(objectPath, file, opts = {}) {
+      try {
+        const storageRef = (0, import_storage2.ref)(root, `${bucketName}/${objectPath}`);
+        const bytes = file instanceof Blob ? file : new Blob([file]);
+        await (0, import_storage2.uploadBytes)(storageRef, bytes, {
+          contentType: opts.contentType || file?.type || "application/octet-stream"
+        });
+        return { data: { path: objectPath }, error: null };
+      } catch (err) {
+        return { data: null, error: { message: err?.message || String(err) } };
+      }
+    },
+    getPublicUrl(objectPath) {
+      return { data: { publicUrl: storagePublicUrl(bucketName, objectPath) } };
+    },
+    async createSignedUrl(objectPath, _expiresSeconds, _opts = {}) {
+      try {
+        const storageRef = (0, import_storage2.ref)(root, `${bucketName}/${objectPath}`);
+        const signedUrl = await (0, import_storage2.getDownloadURL)(storageRef);
+        return { data: { signedUrl }, error: null };
+      } catch (err) {
+        return { data: null, error: { message: err?.message || String(err) } };
+      }
+    }
+  };
+}
+function createAuthShim(getAuthApi) {
+  return {
+    async getSession() {
+      const api = getAuthApi();
+      const user = api.currentUser;
+      if (!user) return { data: { session: null }, error: null };
+      const token = await user.getIdToken();
+      return {
+        data: {
+          session: {
+            access_token: token,
+            user: {
+              id: user.uid,
+              email: user.email,
+              user_metadata: user.displayName ? { full_name: user.displayName } : {}
+            }
+          }
+        },
+        error: null
+      };
+    },
+    async refreshSession() {
+      return this.getSession();
+    },
+    async signOut() {
+      const api = getAuthApi();
+      await api.signOut();
+      return { error: null };
+    },
+    async getUser(token) {
+      const api = getAuthApi();
+      if (api.currentUser) {
+        const u = api.currentUser;
+        return {
+          data: {
+            user: {
+              id: u.uid,
+              email: u.email,
+              user_metadata: u.displayName ? { full_name: u.displayName } : {}
+            }
+          },
+          error: null
+        };
+      }
+      return { data: { user: null }, error: { message: "No current user" } };
+    },
+    onAuthStateChange(callback) {
+      const api = getAuthApi();
+      const unsubscribe = api.onAuthStateChanged(async (user) => {
+        if (!user) {
+          callback("SIGNED_OUT", null);
+          return;
+        }
+        const token = await user.getIdToken();
+        callback("SIGNED_IN", {
+          access_token: token,
+          user: {
+            id: user.uid,
+            email: user.email,
+            user_metadata: user.displayName ? { full_name: user.displayName } : {}
+          }
+        });
+      });
+      return { data: { subscription: { unsubscribe } } };
+    }
+  };
+}
+function createFirestoreClient(getAuthApi) {
+  const client2 = {
+    schema() {
+      return client2;
+    },
+    from(table) {
+      return {
+        select: (columns, opts) => new FirestoreSelectQuery2(table).select(columns, opts),
+        insert: (rows, opts) => new FirestoreInsertQuery2(table, rows, opts),
+        update: (patch) => new FirestoreUpdateQuery2(table, patch),
+        delete: () => new FirestoreDeleteQuery2(table),
+        upsert: (rows, opts) => new FirestoreUpsertQuery2(table, rows, opts)
+      };
+    },
+    storage: {
+      from: (bucket) => createStorageBucket(bucket),
+      async getBucket() {
+        return { data: { name: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET }, error: null };
+      },
+      async createBucket() {
+        return { data: null, error: null };
+      }
+    },
+    rpc(name) {
+      return Promise.resolve(fail2(`Firestore backend does not support RPC "${name}" yet`));
+    },
+    channel() {
+      const listeners = [];
+      const channelObj = {
+        _unsubs: [],
+        on(event, params, callback) {
+          if (event === "firestore_changes" && params?.table && typeof callback === "function") {
+            listeners.push({ table: params.table, filter: params.filter, callback });
+          }
+          return channelObj;
+        },
+        subscribe() {
+          listeners.forEach(({ table, filter, callback }) => {
+            let colRef = (0, import_firestore3.collection)(firestoreDb, table);
+            const constraints = [];
+            if (typeof filter === "string" && filter.trim()) {
+              const match = filter.trim().match(/^(\w+)=eq\.(.+)$/);
+              if (match) {
+                constraints.push((0, import_firestore3.where)(match[1], "==", match[2]));
+              }
+            }
+            const q = constraints.length ? (0, import_firestore3.query)(colRef, ...constraints) : colRef;
+            const unsub = (0, import_firestore3.onSnapshot)(q, () => {
+              try {
+                callback({});
+              } catch {
+              }
+            });
+            channelObj._unsubs.push(unsub);
+          });
+          return channelObj;
+        }
+      };
+      return channelObj;
+    },
+    removeChannel(ch) {
+      const unsubs = ch?._unsubs;
+      if (Array.isArray(unsubs)) {
+        unsubs.forEach((unsub) => {
+          try {
+            unsub();
+          } catch {
+          }
+        });
+      }
+    },
+    auth: createAuthShim(getAuthApi)
+  };
+  return client2;
+}
+async function getDocById(table, id) {
+  const snap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(firestoreDb, table, String(id)));
+  if (!snap.exists()) return null;
+  return { id: snap.id, ...snap.data() };
+}
+async function createDocIfAbsent(table, id, data) {
+  const docId = String(id || "").trim();
+  if (!docId) throw new Error("Document id is required");
+  const ref2 = (0, import_firestore3.doc)(firestoreDb, table, docId);
+  try {
+    await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
+      const snap = await tx.get(ref2);
+      if (snap.exists()) {
+        const err = new Error("ALREADY_EXISTS");
+        err.code = "already-exists";
+        throw err;
+      }
+      tx.set(ref2, { id: docId, ...data });
+    });
+    return { data: { id: docId, ...data }, error: null };
+  } catch (err) {
+    return fail2(err?.message || String(err), err?.code || "firestore");
+  }
+}
+async function applyOpeningInventoryIfSafe({
+  assemblyId,
+  locationId,
+  quantity,
+  operationId
+} = {}) {
+  const aid = String(assemblyId || "").trim();
+  const loc = String(locationId || "").trim();
+  if (!aid || !loc) return fail2("Product and location are required", "invalid");
+  const rowForId = { assembly_id: aid, location_id: loc };
+  const docId = docIdForTable("warehouse_assembly_inventory", rowForId);
+  const ref2 = (0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId);
+  try {
+    const result = await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
+      const snap = await tx.get(ref2);
+      const existing = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+      const decision = decideOpeningInventoryWrite(existing, {
+        assemblyId: aid,
+        locationId: loc,
+        quantity,
+        operationId
+      });
+      if (decision.action === "skip") return { skipped: true };
+      if (decision.action === "conflict") {
+        const err = new Error(decision.message);
+        err.code = "opening-stock-conflict";
+        err.currentQty = decision.currentQty;
+        throw err;
+      }
+      tx.set(ref2, { id: docId, ...decision.row }, { merge: true });
+      return { skipped: false, wrote: true };
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return fail2(err?.message || String(err), err?.code || "firestore");
+  }
+}
+async function applyStoreroomStockOpsAtomic(args = {}) {
+  if (typeof args.compute !== "function") {
+    return fail2("Stock compute function is required", "invalid");
+  }
+  try {
+    const result = await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
+      const io = {
+        async getOp(id) {
+          const snap = await tx.get((0, import_firestore3.doc)(firestoreDb, "warehouse_stock_operations", id));
+          return snap.exists() ? snap.data() : null;
+        },
+        async setOp(id, payload) {
+          tx.set((0, import_firestore3.doc)(firestoreDb, "warehouse_stock_operations", id), payload);
+        },
+        async getQtyMap(keys) {
+          const qtyMap = /* @__PURE__ */ new Map();
+          for (const k of keys || []) {
+            const aid = String(k.assemblyId || k.assembly_id || "").trim();
+            const loc = String(k.locationId || k.location_id || "").trim();
+            if (!aid || !loc) continue;
+            const rowForId = { assembly_id: aid, location_id: loc };
+            const docId = docIdForTable("warehouse_assembly_inventory", rowForId);
+            const snap = await tx.get((0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId));
+            const data = snap.exists() ? snap.data() : null;
+            qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+          }
+          return qtyMap;
+        },
+        async setInventory(writes) {
+          const now2 = (/* @__PURE__ */ new Date()).toISOString();
+          for (const w of writes || []) {
+            const rowForId = { assembly_id: w.assemblyId, location_id: w.locationId };
+            const docId = docIdForTable("warehouse_assembly_inventory", rowForId);
+            tx.set((0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId), {
+              id: docId,
+              assembly_id: w.assemblyId,
+              location_id: w.locationId,
+              quantity: w.quantity,
+              updated_at: now2,
+              ...w.reason ? { last_stock_reason: String(w.reason).trim() } : {}
+            }, { merge: true });
+          }
+        },
+        async getRelated(gets) {
+          const related = {};
+          for (const g of gets || []) {
+            const id = String(g.id || "").trim();
+            const table = String(g.table || "").trim();
+            if (!id || !table) continue;
+            const ref2 = (0, import_firestore3.doc)(firestoreDb, table, id);
+            const snap = await tx.get(ref2);
+            related[g.key || id] = { ref: ref2, id, table, data: snap.exists() ? { id, ...snap.data() } : null };
+          }
+          return related;
+        },
+        async setRelated(sets) {
+          const now2 = (/* @__PURE__ */ new Date()).toISOString();
+          for (const s of sets || []) {
+            const table = String(s.table || "").trim();
+            const id = String(s.id || "").trim();
+            if (!table || !id || !s.data) continue;
+            tx.set((0, import_firestore3.doc)(firestoreDb, table, id), { ...s.data, updated_at: now2 }, { merge: true });
+          }
+        }
+      };
+      return executeStockOpTransaction(io, args);
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return fail2(err?.message || String(err), err?.code || "firestore");
+  }
+}
+var import_firestore3, import_storage2, IN_CHUNK3, FirestoreSelectQuery2, FirestoreInsertQuery2, FirestoreUpdateQuery2, FirestoreDeleteQuery2, FirestoreUpsertQuery2;
+var init_firestoreAdapter = __esm({
+  "src/db/firestoreAdapter.js"() {
+    import_firestore3 = require("firebase/firestore");
+    import_storage2 = require("firebase/storage");
+    init_firebase();
+    init_docIds();
+    init_relationEmbeds();
+    init_uuid2();
+    init_warehouseProductGroups();
+    init_storeroomInventoryAtomic();
+    IN_CHUNK3 = 30;
+    FirestoreSelectQuery2 = class {
+      constructor(table) {
+        this.table = table;
+        this.filters = [];
+        this.orExpr = null;
+        this.orderSpec = null;
+        this.limitN = null;
+        this.offset = 0;
+        this.selectSpec = "*";
+        this.headOnly = false;
+        this.countExact = false;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns, opts = {}) {
+        this.selectSpec = columns || "*";
+        if (opts.head) this.headOnly = true;
+        if (opts.count === "exact") this.countExact = true;
+        return this;
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      not(col, mode, val) {
+        this.filters.push({ op: "not", col, mode, val });
+        return this;
+      }
+      is(col, val) {
+        this.filters.push({ op: "is", col, val });
+        return this;
+      }
+      neq(col, val) {
+        this.filters.push({ op: "neq", col, val });
+        return this;
+      }
+      gte(col, val) {
+        this.filters.push({ op: "gte", col, val });
+        return this;
+      }
+      lte(col, val) {
+        this.filters.push({ op: "lte", col, val });
+        return this;
+      }
+      gt(col, val) {
+        this.filters.push({ op: "gt", col, val });
+        return this;
+      }
+      lt(col, val) {
+        this.filters.push({ op: "lt", col, val });
+        return this;
+      }
+      or(expr) {
+        this.orExpr = expr;
+        return this;
+      }
+      order(col, opts = {}) {
+        this.orderSpec = { col, ascending: opts.ascending !== false };
+        return this;
+      }
+      limit(n) {
+        this.limitN = n;
+        return this;
+      }
+      range(from, to) {
+        this.offset = from;
+        this.limitN = to - from + 1;
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          if (this.headOnly && this.countExact) {
+            const idEqFilter2 = findIdEqualityFilter2(this.filters);
+            if (idEqFilter2 && !this.orExpr) {
+              const extraFilters = this.filters.filter((f) => f !== idEqFilter2);
+              const rows2 = await fetchRowsByDocumentId2(this.table, idEqFilter2.val, extraFilters);
+              return { data: null, error: null, count: rows2.length };
+            }
+            if (needsClientFiltering2(this.filters, this.orExpr) || this.filters.some((f) => f.op === "in")) {
+              const rows2 = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
+              return { data: null, error: null, count: rows2.length };
+            }
+            const q = buildServerQuery2(this.table, this.filters, null, null);
+            const aggregate = await (0, import_firestore3.getCountFromServer)(q);
+            return { data: null, error: null, count: aggregate.data().count };
+          }
+          let rows;
+          const idEqFilter = findIdEqualityFilter2(this.filters);
+          if (idEqFilter && !this.orExpr) {
+            const extraFilters = this.filters.filter((f) => f !== idEqFilter);
+            rows = await fetchRowsByDocumentId2(this.table, idEqFilter.val, extraFilters);
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else if (needsClientFiltering2(this.filters, this.orExpr)) {
+            rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3)) {
+            const filter = this.filters.find((f) => f.op === "in");
+            const merged = [];
+            const vals = filter.vals || [];
+            for (let i = 0; i < vals.length; i += IN_CHUNK3) {
+              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK3) } : f);
+              const q = buildServerQuery2(this.table, chunkFilters, this.orderSpec, null);
+              const snap = await (0, import_firestore3.getDocs)(q);
+              merged.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+            }
+            const seen = /* @__PURE__ */ new Set();
+            rows = merged.filter((row) => {
+              const id = row.id;
+              if (seen.has(id)) return false;
+              seen.add(id);
+              return true;
+            });
+            if (this.orExpr) {
+              rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+            }
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else {
+            try {
+              const q = buildServerQuery2(this.table, this.filters, this.orderSpec ? null : this.orderSpec, null);
+              const snap = await (0, import_firestore3.getDocs)(q);
+              rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              if (this.orExpr) {
+                rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+              }
+              if (this.orderSpec) {
+                rows = sortRows2(rows, this.orderSpec);
+              }
+              if (this.offset) rows = rows.slice(this.offset);
+              if (this.limitN != null) rows = rows.slice(0, this.limitN);
+            } catch {
+              rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
+              rows = sortRows2(rows, this.orderSpec);
+              if (this.offset) rows = rows.slice(this.offset);
+              if (this.limitN != null) rows = rows.slice(0, this.limitN);
+            }
+          }
+          const parsedSelect = parseSelectSpec(this.selectSpec);
+          if (parsedSelect.embeds.length) {
+            rows = await attachRelationEmbeds2(this.table, rows, parsedSelect.embeds);
+          }
+          rows = rows.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          if (this.wantSingle) {
+            if (rows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            return ok2(rows[0] || null);
+          }
+          return ok2(rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreInsertQuery2 = class {
+      constructor(table, rows, opts = {}) {
+        this.table = table;
+        this.rows = rows;
+        this.opts = opts;
+        this.selectSpec = null;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          const list = Array.isArray(this.rows) ? this.rows : [this.rows];
+          const written = [];
+          let batch = (0, import_firestore3.writeBatch)(firestoreDb);
+          let batchCount = 0;
+          const flush = async () => {
+            if (!batchCount) return;
+            await batch.commit();
+            batch = (0, import_firestore3.writeBatch)(firestoreDb);
+            batchCount = 0;
+          };
+          const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
+          for (const row of list) {
+            const payload = { ...row };
+            if (payload.id == null || payload.id === "") {
+              payload.id = newUuid2();
+            }
+            if (payload.created_at == null || payload.created_at === "") {
+              payload.created_at = nowIso2;
+            }
+            if (payload.updated_at == null || payload.updated_at === "") {
+              payload.updated_at = nowIso2;
+            }
+            const id = docIdForTable(this.table, payload);
+            const ref2 = (0, import_firestore3.doc)(firestoreDb, this.table, id);
+            batch.set(ref2, payload, { merge: Boolean(this.opts.onConflict) });
+            written.push({ ...payload, id: payload.id ?? id });
+            batchCount += 1;
+            if (batchCount >= 400) await flush();
+          }
+          await flush();
+          if (this.opts.returning === "minimal") {
+            return ok2(null);
+          }
+          let rows = written;
+          if (this.selectSpec) {
+            const parsedSelect = parseSelectSpec(this.selectSpec);
+            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          }
+          if (this.wantSingle) {
+            if (rows.length !== 1) {
+              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            }
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) {
+              return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            }
+            return ok2(rows[0] || null);
+          }
+          return ok2(rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreUpdateQuery2 = class {
+      constructor(table, patch) {
+        this.table = table;
+        this.patch = patch;
+        this.filters = [];
+        this.selectSpec = null;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      finalizeRows(rows) {
+        let result = Array.isArray(rows) ? rows : [];
+        if (this.selectSpec) {
+          const parsedSelect = parseSelectSpec(this.selectSpec);
+          result = result.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+        }
+        if (this.wantSingle) {
+          if (result.length !== 1) {
+            return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+          }
+          return ok2(result[0]);
+        }
+        if (this.wantMaybeSingle) {
+          if (result.length > 1) {
+            return fail2("JSON object requested, multiple rows returned", "PGRST116");
+          }
+          return ok2(result[0] || null);
+        }
+        return ok2(result);
+      }
+      async execute() {
+        try {
+          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
+            const docId = String(this.filters[0].val);
+            const ref2 = (0, import_firestore3.doc)(firestoreDb, this.table, docId);
+            const snap = await (0, import_firestore3.getDoc)(ref2);
+            const existing = snap.exists() ? { id: docId, ...snap.data() } : { id: docId };
+            await (0, import_firestore3.updateDoc)(ref2, this.patch);
+            return this.finalizeRows([{ ...existing, ...this.patch }]);
+          }
+          const select = new FirestoreSelectQuery2(this.table);
+          select.filters = [...this.filters];
+          const { data: rows, error } = await select.execute();
+          if (error) return { data: null, error };
+          const targets = Array.isArray(rows) ? rows : [];
+          const updated = [];
+          for (const row of targets) {
+            const id = docIdForTable(this.table, row);
+            await (0, import_firestore3.updateDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), this.patch);
+            updated.push({ ...row, ...this.patch });
+          }
+          return this.finalizeRows(updated);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreDeleteQuery2 = class {
+      constructor(table) {
+        this.table = table;
+        this.filters = [];
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      async execute() {
+        try {
+          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
+            const docId = String(this.filters[0].val);
+            await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, docId));
+            return ok2(null);
+          }
+          const select = new FirestoreSelectQuery2(this.table);
+          select.filters = [...this.filters];
+          const { data: rows, error } = await select.execute();
+          if (error) return { data: null, error };
+          for (const row of rows || []) {
+            const id = docIdForTable(this.table, row);
+            await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id));
+          }
+          return ok2(null);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreUpsertQuery2 = class {
+      constructor(table, rows, opts = {}) {
+        this.table = table;
+        this.rows = Array.isArray(rows) ? rows : [rows];
+        this.onConflict = opts.onConflict || "id";
+        this.selectSpec = null;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          const written = [];
+          for (const row of this.rows) {
+            const id = docIdFromOnConflict(row, this.onConflict);
+            await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), row, { merge: true });
+            written.push({ ...row, id: row.id ?? id });
+          }
+          let rows = written;
+          if (this.selectSpec) {
+            const parsedSelect = parseSelectSpec(this.selectSpec);
+            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          }
+          if (this.wantSingle) {
+            if (rows.length !== 1) {
+              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            }
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) {
+              return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            }
+            return ok2(rows[0] || null);
+          }
+          return ok2(rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+  }
+});
+
+// src/utils/storeroomInventoryAtomic.js
+function stockKey(assemblyId, locationId) {
+  return `${String(assemblyId)}:${String(locationId)}`;
+}
+function mergeDuplicateStockOpResult(stored) {
+  return { ...stored && typeof stored === "object" ? stored : {}, duplicate: true };
+}
+function stockOpFingerprint(action, moves = []) {
+  const normalized = (Array.isArray(moves) ? moves : []).map((m) => ({
+    a: String(m.assemblyId || m.assembly_id || ""),
+    l: String(m.locationId || m.location_id || ""),
+    d: Number(m.delta) || 0
+  })).sort((x, y) => `${x.a}:${x.l}`.localeCompare(`${y.a}:${y.l}`));
+  return `${String(action || "")}|${JSON.stringify(normalized)}`;
+}
+function resolveExistingStockOp(stored, { action = "", fingerprint = "" } = {}) {
+  if (!stored) return null;
+  const nextAction = String(action || "").trim();
+  const nextFp = String(fingerprint || "").trim();
+  if (nextAction && stored.action && String(stored.action) !== nextAction) {
+    const err = new Error("This operation ID was already used for a different stock action.");
+    err.code = "stock-op-conflict";
+    throw err;
+  }
+  if (nextFp && stored.fingerprint && String(stored.fingerprint) !== nextFp) {
+    const err = new Error("This operation ID was already used for a different stock payload.");
+    err.code = "stock-op-conflict";
+    throw err;
+  }
+  return mergeDuplicateStockOpResult(stored);
+}
+async function executeStockOpTransaction(io, args = {}) {
+  const op = String(args.operationId || "").trim();
+  const action = String(args.action || "").trim();
+  const requestFp = String(args.fingerprint || "").trim();
+  if (op) {
+    const stored = await io.getOp(op);
+    if (stored) {
+      return resolveExistingStockOp(stored, { action, fingerprint: requestFp });
+    }
+  }
+  const qtyMap = await io.getQtyMap(args.keys || []);
+  const related = args.relatedGets?.length ? await io.getRelated(args.relatedGets) : {};
+  const planned = (typeof args.compute === "function" ? args.compute(qtyMap, related) : null) || {};
+  const moves = Array.isArray(planned.moves) ? planned.moves : [];
+  const fp = requestFp || stockOpFingerprint(action, moves);
+  const working = new Map(qtyMap);
+  const inventory = [];
+  const writes = [];
+  for (const move of moves) {
+    const aid = String(move.assemblyId || move.assembly_id || "").trim();
+    const loc = String(move.locationId || move.location_id || "").trim();
+    const delta = Number(move.delta) || 0;
+    if (!aid || !loc || !delta) continue;
+    const key = stockKey(aid, loc);
+    const current = Number(working.get(key) || 0);
+    if (move.expected != null && String(move.expected).trim() !== "" && Number(move.expected) !== current) {
+      throw new Error("Stock changed. Refresh and try again.");
+    }
+    const next = current + delta;
+    if (next < -1e-6) {
+      const err = new Error(`Insufficient material stock (available ${current})`);
+      err.code = "insufficient-stock";
+      throw err;
+    }
+    const quantity = Math.max(0, next);
+    working.set(key, quantity);
+    writes.push({
+      assemblyId: aid,
+      locationId: loc,
+      quantity,
+      reason: args.reason
+    });
+    inventory.push({
+      assembly_id: aid,
+      location_id: loc,
+      previous: current,
+      quantity,
+      delta
+    });
+  }
+  await io.setInventory(writes);
+  if (Array.isArray(planned.relatedSets) && planned.relatedSets.length) {
+    await io.setRelated(planned.relatedSets);
+  }
+  const payload = {
+    id: op || null,
+    duplicate: false,
+    action: action || null,
+    fingerprint: fp,
+    inventory,
+    extra: planned.extra || null,
+    job_history_applied: Boolean(planned.relatedSets?.length),
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  if (op) await io.setOp(op, payload);
+  return payload;
+}
+async function applyStoreroomInventoryPlan(args) {
+  const injected = getApplyStoreroomStockOpsAtomic(null);
+  if (injected) {
+    const result2 = await injected(args);
+    if (result2?.error) {
+      const err = new Error(
+        result2.error.code === "no-admin" ? "Server Firestore Admin is not configured. Cannot mutate storeroom inventory." : result2.error.message || "Stock transaction failed"
+      );
+      err.code = result2.error.code;
+      throw err;
+    }
+    return result2?.data || result2;
+  }
+  if (typeof window === "undefined") {
+    const fail3 = new Error(
+      "Server inventory persistence is not configured. Cannot mutate storeroom inventory."
+    );
+    fail3.code = "no-admin";
+    throw fail3;
+  }
+  const impl = (await Promise.resolve().then(() => (init_firestoreAdapter(), firestoreAdapter_exports))).applyStoreroomStockOpsAtomic;
+  const result = await impl(args);
+  if (result?.error) {
+    const err = new Error(result.error.message || "Stock transaction failed");
+    err.code = result.error.code;
+    throw err;
+  }
+  return result?.data || result;
+}
+var init_storeroomInventoryAtomic = __esm({
+  "src/utils/storeroomInventoryAtomic.js"() {
+    init_warehouseCatalogPersistence();
+  }
+});
+
+// server/lib/storeroomStockOpsAdmin.js
+async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
+  const db2 = getFirestore();
+  if (!db2) {
+    return { data: null, error: { message: "Server Firestore is not configured", code: "no-admin" } };
+  }
+  if (typeof args.compute !== "function") {
+    return { data: null, error: { message: "Stock compute function is required", code: "invalid" } };
+  }
+  try {
+    const result = await db2.runTransaction(async (tx) => {
+      const io = {
+        async getOp(id) {
+          const snap = await tx.get(db2.collection("warehouse_stock_operations").doc(id));
+          return snap.exists ? snap.data() : null;
+        },
+        async setOp(id, payload) {
+          tx.set(db2.collection("warehouse_stock_operations").doc(id), payload);
+        },
+        async getQtyMap(keys) {
+          const qtyMap = /* @__PURE__ */ new Map();
+          for (const k of keys || []) {
+            const aid = String(k.assemblyId || k.assembly_id || "").trim();
+            const loc = String(k.locationId || k.location_id || "").trim();
+            if (!aid || !loc) continue;
+            const docId = docIdForRow("warehouse_assembly_inventory", { assembly_id: aid, location_id: loc });
+            const snap = await tx.get(db2.collection("warehouse_assembly_inventory").doc(docId));
+            const data = snap.exists ? snap.data() : null;
+            qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+          }
+          return qtyMap;
+        },
+        async setInventory(writes) {
+          const now2 = (/* @__PURE__ */ new Date()).toISOString();
+          for (const w of writes || []) {
+            const docId = docIdForRow("warehouse_assembly_inventory", {
+              assembly_id: w.assemblyId,
+              location_id: w.locationId
+            });
+            tx.set(db2.collection("warehouse_assembly_inventory").doc(docId), {
+              id: docId,
+              assembly_id: w.assemblyId,
+              location_id: w.locationId,
+              quantity: w.quantity,
+              updated_at: now2,
+              ...w.reason ? { last_stock_reason: String(w.reason).trim() } : {}
+            }, { merge: true });
+          }
+        },
+        async getRelated(gets) {
+          const related = {};
+          for (const g of gets || []) {
+            const id = String(g.id || "").trim();
+            const table = String(g.table || "").trim();
+            if (!id || !table) continue;
+            const ref2 = db2.collection(table).doc(id);
+            const snap = await tx.get(ref2);
+            related[g.key || id] = { ref: ref2, id, table, data: snap.exists ? { id, ...snap.data() } : null };
+          }
+          return related;
+        },
+        async setRelated(sets) {
+          const now2 = (/* @__PURE__ */ new Date()).toISOString();
+          for (const s of sets || []) {
+            const table = String(s.table || "").trim();
+            const id = String(s.id || "").trim();
+            if (!table || !id || !s.data) continue;
+            tx.set(db2.collection(table).doc(id), { ...s.data, updated_at: now2 }, { merge: true });
+          }
+        }
+      };
+      return executeStockOpTransaction(io, args);
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || String(err), code: err?.code || "firestore" } };
+  }
+}
+var init_storeroomStockOpsAdmin = __esm({
+  "server/lib/storeroomStockOpsAdmin.js"() {
+    init_firestoreDb();
+    init_storeroomInventoryAtomic();
+  }
+});
+
+// server/lib/ensureStoreroomInventoryAdmin.js
+function ensureStoreroomInventoryAdmin() {
+  if (configured) return;
+  setWarehouseCatalogPersistence({
+    applyStoreroomStockOpsAtomic: applyStoreroomStockOpsAtomicAdmin
+  });
+  configured = true;
+}
+var configured;
+var init_ensureStoreroomInventoryAdmin = __esm({
+  "server/lib/ensureStoreroomInventoryAdmin.js"() {
+    init_warehouseCatalogPersistence();
+    init_storeroomStockOpsAdmin();
+    configured = false;
   }
 });
 
@@ -1408,17 +3319,17 @@ function effectiveOnHandForAssembly(packetId, assemblyId, rawOnHand, sharedRows)
   }
   return effective;
 }
-function sanitizeWarehouseScannerInput(value) {
+function sanitizeWarehouseScannerInput2(value) {
   let s = String(value ?? "");
   s = s.replace(/[\x00-\x1F\x7F-\x9F]/g, "");
   s = s.replace(/^\][A-Z]\d/i, "");
   return s.trim();
 }
-function normalizeWarehouseSku(value) {
-  return sanitizeWarehouseScannerInput(value);
+function normalizeWarehouseSku2(value) {
+  return sanitizeWarehouseScannerInput2(value);
 }
-function normalizeWarehouseSkuKey(value) {
-  return normalizeWarehouseSku(value).toLowerCase();
+function normalizeWarehouseSkuKey2(value) {
+  return normalizeWarehouseSku2(value).toLowerCase();
 }
 function normalizeWarehouseColorKey(value) {
   return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -1532,6 +3443,25 @@ function isCompleteCatalogProduct(assembly, pktList) {
   if (hasIncompletePacketCartonBom(assembly, pktList)) return false;
   return true;
 }
+function deliveryGroupSkipsFloor1PacketBom(group) {
+  if (!group || typeof group !== "object") return false;
+  if (String(group.quote_id || group.quoteId || "").trim()) return true;
+  if (String(group.production_job_id || group.productionJobId || "").trim()) return true;
+  if (String(group.partial_quote_hold_id || group.partialQuoteHoldId || "").trim()) return true;
+  if (String(group.return_order_id || group.returnOrderId || "").trim()) return true;
+  return false;
+}
+function deliverySessionSkipsFloor1PacketBom({
+  documentKind,
+  isFarmDelivery,
+  returnOrderId
+} = {}) {
+  if (isFarmDelivery) return true;
+  const dk = String(documentKind || "").trim().toLowerCase();
+  if (dk === "order_delivery" || dk === "showroom_delivery" || dk === "repair_delivery") return true;
+  if (String(returnOrderId || "").trim()) return true;
+  return false;
+}
 function isCustomerOrderTempFloor1Assembly(assembly) {
   const m = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
   return m.customer_order_temp_floor1 === true || m.delete_after_floor1_delivery === true;
@@ -1601,366 +3531,106 @@ var init_warehouseDeliveryBoxUnits = __esm({
   }
 });
 
-// src/utils/warehouseScanResolver.js
-var warehouseScanResolver_exports = {};
-__export(warehouseScanResolver_exports, {
-  collectWarehouseScanMatchKeys: () => collectWarehouseScanMatchKeys,
-  compactWarehouseSkuAlphanumeric: () => compactWarehouseSkuAlphanumeric,
-  expandWarehouseSkuMatchKeys: () => expandWarehouseSkuMatchKeys,
-  isTuFinishedMultiUnitLabelSku: () => isTuFinishedMultiUnitLabelSku,
-  isWarehousePacketCartonSku: () => isWarehousePacketCartonSku,
-  matchWarehouseCatalogRowByScan: () => matchWarehouseCatalogRowByScan,
-  normalizeWarehouseCatalogSearchQuery: () => normalizeWarehouseCatalogSearchQuery,
-  normalizeWarehouseCatalogSku: () => normalizeWarehouseCatalogSku,
-  normalizeWarehousePacketScan: () => normalizeWarehousePacketScan,
-  normalizeWarehouseProductSku: () => normalizeWarehouseProductSku,
-  normalizeWarehouseScan: () => normalizeWarehouseScan,
-  normalizeWarehouseSku: () => normalizeWarehouseSku2,
-  normalizeWarehouseSkuKey: () => normalizeWarehouseSkuKey2,
-  normalizeWarehouseWedgeScanInput: () => normalizeWarehouseWedgeScanInput,
-  resolvePacketFromScan: () => resolvePacketFromScan,
-  sanitizeWarehouseScannerInput: () => sanitizeWarehouseScannerInput2,
-  warehouseCatalogRowScanKeys: () => warehouseCatalogRowScanKeys,
-  warehouseSkuScanMatchesStored: () => warehouseSkuScanMatchesStored
-});
-function sanitizeWarehouseScannerInput2(value) {
-  let s = String(value ?? "");
-  s = s.replace(/[\x00-\x1F\x7F-\x9F]/g, "");
-  s = s.replace(/^\][A-Z]\d/i, "");
-  return s.trim();
+// src/utils/warehouseAssemblySpecs.js
+function formatAssemblyDimensions(assembly) {
+  const l = assembly?.dim_length;
+  const w = assembly?.dim_width;
+  const h = assembly?.dim_height;
+  const hasAny = [l, w, h].some((v) => v != null && v !== "" && Number.isFinite(Number(v)));
+  if (!hasAny) return "";
+  const fmt = (v) => {
+    if (v == null || v === "") return "\u2014";
+    const n = Number(v);
+    return Number.isFinite(n) ? String(n) : "\u2014";
+  };
+  return `${fmt(l)} \xD7 ${fmt(w)} \xD7 ${fmt(h)} cm`;
 }
-function normalizeWarehouseSku2(value) {
-  return sanitizeWarehouseScannerInput2(value);
+function assemblyStockQty(stockQty) {
+  const n = Number(stockQty);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n;
 }
-function normalizeWarehouseSkuKey2(value) {
-  return normalizeWarehouseSku2(value).toLowerCase();
+function positiveDim(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
 }
-function canonicalWarehouseSku(code) {
-  return normalizeWarehouseSku2(code).toUpperCase();
+function assemblyUnitVolumeCm3(assembly) {
+  const l = positiveDim(assembly?.dim_length);
+  const w = positiveDim(assembly?.dim_width);
+  const h = positiveDim(assembly?.dim_height);
+  if (l == null || w == null || h == null) return null;
+  const vol = l * w * h;
+  return Number.isFinite(vol) ? vol : null;
 }
-function stripFactoryLotSuffix(code) {
-  const raw = normalizeWarehouseSku2(code);
-  if (!raw) return "";
-  const dash = raw.indexOf("-");
-  if (dash < 0) return raw;
-  const suffix = raw.slice(dash + 1);
-  if (/^\d{6,}$/.test(suffix)) return raw.slice(0, dash);
-  return raw;
+function assemblyUnitAreaCm2(assembly) {
+  const l = positiveDim(assembly?.dim_length);
+  const w = positiveDim(assembly?.dim_width);
+  if (l == null || w == null) return null;
+  const area = l * w;
+  return Number.isFinite(area) ? area : null;
 }
-function stripProductLotPrefix(code) {
-  const raw = normalizeWarehouseSku2(code);
-  if (!raw) return "";
-  if (raw.length >= 20 && PRODUCT_LABEL_LOT_SCAN.test(raw)) {
-    return raw.slice(14);
-  }
-  return raw;
+function assemblyAreaM2(assembly, stockQty) {
+  const cm2 = assemblyUnitAreaCm2(assembly);
+  if (cm2 == null) return null;
+  const area = cm2 * assemblyStockQty(stockQty) / 1e4;
+  return Number.isFinite(area) ? area : null;
 }
-function stripIstikbalXDigitScanPrefix(code) {
-  const raw = normalizeWarehouseSku2(code);
-  if (!raw || raw.length < 3 || !/^X\d/i.test(raw)) return raw;
-  const wedgeDigit = raw[1];
-  let body = raw.slice(1);
-  if (body.length && body[0] === wedgeDigit) {
-    const withoutLeadingWedge = body.slice(1);
-    if (/^\d{2}[A-Z]/i.test(withoutLeadingWedge)) {
-      body = withoutLeadingWedge;
-    } else if (body[1] === wedgeDigit) {
-      body = body.slice(1);
-    }
-  }
-  return body;
-}
-function isWarehousePacketCartonSku(sku) {
-  const s = canonicalWarehouseSku(String(sku || "").trim());
-  if (!s) return false;
-  return /P\d{2}/i.test(s);
-}
-function isTuFinishedMultiUnitLabelSku(sku) {
-  const s = canonicalWarehouseSku(String(sku || "").trim());
-  if (!s) return false;
-  return /^TU\d{2}[A-Z0-9]{8,}$/i.test(s);
-}
-function compactWarehouseSkuAlphanumeric(value) {
-  return normalizeWarehouseSku2(value).toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-function expandWarehouseSkuMatchKeys(sku) {
-  const keys = /* @__PURE__ */ new Set();
-  const key = normalizeWarehouseSkuKey2(sku);
-  if (!key) return keys;
-  keys.add(key);
-  const compact = compactWarehouseSkuAlphanumeric(sku);
-  if (compact) keys.add(compact);
-  if (key.startsWith("tu") && key.length > 2) {
-    keys.add(key.slice(2));
-  } else if (/^\d{2}[a-z0-9]/.test(key)) {
-    keys.add(`tu${key}`);
-  }
-  return keys;
-}
-function warehouseSkuScanMatchesStored(scan, stored) {
-  const a = compactWarehouseSkuAlphanumeric(scan);
-  const b = compactWarehouseSkuAlphanumeric(stored);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  if (a.length >= 10 && b.includes(a)) return true;
-  if (b.length >= 10 && a.includes(b)) return true;
-  const scanKeys = expandWarehouseSkuMatchKeys(scan);
-  const storedKeys = expandWarehouseSkuMatchKeys(stored);
-  for (const k of scanKeys) {
-    if (k && storedKeys.has(k)) return true;
-  }
-  return false;
-}
-function normalizeWarehouseProductSku(raw) {
-  let code = stripFactoryLotSuffix(normalizeWarehouseSku2(raw));
-  if (!code) return "";
-  code = stripProductLotPrefix(code);
-  const yyFamily = code.match(/^YY\d+(\d{2}[A-Z0-9]+)$/i);
-  if (yyFamily) {
-    return canonicalWarehouseSku(yyFamily[1]);
-  }
-  return canonicalWarehouseSku(code);
-}
-function normalizeWarehouseCatalogSearchQuery(raw) {
-  const trimmed = normalizeWarehouseSku2(raw);
-  if (!trimmed) return "";
-  if (trimmed.length > 14 && /^\d{14}/.test(trimmed)) {
-    return normalizeWarehouseProductSku(trimmed);
-  }
-  if (/^X/i.test(trimmed)) {
-    return normalizeWarehousePacketScan(trimmed);
-  }
-  const upper = canonicalWarehouseSku(trimmed);
-  const product = normalizeWarehouseProductSku(trimmed);
-  const packet = normalizeWarehousePacketScan(trimmed);
-  if (product !== upper) return product;
-  if (packet !== upper) return packet;
-  return product;
-}
-function normalizeWarehouseWedgeScanInput(raw, mode = "auto") {
-  if (mode === "packet") return normalizeWarehousePacketScan(raw);
-  if (mode === "product") return normalizeWarehouseProductSku(raw);
-  return normalizeWarehouseCatalogSearchQuery(raw);
-}
-function normalizeWarehousePacketScan(raw) {
-  let code = stripFactoryLotSuffix(normalizeWarehouseSku2(raw));
-  if (!code) return "";
-  if (/^X\d/i.test(code)) {
-    code = stripIstikbalXDigitScanPrefix(code);
-  } else if (/^X{2,}/i.test(code)) {
-    code = normalizeWarehouseSku2(code.replace(/^X+/i, ""));
-  }
-  const yyFamily = code.match(/^YY\d+(\d{2}[A-Z0-9]+)$/i);
-  if (yyFamily) {
-    return canonicalWarehouseSku(yyFamily[1]);
-  }
-  return canonicalWarehouseSku(code);
-}
-function normalizeWarehouseScan(raw) {
-  return normalizeWarehousePacketScan(raw);
-}
-function normalizeWarehouseCatalogSku(raw) {
-  return normalizeWarehousePacketScan(raw);
-}
-function collectPacketScanCandidateKeys(scan) {
-  const keys = /* @__PURE__ */ new Set();
-  const raw = normalizeWarehouseSku2(scan);
-  const normalized = normalizeWarehousePacketScan(scan);
-  [raw, normalized].forEach((value) => {
-    expandWarehouseSkuMatchKeys(value).forEach((k) => keys.add(k));
-  });
-  return keys;
-}
-function resolvePacketFromScan(scan, packets) {
-  const candidates = collectPacketScanCandidateKeys(scan);
-  for (const packet of packets || []) {
-    const keys = /* @__PURE__ */ new Set();
-    expandWarehouseSkuMatchKeys(packet.sku).forEach((k) => keys.add(k));
-    (packet.sku_aliases || []).forEach((alias) => {
-      expandWarehouseSkuMatchKeys(alias).forEach((k) => keys.add(k));
-    });
-    for (const key of candidates) {
-      if (key && keys.has(key)) return packet;
-    }
-  }
+function assemblySpaceMeasure(assembly, stockQty) {
+  const m3 = assemblyVolumeM3(assembly, stockQty);
+  if (m3 != null) return { unit: "m3", value: m3 };
   return null;
 }
-function addWarehouseScanSkuKeys(keys, sku) {
-  const s = sanitizeWarehouseScannerInput2(sku);
-  if (!s) return;
-  keys.add(s.toLowerCase());
-  expandWarehouseSkuMatchKeys(normalizeWarehouseProductSku(s)).forEach((k) => keys.add(k));
-  expandWarehouseSkuMatchKeys(normalizeWarehousePacketScan(s)).forEach((k) => keys.add(k));
-  expandWarehouseSkuMatchKeys(normalizeWarehouseCatalogSearchQuery(s)).forEach((k) => keys.add(k));
-}
-function skuFromProductPhotoQr(raw) {
-  const trimmed = String(raw || "").trim();
-  const m = trimmed.match(/[?&]sku=([^&\s#]+)/i);
-  if (!m) return "";
-  try {
-    return decodeURIComponent(m[1]).trim();
-  } catch {
-    return String(m[1] || "").trim();
+function addAssemblySpaceToTotals(vol, assembly, stockQty) {
+  const next = vol || { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
+  if (next.stockM2 == null) next.stockM2 = 0;
+  const space = assemblySpaceMeasure(assembly, stockQty);
+  if (!space) {
+    next.linesMissingDims += 1;
+    return next;
   }
+  next.stockM3 += space.value;
+  next.linesWithVolume += 1;
+  return next;
 }
-function collectWarehouseScanMatchKeys(raw) {
-  const keys = /* @__PURE__ */ new Set();
-  addWarehouseScanSkuKeys(keys, raw);
-  const photoSku = skuFromProductPhotoQr(raw);
-  if (photoSku) addWarehouseScanSkuKeys(keys, photoSku);
-  return keys;
-}
-function warehouseCatalogRowScanKeys(row) {
-  const keys = /* @__PURE__ */ new Set();
-  addWarehouseScanSkuKeys(keys, row?.family_sku);
-  addWarehouseScanSkuKeys(keys, row?.sku);
-  (row?.packet_skus || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
-  (row?.sku_aliases || []).forEach((sku) => addWarehouseScanSkuKeys(keys, sku));
-  return keys;
-}
-function matchWarehouseCatalogRowByScan(rows, raw) {
-  const scanKeys = [...collectWarehouseScanMatchKeys(raw)].filter((k) => k && k.length >= 3);
-  if (!scanKeys.length) return null;
-  const q = sanitizeWarehouseScannerInput2(raw).toLowerCase();
-  let nameHit = null;
-  let containsHit = null;
-  for (const row of rows || []) {
-    const stored = warehouseCatalogRowScanKeys(row);
-    for (const k of scanKeys) {
-      if (stored.has(k)) return row;
-    }
-    if (!containsHit) {
-      const storedList = [...stored].filter((s) => s && s.length >= 6);
-      outer: for (const k of scanKeys) {
-        for (const s of storedList) {
-          if (k.includes(s) || k.length >= 6 && s.includes(k)) {
-            containsHit = row;
-            break outer;
-          }
-        }
-      }
-    }
-    const name = String(row?.name || row?.raw_name || "").toLowerCase();
-    if (!nameHit && q.length >= 2 && name.includes(q)) nameHit = row;
+function assemblyVolumeM3(assembly, stockQty) {
+  const cm3 = assemblyUnitVolumeCm3(assembly);
+  if (cm3 != null) {
+    return cm3 * assemblyStockQty(stockQty) / 1e6;
   }
-  return containsHit || nameHit;
+  const m2 = assemblyAreaM2(assembly, stockQty);
+  return m2;
 }
-var PRODUCT_LABEL_LOT_SCAN;
-var init_warehouseScanResolver = __esm({
-  "src/utils/warehouseScanResolver.js"() {
-    PRODUCT_LABEL_LOT_SCAN = /^\d{14}[A-Z][A-Z0-9]{5,}$/i;
+var init_warehouseAssemblySpecs = __esm({
+  "src/utils/warehouseAssemblySpecs.js"() {
   }
 });
 
-// src/utils/warehouseAccessoryCatalog.js
-function readWarehouseCatalogRole(assembly) {
-  const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
-  return String(meta.catalog_role || meta.catalogRole || "").trim().toLowerCase();
+// src/utils/warehouseSkuDimensionVariants.js
+function warehouseAssemblyDimensionKey(assembly) {
+  const n = (v) => {
+    if (v == null || v === "") return "";
+    const num = Number(v);
+    return Number.isFinite(num) ? String(num) : "";
+  };
+  return `${n(assembly?.dim_length)}|${n(assembly?.dim_width)}|${n(assembly?.dim_height)}`;
 }
-function isWarehouseAccessory(assembly) {
-  return readWarehouseCatalogRole(assembly) === WAREHOUSE_CATALOG_ROLE.ACCESSORY;
+function warehouseSkuDimensionClash(row, {
+  skuKey: skuKey2,
+  dimKey: dimKey2,
+  excludeAssemblyId
+} = {}) {
+  if (!row || !skuKey2) return false;
+  if (normalizeWarehouseSkuKey(row.family_sku) !== skuKey2) return false;
+  if (String(row.id || "") === String(excludeAssemblyId || "")) return false;
+  return warehouseAssemblyDimensionKey(row) === dimKey2;
 }
-function isWarehouseAccessorySubcategory(assembly) {
-  return readWarehouseCatalogRole(assembly) === WAREHOUSE_CATALOG_ROLE.ACCESSORY_SUBCATEGORY;
-}
-function normalizeAccessoryPicks(raw) {
-  const list = Array.isArray(raw) ? raw : [];
-  const out = [];
-  for (const row of list) {
-    if (!row || typeof row !== "object") continue;
-    const assembly_id = String(row.assembly_id || row.id || "").trim();
-    const name = String(row.name || "").trim();
-    if (!assembly_id && !name) continue;
-    const slot = Math.max(1, Math.floor(Number(row.slot) || 1));
-    out.push({
-      subcategory_id: String(row.subcategory_id || "").trim(),
-      subcategory_name: String(row.subcategory_name || "").trim(),
-      slot,
-      assembly_id,
-      name,
-      sku: String(row.sku || "").trim(),
-      image_url: String(row.image_url || "").trim()
-    });
-  }
-  return out.sort((a, b) => {
-    const n = String(a.subcategory_name || a.subcategory_id).localeCompare(String(b.subcategory_name || b.subcategory_id));
-    if (n) return n;
-    return a.slot - b.slot;
-  });
-}
-function accessoryPicksToAccessoriesList(picks) {
-  const labeled = normalizeAccessoryPicks(picks).map((p) => {
-    const sub = p.subcategory_name || "Accessory";
-    return `${p.slot}. ${sub}: ${p.name}`;
-  });
-  return labeled;
-}
-function normalizeAccessorySubcategoryFields(raw, catalogSubs = []) {
-  const byId = new Map((catalogSubs || []).map((s) => [String(s.id), s]));
-  const list = Array.isArray(raw) ? raw : [];
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const row of list) {
-    if (row == null || row === "") continue;
-    const id = String(typeof row === "object" ? row.id || row.subcategory_id : row).trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const named = typeof row === "object" ? String(row.name || row.subcategory_name || "").trim() : "";
-    out.push({
-      id,
-      name: named || byId.get(id)?.name || "Accessory"
-    });
-  }
-  return out;
-}
-var WAREHOUSE_CATALOG_ROLE;
-var init_warehouseAccessoryCatalog = __esm({
-  "src/utils/warehouseAccessoryCatalog.js"() {
-    WAREHOUSE_CATALOG_ROLE = Object.freeze({
-      ACCESSORY: "accessory",
-      ACCESSORY_SUBCATEGORY: "accessory_subcategory"
-    });
-  }
-});
-
-// src/utils/warehouseCatalogHierarchy.js
-function normalizeWarehouseItemKind(assembly) {
-  return String(assembly?.item_kind || WAREHOUSE_CATALOG_LEVEL.PRODUCT).toLowerCase();
-}
-function isWarehouseProductAssembly(assembly) {
-  if (isWarehouseAccessory(assembly) || isWarehouseAccessorySubcategory(assembly)) return false;
-  if (assembly?.metadata?.retired_at) return false;
-  return normalizeWarehouseItemKind(assembly) === WAREHOUSE_CATALOG_LEVEL.PRODUCT;
-}
-function isWarehouseSetAssembly(assembly) {
-  return normalizeWarehouseItemKind(assembly) === WAREHOUSE_CATALOG_LEVEL.SET;
-}
-function validateSetComponentAssembly(component, { setAssemblyId } = {}) {
-  if (!component) {
-    throw new Error("Set components must be warehouse products (built from packets).");
-  }
-  if (setAssemblyId && String(component.id) === String(setAssemblyId)) {
-    throw new Error("A set cannot include itself.");
-  }
-  if (isWarehouseSetAssembly(component)) {
-    throw new Error("Sets combine products only \u2014 not other sets.");
-  }
-  if (isWarehouseAccessory(component) || isWarehouseAccessorySubcategory(component)) {
-    throw new Error("Sets combine products only \u2014 not accessories.");
-  }
-  if (!isWarehouseProductAssembly(component)) {
-    throw new Error("Sets combine products only \u2014 link packets on a product, not on a set.");
-  }
-}
-var WAREHOUSE_CATALOG_LEVEL;
-var init_warehouseCatalogHierarchy = __esm({
-  "src/utils/warehouseCatalogHierarchy.js"() {
-    init_warehouseAccessoryCatalog();
-    WAREHOUSE_CATALOG_LEVEL = Object.freeze({
-      PACKET: "packet",
-      PRODUCT: "product",
-      SET: "set"
-    });
+var init_warehouseSkuDimensionVariants = __esm({
+  "src/utils/warehouseSkuDimensionVariants.js"() {
+    init_warehouseAssemblySpecs();
+    init_warehouseCatalogHierarchy();
+    init_warehouseScanResolver();
   }
 });
 
@@ -1975,6 +3645,9 @@ function isWarehouseSetRecipeLocation(locationId, { portal } = {}) {
   const p = String(portal || "").trim();
   if (p === "warehouse-products" || p === "warehouse-catalog-mobile") {
     return String(locationId) === WAREHOUSE_FACTORY_LOCATION_ID;
+  }
+  if (p === "warehouse-farm-1") {
+    return Boolean(String(locationId || "").trim());
   }
   return false;
 }
@@ -2042,11 +3715,20 @@ function assemblableSetUnits(setLines, resolveCompleteUnits) {
 function isWarehouseSetAssembly2(assembly) {
   return isWarehouseSetAssembly(assembly);
 }
-function computeWarehouseFactorySetBuildableQty(setAssemblyId, setItems, resolveComponentQty) {
+function computeWarehouseSetBuildableQty(setAssemblyId, setItems, resolveComponentQty, locationId = WAREHOUSE_FACTORY_LOCATION_ID) {
+  const loc = String(locationId || "").trim() || WAREHOUSE_FACTORY_LOCATION_ID;
   const lines = expandWarehouseSetItemsRows(setItems || []).filter(
-    (row) => String(row.set_assembly_id) === String(setAssemblyId) && String(row.location_id) === String(WAREHOUSE_FACTORY_LOCATION_ID)
+    (row) => String(row.set_assembly_id) === String(setAssemblyId) && String(row.location_id) === loc
   );
   return assemblableSetUnits(lines, resolveComponentQty);
+}
+function computeWarehouseFactorySetBuildableQty(setAssemblyId, setItems, resolveComponentQty) {
+  return computeWarehouseSetBuildableQty(
+    setAssemblyId,
+    setItems,
+    resolveComponentQty,
+    WAREHOUSE_FACTORY_LOCATION_ID
+  );
 }
 function computeSetComponentUnitsReserved(setItems, resolveSetBuildableQty, { locationId = WAREHOUSE_FACTORY_LOCATION_ID } = {}) {
   const reserved = /* @__PURE__ */ new Map();
@@ -2388,10 +4070,10 @@ __export(warehouseFloor2WipImage_exports, {
   mergeWarehouseFloor2WipFamilyImageMetadata: () => mergeWarehouseFloor2WipFamilyImageMetadata,
   mergeWarehouseFloor2WipImageMetadata: () => mergeWarehouseFloor2WipImageMetadata,
   readWarehouseFloor2WipFamilyImageUrl: () => readWarehouseFloor2WipFamilyImageUrl,
-  readWarehouseFloor2WipImageUrl: () => readWarehouseFloor2WipImageUrl2,
+  readWarehouseFloor2WipImageUrl: () => readWarehouseFloor2WipImageUrl,
   warehouseAssemblyFloor2WipImageUrl: () => warehouseAssemblyFloor2WipImageUrl
 });
-function readWarehouseFloor2WipImageUrl2(assembly) {
+function readWarehouseFloor2WipImageUrl(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
   return String(meta[FLOOR2_WIP_IMAGE_META_KEY] || "").trim();
 }
@@ -2400,7 +4082,7 @@ function readWarehouseFloor2WipFamilyImageUrl(assembly) {
   return String(meta[FLOOR2_WIP_FAMILY_IMAGE_META_KEY] || "").trim();
 }
 function warehouseAssemblyFloor2WipImageUrl(assembly) {
-  return readWarehouseFloor2WipImageUrl2(assembly) || readWarehouseFloor2WipFamilyImageUrl(assembly) || "";
+  return readWarehouseFloor2WipImageUrl(assembly) || readWarehouseFloor2WipFamilyImageUrl(assembly) || "";
 }
 function floor2FamilyCoverSeaterRank(name) {
   const n = String(name || "").trim().toLowerCase();
@@ -2870,7 +4552,7 @@ function listCarpentryCatalogProducts(assemblies) {
       name: a.name,
       family_sku: a.family_sku,
       material_count: materials.length,
-      floor2_image_url: readWarehouseFloor2WipImageUrl2(a),
+      floor2_image_url: readWarehouseFloor2WipImageUrl(a),
       image_url: String(a.image_url || "").trim(),
       materials: materials.map((m) => ({
         material_assembly_id: m.material_assembly_id,
@@ -2957,7 +4639,7 @@ function listUpholsteryCatalogProducts(assemblies) {
       family_sku: a.family_sku,
       raw_assembly_id: meta.raw_assembly_id,
       material_count: meta.materials.length,
-      floor2_image_url: readWarehouseFloor2WipImageUrl2(a),
+      floor2_image_url: readWarehouseFloor2WipImageUrl(a),
       image_url: String(a.image_url || "").trim(),
       materials: meta.materials.map((m) => ({
         material_assembly_id: m.material_assembly_id,
@@ -3057,12 +4739,12 @@ function buildCarpentryFinishingCandidates(assemblies, inventoryRows, floor2Loca
     const inCarpentry = carpentryMeta.selected;
     const inUpholstery = parseUpholsteryMeta(row).selected === true;
     const linkedUpholstery = Boolean(findUpholsteryFinishedForRawAssembly(allRows, aid));
-    const hasFloor2WipPhoto = Boolean(readWarehouseFloor2WipImageUrl2(row));
+    const hasFloor2WipPhoto = Boolean(readWarehouseFloor2WipImageUrl(row));
     const farmMirror = readWarehouseFloor2FarmMirror(row) || warehouseSkuHasFarmCatalogPeer(row, allRows);
     const floor2Wip = qty > 0 || inCarpentry || inUpholstery || linkedUpholstery || hasFloor2WipPhoto || farmMirror || hasFloor2InventoryRow;
     if (assemblyUsesPacketBom(row) && !floor2Wip) continue;
     if (qty <= 0 && !inCarpentry && !inUpholstery && !linkedUpholstery && !hasFloor2WipPhoto && !hasFloor2InventoryRow && !farmMirror) continue;
-    const wipImage = readWarehouseFloor2WipImageUrl2(row);
+    const wipImage = readWarehouseFloor2WipImageUrl(row);
     results.push({
       id: aid,
       assembly_id: aid,
@@ -3108,10 +4790,10 @@ __export(warehouseSkuFamilyIdentity_exports, {
   warehouseSkuFamilyFloor2ImageUrl: () => warehouseSkuFamilyFloor2ImageUrl
 });
 function assembliesWithMatchingSkuFromList(assemblies, sku) {
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) return [];
   return (assemblies || []).filter(
-    (row) => row?.id && normalizeWarehouseSkuKey2(row.family_sku) === key
+    (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === key
   );
 }
 function pickSkuFamilyIdentitySource(peers) {
@@ -3149,16 +4831,18 @@ function overlaySkuFamilyIdentity(assembly, allAssemblies) {
   if (!assembly?.id) return assembly;
   const peers = assembliesWithMatchingSkuFromList(allAssemblies, assembly.family_sku);
   if (peers.length <= 1) return assembly;
-  const source = pickSkuFamilyIdentitySource(peers);
+  const sameCatalog = peers.filter(
+    (row) => isFarmCatalogAssembly(row) === isFarmCatalogAssembly(assembly)
+  );
+  const source = pickSkuFamilyIdentitySource(sameCatalog.length ? sameCatalog : peers);
   if (!source) return assembly;
   return {
     ...assembly,
     name: source.name ?? assembly.name,
     category_id: source.category_id ?? assembly.category_id,
-    dim_length: source.dim_length ?? assembly.dim_length,
-    dim_width: source.dim_width ?? assembly.dim_width,
-    dim_height: source.dim_height ?? assembly.dim_height,
-    units_per_carton: source.units_per_carton ?? assembly.units_per_carton
+    units_per_carton: source.units_per_carton ?? assembly.units_per_carton,
+    image_url: source.image_url || assembly.image_url,
+    thumbnail_url: source.thumbnail_url || assembly.thumbnail_url
   };
 }
 function pickSkuFamilyIdentityPatch(patch) {
@@ -3217,9 +4901,6 @@ var init_warehouseSkuFamilyIdentity = __esm({
     WAREHOUSE_SKU_FAMILY_IDENTITY_KEYS = Object.freeze([
       "name",
       "category_id",
-      "dim_length",
-      "dim_width",
-      "dim_height",
       "units_per_carton"
     ]);
   }
@@ -3325,6 +5006,13 @@ __export(warehouseFloor1CatalogImage_exports, {
   resolveKitweFloor1CatalogImageUrl: () => resolveKitweFloor1CatalogImageUrl,
   syncWarehouseSkuFamilyFloor1CatalogImage: () => syncWarehouseSkuFamilyFloor1CatalogImage
 });
+function assembliesWithMatchingSkuFromList2(assemblies, sku) {
+  const key = normalizeWarehouseSkuKey(sku);
+  if (!key) return [];
+  return (assemblies || []).filter(
+    (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === key
+  );
+}
 function isFarmCatalogRow(assembly) {
   const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
   return meta.farm_catalog === true || meta.farm_warehouse_product === true;
@@ -3374,7 +5062,7 @@ function floor1CatalogUrlFromRow(assembly) {
 function readFloor1CatalogImageUrl(assembly) {
   const url = String(assembly?.image_url || "").trim();
   if (!url || isFloor2WipStoragePath(url)) return "";
-  const wip = readWarehouseFloor2WipImageUrl2(assembly);
+  const wip = readWarehouseFloor2WipImageUrl(assembly);
   if (wip && String(wip).trim() === url && !parseCarpentryMeta(assembly)?.selected) {
     return "";
   }
@@ -3392,7 +5080,7 @@ function resolveFloor1CatalogImageUrlForAssembly(assembly, allAssemblies = []) {
   if (!assembly?.id) return "";
   const direct = readWarehouseFloor1DisplayImageUrl(assembly);
   if (direct) return direct;
-  const peers = assembliesWithMatchingSkuFromList(allAssemblies || [], assembly.family_sku);
+  const peers = assembliesWithMatchingSkuFromList2(allAssemblies || [], assembly.family_sku);
   for (const row of peers) {
     const url = readWarehouseFloor1DisplayImageUrl(row);
     if (url) return url;
@@ -3422,7 +5110,7 @@ function buildWarehouseFloor1DisplayImageLookupBySku(assemblies = []) {
     if (!url) return;
     const keys = expandWarehouseSkuMatchKeys(row?.family_sku || "");
     if (keys.size === 0) {
-      const k = normalizeWarehouseSkuKey2(normalizeWarehouseProductSku(row?.family_sku || ""));
+      const k = normalizeWarehouseSkuKey(normalizeWarehouseProductSku(row?.family_sku || ""));
       if (k) keys.add(k);
     }
     keys.forEach((key) => {
@@ -3451,18 +5139,19 @@ async function syncWarehouseSkuFamilyFloor1CatalogImage(sb, originAssemblyId, im
   if (!id || !url || !sb) return { updated: 0 };
   const { data: origin, error } = await sb.from(ASSEMBLIES_TABLE).select("id, family_sku").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load product for image sync");
-  const skuKey2 = normalizeWarehouseSkuKey2(origin?.family_sku);
+  const skuKey2 = normalizeWarehouseSkuKey(origin?.family_sku);
   if (!skuKey2) return { updated: 0 };
-  const { data: rows, error: listErr } = await sb.from(ASSEMBLIES_TABLE).select("id, family_sku, metadata");
+  const { data: rows, error: listErr } = await sb.from(ASSEMBLIES_TABLE).select("id, family_sku, metadata, image_url");
   if (listErr) throw new Error(listErr.message || "Failed to list catalog for image sync");
   const peers = (rows || []).filter(
-    (row) => row?.id && normalizeWarehouseSkuKey2(row.family_sku) === skuKey2
+    (row) => row?.id && normalizeWarehouseSkuKey(row.family_sku) === skuKey2
   );
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   let updated = 0;
   for (const row of peers) {
     if (isFarmCatalogRow(row)) continue;
     if (String(row.id) === id) continue;
+    if (String(row.image_url || "").trim()) continue;
     const { error: updErr } = await sb.from(ASSEMBLIES_TABLE).update({
       image_url: url,
       updated_at: now2
@@ -3479,7 +5168,7 @@ function buildFloor1CatalogImageLookupBySku(assemblies = []) {
     if (!url) return;
     const keys = expandWarehouseSkuMatchKeys(row?.family_sku || "");
     if (keys.size === 0) {
-      const k = normalizeWarehouseSkuKey2(normalizeWarehouseProductSku(row?.family_sku || ""));
+      const k = normalizeWarehouseSkuKey(normalizeWarehouseProductSku(row?.family_sku || ""));
       if (k) keys.add(k);
     }
     keys.forEach((key) => {
@@ -3507,7 +5196,6 @@ var init_warehouseFloor1CatalogImage = __esm({
     init_warehouseScanResolver();
     init_warehouseFloor2WipImage();
     init_carpentryCatalogView();
-    init_warehouseSkuFamilyIdentity();
     FLOOR1_CATALOG_OBJECT_PATH_META = "floor1_production_catalog_object_path";
     FLOOR1_CATALOG_URL_META = "floor1_production_catalog_url";
     ASSEMBLIES_TABLE = "warehouse_assemblies";
@@ -3580,11 +5268,11 @@ function readWarehouseFloor2FarmMirror(assembly) {
 }
 function warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies) {
   if (!assembly?.id || isFarmCatalogAssembly(assembly)) return false;
-  const key = normalizeWarehouseSkuKey2(assembly.family_sku);
+  const key = normalizeWarehouseSkuKey(assembly.family_sku);
   if (!key) return false;
   return (allAssemblies || []).some((row) => {
     if (!row?.id || !isFarmCatalogAssembly(row)) return false;
-    return normalizeWarehouseSkuKey2(row.family_sku) === key;
+    return normalizeWarehouseSkuKey(row.family_sku) === key;
   });
 }
 function warehouseProductListedOnFloor2AtZero(assembly, allAssemblies, { skipSetComponentIds } = {}) {
@@ -3593,8 +5281,8 @@ function warehouseProductListedOnFloor2AtZero(assembly, allAssemblies, { skipSet
   if (skipIds?.has(String(assembly.id))) return false;
   if (readWarehouseFloor2FarmMirror(assembly)) return true;
   if (warehouseSkuHasFarmCatalogPeer(assembly, allAssemblies)) {
-    const key = normalizeWarehouseSkuKey2(assembly.family_sku);
-    const farmPeer = (allAssemblies || []).find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey2(row.family_sku) === key);
+    const key = normalizeWarehouseSkuKey(assembly.family_sku);
+    const farmPeer = (allAssemblies || []).find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key);
     if (farmPeer && readFarmDeliveryRoutes(farmPeer).includes("floor2")) return true;
   }
   if (isFarmCatalogAssembly(assembly)) {
@@ -3627,9 +5315,9 @@ function farmImageUrl(assembly, allAssemblies = null) {
   if (allAssemblies?.length) {
     const fromFamily = warehouseSkuFamilyFloor2ImageUrl(assembly, allAssemblies);
     if (fromFamily) return fromFamily;
-    const key = normalizeWarehouseSkuKey2(assembly?.family_sku);
+    const key = normalizeWarehouseSkuKey(assembly?.family_sku);
     if (key) {
-      const farmPeer = allAssemblies.find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey2(row.family_sku) === key);
+      const farmPeer = allAssemblies.find((row) => isFarmCatalogAssembly(row) && normalizeWarehouseSkuKey(row.family_sku) === key);
       const fromFarm = farmCatalogPhotoUrl(farmPeer);
       if (fromFarm) return fromFarm;
     }
@@ -3699,13 +5387,18 @@ function buildFarmWarehouseCandidates(assemblies, floor2InventoryRows, farmInven
   return results.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 function buildFarmReturnSendCatalogRows(assemblies, floor2InventoryRows, farmInventoryRows, floor2LocationId, farmLocationId) {
+  const asmById = new Map((assemblies || []).map((row) => [String(row.id), row]));
   return buildFarmWarehouseCandidates(
     assemblies,
     floor2InventoryRows,
     farmInventoryRows,
     floor2LocationId,
     farmLocationId
-  ).filter((row) => Math.max(0, Math.floor(Number(row.farm_qty) || 0)) > 0);
+  ).filter((row) => {
+    if (Math.max(0, Math.floor(Number(row.farm_qty) || 0)) <= 0) return false;
+    const asm = asmById.get(String(row.assembly_id || row.id));
+    return !isWarehouseSetAssembly(asm || row);
+  });
 }
 function signedFloor2QtyByAssembly(floor2InventoryRows, floor2LocationId) {
   const floor2 = String(floor2LocationId || "");
@@ -3731,7 +5424,7 @@ function buildFarmSendCatalogRows(assemblies, floor2InventoryRows, floor2Locatio
   const toCard = (asm, qty) => {
     const aid = String(asm.assembly_id || asm.id);
     const wipImage = String(
-      readWarehouseFloor2WipImageUrl2(asm) || readWarehouseFloor2WipFamilyImageUrl(asm) || ""
+      readWarehouseFloor2WipImageUrl(asm) || readWarehouseFloor2WipFamilyImageUrl(asm) || ""
     ).trim();
     return {
       assembly_id: aid,
@@ -3766,17 +5459,17 @@ function buildFarmSendCatalogRows(assemblies, floor2InventoryRows, floor2Locatio
   return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 function findAssemblyBySkuInScope(assemblies, sku, { farmCatalog = false } = {}) {
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) return null;
   return (assemblies || []).find((row) => {
     if (isFarmCatalogAssembly(row) !== Boolean(farmCatalog)) return false;
-    return normalizeWarehouseSkuKey2(row.family_sku) === key;
+    return normalizeWarehouseSkuKey(row.family_sku) === key;
   }) || null;
 }
 function assembliesWithMatchingSku(assemblies, sku) {
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) return [];
-  return (assemblies || []).filter((row) => normalizeWarehouseSkuKey2(row.family_sku) === key);
+  return (assemblies || []).filter((row) => normalizeWarehouseSkuKey(row.family_sku) === key);
 }
 function messageForSharedSkuInsertError(error, { farmCatalog = false, floor2Match = false } = {}) {
   const raw = String(error?.message || error || "");
@@ -3816,12 +5509,341 @@ var init_farmWarehouseCatalogView = __esm({
     init_farmBoardCatalogNumber();
     init_farmDeliveryRoutes();
     init_carpentryFinishingView();
+    init_warehouseCatalogHierarchy();
     init_warehouseScanResolver();
     init_warehouseSkuFamilyIdentity();
     init_warehouseFloor1CatalogImage();
     WAREHOUSE_FLOOR2_FARM_MIRROR_META_KEY = "warehouse_floor2_farm_mirror";
     FARM_HOME_WAREHOUSE_ID_META_KEY = "farm_home_warehouse_id";
     FARM_HOME_WAREHOUSE_KEY_META_KEY = "farm_home_warehouse_key";
+  }
+});
+
+// src/utils/countryOfOrigin.js
+function normalizeCountryOfOrigin(value) {
+  if (value == null) return "";
+  const code = String(value).trim().toUpperCase();
+  if (!code) return "";
+  return BY_CODE.has(code) ? code : "";
+}
+function assertCountryOfOrigin(value) {
+  if (value == null || String(value).trim() === "") return "";
+  const code = normalizeCountryOfOrigin(value);
+  if (!code) {
+    throw new Error("Country of origin must be a valid ISO 3166-1 alpha-2 code.");
+  }
+  return code;
+}
+function countryOfOriginFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return { present: false, value: void 0 };
+  if (Object.prototype.hasOwnProperty.call(payload, "country_of_origin")) {
+    return { present: true, value: payload.country_of_origin };
+  }
+  const meta = payload.metadata;
+  if (meta && typeof meta === "object" && Object.prototype.hasOwnProperty.call(meta, "country_of_origin")) {
+    return { present: true, value: meta.country_of_origin };
+  }
+  return { present: false, value: void 0 };
+}
+function applyCountryOfOriginToMetadata(meta, payload) {
+  const next = meta && typeof meta === "object" ? { ...meta } : {};
+  const { present, value } = countryOfOriginFromPayload(payload);
+  if (!present) return next;
+  if (value == null || String(value).trim() === "") {
+    delete next.country_of_origin;
+    return next;
+  }
+  next.country_of_origin = assertCountryOfOrigin(value);
+  return next;
+}
+function listCountryPayloadItems(payload) {
+  const variants = Array.isArray(payload?.variants) ? payload.variants : [];
+  return variants.length ? variants : payload ? [payload] : [];
+}
+function assertAllSubmittedCountriesValid(payload) {
+  listCountryPayloadItems(payload).forEach((item) => {
+    const { present, value } = countryOfOriginFromPayload(item);
+    if (present) assertCountryOfOrigin(value);
+  });
+}
+function isInteractiveNewCreationRequest(payload) {
+  return payload?.require_country_of_origin === true;
+}
+function assertNewCreationCountriesRequired(payload, { existingSimple = false } = {}) {
+  if (!isInteractiveNewCreationRequest(payload)) return;
+  const variants = Array.isArray(payload?.variants) ? payload.variants : [];
+  if (variants.length) {
+    variants.forEach((variant) => {
+      if (String(variant?.id || "").trim()) return;
+      const { present: present2, value: value2 } = countryOfOriginFromPayload(variant);
+      if (!normalizeCountryOfOrigin(present2 ? value2 : "")) {
+        throw new Error(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+      }
+    });
+    return;
+  }
+  if (existingSimple || String(payload?.id || payload?.assembly_id || "").trim()) return;
+  const { present, value } = countryOfOriginFromPayload(payload);
+  if (!normalizeCountryOfOrigin(present ? value : "")) {
+    throw new Error(COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE);
+  }
+}
+var ISO_3166_1_ALPHA2_COUNTRIES, BY_CODE, COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE;
+var init_countryOfOrigin = __esm({
+  "src/utils/countryOfOrigin.js"() {
+    ISO_3166_1_ALPHA2_COUNTRIES = Object.freeze([
+      ["AF", "Afghanistan"],
+      ["AX", "\xC5land Islands"],
+      ["AL", "Albania"],
+      ["DZ", "Algeria"],
+      ["AS", "American Samoa"],
+      ["AD", "Andorra"],
+      ["AO", "Angola"],
+      ["AI", "Anguilla"],
+      ["AQ", "Antarctica"],
+      ["AG", "Antigua and Barbuda"],
+      ["AR", "Argentina"],
+      ["AM", "Armenia"],
+      ["AW", "Aruba"],
+      ["AU", "Australia"],
+      ["AT", "Austria"],
+      ["AZ", "Azerbaijan"],
+      ["BS", "Bahamas"],
+      ["BH", "Bahrain"],
+      ["BD", "Bangladesh"],
+      ["BB", "Barbados"],
+      ["BY", "Belarus"],
+      ["BE", "Belgium"],
+      ["BZ", "Belize"],
+      ["BJ", "Benin"],
+      ["BM", "Bermuda"],
+      ["BT", "Bhutan"],
+      ["BO", "Bolivia"],
+      ["BQ", "Bonaire, Sint Eustatius and Saba"],
+      ["BA", "Bosnia and Herzegovina"],
+      ["BW", "Botswana"],
+      ["BV", "Bouvet Island"],
+      ["BR", "Brazil"],
+      ["IO", "British Indian Ocean Territory"],
+      ["BN", "Brunei Darussalam"],
+      ["BG", "Bulgaria"],
+      ["BF", "Burkina Faso"],
+      ["BI", "Burundi"],
+      ["CV", "Cabo Verde"],
+      ["KH", "Cambodia"],
+      ["CM", "Cameroon"],
+      ["CA", "Canada"],
+      ["KY", "Cayman Islands"],
+      ["CF", "Central African Republic"],
+      ["TD", "Chad"],
+      ["CL", "Chile"],
+      ["CN", "China"],
+      ["CX", "Christmas Island"],
+      ["CC", "Cocos (Keeling) Islands"],
+      ["CO", "Colombia"],
+      ["KM", "Comoros"],
+      ["CG", "Congo"],
+      ["CD", "Congo, Democratic Republic of the"],
+      ["CK", "Cook Islands"],
+      ["CR", "Costa Rica"],
+      ["CI", "C\xF4te d'Ivoire"],
+      ["HR", "Croatia"],
+      ["CU", "Cuba"],
+      ["CW", "Cura\xE7ao"],
+      ["CY", "Cyprus"],
+      ["CZ", "Czechia"],
+      ["DK", "Denmark"],
+      ["DJ", "Djibouti"],
+      ["DM", "Dominica"],
+      ["DO", "Dominican Republic"],
+      ["EC", "Ecuador"],
+      ["EG", "Egypt"],
+      ["SV", "El Salvador"],
+      ["GQ", "Equatorial Guinea"],
+      ["ER", "Eritrea"],
+      ["EE", "Estonia"],
+      ["SZ", "Eswatini"],
+      ["ET", "Ethiopia"],
+      ["FK", "Falkland Islands"],
+      ["FO", "Faroe Islands"],
+      ["FJ", "Fiji"],
+      ["FI", "Finland"],
+      ["FR", "France"],
+      ["GF", "French Guiana"],
+      ["PF", "French Polynesia"],
+      ["TF", "French Southern Territories"],
+      ["GA", "Gabon"],
+      ["GM", "Gambia"],
+      ["GE", "Georgia"],
+      ["DE", "Germany"],
+      ["GH", "Ghana"],
+      ["GI", "Gibraltar"],
+      ["GR", "Greece"],
+      ["GL", "Greenland"],
+      ["GD", "Grenada"],
+      ["GP", "Guadeloupe"],
+      ["GU", "Guam"],
+      ["GT", "Guatemala"],
+      ["GG", "Guernsey"],
+      ["GN", "Guinea"],
+      ["GW", "Guinea-Bissau"],
+      ["GY", "Guyana"],
+      ["HT", "Haiti"],
+      ["HM", "Heard Island and McDonald Islands"],
+      ["VA", "Holy See"],
+      ["HN", "Honduras"],
+      ["HK", "Hong Kong"],
+      ["HU", "Hungary"],
+      ["IS", "Iceland"],
+      ["IN", "India"],
+      ["ID", "Indonesia"],
+      ["IR", "Iran"],
+      ["IQ", "Iraq"],
+      ["IE", "Ireland"],
+      ["IM", "Isle of Man"],
+      ["IL", "Israel"],
+      ["IT", "Italy"],
+      ["JM", "Jamaica"],
+      ["JP", "Japan"],
+      ["JE", "Jersey"],
+      ["JO", "Jordan"],
+      ["KZ", "Kazakhstan"],
+      ["KE", "Kenya"],
+      ["KI", "Kiribati"],
+      ["KP", "Korea, Democratic People's Republic of"],
+      ["KR", "Korea, Republic of"],
+      ["KW", "Kuwait"],
+      ["KG", "Kyrgyzstan"],
+      ["LA", "Lao People's Democratic Republic"],
+      ["LV", "Latvia"],
+      ["LB", "Lebanon"],
+      ["LS", "Lesotho"],
+      ["LR", "Liberia"],
+      ["LY", "Libya"],
+      ["LI", "Liechtenstein"],
+      ["LT", "Lithuania"],
+      ["LU", "Luxembourg"],
+      ["MO", "Macao"],
+      ["MG", "Madagascar"],
+      ["MW", "Malawi"],
+      ["MY", "Malaysia"],
+      ["MV", "Maldives"],
+      ["ML", "Mali"],
+      ["MT", "Malta"],
+      ["MH", "Marshall Islands"],
+      ["MQ", "Martinique"],
+      ["MR", "Mauritania"],
+      ["MU", "Mauritius"],
+      ["YT", "Mayotte"],
+      ["MX", "Mexico"],
+      ["FM", "Micronesia"],
+      ["MD", "Moldova"],
+      ["MC", "Monaco"],
+      ["MN", "Mongolia"],
+      ["ME", "Montenegro"],
+      ["MS", "Montserrat"],
+      ["MA", "Morocco"],
+      ["MZ", "Mozambique"],
+      ["MM", "Myanmar"],
+      ["NA", "Namibia"],
+      ["NR", "Nauru"],
+      ["NP", "Nepal"],
+      ["NL", "Netherlands"],
+      ["NC", "New Caledonia"],
+      ["NZ", "New Zealand"],
+      ["NI", "Nicaragua"],
+      ["NE", "Niger"],
+      ["NG", "Nigeria"],
+      ["NU", "Niue"],
+      ["NF", "Norfolk Island"],
+      ["MK", "North Macedonia"],
+      ["MP", "Northern Mariana Islands"],
+      ["NO", "Norway"],
+      ["OM", "Oman"],
+      ["PK", "Pakistan"],
+      ["PW", "Palau"],
+      ["PS", "Palestine, State of"],
+      ["PA", "Panama"],
+      ["PG", "Papua New Guinea"],
+      ["PY", "Paraguay"],
+      ["PE", "Peru"],
+      ["PH", "Philippines"],
+      ["PN", "Pitcairn"],
+      ["PL", "Poland"],
+      ["PT", "Portugal"],
+      ["PR", "Puerto Rico"],
+      ["QA", "Qatar"],
+      ["RE", "R\xE9union"],
+      ["RO", "Romania"],
+      ["RU", "Russian Federation"],
+      ["RW", "Rwanda"],
+      ["BL", "Saint Barth\xE9lemy"],
+      ["SH", "Saint Helena, Ascension and Tristan da Cunha"],
+      ["KN", "Saint Kitts and Nevis"],
+      ["LC", "Saint Lucia"],
+      ["MF", "Saint Martin"],
+      ["PM", "Saint Pierre and Miquelon"],
+      ["VC", "Saint Vincent and the Grenadines"],
+      ["WS", "Samoa"],
+      ["SM", "San Marino"],
+      ["ST", "Sao Tome and Principe"],
+      ["SA", "Saudi Arabia"],
+      ["SN", "Senegal"],
+      ["RS", "Serbia"],
+      ["SC", "Seychelles"],
+      ["SL", "Sierra Leone"],
+      ["SG", "Singapore"],
+      ["SX", "Sint Maarten"],
+      ["SK", "Slovakia"],
+      ["SI", "Slovenia"],
+      ["SB", "Solomon Islands"],
+      ["SO", "Somalia"],
+      ["ZA", "South Africa"],
+      ["GS", "South Georgia and the South Sandwich Islands"],
+      ["SS", "South Sudan"],
+      ["ES", "Spain"],
+      ["LK", "Sri Lanka"],
+      ["SD", "Sudan"],
+      ["SR", "Suriname"],
+      ["SJ", "Svalbard and Jan Mayen"],
+      ["SE", "Sweden"],
+      ["CH", "Switzerland"],
+      ["SY", "Syrian Arab Republic"],
+      ["TW", "Taiwan"],
+      ["TJ", "Tajikistan"],
+      ["TZ", "Tanzania"],
+      ["TH", "Thailand"],
+      ["TL", "Timor-Leste"],
+      ["TG", "Togo"],
+      ["TK", "Tokelau"],
+      ["TO", "Tonga"],
+      ["TT", "Trinidad and Tobago"],
+      ["TN", "Tunisia"],
+      ["TR", "T\xFCrkiye"],
+      ["TM", "Turkmenistan"],
+      ["TC", "Turks and Caicos Islands"],
+      ["TV", "Tuvalu"],
+      ["UG", "Uganda"],
+      ["UA", "Ukraine"],
+      ["AE", "United Arab Emirates"],
+      ["GB", "United Kingdom"],
+      ["US", "United States of America"],
+      ["UM", "United States Minor Outlying Islands"],
+      ["UY", "Uruguay"],
+      ["UZ", "Uzbekistan"],
+      ["VU", "Vanuatu"],
+      ["VE", "Venezuela"],
+      ["VN", "Viet Nam"],
+      ["VG", "Virgin Islands (British)"],
+      ["VI", "Virgin Islands (U.S.)"],
+      ["WF", "Wallis and Futuna"],
+      ["EH", "Western Sahara"],
+      ["YE", "Yemen"],
+      ["ZM", "Zambia"],
+      ["ZW", "Zimbabwe"]
+    ].map(([code, name]) => Object.freeze({ code, name })));
+    BY_CODE = new Map(ISO_3166_1_ALPHA2_COUNTRIES.map((row) => [row.code, row]));
+    COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE = "Country of origin is required for new products.";
   }
 });
 
@@ -4846,22 +6868,6 @@ var init_warehouseProductionPresets = __esm({
   }
 });
 
-// src/utils/uuid.js
-function newUuid2() {
-  try {
-    const cryptoRef = typeof window !== "undefined" ? window.crypto : null;
-    if (cryptoRef && typeof cryptoRef.randomUUID === "function") {
-      return cryptoRef.randomUUID();
-    }
-  } catch {
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-var init_uuid2 = __esm({
-  "src/utils/uuid.js"() {
-  }
-});
-
 // src/utils/materialUomMutations.js
 var materialUomMutations_exports = {};
 __export(materialUomMutations_exports, {
@@ -5375,6 +7381,12 @@ var init_carpentryCatalog = __esm({
 });
 
 // src/utils/warehouseCategoryLookup.js
+var warehouseCategoryLookup_exports = {};
+__export(warehouseCategoryLookup_exports, {
+  buildWarehouseCategoryIndex: () => buildWarehouseCategoryIndex,
+  resolveWarehouseCategoryName: () => resolveWarehouseCategoryName,
+  resolveWarehouseCategoryNameFromList: () => resolveWarehouseCategoryNameFromList
+});
 function buildWarehouseCategoryIndex(categories) {
   const byId = /* @__PURE__ */ new Map();
   const byNameLower = /* @__PURE__ */ new Map();
@@ -5398,6 +7410,9 @@ function resolveWarehouseCategoryName(categoryId, index) {
   const fromName = index?.byNameLower?.get(key.toLowerCase());
   if (fromName) return fromName;
   return "";
+}
+function resolveWarehouseCategoryNameFromList(categoryId, categories) {
+  return resolveWarehouseCategoryName(categoryId, buildWarehouseCategoryIndex(categories));
 }
 var init_warehouseCategoryLookup = __esm({
   "src/utils/warehouseCategoryLookup.js"() {
@@ -5432,6 +7447,8 @@ __export(warehouseSeaterSetCoverImage_exports, {
   isSeaterOrReclinerCatalogComponentByName: () => isSeaterOrReclinerCatalogComponentByName,
   isSeaterOrReclinerComponentSet: () => isSeaterOrReclinerComponentSet,
   isThreeSeaterCatalogComponent: () => isThreeSeaterCatalogComponent,
+  isTwoSeaterCatalogComponent: () => isTwoSeaterCatalogComponent,
+  pickSeaterSetCoverAssembly: () => pickSeaterSetCoverAssembly,
   pickThreeSeaterCoverAssembly: () => pickThreeSeaterCoverAssembly,
   resolveSeaterSetCoverImageUrl: () => resolveSeaterSetCoverImageUrl,
   resolveWarehouseCatalogAssemblyImageUri: () => resolveWarehouseCatalogAssemblyImageUri
@@ -5490,14 +7507,33 @@ function isThreeSeaterCatalogComponent(assembly, categoryIndex) {
   if (/\b3\s*[- ]?\s*seater\b/i.test(name)) return true;
   return false;
 }
+function isTwoSeaterCatalogComponent(assembly, categoryIndex) {
+  if (!assembly) return false;
+  const name = String(assembly.name || "");
+  const categoryName = categoryNameForAssembly(assembly, categoryIndex);
+  if (inferSeaterPresetFromProductName(name) === "2 Seater") return true;
+  if (String(categoryName).trim().toLowerCase() === "2 seaters") return true;
+  if (/\b2\s*[- ]?\s*seater\b/i.test(name)) return true;
+  return false;
+}
+function pickNamedSeaterCoverAssembly(assemblies, categoryIndex, predicate) {
+  const rows = (assemblies || []).filter((row) => predicate(row, categoryIndex));
+  if (!rows.length) return null;
+  return rows.find((row) => assemblyImageUrlFromRow(row)) || rows[0];
+}
 function pickThreeSeaterCoverAssembly(assemblies, categoryIndex) {
-  const threeSeaters = (assemblies || []).filter((row) => isThreeSeaterCatalogComponent(row, categoryIndex));
-  if (!threeSeaters.length) return null;
-  return threeSeaters.find((row) => assemblyImageUrlFromRow(row)) || threeSeaters[0];
+  return pickNamedSeaterCoverAssembly(assemblies, categoryIndex, isThreeSeaterCatalogComponent);
+}
+function pickSeaterSetCoverAssembly(assemblies, categoryIndex) {
+  const three = pickThreeSeaterCoverAssembly(assemblies, categoryIndex);
+  if (three && assemblyImageUrlFromRow(three)) return three;
+  const two = pickNamedSeaterCoverAssembly(assemblies, categoryIndex, isTwoSeaterCatalogComponent);
+  if (two && assemblyImageUrlFromRow(two)) return two;
+  return three || two || null;
 }
 function resolveSeaterSetCoverImageUrl(componentAssemblies, categoryIndex) {
   if (!isSeaterOrReclinerComponentSet(componentAssemblies, categoryIndex)) return void 0;
-  const pick = pickThreeSeaterCoverAssembly(componentAssemblies, categoryIndex);
+  const pick = pickSeaterSetCoverAssembly(componentAssemblies, categoryIndex);
   if (!pick) return null;
   return assemblyImageUrlFromRow(pick) || null;
 }
@@ -5896,44 +7932,6 @@ var init_farmBoxStock = __esm({
   }
 });
 
-// src/utils/warehouseAssemblySpecs.js
-function formatAssemblyDimensions(assembly) {
-  const l = assembly?.dim_length;
-  const w = assembly?.dim_width;
-  const h = assembly?.dim_height;
-  const hasAny = [l, w, h].some((v) => v != null && v !== "" && Number.isFinite(Number(v)));
-  if (!hasAny) return "";
-  const fmt = (v) => {
-    if (v == null || v === "") return "\u2014";
-    const n = Number(v);
-    return Number.isFinite(n) ? String(n) : "\u2014";
-  };
-  return `${fmt(l)} \xD7 ${fmt(w)} \xD7 ${fmt(h)} cm`;
-}
-function assemblyStockQty(stockQty) {
-  const n = Number(stockQty);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return n;
-}
-function assemblyUnitVolumeCm3(assembly) {
-  const l = Number(assembly?.dim_length);
-  const w = Number(assembly?.dim_width);
-  const h = Number(assembly?.dim_height);
-  if (!Number.isFinite(l) || !Number.isFinite(w) || !Number.isFinite(h)) return null;
-  if (l <= 0 || w <= 0 || h <= 0) return null;
-  const vol = l * w * h;
-  return Number.isFinite(vol) ? vol : null;
-}
-function assemblyVolumeM3(assembly, stockQty) {
-  const cm3 = assemblyUnitVolumeCm3(assembly);
-  if (cm3 == null) return null;
-  return cm3 * assemblyStockQty(stockQty) / 1e6;
-}
-var init_warehouseAssemblySpecs = __esm({
-  "src/utils/warehouseAssemblySpecs.js"() {
-  }
-});
-
 // src/utils/farmWarehouseFootprint.js
 var farmWarehouseFootprint_exports = {};
 __export(farmWarehouseFootprint_exports, {
@@ -6022,9 +8020,7 @@ function sumFarmWarehouseStockVolumeM3(stockFamilyGroups, {
   activeLocationId,
   isAllWarehouses
 }) {
-  let stockM3 = 0;
-  let linesWithVolume = 0;
-  let linesMissingDims = 0;
+  const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   let linesWithQty = 0;
   const peers = [...assemblyById?.values?.() || []];
   (stockFamilyGroups || []).forEach((group) => {
@@ -6039,18 +8035,10 @@ function sumFarmWarehouseStockVolumeM3(stockFamilyGroups, {
     const asm = assemblyById?.get?.(aid);
     const source = rowsByAssemblyId?.get?.(aid) || row;
     const volumeQty = farmDimensionVolumeQty(asm || source, locQty, peers);
-    const m3 = assemblyVolumeM3(asm || source, volumeQty);
-    if (m3 == null) {
-      linesMissingDims += 1;
-      return;
-    }
-    stockM3 += m3;
-    linesWithVolume += 1;
+    addAssemblySpaceToTotals(totals, asm || source, volumeQty);
   });
   return {
-    stockM3,
-    linesWithVolume,
-    linesMissingDims,
+    ...totals,
     linesWithQty
   };
 }
@@ -6064,23 +8052,15 @@ function warehouseUtilizationPercent(stockM3, capacityM3) {
   return Math.min(999, stockM3 / capacityM3 * 100);
 }
 function sumFarmProductsStockVolumeM3(products, { resolveLocQty, peers = [] }) {
-  let stockM3 = 0;
-  let linesWithVolume = 0;
-  let linesMissingDims = 0;
+  const totals = { stockM3: 0, stockM2: 0, linesWithVolume: 0, linesMissingDims: 0 };
   const peerList = peers.length ? peers : products || [];
   (products || []).forEach((item) => {
     const locQty = Math.max(0, Math.floor(Number(resolveLocQty?.(item) ?? 0)));
     if (locQty <= 0) return;
     const volumeQty = farmDimensionVolumeQty(item, locQty, peerList);
-    const m3 = assemblyVolumeM3(item, volumeQty);
-    if (m3 == null) {
-      linesMissingDims += 1;
-      return;
-    }
-    stockM3 += m3;
-    linesWithVolume += 1;
+    addAssemblySpaceToTotals(totals, item, volumeQty);
   });
-  return { stockM3, linesWithVolume, linesMissingDims };
+  return totals;
 }
 function readWarehouseFootprintCapacityM3(location) {
   const direct = Number(location?.capacity_m3 ?? location?.capacityM3);
@@ -6428,11 +8408,20 @@ async function findOrCreateWarehouseColorServer(sb, displayName) {
   if (insErr) throw new Error(insErr.message || "Failed to create color");
   return created;
 }
-async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPacketIds, farmCatalog = false } = {}) {
-  const key = normalizeWarehouseSkuKey(sku);
+async function assertUniqueWarehouseSku(sb, sku, {
+  excludeAssemblyId,
+  linkedPacketIds,
+  farmCatalog = false,
+  uniqueSkuOnly = false,
+  dim_length,
+  dim_width,
+  dim_height
+} = {}) {
+  const key = normalizeWarehouseSkuKey2(sku);
   if (!key) throw new Error("SKU is required");
+  const dimKey2 = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
   const [{ data: assemblies }, { data: packets }, { data: legacyProducts }] = await Promise.all([
-    sb.from(ASSEMBLIES4).select("id, name, family_sku, metadata"),
+    sb.from(ASSEMBLIES4).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height"),
     sb.from(PACKETS3).select("id, name, sku"),
     sb.from("products").select("id, name, sku")
   ]);
@@ -6442,22 +8431,29 @@ async function assertUniqueWarehouseSku(sb, sku, { excludeAssemblyId, linkedPack
   };
   const productClash = (assemblies || []).find((row) => {
     if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
-    return normalizeWarehouseSkuKey(row.family_sku) === key && String(row.id) !== String(excludeAssemblyId || "");
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey2(row.family_sku) === key && String(row.id) !== String(excludeAssemblyId || "");
+    }
+    return warehouseSkuDimensionClash(row, {
+      skuKey: key,
+      dimKey: dimKey2,
+      excludeAssemblyId
+    });
   });
   if (productClash) {
     throw new Error(
-      farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`
+      uniqueSkuOnly ? farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".` : farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}" with the same dimensions.` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}" with the same dimensions.`
     );
   }
   if (!farmCatalog) {
     const packetClash = (packets || []).find(
-      (row) => normalizeWarehouseSkuKey(row.sku) === key && !(linkedPacketIds || []).some((pid) => String(pid) === String(row.id))
+      (row) => normalizeWarehouseSkuKey2(row.sku) === key && !(linkedPacketIds || []).some((pid) => String(pid) === String(row.id))
     );
     if (packetClash) {
       throw new Error(`SKU already used by warehouse packet "${packetClash.name || packetClash.sku}".`);
     }
     const legacyClash = (legacyProducts || []).find(
-      (row) => normalizeWarehouseSkuKey(row.sku) === key
+      (row) => normalizeWarehouseSkuKey2(row.sku) === key
     );
     if (legacyClash) {
       throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
@@ -6587,7 +8583,10 @@ async function updateAssemblyPacketBomForMobile(sb, payload) {
   const linkedPacketIds = packetLinkRows.map((link) => link.packet_id);
   await assertUniqueWarehouseSku(sb, assembly.family_sku, {
     excludeAssemblyId: assemblyId,
-    linkedPacketIds
+    linkedPacketIds,
+    dim_length: assembly.dim_length,
+    dim_width: assembly.dim_width,
+    dim_height: assembly.dim_height
   });
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const { error: updErr } = await sb.from(ASSEMBLIES4).update({
@@ -6671,7 +8670,7 @@ async function saveSetAssemblyForMobile(sb, payload, createPortal) {
   if (!isWarehouseSetRecipeLocation(setLocationId, { portal: createPortal })) {
     throw new Error("Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.");
   }
-  await assertUniqueWarehouseSku(sb, familySku, {});
+  await assertUniqueWarehouseSku(sb, familySku, { uniqueSkuOnly: true });
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
   const row = {
@@ -6731,9 +8730,28 @@ async function saveSetRecipeQuantitiesForMobile(sb, payload, user) {
 }
 async function saveAssemblyForMobile(sb, payload) {
   const updateId = String(payload?.id || payload?.assembly_id || "").trim();
+  if (updateId && payload?.country_only === true) {
+    assertAllSubmittedCountriesValid(payload);
+    const { data: existing, error: readErr } = await sb.from(ASSEMBLIES4).select("*").eq("id", updateId).maybeSingle();
+    if (readErr) throw new Error(readErr.message || "Failed to load product");
+    if (!existing?.id) throw new Error("Product not found.");
+    const metadata = applyCountryOfOriginToMetadata(
+      existing.metadata && typeof existing.metadata === "object" ? existing.metadata : {},
+      payload
+    );
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
+    const { error: updErr } = await sb.from(ASSEMBLIES4).update({
+      metadata,
+      updated_at: now3
+    }).eq("id", updateId);
+    if (updErr) throw new Error(updErr.message || "Failed to update country of origin");
+    return { ...existing, metadata, updated_at: now3 };
+  }
   if (updateId) {
     return updateAssemblyPacketBomForMobile(sb, { ...payload, id: updateId });
   }
+  assertAllSubmittedCountriesValid(payload);
+  assertNewCreationCountriesRequired(payload);
   const createPortal = String(payload?.create_portal || payload?.portal || "").trim();
   const isSet = payload?.catalog_kind === "set" || String(payload?.item_kind || "").toLowerCase() === WAREHOUSE_ITEM_KIND.SET;
   if (isSet) {
@@ -6782,7 +8800,13 @@ async function saveAssemblyForMobile(sb, payload) {
   }
   const packetLinkRows = normalizePacketLinks(packetLinks);
   const linkedPacketIds = packetLinkRows.map((link) => link.packet_id);
-  await assertUniqueWarehouseSku(sb, familySku, { linkedPacketIds, farmCatalog: isFarmPortal });
+  await assertUniqueWarehouseSku(sb, familySku, {
+    linkedPacketIds,
+    farmCatalog: isFarmPortal,
+    dim_length: dimLength,
+    dim_width: dimWidth,
+    dim_height: dimHeight
+  });
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
   const row = {
@@ -6835,6 +8859,12 @@ async function saveAssemblyForMobile(sb, payload) {
     row.dim_length = copied.dim_length ?? row.dim_length;
     row.dim_width = copied.dim_width ?? row.dim_width;
     row.dim_height = copied.dim_height ?? row.dim_height;
+  }
+  if (countryOfOriginFromPayload(payload).present) {
+    row.metadata = applyCountryOfOriginToMetadata(
+      row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+      payload
+    );
   }
   const { error } = await sb.from(ASSEMBLIES4).insert(row);
   if (error) {
@@ -6909,7 +8939,8 @@ async function savePacketForMobile(sb, body) {
   const assemblyId = existing.assembly_id || null;
   await assertUniqueWarehouseSku(sb, sku, {
     excludeAssemblyId: assemblyId,
-    linkedPacketIds: [packetId]
+    linkedPacketIds: [packetId],
+    uniqueSkuOnly: true
   });
   if (assemblyId) {
     const { data: assembly, error: aErr } = await sb.from(ASSEMBLIES4).select("packet_count").eq("id", assemblyId).maybeSingle();
@@ -7247,7 +9278,9 @@ var init_warehouseCatalogMobile = __esm({
     init_farmWarehouseLocations();
     init_farmWarehouseCatalogView();
     init_warehouseSkuFamilyIdentity();
+    init_warehouseSkuDimensionVariants();
     init_warehouseFloorLocations();
+    init_countryOfOrigin();
     init_farmDeliveryRoutes();
     init_warehouseCatalogHierarchy();
     init_warehouseAssemblyProductQuantity();
@@ -7313,885 +9346,6 @@ var init_warehouseCatalogMobile = __esm({
     ].join(", ");
     TURKISH_SYNC_UPDATE_CHUNK = 25;
     TURKISH_SYNC_MAX_ENTRIES = 200;
-  }
-});
-
-// src/firebase.js
-function getFirebaseApp() {
-  if ((0, import_app.getApps)().length) return (0, import_app.getApps)()[0];
-  return (0, import_app.initializeApp)(firebaseConfig);
-}
-var import_app, import_auth, import_firestore, import_storage, firebaseConfig, app, firebaseAuth, firestoreDb, firebaseStorage;
-var init_firebase = __esm({
-  "src/firebase.js"() {
-    import_app = require("firebase/app");
-    import_auth = require("firebase/auth");
-    import_firestore = require("firebase/firestore");
-    import_storage = require("firebase/storage");
-    firebaseConfig = {
-      apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
-      authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
-      projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
-      storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
-      appId: process.env.REACT_APP_FIREBASE_APP_ID
-    };
-    app = getFirebaseApp();
-    firebaseAuth = (0, import_auth.getAuth)(app);
-    firestoreDb = (0, import_firestore.getFirestore)(app);
-    firebaseStorage = (0, import_storage.getStorage)(app);
-  }
-});
-
-// src/db/relationEmbeds.js
-async function fetchByFieldIn(table, field, values) {
-  const unique = [...new Set((values || []).filter((v) => v != null && v !== "").map(String))];
-  if (!unique.length) return [];
-  const results = [];
-  for (let i = 0; i < unique.length; i += IN_CHUNK2) {
-    const chunk = unique.slice(i, i + IN_CHUNK2);
-    const q = (0, import_firestore2.query)((0, import_firestore2.collection)(firestoreDb, table), (0, import_firestore2.where)(field, "in", chunk));
-    const snap = await (0, import_firestore2.getDocs)(q);
-    results.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  }
-  return results;
-}
-async function fetchAllDocs2(table) {
-  const snap = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(firestoreDb, table));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-function groupByField2(rows, field) {
-  const map = /* @__PURE__ */ new Map();
-  for (const row of rows || []) {
-    const key = String(row[field] ?? "");
-    if (!key) continue;
-    if (!map.has(key)) map.set(key, []);
-    map.get(key).push(row);
-  }
-  return map;
-}
-async function attachRelationEmbeds2(parentTable, rows, embeds) {
-  if (!embeds?.length || !rows?.length) return rows;
-  let enriched = rows.map((row) => ({ ...row }));
-  for (const embed of embeds) {
-    if (embed.type === "belongsTo") {
-      const fk = embed.fk || BELONGS_TO_FK3[embed.table];
-      if (!fk) continue;
-      const parentIds2 = enriched.map((row) => row[fk]).filter((v) => v != null && v !== "");
-      const related = parentIds2.length ? await fetchByFieldIn(embed.table, "id", parentIds2) : [];
-      const byId = new Map(related.map((row) => [String(row.id), row]));
-      enriched = enriched.map((row) => {
-        const parent = byId.get(String(row[fk]));
-        const key2 = embed.alias || embed.table;
-        if (!parent) return { ...row, [key2]: null };
-        return {
-          ...row,
-          [key2]: pickColumns(parent, embed.cols)
-        };
-      });
-      continue;
-    }
-    const childFk = embed.fk || CHILD_FK3[embed.table];
-    if (!childFk) continue;
-    const parentIds = enriched.map((row) => row.id).filter((v) => v != null && v !== "");
-    let children = [];
-    if (parentIds.length <= IN_CHUNK2 * 3) {
-      children = await fetchByFieldIn(embed.table, childFk, parentIds);
-    } else {
-      const parentIdSet = new Set(parentIds.map(String));
-      const allChildren = await fetchAllDocs2(embed.table);
-      children = allChildren.filter((row) => parentIdSet.has(String(row[childFk])));
-    }
-    const byParent = groupByField2(children, childFk);
-    const key = embed.alias || embed.table;
-    enriched = enriched.map((row) => {
-      const related = (byParent.get(String(row.id)) || []).map((child) => pickColumns(child, embed.cols));
-      return { ...row, [key]: related };
-    });
-  }
-  return enriched;
-}
-var import_firestore2, IN_CHUNK2, CHILD_FK3, BELONGS_TO_FK3;
-var init_relationEmbeds = __esm({
-  "src/db/relationEmbeds.js"() {
-    import_firestore2 = require("firebase/firestore");
-    init_firebase();
-    init_selectSpec();
-    init_selectSpec();
-    IN_CHUNK2 = 30;
-    CHILD_FK3 = {
-      product_locations: "product_id",
-      product_images: "product_id",
-      combo_locations: "combo_id",
-      combo_items: "combo_id",
-      warehouse_packets: "assembly_id",
-      warehouse_assembly_locations: "assembly_id",
-      warehouse_assembly_colors: "assembly_id",
-      sale_items: "sale_id",
-      layby_payments: "layby_id",
-      quotation_items: "quotation_id"
-    };
-    BELONGS_TO_FK3 = {
-      unit_of_measure: "unit_of_measure_id",
-      categories: "category_id",
-      customers: "customer_id",
-      users: "user_id",
-      locations: "location_id",
-      warehouse_assemblies: "assembly_id"
-    };
-  }
-});
-
-// src/db/firestoreAdapter.js
-function ok2(data) {
-  return { data, error: null };
-}
-function fail2(message, code) {
-  return { data: null, error: { message, code: code || "firestore" } };
-}
-function compareValues2(a, b) {
-  if (a === b) return 0;
-  if (a == null) return -1;
-  if (b == null) return 1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
-}
-function applyClientFilters2(rows, filters, orExpr) {
-  let out = rows;
-  for (const filter of filters) {
-    if (filter.op === "eq") {
-      out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
-    } else if (filter.op === "in") {
-      out = out.filter((row) => (filter.vals || []).some(
-        (val) => val === row[filter.col] || String(val) === String(row[filter.col])
-      ));
-    } else if (filter.op === "gte") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) >= 0);
-    } else if (filter.op === "lte") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) <= 0);
-    } else if (filter.op === "gt") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) > 0);
-    } else if (filter.op === "lt") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) < 0);
-    } else if (filter.op === "neq") {
-      out = out.filter((row) => row[filter.col] !== filter.val && String(row[filter.col]) !== String(filter.val));
-    } else if (filter.op === "is") {
-      if (filter.val === null) {
-        out = out.filter((row) => row[filter.col] == null || row[filter.col] === "");
-      } else {
-        out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
-      }
-    } else if (filter.op === "not") {
-      if (filter.mode === "is" && filter.val === null) {
-        out = out.filter((row) => row[filter.col] != null && row[filter.col] !== "");
-      } else if (filter.mode === "eq") {
-        out = out.filter((row) => row[filter.col] !== filter.val);
-      }
-    }
-  }
-  if (orExpr) {
-    out = out.filter((row) => matchOrExpression2(orExpr, row));
-  }
-  return out;
-}
-function matchOrExpression2(expr, row) {
-  return String(expr || "").split(",").map((part) => part.trim()).filter(Boolean).some((part) => {
-    if (part.endsWith(".not.is.null")) {
-      const col = part.replace(/\.not\.is\.null$/, "");
-      return row[col] != null && row[col] !== "";
-    }
-    if (part.endsWith(".is.null")) {
-      const col = part.replace(/\.is\.null$/, "");
-      return row[col] == null || row[col] === "";
-    }
-    const ilikeMatch = part.match(/^(.+)\.ilike\.(.+)$/);
-    if (ilikeMatch) {
-      const [, col, pattern] = ilikeMatch;
-      const needle = String(pattern).replace(/^%+|%+$/g, "").toLowerCase();
-      if (!needle) return true;
-      return String(row[col] ?? "").toLowerCase().includes(needle);
-    }
-    const eqMatch = part.match(/^(.+)\.eq\.(.+)$/);
-    if (eqMatch) {
-      const [, col, val] = eqMatch;
-      return row[col] === val || String(row[col]) === String(val);
-    }
-    return false;
-  });
-}
-function sortRows2(rows, orderSpec) {
-  if (!orderSpec) return rows;
-  const { col, ascending } = orderSpec;
-  return [...rows].sort((a, b) => {
-    const cmp = compareValues2(a[col], b[col]);
-    return ascending === false ? -cmp : cmp;
-  });
-}
-async function fetchAllDocs3(table) {
-  const snap = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(firestoreDb, table));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-function buildServerQuery2(table, filters, orderSpec, limitN) {
-  const colRef = (0, import_firestore3.collection)(firestoreDb, table);
-  const constraints = [];
-  for (const filter of filters) {
-    if (filter.op === "eq") {
-      constraints.push((0, import_firestore3.where)(filter.col, "==", filter.val));
-    } else if (filter.op === "in" && filter.vals?.length) {
-      constraints.push((0, import_firestore3.where)(filter.col, "in", filter.vals.slice(0, IN_CHUNK3)));
-    } else if (filter.op === "gte") {
-      constraints.push((0, import_firestore3.where)(filter.col, ">=", filter.val));
-    } else if (filter.op === "lte") {
-      constraints.push((0, import_firestore3.where)(filter.col, "<=", filter.val));
-    } else if (filter.op === "gt") {
-      constraints.push((0, import_firestore3.where)(filter.col, ">", filter.val));
-    } else if (filter.op === "lt") {
-      constraints.push((0, import_firestore3.where)(filter.col, "<", filter.val));
-    } else if (filter.op === "neq" || filter.op === "not" && filter.mode === "eq") {
-      constraints.push((0, import_firestore3.where)(filter.col, "!=", filter.val));
-    }
-  }
-  if (orderSpec) {
-    constraints.push((0, import_firestore3.orderBy)(orderSpec.col, orderSpec.ascending === false ? "desc" : "asc"));
-  }
-  if (limitN != null) {
-    constraints.push((0, import_firestore3.limit)(limitN));
-  }
-  return (0, import_firestore3.query)(colRef, ...constraints);
-}
-function findIdEqualityFilter2(filters) {
-  return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
-}
-async function fetchRowsByDocumentId2(table, id, extraFilters = [], orExpr = null) {
-  const docId = String(id ?? "").trim();
-  if (!docId) return [];
-  const snap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(firestoreDb, table, docId));
-  if (!snap.exists()) return [];
-  const rows = [{ id: snap.id, ...snap.data() }];
-  if (!extraFilters.length && !orExpr) return rows;
-  return applyClientFilters2(rows, extraFilters, orExpr);
-}
-function needsClientFiltering2(filters, orExpr) {
-  if (orExpr) return true;
-  if (filters.some((f) => f.op === "eq" && f.col === "id")) return true;
-  const inequality = filters.filter((f) => ["gte", "lte", "gt", "lt", "neq"].includes(f.op) || f.op === "not" && f.mode === "eq");
-  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
-}
-function storagePublicUrl(bucket, objectPath) {
-  const bucketName = String(process.env.REACT_APP_FIREBASE_STORAGE_BUCKET || bucket).trim();
-  const encodedPath = encodeURIComponent(`${bucket}/${objectPath}`);
-  return `https://firebasestorage.googleapis.com/v0/b/${bucketName}/o/${encodedPath}?alt=media`;
-}
-function createStorageBucket(bucketName) {
-  const root = firebaseStorage;
-  return {
-    async upload(objectPath, file, opts = {}) {
-      try {
-        const storageRef = (0, import_storage2.ref)(root, `${bucketName}/${objectPath}`);
-        const bytes = file instanceof Blob ? file : new Blob([file]);
-        await (0, import_storage2.uploadBytes)(storageRef, bytes, {
-          contentType: opts.contentType || file?.type || "application/octet-stream"
-        });
-        return { data: { path: objectPath }, error: null };
-      } catch (err) {
-        return { data: null, error: { message: err?.message || String(err) } };
-      }
-    },
-    getPublicUrl(objectPath) {
-      return { data: { publicUrl: storagePublicUrl(bucketName, objectPath) } };
-    },
-    async createSignedUrl(objectPath, _expiresSeconds, _opts = {}) {
-      try {
-        const storageRef = (0, import_storage2.ref)(root, `${bucketName}/${objectPath}`);
-        const signedUrl = await (0, import_storage2.getDownloadURL)(storageRef);
-        return { data: { signedUrl }, error: null };
-      } catch (err) {
-        return { data: null, error: { message: err?.message || String(err) } };
-      }
-    }
-  };
-}
-function createAuthShim(getAuthApi) {
-  return {
-    async getSession() {
-      const api = getAuthApi();
-      const user = api.currentUser;
-      if (!user) return { data: { session: null }, error: null };
-      const token = await user.getIdToken();
-      return {
-        data: {
-          session: {
-            access_token: token,
-            user: {
-              id: user.uid,
-              email: user.email,
-              user_metadata: user.displayName ? { full_name: user.displayName } : {}
-            }
-          }
-        },
-        error: null
-      };
-    },
-    async refreshSession() {
-      return this.getSession();
-    },
-    async signOut() {
-      const api = getAuthApi();
-      await api.signOut();
-      return { error: null };
-    },
-    async getUser(token) {
-      const api = getAuthApi();
-      if (api.currentUser) {
-        const u = api.currentUser;
-        return {
-          data: {
-            user: {
-              id: u.uid,
-              email: u.email,
-              user_metadata: u.displayName ? { full_name: u.displayName } : {}
-            }
-          },
-          error: null
-        };
-      }
-      return { data: { user: null }, error: { message: "No current user" } };
-    },
-    onAuthStateChange(callback) {
-      const api = getAuthApi();
-      const unsubscribe = api.onAuthStateChanged(async (user) => {
-        if (!user) {
-          callback("SIGNED_OUT", null);
-          return;
-        }
-        const token = await user.getIdToken();
-        callback("SIGNED_IN", {
-          access_token: token,
-          user: {
-            id: user.uid,
-            email: user.email,
-            user_metadata: user.displayName ? { full_name: user.displayName } : {}
-          }
-        });
-      });
-      return { data: { subscription: { unsubscribe } } };
-    }
-  };
-}
-function createFirestoreClient(getAuthApi) {
-  const client2 = {
-    schema() {
-      return client2;
-    },
-    from(table) {
-      return {
-        select: (columns, opts) => new FirestoreSelectQuery2(table).select(columns, opts),
-        insert: (rows, opts) => new FirestoreInsertQuery2(table, rows, opts),
-        update: (patch) => new FirestoreUpdateQuery2(table, patch),
-        delete: () => new FirestoreDeleteQuery2(table),
-        upsert: (rows, opts) => new FirestoreUpsertQuery2(table, rows, opts)
-      };
-    },
-    storage: {
-      from: (bucket) => createStorageBucket(bucket),
-      async getBucket() {
-        return { data: { name: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET }, error: null };
-      },
-      async createBucket() {
-        return { data: null, error: null };
-      }
-    },
-    rpc(name) {
-      return Promise.resolve(fail2(`Firestore backend does not support RPC "${name}" yet`));
-    },
-    channel() {
-      const listeners = [];
-      const channelObj = {
-        _unsubs: [],
-        on(event, params, callback) {
-          if (event === "firestore_changes" && params?.table && typeof callback === "function") {
-            listeners.push({ table: params.table, filter: params.filter, callback });
-          }
-          return channelObj;
-        },
-        subscribe() {
-          listeners.forEach(({ table, filter, callback }) => {
-            let colRef = (0, import_firestore3.collection)(firestoreDb, table);
-            const constraints = [];
-            if (typeof filter === "string" && filter.trim()) {
-              const match = filter.trim().match(/^(\w+)=eq\.(.+)$/);
-              if (match) {
-                constraints.push((0, import_firestore3.where)(match[1], "==", match[2]));
-              }
-            }
-            const q = constraints.length ? (0, import_firestore3.query)(colRef, ...constraints) : colRef;
-            const unsub = (0, import_firestore3.onSnapshot)(q, () => {
-              try {
-                callback({});
-              } catch {
-              }
-            });
-            channelObj._unsubs.push(unsub);
-          });
-          return channelObj;
-        }
-      };
-      return channelObj;
-    },
-    removeChannel(ch) {
-      const unsubs = ch?._unsubs;
-      if (Array.isArray(unsubs)) {
-        unsubs.forEach((unsub) => {
-          try {
-            unsub();
-          } catch {
-          }
-        });
-      }
-    },
-    auth: createAuthShim(getAuthApi)
-  };
-  return client2;
-}
-var import_firestore3, import_storage2, IN_CHUNK3, FirestoreSelectQuery2, FirestoreInsertQuery2, FirestoreUpdateQuery2, FirestoreDeleteQuery2, FirestoreUpsertQuery2;
-var init_firestoreAdapter = __esm({
-  "src/db/firestoreAdapter.js"() {
-    import_firestore3 = require("firebase/firestore");
-    import_storage2 = require("firebase/storage");
-    init_firebase();
-    init_docIds();
-    init_relationEmbeds();
-    init_uuid2();
-    IN_CHUNK3 = 30;
-    FirestoreSelectQuery2 = class {
-      constructor(table) {
-        this.table = table;
-        this.filters = [];
-        this.orExpr = null;
-        this.orderSpec = null;
-        this.limitN = null;
-        this.offset = 0;
-        this.selectSpec = "*";
-        this.headOnly = false;
-        this.countExact = false;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns, opts = {}) {
-        this.selectSpec = columns || "*";
-        if (opts.head) this.headOnly = true;
-        if (opts.count === "exact") this.countExact = true;
-        return this;
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      not(col, mode, val) {
-        this.filters.push({ op: "not", col, mode, val });
-        return this;
-      }
-      is(col, val) {
-        this.filters.push({ op: "is", col, val });
-        return this;
-      }
-      neq(col, val) {
-        this.filters.push({ op: "neq", col, val });
-        return this;
-      }
-      gte(col, val) {
-        this.filters.push({ op: "gte", col, val });
-        return this;
-      }
-      lte(col, val) {
-        this.filters.push({ op: "lte", col, val });
-        return this;
-      }
-      gt(col, val) {
-        this.filters.push({ op: "gt", col, val });
-        return this;
-      }
-      lt(col, val) {
-        this.filters.push({ op: "lt", col, val });
-        return this;
-      }
-      or(expr) {
-        this.orExpr = expr;
-        return this;
-      }
-      order(col, opts = {}) {
-        this.orderSpec = { col, ascending: opts.ascending !== false };
-        return this;
-      }
-      limit(n) {
-        this.limitN = n;
-        return this;
-      }
-      range(from, to) {
-        this.offset = from;
-        this.limitN = to - from + 1;
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          if (this.headOnly && this.countExact) {
-            const idEqFilter2 = findIdEqualityFilter2(this.filters);
-            if (idEqFilter2 && !this.orExpr) {
-              const extraFilters = this.filters.filter((f) => f !== idEqFilter2);
-              const rows2 = await fetchRowsByDocumentId2(this.table, idEqFilter2.val, extraFilters);
-              return { data: null, error: null, count: rows2.length };
-            }
-            if (needsClientFiltering2(this.filters, this.orExpr) || this.filters.some((f) => f.op === "in")) {
-              const rows2 = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
-              return { data: null, error: null, count: rows2.length };
-            }
-            const q = buildServerQuery2(this.table, this.filters, null, null);
-            const aggregate = await (0, import_firestore3.getCountFromServer)(q);
-            return { data: null, error: null, count: aggregate.data().count };
-          }
-          let rows;
-          const idEqFilter = findIdEqualityFilter2(this.filters);
-          if (idEqFilter && !this.orExpr) {
-            const extraFilters = this.filters.filter((f) => f !== idEqFilter);
-            rows = await fetchRowsByDocumentId2(this.table, idEqFilter.val, extraFilters);
-            rows = sortRows2(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (needsClientFiltering2(this.filters, this.orExpr)) {
-            rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
-            rows = sortRows2(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3)) {
-            const filter = this.filters.find((f) => f.op === "in");
-            const merged = [];
-            const vals = filter.vals || [];
-            for (let i = 0; i < vals.length; i += IN_CHUNK3) {
-              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK3) } : f);
-              const q = buildServerQuery2(this.table, chunkFilters, this.orderSpec, null);
-              const snap = await (0, import_firestore3.getDocs)(q);
-              merged.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-            }
-            const seen = /* @__PURE__ */ new Set();
-            rows = merged.filter((row) => {
-              const id = row.id;
-              if (seen.has(id)) return false;
-              seen.add(id);
-              return true;
-            });
-            if (this.orExpr) {
-              rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
-            }
-            rows = sortRows2(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else {
-            try {
-              const q = buildServerQuery2(this.table, this.filters, this.orderSpec ? null : this.orderSpec, null);
-              const snap = await (0, import_firestore3.getDocs)(q);
-              rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              if (this.orExpr) {
-                rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
-              }
-              if (this.orderSpec) {
-                rows = sortRows2(rows, this.orderSpec);
-              }
-              if (this.offset) rows = rows.slice(this.offset);
-              if (this.limitN != null) rows = rows.slice(0, this.limitN);
-            } catch {
-              rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
-              rows = sortRows2(rows, this.orderSpec);
-              if (this.offset) rows = rows.slice(this.offset);
-              if (this.limitN != null) rows = rows.slice(0, this.limitN);
-            }
-          }
-          const parsedSelect = parseSelectSpec(this.selectSpec);
-          if (parsedSelect.embeds.length) {
-            rows = await attachRelationEmbeds2(this.table, rows, parsedSelect.embeds);
-          }
-          rows = rows.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          if (this.wantSingle) {
-            if (rows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            return ok2(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
-            return ok2(rows[0] || null);
-          }
-          return ok2(rows);
-        } catch (err) {
-          return fail2(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreInsertQuery2 = class {
-      constructor(table, rows, opts = {}) {
-        this.table = table;
-        this.rows = rows;
-        this.opts = opts;
-        this.selectSpec = null;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          const list = Array.isArray(this.rows) ? this.rows : [this.rows];
-          const written = [];
-          let batch = (0, import_firestore3.writeBatch)(firestoreDb);
-          let batchCount = 0;
-          const flush = async () => {
-            if (!batchCount) return;
-            await batch.commit();
-            batch = (0, import_firestore3.writeBatch)(firestoreDb);
-            batchCount = 0;
-          };
-          const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
-          for (const row of list) {
-            const payload = { ...row };
-            if (payload.id == null || payload.id === "") {
-              payload.id = newUuid2();
-            }
-            if (payload.created_at == null || payload.created_at === "") {
-              payload.created_at = nowIso2;
-            }
-            if (payload.updated_at == null || payload.updated_at === "") {
-              payload.updated_at = nowIso2;
-            }
-            const id = docIdForTable(this.table, payload);
-            const ref2 = (0, import_firestore3.doc)(firestoreDb, this.table, id);
-            batch.set(ref2, payload, { merge: Boolean(this.opts.onConflict) });
-            written.push({ ...payload, id: payload.id ?? id });
-            batchCount += 1;
-            if (batchCount >= 400) await flush();
-          }
-          await flush();
-          if (this.opts.returning === "minimal") {
-            return ok2(null);
-          }
-          let rows = written;
-          if (this.selectSpec) {
-            const parsedSelect = parseSelectSpec(this.selectSpec);
-            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          }
-          if (this.wantSingle) {
-            if (rows.length !== 1) {
-              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            }
-            return ok2(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) {
-              return fail2("JSON object requested, multiple rows returned", "PGRST116");
-            }
-            return ok2(rows[0] || null);
-          }
-          return ok2(rows);
-        } catch (err) {
-          return fail2(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreUpdateQuery2 = class {
-      constructor(table, patch) {
-        this.table = table;
-        this.patch = patch;
-        this.filters = [];
-        this.selectSpec = null;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      finalizeRows(rows) {
-        let result = Array.isArray(rows) ? rows : [];
-        if (this.selectSpec) {
-          const parsedSelect = parseSelectSpec(this.selectSpec);
-          result = result.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-        }
-        if (this.wantSingle) {
-          if (result.length !== 1) {
-            return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
-          }
-          return ok2(result[0]);
-        }
-        if (this.wantMaybeSingle) {
-          if (result.length > 1) {
-            return fail2("JSON object requested, multiple rows returned", "PGRST116");
-          }
-          return ok2(result[0] || null);
-        }
-        return ok2(result);
-      }
-      async execute() {
-        try {
-          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
-            const docId = String(this.filters[0].val);
-            const ref2 = (0, import_firestore3.doc)(firestoreDb, this.table, docId);
-            const snap = await (0, import_firestore3.getDoc)(ref2);
-            const existing = snap.exists() ? { id: docId, ...snap.data() } : { id: docId };
-            await (0, import_firestore3.updateDoc)(ref2, this.patch);
-            return this.finalizeRows([{ ...existing, ...this.patch }]);
-          }
-          const select = new FirestoreSelectQuery2(this.table);
-          select.filters = [...this.filters];
-          const { data: rows, error } = await select.execute();
-          if (error) return { data: null, error };
-          const targets = Array.isArray(rows) ? rows : [];
-          const updated = [];
-          for (const row of targets) {
-            const id = docIdForTable(this.table, row);
-            await (0, import_firestore3.updateDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), this.patch);
-            updated.push({ ...row, ...this.patch });
-          }
-          return this.finalizeRows(updated);
-        } catch (err) {
-          return fail2(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreDeleteQuery2 = class {
-      constructor(table) {
-        this.table = table;
-        this.filters = [];
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      async execute() {
-        try {
-          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
-            const docId = String(this.filters[0].val);
-            await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, docId));
-            return ok2(null);
-          }
-          const select = new FirestoreSelectQuery2(this.table);
-          select.filters = [...this.filters];
-          const { data: rows, error } = await select.execute();
-          if (error) return { data: null, error };
-          for (const row of rows || []) {
-            const id = docIdForTable(this.table, row);
-            await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id));
-          }
-          return ok2(null);
-        } catch (err) {
-          return fail2(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreUpsertQuery2 = class {
-      constructor(table, rows, opts = {}) {
-        this.table = table;
-        this.rows = Array.isArray(rows) ? rows : [rows];
-        this.onConflict = opts.onConflict || "id";
-        this.selectSpec = null;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          const written = [];
-          for (const row of this.rows) {
-            const id = docIdFromOnConflict(row, this.onConflict);
-            await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), row, { merge: true });
-            written.push({ ...row, id: row.id ?? id });
-          }
-          let rows = written;
-          if (this.selectSpec) {
-            const parsedSelect = parseSelectSpec(this.selectSpec);
-            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          }
-          if (this.wantSingle) {
-            if (rows.length !== 1) {
-              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            }
-            return ok2(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) {
-              return fail2("JSON object requested, multiple rows returned", "PGRST116");
-            }
-            return ok2(rows[0] || null);
-          }
-          return ok2(rows);
-        } catch (err) {
-          return fail2(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
   }
 });
 
@@ -8272,27 +9426,99 @@ var init_resolveWarehouseLocation = __esm({
 });
 
 // src/utils/warehouseRandomSku.js
-function generateRandomWarehouseSku16() {
-  let out = "";
-  const cryptoObj = typeof window !== "undefined" && window.crypto ? window.crypto : null;
+function randomBytes(length) {
+  const cryptoObj = typeof window !== "undefined" && window.crypto || typeof global !== "undefined" && global.crypto || null;
   if (cryptoObj?.getRandomValues) {
-    const bytes = new Uint8Array(WAREHOUSE_RANDOM_SKU_LENGTH);
-    cryptoObj.getRandomValues(bytes);
-    for (let i = 0; i < WAREHOUSE_RANDOM_SKU_LENGTH; i += 1) {
-      out += RANDOM_SKU_CHARS[bytes[i] % RANDOM_SKU_CHARS.length];
-    }
-    return out;
+    const bytes2 = new Uint8Array(length);
+    cryptoObj.getRandomValues(bytes2);
+    return bytes2;
   }
+  const bytes = new Uint8Array(length);
+  for (let i = 0; i < length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return bytes;
+}
+function generateNumericWarehouseSku16() {
+  const bytes = randomBytes(WAREHOUSE_RANDOM_SKU_LENGTH);
+  let out = "";
   for (let i = 0; i < WAREHOUSE_RANDOM_SKU_LENGTH; i += 1) {
-    out += RANDOM_SKU_CHARS[Math.floor(Math.random() * RANDOM_SKU_CHARS.length)];
+    out += String(bytes[i] % 10);
   }
   return out;
 }
-var WAREHOUSE_RANDOM_SKU_LENGTH, RANDOM_SKU_CHARS;
+function isNumericWarehouseVariantSku(value) {
+  return VARIANT_NUMERIC_SKU_PATTERN.test(String(value || ""));
+}
+function generateRandomWarehouseSku16() {
+  const bytes = randomBytes(WAREHOUSE_RANDOM_SKU_LENGTH);
+  let out = "";
+  for (let i = 0; i < WAREHOUSE_RANDOM_SKU_LENGTH; i += 1) {
+    out += RANDOM_SKU_CHARS[bytes[i] % RANDOM_SKU_CHARS.length];
+  }
+  return out;
+}
+var WAREHOUSE_RANDOM_SKU_LENGTH, VARIANT_NUMERIC_SKU_PATTERN, RANDOM_SKU_CHARS;
 var init_warehouseRandomSku = __esm({
   "src/utils/warehouseRandomSku.js"() {
     WAREHOUSE_RANDOM_SKU_LENGTH = 16;
+    VARIANT_NUMERIC_SKU_PATTERN = /^[0-9]{16}$/;
     RANDOM_SKU_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  }
+});
+
+// src/utils/warehouseSkuReservation.js
+function generateSkuReservationOwner() {
+  return `resown_${newUuid2()}`;
+}
+function hasExplicitStockField(payload, key) {
+  if (!payload || typeof payload !== "object") return false;
+  if (!Object.prototype.hasOwnProperty.call(payload, key)) return false;
+  return payload[key] !== void 0;
+}
+function omitUndefinedStockKeys(payload) {
+  const next = { ...payload && typeof payload === "object" ? payload : {} };
+  STOCK_KEYS.forEach((key) => {
+    if (next[key] === void 0) delete next[key];
+  });
+  delete next.sku_reservation_owner;
+  delete next.allowReservedSku;
+  delete next.allow_reserved_sku;
+  return next;
+}
+function shouldWriteFarmQtyOnAssemblySave(payload, isNew) {
+  if (isNew) return true;
+  return hasExplicitStockField(payload, "farm_qty") || hasExplicitStockField(payload, "stock_qty") || hasExplicitStockField(payload, "quantity");
+}
+function existingVariantBelongsToGroup(row, groupId) {
+  const gid = String(
+    row?.metadata?.product_group_id || row?.product_group_id || ""
+  ).trim();
+  const want = String(groupId || "").trim();
+  if (!want || !row?.id) return false;
+  return gid === want;
+}
+function reservationIsConsumable(row, { owner = "", excludeAssemblyId = "" } = {}) {
+  if (!row?.id) return true;
+  const committed = String(row.committed_assembly_id || "").trim();
+  if (committed) {
+    return committed === String(excludeAssemblyId || "");
+  }
+  const owned = String(row.owner_id || row.reservation_owner || "").trim();
+  const token = String(owner || "").trim();
+  return Boolean(token) && owned === token;
+}
+var STOCK_KEYS;
+var init_warehouseSkuReservation = __esm({
+  "src/utils/warehouseSkuReservation.js"() {
+    init_uuid2();
+    STOCK_KEYS = [
+      "farm_qty",
+      "stock_qty",
+      "quantity",
+      "floor1_qty",
+      "floor1_product_qty",
+      "floor2_wip_qty",
+      "floor2_product_qty"
+    ];
   }
 });
 
@@ -8400,6 +9626,22 @@ function isWarehouseCatalogAddProductAllowed(grant, email) {
   if (!grant) return false;
   return grant.warehouse_catalog_add_product === "allow";
 }
+function isCatalogPageLabelPrintAllowed(grant, screenId, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  if (!grant) return false;
+  const id = String(screenId || "");
+  if (id === "warehouse_products" || id === "warehouse_floor_2" || id === "warehouse_incomplete_products") {
+    return grant.warehouse_catalog_label_print === "allow";
+  }
+  if (id === "warehouse_storerooms" || LEGACY_STOREROOM_SCREEN_IDS.includes(id)) {
+    const map = grant.location_label_print || {};
+    return map.warehouse_storerooms === "allow" || map[id] === "allow" || grant.warehouse_catalog_label_print === "allow";
+  }
+  if (id === "warehouse_farm_1" || id === "warehouse_packets") {
+    return grant.location_label_print?.[id] === "allow" || grant.warehouse_catalog_label_print === "allow";
+  }
+  return grant.location_label_print?.[id] === "allow";
+}
 function isWarehouseCatalogLabelPrintAllowed(grant, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   if (!grant) return false;
@@ -8500,6 +9742,11 @@ function isCatalogLocationStockIncreaseAllowed(grant, screenId, email) {
   if (!grant) return false;
   return grant.location_stock_increase?.[screenId] === "allow";
 }
+function isCatalogLocationStockCorrectAllowed(grant, screenId, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  if (!grant) return false;
+  return grant.location_stock_correct?.[screenId] === "allow";
+}
 function isCatalogLocationPhotoUploadAllowed(grant, screenId, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   if (!grant) return false;
@@ -8574,6 +9821,7 @@ function defaultMobileAccessGrant() {
     });
   });
   const locationStockIncrease = {};
+  const locationStockCorrect = {};
   const locationPhotoUpload = {};
   const locationLabelPrint = {
     warehouse_farm_1: "deny",
@@ -8582,6 +9830,7 @@ function defaultMobileAccessGrant() {
   };
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     locationStockIncrease[id] = "deny";
+    locationStockCorrect[id] = "deny";
     locationPhotoUpload[id] = "deny";
   });
   LEGACY_STOREROOM_SCREEN_IDS.forEach((id) => {
@@ -8606,6 +9855,7 @@ function defaultMobileAccessGrant() {
     aluminum_workshop_app: "deny",
     orders_app: "deny",
     location_stock_increase: locationStockIncrease,
+    location_stock_correct: locationStockCorrect,
     location_photo_upload: locationPhotoUpload,
     location_label_print: locationLabelPrint,
     screens
@@ -8675,9 +9925,11 @@ function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   merged.warehouse_floor2_create_product = merged.warehouse_floor2_create_product === "allow" || merged.warehouse_floor2_create_product === true ? "allow" : "deny";
   merged.warehouse_floor2_create_set = merged.warehouse_floor2_create_set === "allow" || merged.warehouse_floor2_create_set === true ? "allow" : "deny";
   const rawStockInc = grant?.location_stock_increase && typeof grant.location_stock_increase === "object" ? grant.location_stock_increase : {};
+  const rawStockCorrect = grant?.location_stock_correct && typeof grant.location_stock_correct === "object" ? grant.location_stock_correct : {};
   const rawPhotoUp = grant?.location_photo_upload && typeof grant.location_photo_upload === "object" ? grant.location_photo_upload : {};
   const rawLabelPrint = grant?.location_label_print && typeof grant.location_label_print === "object" ? grant.location_label_print : {};
   merged.location_stock_increase = {};
+  merged.location_stock_correct = {};
   merged.location_photo_upload = {};
   merged.location_label_print = {
     warehouse_farm_1: rawLabelPrint.warehouse_farm_1 === "allow" || rawLabelPrint.warehouse_farm_1 === true ? "allow" : "deny",
@@ -8686,6 +9938,7 @@ function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   };
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     merged.location_stock_increase[id] = rawStockInc[id] === "allow" || rawStockInc[id] === true ? "allow" : "deny";
+    merged.location_stock_correct[id] = rawStockCorrect[id] === "allow" || rawStockCorrect[id] === true ? "allow" : "deny";
     merged.location_photo_upload[id] = rawPhotoUp[id] === "allow" || rawPhotoUp[id] === true ? "allow" : "deny";
   });
   LEGACY_STOREROOM_SCREEN_IDS.forEach((id) => {
@@ -9839,6 +11092,273 @@ var init_storeroomLowStockAlert = __esm({
   }
 });
 
+// src/utils/storeroomPackaging.js
+var storeroomPackaging_exports = {};
+__export(storeroomPackaging_exports, {
+  STOREROOM_PACKAGING_MODES: () => STOREROOM_PACKAGING_MODES,
+  applyPackagingToStoreroomMetadata: () => applyPackagingToStoreroomMetadata,
+  assertStoreroomPackaging: () => assertStoreroomPackaging,
+  breakdownFromBaseUnits: () => breakdownFromBaseUnits,
+  buildStoreroomOpeningPayload: () => buildStoreroomOpeningPayload,
+  emptyStoreroomPackaging: () => emptyStoreroomPackaging,
+  formatStoreroomPackagingSummary: () => formatStoreroomPackagingSummary,
+  normalizeStoreroomPackaging: () => normalizeStoreroomPackaging,
+  openingBaseQuantityFromBody: () => openingBaseQuantityFromBody,
+  packagingFromAssembly: () => packagingFromAssembly,
+  packagingIsEnabled: () => packagingIsEnabled,
+  storeroomDisplayImageUrl: () => storeroomDisplayImageUrl,
+  unitsFromPackagingEntry: () => unitsFromPackagingEntry
+});
+function positiveInt(value, fallback = 0) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+function assertWholeNumber(raw, label, { allowZero = false } = {}) {
+  if (raw == null || raw === "") {
+    if (allowZero) return 0;
+    throw new Error(`${label} must be a positive whole number.`);
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a valid number.`);
+  if (n !== Math.trunc(n)) throw new Error(`${label} must be a whole number.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  if (!allowZero && n < 1) throw new Error(`${label} must be a positive whole number.`);
+  return n;
+}
+function packagingIsEnabled(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return src.enabled === true || src.enabled === "true";
+}
+function emptyStoreroomPackaging() {
+  return {
+    enabled: false,
+    mode: STOREROOM_PACKAGING_MODES.UNIT,
+    packets_per_box: 0,
+    units_per_packet: 0,
+    units_per_box: 0
+  };
+}
+function normalizeStoreroomPackaging(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const enabled = src.enabled === true || src.enabled === "true";
+  let mode = String(src.mode || "").trim();
+  if (!Object.values(STOREROOM_PACKAGING_MODES).includes(mode)) {
+    mode = enabled ? STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT : STOREROOM_PACKAGING_MODES.UNIT;
+  }
+  const packetsPerBox = positiveInt(src.packets_per_box ?? src.packetsPerBox, 0);
+  const unitsPerPacket = positiveInt(src.units_per_packet ?? src.unitsPerPacket, 0);
+  let unitsPerBox = positiveInt(src.units_per_box ?? src.unitsPerBox, 0);
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT && packetsPerBox > 0 && unitsPerPacket > 0) {
+    unitsPerBox = packetsPerBox * unitsPerPacket;
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    unitsPerBox = 0;
+  }
+  if (mode === STOREROOM_PACKAGING_MODES.BOX_UNIT && unitsPerBox < 1 && unitsPerPacket > 0) {
+    unitsPerBox = unitsPerPacket;
+  }
+  const next = {
+    enabled,
+    mode,
+    packets_per_box: packetsPerBox,
+    units_per_packet: unitsPerPacket,
+    units_per_box: unitsPerBox
+  };
+  if (!enabled || mode === STOREROOM_PACKAGING_MODES.UNIT) {
+    return { ...emptyStoreroomPackaging() };
+  }
+  return next;
+}
+function assertStoreroomPackaging(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  if (!packagingIsEnabled(src)) return emptyStoreroomPackaging();
+  const pkg = normalizeStoreroomPackaging(raw);
+  if (!pkg.enabled || pkg.mode === STOREROOM_PACKAGING_MODES.UNIT) return pkg;
+  if (pkg.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
+  }
+  if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    assertWholeNumber(src.units_per_box ?? src.unitsPerBox ?? src.units_per_packet, "Units per box");
+  }
+  if (pkg.mode === STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT) {
+    assertWholeNumber(src.packets_per_box ?? src.packetsPerBox, "Packets per box");
+    assertWholeNumber(src.units_per_packet ?? src.unitsPerPacket, "Units per packet");
+  }
+  return pkg;
+}
+function packagingFromAssembly(row) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
+  return normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+}
+function applyPackagingToStoreroomMetadata(meta, packagingInput) {
+  const next = meta && typeof meta === "object" ? { ...meta } : {};
+  const store = next.storeroom && typeof next.storeroom === "object" ? { ...next.storeroom } : {};
+  if (packagingInput == null) return next;
+  store.packaging = assertStoreroomPackaging(packagingInput);
+  next.storeroom = store;
+  return next;
+}
+function unitsFromPackagingEntry(pkg, { boxes = 0, packets = 0, loose = 0 } = {}) {
+  const conf = assertStoreroomPackaging(pkg);
+  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
+    const n = Number(loose ?? 0);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Quantity must be a valid number.");
+    return n;
+  }
+  const b = assertWholeNumber(boxes ?? 0, "Boxes", { allowZero: true });
+  const p = assertWholeNumber(packets ?? 0, "Packets", { allowZero: true });
+  const u = assertWholeNumber(loose ?? 0, "Loose units", { allowZero: true });
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    return p * conf.units_per_packet + u;
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    return b * conf.units_per_box + u;
+  }
+  return b * conf.packets_per_box * conf.units_per_packet + p * conf.units_per_packet + u;
+}
+function buildStoreroomOpeningPayload({
+  packaging,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  quantityEntry = "packaging"
+} = {}) {
+  if (!packagingIsEnabled(packaging)) {
+    return { packaging: { enabled: false }, quantity };
+  }
+  if (String(quantityEntry || "") === "direct") {
+    return {
+      packaging,
+      quantity_entry: "direct",
+      quantity
+    };
+  }
+  return {
+    packaging,
+    quantity_entry: "packaging",
+    boxes,
+    packets,
+    loose
+  };
+}
+function openingBaseQuantityFromBody(body = {}) {
+  const pkg = body.packaging;
+  if (!packagingIsEnabled(pkg)) {
+    const raw = body.quantity ?? body.qty ?? 0;
+    if (raw === "" || raw == null) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+    return n;
+  }
+  if (String(body.quantity_entry || body.entry_mode || "") === "direct") {
+    const n = Number(body.quantity);
+    if (!Number.isFinite(n) || n < 0) throw new Error("Opening quantity is invalid.");
+    return n;
+  }
+  return unitsFromPackagingEntry(pkg, {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose
+  });
+}
+function breakdownFromBaseUnits(totalUnits, pkg) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const total = Math.max(0, Number(totalUnits) || 0);
+  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) {
+    return {
+      boxes: 0,
+      packets: 0,
+      loose: total,
+      total,
+      units_per_box: 0,
+      packets_per_box: 0,
+      units_per_packet: 0,
+      enabled: false,
+      mode: STOREROOM_PACKAGING_MODES.UNIT
+    };
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    const upp = Math.max(1, conf.units_per_packet);
+    const packets2 = Math.floor(total / upp);
+    const loose2 = total % upp;
+    return {
+      boxes: 0,
+      packets: packets2,
+      loose: loose2,
+      total,
+      units_per_box: 0,
+      packets_per_box: 0,
+      units_per_packet: upp,
+      enabled: true,
+      mode: conf.mode
+    };
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    const upb = Math.max(1, conf.units_per_box);
+    const boxes2 = Math.floor(total / upb);
+    const loose2 = total % upb;
+    return {
+      boxes: boxes2,
+      packets: 0,
+      loose: loose2,
+      total,
+      units_per_box: upb,
+      packets_per_box: 0,
+      units_per_packet: 0,
+      enabled: true,
+      mode: conf.mode
+    };
+  }
+  const packetsPerBox = Math.max(1, conf.packets_per_box);
+  const unitsPerPacket = Math.max(1, conf.units_per_packet);
+  const unitsPerBox = packetsPerBox * unitsPerPacket;
+  const boxes = Math.floor(total / unitsPerBox);
+  const remaining = total % unitsPerBox;
+  const packets = Math.floor(remaining / unitsPerPacket);
+  const loose = remaining % unitsPerPacket;
+  return {
+    boxes,
+    packets,
+    loose,
+    total,
+    units_per_box: unitsPerBox,
+    packets_per_box: packetsPerBox,
+    units_per_packet: unitsPerPacket,
+    enabled: true,
+    mode: conf.mode
+  };
+}
+function formatStoreroomPackagingSummary(pkg) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  if (!conf.enabled || conf.mode === STOREROOM_PACKAGING_MODES.UNIT) return "";
+  if (conf.mode === STOREROOM_PACKAGING_MODES.PACKET_UNIT) {
+    return `1 packet = ${conf.units_per_packet} units`;
+  }
+  if (conf.mode === STOREROOM_PACKAGING_MODES.BOX_UNIT) {
+    return `1 box = ${conf.units_per_box} units`;
+  }
+  return `1 box = ${conf.packets_per_box} packets \xB7 1 packet = ${conf.units_per_packet} units \xB7 1 box = ${conf.packets_per_box * conf.units_per_packet} units`;
+}
+function storeroomDisplayImageUrl(row, parentImageUrl = "") {
+  const own = String(row?.image_url || row?.metadata?.storeroom?.image_url || "").trim();
+  if (own) return own;
+  return String(parentImageUrl || row?.metadata?.parent_image_url || "").trim();
+}
+var STOREROOM_PACKAGING_MODES;
+var init_storeroomPackaging = __esm({
+  "src/utils/storeroomPackaging.js"() {
+    STOREROOM_PACKAGING_MODES = Object.freeze({
+      UNIT: "unit",
+      PACKET_UNIT: "packet_unit",
+      BOX_UNIT: "box_unit",
+      BOX_PACKET_UNIT: "box_packet_unit"
+    });
+  }
+});
+
 // src/utils/storeroomStockMutations.js
 var storeroomStockMutations_exports = {};
 __export(storeroomStockMutations_exports, {
@@ -9850,8 +11370,11 @@ __export(storeroomStockMutations_exports, {
   setStoreroomMaterialStockQty: () => setStoreroomMaterialStockQty,
   updateStoreroomMaterial: () => updateStoreroomMaterial
 });
-async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, excludeAssemblyIds } = {}) {
-  const key = normalizeWarehouseSkuKey2(sku);
+function createAbsent(table, id, data) {
+  return getCreateDocIfAbsent(createDocIfAbsent)(table, id, data);
+}
+async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, excludeAssemblyIds, reservationOwner } = {}) {
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) throw new Error("SKU is required");
   const familySku = normalizeWarehouseProductSku(sku);
   const packetSku = normalizeWarehousePacketScan(sku);
@@ -9866,20 +11389,30 @@ async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, exclud
   const excludeIds = new Set(
     [excludeAssemblyId, ...excludeAssemblyIds || []].filter(Boolean).map((id) => String(id))
   );
+  if (familySku) {
+    const { data: reserved, error: rErr } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("id, committed_assembly_id, owner_id, reservation_owner").eq("id", familySku).maybeSingle();
+    if (rErr) throw new Error(rErr.message || "Failed to validate SKU reservation");
+    if (reserved?.id && !reservationIsConsumable(reserved, {
+      owner: reservationOwner,
+      excludeAssemblyId: excludeAssemblyId || [...excludeIds][0]
+    })) {
+      throw new Error(`SKU already reserved ("${familySku}").`);
+    }
+  }
   const productClash = (assemblies || []).find(
-    (row) => normalizeWarehouseSkuKey2(row.family_sku) === key && !excludeIds.has(String(row.id))
+    (row) => normalizeWarehouseSkuKey(row.family_sku) === key && !excludeIds.has(String(row.id))
   );
   if (productClash) {
     throw new Error(`SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`);
   }
   const packetClash = (packets || []).find(
-    (row) => normalizeWarehouseSkuKey2(row.sku) === key
+    (row) => normalizeWarehouseSkuKey(row.sku) === key
   );
   if (packetClash) {
     throw new Error(`SKU already used by warehouse packet "${packetClash.name || packetClash.sku}".`);
   }
   const legacyClash = (legacyProducts || []).find(
-    (row) => normalizeWarehouseSkuKey2(row.sku) === key
+    (row) => normalizeWarehouseSkuKey(row.sku) === key
   );
   if (legacyClash) {
     throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
@@ -9918,13 +11451,13 @@ async function isAssemblyEligibleForStoreroomSkuReuse(sb, assembly, storeroomLoc
 }
 async function findAssemblyByFamilySku(sb, familySku) {
   const sku = normalizeWarehouseProductSku(familySku);
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) return null;
   const { data, error } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("family_sku", sku);
   if (error) throw new Error(error.message || "Failed to look up SKU");
   const rows = data || [];
   if (!rows.length) return null;
-  return rows.find((row) => normalizeWarehouseSkuKey2(row.family_sku) === key) || rows[0];
+  return rows.find((row) => normalizeWarehouseSkuKey(row.family_sku) === key) || rows[0];
 }
 async function resolveStoreroomSkuReuseAssembly(sb, familySku) {
   const assembly = await findAssemblyByFamilySku(sb, familySku);
@@ -10008,6 +11541,107 @@ async function generateUniqueWarehouseSkuOnSb(sb) {
   }
   throw new Error("Could not generate a unique SKU. Try again.");
 }
+async function generateUniqueNumericStoreroomSku(sb, reservationOwner) {
+  const owner = String(reservationOwner || "").trim();
+  if (!owner) throw new Error("SKU reservation owner is required");
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const sku = generateNumericWarehouseSku16();
+    const reserved = await createAbsent(WAREHOUSE_SKU_RESERVATIONS_TABLE, sku, {
+      sku,
+      owner_id: owner,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (reserved.error) {
+      if (String(reserved.error.message || "").includes("ALREADY_EXISTS") || reserved.error.code === "already-exists") {
+        continue;
+      }
+      throw new Error(reserved.error.message || "Failed to reserve SKU");
+    }
+    try {
+      await assertUniqueWarehouseSkuOnSb(sb, sku, { reservationOwner: owner });
+      if (!isNumericWarehouseVariantSku(sku)) throw new Error("Variant SKU must be 16 digits.");
+      return sku;
+    } catch (err) {
+      const { data } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", sku).maybeSingle();
+      if (data && reservationIsConsumable(data, { owner })) {
+        const { error: delErr } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).delete().eq("id", sku);
+        if (delErr) throw new Error(delErr.message || "Failed to release SKU reservation");
+      }
+      const msg = String(err?.message || "");
+      if (!msg.toLowerCase().includes("already used") && !msg.toLowerCase().includes("already reserved")) {
+        throw err;
+      }
+    }
+  }
+  throw new Error("Could not generate a unique variant SKU. Try again.");
+}
+async function recoverStandaloneStoreroomCreate(sb, {
+  operationId,
+  locId,
+  qty,
+  now: now2,
+  minQty
+} = {}) {
+  const op = String(operationId || "").trim();
+  if (!op) return null;
+  const childDocId = childCreateRecordId(op, STANDALONE_CREATE_CLIENT_KEY);
+  const canonicalId = canonicalVariantAssemblyId(op, STANDALONE_CREATE_CLIENT_KEY);
+  const { data: claim, error: claimErr } = await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId).maybeSingle();
+  if (claimErr) throw new Error(claimErr.message || "Failed to load standalone create claim");
+  const assemblyId = String(claim?.assembly_id || canonicalId || "").trim();
+  if (!assemblyId) return null;
+  const { data: existingAsm, error: asmErr } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("id", assemblyId).maybeSingle();
+  if (asmErr) throw new Error(asmErr.message || "Failed to load material");
+  if (!existingAsm?.id) return { claim, assemblyId: "", familySku: String(claim?.sku || "").trim() };
+  const seeded = await seedStoreroomInventoryIfAbsent(sb, existingAsm.id, locId, qty, now2, op);
+  const meta = parseStoreroomMaterialMeta(existingAsm);
+  return {
+    claim,
+    recovered: {
+      assembly_id: String(existingAsm.id),
+      name: existingAsm.name,
+      family_sku: existingAsm.family_sku,
+      location_id: locId,
+      quantity: seeded,
+      default_uom: meta.default_uom,
+      min_qty: minQty != null ? minQty : parseStoreroomMinQty(meta.min_qty)
+    }
+  };
+}
+async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId = "") {
+  const op = String(operationId || "").trim();
+  if (!op) {
+    const { data: existing, error: readErr } = await sb.from(INVENTORY4).select("assembly_id, quantity").eq("assembly_id", assemblyId).eq("location_id", locId).maybeSingle();
+    if (readErr) throw new Error(readErr.message || "Failed to read storeroom stock");
+    if (existing?.assembly_id) return Number(existing.quantity) || 0;
+    const { error } = await sb.from(INVENTORY4).upsert({
+      assembly_id: assemblyId,
+      location_id: locId,
+      quantity: qty,
+      updated_at: now2
+    }, { onConflict: "assembly_id,location_id" });
+    if (error) throw new Error(error.message || "Failed to set storeroom stock");
+    return qty;
+  }
+  const apply = getApplyOpeningInventoryIfSafe(applyOpeningInventoryIfSafe);
+  const result = await apply({
+    assemblyId,
+    locationId: locId,
+    quantity: qty,
+    operationId: op
+  });
+  if (result?.error) {
+    const err = new Error(result.error.message || "Failed to apply opening stock");
+    err.code = result.error.code;
+    err.currentQty = result.error.currentQty;
+    throw err;
+  }
+  if (result?.data?.skipped) {
+    const { data: existing } = await sb.from(INVENTORY4).select("quantity").eq("assembly_id", assemblyId).eq("location_id", locId).maybeSingle();
+    return Number(existing?.quantity) || 0;
+  }
+  return qty;
+}
 async function saveStoreroomMaterialDefaultUom(sb, assemblyId, uom) {
   const id = String(assemblyId || "").trim();
   if (!id) throw new Error("assembly_id required");
@@ -10030,26 +11664,392 @@ async function saveStoreroomMaterialDefaultUom(sb, assemblyId, uom) {
   }).eq("id", id);
   if (error) throw new Error(error.message || "Failed to save storeroom UOM");
 }
-async function createStoreroomMaterial(sb, {
-  name,
-  family_sku: familySkuInput,
-  location_id: locationId,
-  quantity,
-  default_uom: defaultUom,
-  generate_sku: generateSku,
-  min_qty: minQtyInput
-}) {
+async function createStoreroomMaterial(sb, rawBody) {
+  const body = stripExternalTestHooks(rawBody);
+  assertAllSubmittedCountriesValid(body);
+  const {
+    name,
+    family_sku: familySkuInput,
+    location_id: locationId,
+    default_uom: defaultUom,
+    generate_sku: generateSku,
+    min_qty: minQtyInput,
+    variants: variantInput,
+    product_group_id: productGroupIdInput,
+    image_url: parentImageUrl,
+    create_operation_id: createOperationIdInput
+  } = body;
   const locId = String(locationId || "").trim();
-  const qty = Math.max(0, Number(quantity) || 0);
+  const qty = openingBaseQuantityFromBody(body);
   const minQty = minQtyInput !== void 0 && minQtyInput !== null && String(minQtyInput).trim() !== "" ? parseStoreroomMinQty(minQtyInput) : null;
   if (!locId) throw new Error("location_id is required");
-  if (qty <= 0) throw new Error("quantity must be greater than zero");
+  const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || "").trim()) : [];
+  if (variants.length) {
+    assertNewCreationCountriesRequired({ ...body, variants });
+    const materialName2 = String(name || "").trim();
+    if (!materialName2) throw new Error("Material name is required");
+    const uomAllowed2 = await loadMaterialUomAllowedSet(sb);
+    const now3 = (/* @__PURE__ */ new Date()).toISOString();
+    const operationId2 = String(createOperationIdInput || "").trim();
+    const groupIdHint = String(productGroupIdInput || "").trim();
+    let groupId = groupIdHint;
+    const reservationOwner = operationId2 ? `resown_${operationId2}` : generateSkuReservationOwner();
+    if (!groupId && operationId2) {
+      const { data: existingGroup } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", operationId2).maybeSingle();
+      if (existingGroup?.id) groupId = existingGroup.id;
+    }
+    if (!groupId) {
+      if (operationId2) {
+        const createdGroup = await createAbsent(WAREHOUSE_PRODUCT_GROUPS_TABLE, operationId2, {
+          id: operationId2,
+          name: materialName2,
+          image_url: parentImageUrl || null,
+          catalog_scope: "storeroom",
+          active: true,
+          create_operation_id: operationId2,
+          reservation_owner: reservationOwner,
+          created_at: now3,
+          updated_at: now3
+        });
+        if (createdGroup.error && !(String(createdGroup.error.message || "").includes("ALREADY_EXISTS") || createdGroup.error.code === "already-exists")) {
+          throw new Error(createdGroup.error.message || "Failed to create product group");
+        }
+        groupId = operationId2;
+      } else {
+        const { data: group, error: gErr } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).insert({
+          name: materialName2,
+          image_url: parentImageUrl || null,
+          catalog_scope: "storeroom",
+          active: true,
+          created_at: now3,
+          updated_at: now3
+        }).select("*").single();
+        if (gErr) throw new Error(gErr.message || "Failed to create product group");
+        groupId = group.id;
+      }
+    } else {
+      await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
+        name: materialName2,
+        ...parentImageUrl ? { image_url: parentImageUrl } : {},
+        updated_at: now3
+      }).eq("id", groupId);
+    }
+    const { data: peers } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height");
+    const existingKeys = /* @__PURE__ */ new Set();
+    (peers || []).forEach((row) => {
+      const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+      if (String(meta.product_group_id || "") !== String(groupId)) return;
+      existingKeys.add(variantDefinitionKey({
+        ...row,
+        variant_name: meta.variant_name
+      }));
+    });
+    const created2 = [];
+    const reservedSkus = [];
+    const persistedChildren = [];
+    const createdGroupThisCall = !groupIdHint;
+    try {
+      for (const variant of variants) {
+        const defKey = variantDefinitionKey(variant);
+        const clientKey = String(variant.client_key || variant.key || "").trim();
+        const peer = findProductGroupPeer(peers, {
+          clientKey,
+          operationId: operationId2,
+          defKey,
+          groupId
+        });
+        if (!variant.id && peer?.id) {
+          persistedChildren.push({ id: peer.id, sku: peer.family_sku });
+          if (!isVariantCreationComplete(peer)) {
+            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now3, operationId2);
+            await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
+              committed_assembly_id: peer.id,
+              committed_at: now3
+            }).eq("id", peer.family_sku);
+            await sb.from(ASSEMBLIES6).update({
+              metadata: mergeProductGroupMetadata(peer.metadata, { creationComplete: true, reservationCommitted: true, openingStockApplied: true }),
+              updated_at: now3
+            }).eq("id", peer.id);
+          }
+          created2.push({
+            assembly_id: peer.id,
+            family_sku: peer.family_sku,
+            variant_name: String(variant.variant_name || variant.name || "").trim(),
+            client_key: clientKey
+          });
+          continue;
+        }
+        const uom2 = normalizeCarpentryUom(
+          variant.uom || variant.default_uom,
+          uomAllowed2.size ? uomAllowed2 : void 0
+        );
+        if (!uom2) throw new Error("Each variation needs its own unit of measure.");
+        const variantQty = openingBaseQuantityFromBody(variant);
+        const variantName = String(variant.variant_name || variant.name || "").trim();
+        const variantMin = variant.min_qty !== void 0 && variant.min_qty !== null && String(variant.min_qty).trim() !== "" ? parseStoreroomMinQty(variant.min_qty) : null;
+        const dimUnit = String(variant.dim_unit || variant.unit || "").trim();
+        const metadata2 = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
+          storeroom: {
+            default_uom: uom2,
+            is_storeroom_material: true,
+            ...variantMin != null ? { min_qty: variantMin } : {},
+            ...dimUnit ? { dim_unit: dimUnit } : {},
+            ...variant.image_url ? { image_url: variant.image_url } : {}
+          }
+        }, {
+          productGroupId: groupId,
+          variantName,
+          parentName: materialName2,
+          parentImageUrl: parentImageUrl || "",
+          createOperationId: operationId2,
+          clientKey
+        }), variant), variant.packaging);
+        let assemblyId2 = String(variant.id || "").trim();
+        let sku = String(variant.family_sku || "").trim();
+        if (assemblyId2) {
+          const existing = (peers || []).find((row) => String(row.id) === assemblyId2);
+          if (!existingVariantBelongsToGroup(existing || { id: assemblyId2, metadata: {} }, groupId)) {
+            throw new Error("Variant does not belong to this product.");
+          }
+          sku = String(existing?.family_sku || sku).trim();
+          const existingMeta = existing?.metadata && typeof existing.metadata === "object" ? existing.metadata : {};
+          const existingStoreroom = existingMeta.storeroom && typeof existingMeta.storeroom === "object" ? existingMeta.storeroom : {};
+          const mergedExistingMeta = applyCountryOfOriginToMetadata({
+            ...existingMeta,
+            storeroom: {
+              ...existingStoreroom,
+              is_storeroom_material: true,
+              ...uom2 ? { default_uom: uom2 } : {},
+              ...minQty != null ? { min_qty: minQty } : {},
+              ...variant.image_url ? { image_url: variant.image_url } : {}
+            }
+          }, variant);
+          const nextExistingMeta = mergeProductGroupMetadata(mergedExistingMeta, {
+            productGroupId: groupId,
+            variantName,
+            parentName: materialName2,
+            ...parentImageUrl ? { parentImageUrl } : {}
+          });
+          const { error: existingUpdErr } = await sb.from(ASSEMBLIES6).update({
+            metadata: nextExistingMeta,
+            updated_at: now3
+          }).eq("id", assemblyId2);
+          if (existingUpdErr) throw new Error(existingUpdErr.message || "Failed to update material");
+          if (!isVariantCreationComplete(existing || { metadata: existingMeta })) {
+            await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2);
+            const { error: flagErr } = await sb.from(ASSEMBLIES6).update({
+              metadata: mergeProductGroupMetadata(nextExistingMeta, {
+                openingStockApplied: true,
+                reservationCommitted: true,
+                creationComplete: true
+              }),
+              updated_at: now3
+            }).eq("id", assemblyId2);
+            if (flagErr) throw new Error(flagErr.message || "Failed to complete material");
+          }
+          await maybeNotifyStoreroomLowStock(sb, assemblyId2);
+          created2.push({
+            assembly_id: assemblyId2,
+            family_sku: sku,
+            variant_name: variantName,
+            client_key: clientKey
+          });
+          existingKeys.add(defKey);
+          continue;
+        } else {
+          const childDocId2 = operationId2 && clientKey ? childCreateRecordId(operationId2, clientKey) : "";
+          const canonicalId = canonicalVariantAssemblyId(operationId2, clientKey);
+          let childOp = null;
+          if (childDocId2) {
+            const claimed = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, childDocId2, {
+              create_operation_id: operationId2,
+              client_key: clientKey,
+              product_group_id: groupId,
+              assembly_id: canonicalId
+            });
+            if (claimed.error) {
+              if (!isAlreadyExistsError(claimed.error)) {
+                throw new Error(claimed.error.message || "Failed to claim material create");
+              }
+              const { data: existingClaim, error: claimReadErr } = await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId2).maybeSingle();
+              if (claimReadErr) throw new Error(claimReadErr.message || "Failed to load material create claim");
+              if (!existingClaim) throw new Error("Material create claim exists but could not be loaded");
+              childOp = existingClaim;
+            } else {
+              childOp = claimed.data;
+            }
+          }
+          const claimedAssemblyId2 = String(childOp?.assembly_id || canonicalId || "").trim();
+          const existingById = claimedAssemblyId2 ? (peers || []).find((row) => String(row.id) === claimedAssemblyId2) : null;
+          if (existingById?.id) {
+            assemblyId2 = String(existingById.id);
+            sku = String(existingById.family_sku || childOp?.sku || sku).trim();
+            persistedChildren.push({ id: assemblyId2, sku });
+          } else {
+            sku = String(childOp?.sku || sku).trim();
+            if (!sku) {
+              const candidate = await generateUniqueNumericStoreroomSku(sb, reservationOwner);
+              const skuLockId = childDocId2 ? `${childDocId2}:sku` : "";
+              if (skuLockId) {
+                const skuLock = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, skuLockId, {
+                  sku: candidate,
+                  create_operation_id: operationId2,
+                  client_key: clientKey,
+                  kind: "sku_lock",
+                  assembly_id: claimedAssemblyId2 || canonicalId
+                });
+                if (skuLock.error) {
+                  if (!isAlreadyExistsError(skuLock.error)) {
+                    throw new Error(skuLock.error.message || "Failed to claim material SKU");
+                  }
+                  const { data: resRow2 } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", candidate).maybeSingle();
+                  if (resRow2 && reservationIsConsumable(resRow2, { owner: reservationOwner })) {
+                    await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).delete().eq("id", candidate);
+                  }
+                  const { data: lockRow } = await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", skuLockId).maybeSingle();
+                  sku = String(lockRow?.sku || "").trim();
+                } else {
+                  sku = candidate;
+                  await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+                    sku,
+                    assembly_id: claimedAssemblyId2 || canonicalId
+                  }).eq("id", childDocId2);
+                }
+              } else {
+                sku = candidate;
+              }
+              if (!sku) {
+                throw new Error("Material creation is already in progress for this operation. Retry shortly.");
+              }
+            }
+            reservedSkus.push(sku);
+            const insertRow2 = {
+              name: `${materialName2} ${variantName}`.trim(),
+              family_sku: sku,
+              category_id: null,
+              inventory_mode: "finished",
+              item_kind: "product",
+              dim_length: variant.dim_length ?? null,
+              dim_width: variant.dim_width ?? null,
+              dim_height: variant.dim_height ?? null,
+              metadata: metadata2,
+              created_at: now3,
+              updated_at: now3
+            };
+            if (claimedAssemblyId2) {
+              const ownership = {
+                operationId: operationId2,
+                clientKey,
+                groupId,
+                canonicalId: claimedAssemblyId2
+              };
+              const claimedAsm = await createAbsent(ASSEMBLIES6, claimedAssemblyId2, {
+                ...insertRow2,
+                id: claimedAssemblyId2
+              });
+              if (claimedAsm.error) {
+                if (!isAlreadyExistsError(claimedAsm.error)) {
+                  throw new Error(claimedAsm.error.message || "Failed to create material");
+                }
+                const { data: existingAsm } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("id", claimedAssemblyId2).maybeSingle();
+                if (!existingAsm?.id || !authorizedCreateChildMatches(existingAsm, ownership)) {
+                  throw new Error("A material already exists for this identity and does not belong to this create operation.");
+                }
+                assemblyId2 = String(existingAsm.id);
+                sku = String(existingAsm.family_sku || sku).trim();
+              } else {
+                assemblyId2 = String(claimedAsm.data.id);
+              }
+            } else {
+              const { data: createdRow, error: insErr } = await sb.from(ASSEMBLIES6).insert(insertRow2).select("id, name, family_sku").single();
+              if (insErr) throw new Error(insErr.message || "Failed to create material");
+              assemblyId2 = String(createdRow.id);
+            }
+            persistedChildren.push({ id: assemblyId2, sku });
+            const { data: resRow, error: resReadErr } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", sku).maybeSingle();
+            if (resReadErr) throw new Error(resReadErr.message || "Failed to read SKU reservation");
+            if (resRow && !reservationIsConsumable(resRow, { owner: reservationOwner, excludeAssemblyId: assemblyId2 })) {
+              throw new Error(`SKU already reserved ("${sku}").`);
+            }
+            const { error: commitErr } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
+              committed_assembly_id: assemblyId2,
+              committed_at: now3
+            }).eq("id", sku);
+            if (commitErr) throw new Error(commitErr.message || "Failed to commit SKU reservation");
+            if (operationId2 && clientKey) {
+              await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+                assembly_id: assemblyId2,
+                sku
+              }).eq("id", childCreateRecordId(operationId2, clientKey));
+            }
+          }
+        }
+        await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2);
+        await sb.from(ASSEMBLIES6).update({
+          metadata: mergeProductGroupMetadata(metadata2, {
+            openingStockApplied: true,
+            reservationCommitted: true,
+            creationComplete: true
+          }),
+          updated_at: now3
+        }).eq("id", assemblyId2);
+        await maybeNotifyStoreroomLowStock(sb, assemblyId2);
+        created2.push({
+          assembly_id: assemblyId2,
+          family_sku: sku,
+          variant_name: variantName,
+          client_key: clientKey
+        });
+        existingKeys.add(defKey);
+      }
+    } catch (err) {
+      const toRelease = reservationsSafeToRelease(reservedSkus, persistedChildren);
+      await Promise.all(toRelease.map(async (sku) => {
+        const { data, error } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", sku).maybeSingle();
+        if (error) throw new Error(error.message || "Failed to read SKU reservation");
+        if (!data || !reservationIsConsumable(data, { owner: reservationOwner })) return;
+        const { error: delErr } = await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).delete().eq("id", sku);
+        if (delErr) throw new Error(delErr.message || "Failed to release SKU reservation");
+      }));
+      if (createdGroupThisCall && groupId) {
+        const { data: kids, error: kidErr } = await sb.from(ASSEMBLIES6).select("id, metadata");
+        if (!kidErr) {
+          const queriedChildIds = (kids || []).filter((row) => String(row?.metadata?.product_group_id || "") === String(groupId)).map((row) => row.id);
+          if (!operationId2 && shouldDeleteNewParentGroup({
+            createdThisCall: true,
+            persistedChildIds: persistedChildren.map((row) => row.id),
+            queriedChildIds
+          })) {
+            await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).delete().eq("id", groupId);
+          }
+        }
+      }
+      throw err;
+    }
+    return {
+      product_group_id: groupId,
+      variants: created2,
+      location_id: locId,
+      name: materialName2
+    };
+  }
+  if (qty < 0) throw new Error("quantity cannot be negative");
   let familySku = String(familySkuInput || "").trim();
   const uomAllowed = await loadMaterialUomAllowedSet(sb);
   const uomInput = normalizeCarpentryUom(defaultUom, uomAllowed.size ? uomAllowed : void 0);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   if (generateSku || !familySku) {
-    familySku = await generateUniqueWarehouseSkuOnSb(sb);
+    assertNewCreationCountriesRequired(body);
+    const recoveredStandalone = await recoverStandaloneStoreroomCreate(sb, {
+      operationId: createOperationIdInput,
+      locId,
+      qty,
+      now: now2,
+      minQty
+    });
+    if (recoveredStandalone?.recovered) return recoveredStandalone.recovered;
+    const lockedSku = String(recoveredStandalone?.claim?.sku || recoveredStandalone?.familySku || "").trim();
+    familySku = lockedSku || await generateUniqueWarehouseSkuOnSb(sb);
   } else {
     familySku = normalizeWarehouseProductSku(familySku);
     if (!familySku) throw new Error("SKU is required");
@@ -10061,36 +12061,27 @@ async function createStoreroomMaterial(sb, {
       const uom2 = uomInput || normalizeCarpentryUom(meta.default_uom, uomAllowed.size ? uomAllowed : void 0);
       if (!uom2) throw new Error("Choose a unit of measure (create UOMs under Materials first)");
       await ensureStoreroomMaterialFlags(sb, existing.id, uom2);
-      if (minQty != null) {
-        const { data: live } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", existing.id).maybeSingle();
-        if (live?.id) {
-          const metadata2 = {
-            ...live.metadata || {},
-            storeroom: {
-              ...live.metadata?.storeroom && typeof live.metadata.storeroom === "object" ? live.metadata.storeroom : {},
-              default_uom: uom2,
-              is_storeroom_material: true,
-              min_qty: minQty
-            }
-          };
-          await sb.from(ASSEMBLIES6).update({ metadata: metadata2, updated_at: now2 }).eq("id", String(live.id));
-        }
-      }
       const assemblyId2 = String(existing.id);
-      const { error: upsertErr2 } = await sb.from(INVENTORY4).upsert({
-        assembly_id: assemblyId2,
-        location_id: locId,
-        quantity: qty,
-        updated_at: now2
-      }, { onConflict: "assembly_id,location_id" });
-      if (upsertErr2) throw new Error(upsertErr2.message || "Failed to set storeroom stock");
+      const { data: existingInv, error: invReadErr } = await sb.from(INVENTORY4).select("assembly_id, location_id, quantity").eq("assembly_id", assemblyId2).eq("location_id", locId).maybeSingle();
+      if (invReadErr) throw new Error(invReadErr.message || "Failed to read storeroom stock");
+      if (existingInv?.assembly_id) {
+        const currentQty = Number.isFinite(Number(existingInv.quantity)) ? Number(existingInv.quantity) : 0;
+        const err = new Error(
+          `This SKU already exists at this storeroom (qty ${currentQty}). Use Receive Stock or Correct Stock.`
+        );
+        err.code = "already-exists-at-location";
+        err.currentQty = currentQty;
+        throw err;
+      }
+      const openOp = String(createOperationIdInput || "").trim();
+      const seeded2 = await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, qty, now2, openOp);
       await maybeNotifyStoreroomLowStock(sb, assemblyId2);
       return {
         assembly_id: assemblyId2,
         name: existing.name,
         family_sku: existing.family_sku,
         location_id: locId,
-        quantity: qty,
+        quantity: seeded2,
         default_uom: uom2,
         min_qty: minQty != null ? minQty : parseStoreroomMinQty(meta.min_qty),
         linked_existing_storeroom_material: true
@@ -10102,51 +12093,96 @@ async function createStoreroomMaterial(sb, {
         `SKU already used by warehouse product "${clash.name || clash.family_sku}". Use \u201CStock at this storeroom\u201D to add qty for storeroom materials, or choose another SKU.`
       );
     }
+    assertNewCreationCountriesRequired(body);
     await assertUniqueWarehouseSkuOnSb(sb, familySku);
   }
   const materialName = String(name || "").trim();
   if (!materialName) throw new Error("Material name is required");
   const uom = uomInput;
   if (!uom) throw new Error("Choose a unit of measure (create UOMs under Materials first)");
-  const metadata = {
+  const operationId = String(createOperationIdInput || "").trim();
+  const dimUnitStandalone = String(body.dim_unit || "").trim();
+  const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata({
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
-      ...minQty != null ? { min_qty: minQty } : {}
-    }
-  };
-  const { data: created, error: insErr } = await sb.from(ASSEMBLIES6).insert({
+      ...minQty != null ? { min_qty: minQty } : {},
+      ...dimUnitStandalone ? { dim_unit: dimUnitStandalone } : {}
+    },
+    ...operationId ? {
+      create_operation_id: operationId,
+      client_key: STANDALONE_CREATE_CLIENT_KEY
+    } : {}
+  }, body), body.packaging);
+  const insertRow = {
     name: materialName,
     family_sku: familySku,
     category_id: null,
     inventory_mode: "finished",
     item_kind: "product",
+    dim_length: body.dim_length ?? null,
+    dim_width: body.dim_width ?? null,
+    dim_height: body.dim_height ?? null,
     metadata,
     created_at: now2,
     updated_at: now2
-  }).select("id, name, family_sku").single();
-  if (insErr) throw new Error(insErr.message || "Failed to create material");
+  };
+  const childDocId = operationId ? childCreateRecordId(operationId, STANDALONE_CREATE_CLIENT_KEY) : "";
+  const claimedAssemblyId = operationId ? canonicalVariantAssemblyId(operationId, STANDALONE_CREATE_CLIENT_KEY) : "";
+  let created;
+  if (claimedAssemblyId) {
+    const claimedChild = await createAbsent(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, childDocId, {
+      create_operation_id: operationId,
+      client_key: STANDALONE_CREATE_CLIENT_KEY,
+      assembly_id: claimedAssemblyId,
+      sku: familySku
+    });
+    if (claimedChild.error && !isAlreadyExistsError(claimedChild.error)) {
+      throw new Error(claimedChild.error.message || "Failed to claim standalone create");
+    }
+    if (claimedChild.error && isAlreadyExistsError(claimedChild.error)) {
+      const { data: existingClaim } = await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId).maybeSingle();
+      if (existingClaim?.sku) familySku = String(existingClaim.sku).trim() || familySku;
+      insertRow.family_sku = familySku;
+    }
+    const claimedAsm = await createAbsent(ASSEMBLIES6, claimedAssemblyId, {
+      ...insertRow,
+      id: claimedAssemblyId
+    });
+    if (claimedAsm.error) {
+      if (!isAlreadyExistsError(claimedAsm.error)) {
+        throw new Error(claimedAsm.error.message || "Failed to create material");
+      }
+      const { data: existingAsm } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("id", claimedAssemblyId).maybeSingle();
+      if (!existingAsm?.id) throw new Error("Material create claim exists but could not be loaded");
+      created = existingAsm;
+    } else {
+      created = claimedAsm.data;
+    }
+    await sb.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+      assembly_id: String(created.id),
+      sku: String(created.family_sku || familySku)
+    }).eq("id", childDocId);
+  } else {
+    const inserted = await sb.from(ASSEMBLIES6).insert(insertRow).select("id, name, family_sku").single();
+    if (inserted.error) throw new Error(inserted.error.message || "Failed to create material");
+    created = inserted.data;
+  }
   const assemblyId = String(created.id);
-  const { error: upsertErr } = await sb.from(INVENTORY4).upsert({
-    assembly_id: assemblyId,
-    location_id: locId,
-    quantity: qty,
-    updated_at: now2
-  }, { onConflict: "assembly_id,location_id" });
-  if (upsertErr) throw new Error(upsertErr.message || "Failed to set storeroom stock");
+  const seeded = await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId);
   await maybeNotifyStoreroomLowStock(sb, assemblyId);
   return {
     assembly_id: assemblyId,
     name: created.name,
     family_sku: created.family_sku,
     location_id: locId,
-    quantity: qty,
+    quantity: seeded,
     default_uom: uom,
     min_qty: minQty || 0
   };
 }
 async function listStoreroomMaterialsWithSameSku(sb, assemblyRow) {
-  const key = normalizeWarehouseSkuKey2(assemblyRow?.family_sku);
+  const key = normalizeWarehouseSkuKey(assemblyRow?.family_sku);
   if (!key) return assemblyRow?.id ? [assemblyRow] : [];
   const sku = normalizeWarehouseProductSku(assemblyRow.family_sku);
   const { data, error } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("family_sku", sku);
@@ -10156,19 +12192,25 @@ async function listStoreroomMaterialsWithSameSku(sb, assemblyRow) {
   const { data: broad, error: broadErr } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").ilike("family_sku", sku);
   if (broadErr) throw new Error(broadErr.message || "Failed to look up materials by SKU");
   return (broad || []).filter(
-    (row) => isStoreroomMaterialRow(row) && normalizeWarehouseSkuKey2(row.family_sku) === key
+    (row) => isStoreroomMaterialRow(row) && normalizeWarehouseSkuKey(row.family_sku) === key
   );
 }
-async function updateStoreroomMaterial(sb, {
-  assembly_id: assemblyId,
-  location_id: locationId,
-  name,
-  family_sku: familySkuInput,
-  default_uom: defaultUom,
-  quantity,
-  min_qty: minQtyInput,
-  apply_to_same_sku: applyToSameSku = true
-}) {
+async function updateStoreroomMaterial(sb, body = {}) {
+  const {
+    assembly_id: assemblyId,
+    location_id: locationId,
+    name,
+    family_sku: familySkuInput,
+    default_uom: defaultUom,
+    quantity,
+    min_qty: minQtyInput,
+    apply_to_same_sku: applyToSameSku = true
+  } = body;
+  const countryFieldPresent = body && Object.prototype.hasOwnProperty.call(body, "country_of_origin");
+  const countryPayload = countryFieldPresent ? { country_of_origin: body.country_of_origin } : {};
+  if (countryFieldPresent) {
+    assertAllSubmittedCountriesValid(body);
+  }
   const aid = String(assemblyId || "").trim();
   const locId = String(locationId || "").trim();
   if (!aid) throw new Error("assembly_id required");
@@ -10177,9 +12219,28 @@ async function updateStoreroomMaterial(sb, {
   if (readErr) throw new Error(readErr.message || "Failed to read assembly");
   if (!row?.id) throw new Error("Material not found");
   if (!isStoreroomMaterialRow(row)) throw new Error("Not a storeroom material");
+  if (body.country_only === true) {
+    if (!countryFieldPresent) throw new Error("Country field required for country-only update");
+    const metadata = applyCountryOfOriginToMetadata(row.metadata || {}, countryPayload);
+    const { error } = await sb.from(ASSEMBLIES6).update({
+      metadata,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    }).eq("id", aid);
+    if (error) throw new Error(error.message || "Failed to update country of origin");
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
+  }
+  if (body.packaging_only === true) {
+    const metadata = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging);
+    const { error } = await sb.from(ASSEMBLIES6).update({
+      metadata,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    }).eq("id", aid);
+    if (error) throw new Error(error.message || "Failed to update packaging");
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
+  }
   const materialName = String(name ?? row.name ?? "").trim();
   if (!materialName) throw new Error("Material name is required");
-  const oldSkuKey = normalizeWarehouseSkuKey2(row.family_sku);
+  const oldSkuKey = normalizeWarehouseSkuKey(row.family_sku);
   let newSku = normalizeWarehouseProductSku(
     familySkuInput !== void 0 && familySkuInput !== null ? familySkuInput : row.family_sku
   );
@@ -10195,13 +12256,13 @@ async function updateStoreroomMaterial(sb, {
   const targets = applyToSameSku ? await listStoreroomMaterialsWithSameSku(sb, row) : [row];
   const targetIds = targets.map((t) => String(t.id)).filter(Boolean);
   if (!targetIds.length) throw new Error("Material not found");
-  const newSkuKey = normalizeWarehouseSkuKey2(newSku);
+  const newSkuKey = normalizeWarehouseSkuKey(newSku);
   if (newSkuKey !== oldSkuKey) {
     await assertUniqueWarehouseSkuOnSb(sb, newSku, { excludeAssemblyIds: targetIds });
   }
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   for (const target of targets) {
-    const metadata = {
+    const metadata = applyCountryOfOriginToMetadata({
       ...target.metadata || {},
       storeroom: {
         ...target.metadata?.storeroom && typeof target.metadata.storeroom === "object" ? target.metadata.storeroom : {},
@@ -10209,21 +12270,30 @@ async function updateStoreroomMaterial(sb, {
         is_storeroom_material: true,
         min_qty: minQty
       }
-    };
+    }, String(target.id) === aid ? countryPayload : {});
+    const metadataWithPack = applyPackagingToStoreroomMetadata(
+      metadata,
+      String(target.id) === aid && body.packaging != null ? body.packaging : void 0
+    );
     const { error: updErr } = await sb.from(ASSEMBLIES6).update({
       name: materialName,
       family_sku: newSku,
-      metadata,
+      metadata: metadataWithPack,
       updated_at: now2
     }).eq("id", String(target.id));
     if (updErr) throw new Error(updErr.message || "Failed to update material");
   }
-  const qty = Math.max(0, Number(quantity) || 0);
-  const stockResult = await setStoreroomMaterialStockQty(sb, {
-    assembly_id: aid,
-    location_id: locId,
-    quantity: qty
-  });
+  let stockResult = {};
+  if (quantity !== void 0 && quantity !== null && String(quantity).trim() !== "") {
+    stockResult = await setStoreroomMaterialStockQty(sb, {
+      assembly_id: aid,
+      location_id: locId,
+      quantity,
+      expected_quantity: body.expected_quantity,
+      stock_op_id: body.stock_op_id,
+      reason: body.reason
+    });
+  }
   return {
     assembly_id: aid,
     updated_assembly_ids: targetIds,
@@ -10237,26 +12307,72 @@ async function updateStoreroomMaterial(sb, {
 async function setStoreroomMaterialStockQty(sb, {
   assembly_id: assemblyId,
   location_id: locationId,
-  quantity
+  quantity,
+  expected_quantity: expectedQuantity,
+  stock_op_id: stockOpId,
+  reason
 }) {
   const aid = String(assemblyId || "").trim();
   const locId = String(locationId || "").trim();
-  const qty = Math.max(0, Number(quantity) || 0);
   if (!aid) throw new Error("assembly_id required");
   if (!locId) throw new Error("location_id required");
+  if (!String(reason || "").trim()) {
+    throw new Error("A reason is required for stock corrections.");
+  }
+  if (quantity === "" || quantity == null) {
+    throw new Error("Correction quantity is required.");
+  }
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty)) throw new Error("Correction quantity is invalid.");
+  if (qty < 0) throw new Error("Correction quantity cannot be negative.");
   const { data: row, error: readErr } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", aid).maybeSingle();
   if (readErr) throw new Error(readErr.message || "Failed to read assembly");
   if (!row?.id) throw new Error("Material not found");
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { error: upsertErr } = await sb.from(INVENTORY4).upsert({
+  if (expectedQuantity === "" || expectedQuantity == null) {
+    throw new Error("expected_quantity is required for stock corrections.");
+  }
+  const pkg = packagingFromAssembly(row);
+  if (packagingIsEnabled(pkg) && pkg.mode !== "unit" && qty !== Math.trunc(qty)) {
+    throw new Error("Packaged materials require a whole-number quantity.");
+  }
+  const op = String(stockOpId || "").trim();
+  const result = await applyStoreroomInventoryPlan({
+    operationId: op,
+    action: "correct",
+    fingerprint: op ? `correct:${aid}:${locId}:${qty}` : "",
+    reason,
+    keys: [{ assemblyId: aid, locationId: locId }],
+    compute: (qtyMap) => {
+      const current = Number(qtyMap.get(stockKey(aid, locId)) || 0);
+      const delta = qty - current;
+      if (!delta) return { moves: [] };
+      return {
+        moves: [{
+          assemblyId: aid,
+          locationId: locId,
+          delta,
+          expected: expectedQuantity
+        }]
+      };
+    }
+  });
+  if (result?.duplicate) {
+    const invRow2 = result.inventory?.[0];
+    return {
+      assembly_id: aid,
+      location_id: locId,
+      quantity: Number(invRow2?.quantity) || qty,
+      duplicate: true
+    };
+  }
+  const invRow = result?.inventory?.[0];
+  await maybeNotifyStoreroomLowStock(sb, aid);
+  return {
     assembly_id: aid,
     location_id: locId,
-    quantity: qty,
-    updated_at: now2
-  }, { onConflict: "assembly_id,location_id" });
-  if (upsertErr) throw new Error(upsertErr.message || "Failed to update storeroom stock");
-  await maybeNotifyStoreroomLowStock(sb, aid);
-  return { assembly_id: aid, location_id: locId, quantity: qty };
+    quantity: Number(invRow?.quantity) ?? qty,
+    previous: Number(invRow?.previous) || 0
+  };
 }
 async function removeStoreroomMaterialStockAtLocation(sb, {
   assembly_id: assemblyId,
@@ -10280,7 +12396,13 @@ async function removeStoreroomMaterialStockAtLocation(sb, {
 async function receiveStoreroomMaterial(sb, body) {
   const aid = String(body.assembly_id || "").trim();
   const locId = String(body.location_id || "").trim();
-  const delta = Math.max(0, Number(body.quantity) || 0);
+  const { data: asm } = await sb.from(ASSEMBLIES6).select("id, metadata").eq("id", aid).maybeSingle();
+  const pkg = body.packaging != null ? body.packaging : asm?.metadata?.storeroom?.packaging;
+  const delta = packagingIsEnabled(pkg) && String(body.quantity_entry || body.entry_mode || "") !== "direct" && (body.boxes != null || body.packets != null || body.loose != null) ? unitsFromPackagingEntry(pkg, {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose ?? 0
+  }) : Math.max(0, Number(body.quantity) || 0);
   if (!aid) throw new Error("assembly_id required");
   if (!locId) throw new Error("location_id required");
   if (delta <= 0) throw new Error("quantity must be greater than zero");
@@ -10290,33 +12412,65 @@ async function receiveStoreroomMaterial(sb, body) {
   if (body.default_uom) {
     await saveStoreroomMaterialDefaultUom(sb, aid, body.default_uom);
   }
-  const { data: existing, error: invReadErr } = await sb.from(INVENTORY4).select("quantity").eq("assembly_id", aid).eq("location_id", locId).maybeSingle();
-  if (invReadErr) throw new Error(invReadErr.message || "Failed to read storeroom stock");
-  const prev = Math.max(0, Number(existing?.quantity) || 0);
-  const next = prev + delta;
-  const { error: upsertErr } = await sb.from(INVENTORY4).upsert({
+  const op = String(body.stock_op_id || body.receive_operation_id || "").trim();
+  const result = await applyStoreroomInventoryPlan({
+    operationId: op,
+    action: "receive",
+    fingerprint: op ? `receive:${aid}:${locId}:${delta}` : "",
+    keys: [{ assemblyId: aid, locationId: locId }],
+    compute: (qtyMap) => {
+      const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
+      return {
+        moves: [{
+          assemblyId: aid,
+          locationId: locId,
+          delta,
+          expected: body.expected_quantity
+        }],
+        extra: { received: delta, previous: prev }
+      };
+    }
+  });
+  if (result?.duplicate) {
+    const invRow2 = result.inventory?.[0];
+    return {
+      assembly_id: aid,
+      location_id: locId,
+      quantity: Number(invRow2?.quantity) || 0,
+      received: 0,
+      duplicate: true
+    };
+  }
+  const invRow = result?.inventory?.[0];
+  await maybeNotifyStoreroomLowStock(sb, aid);
+  return {
     assembly_id: aid,
     location_id: locId,
-    quantity: next,
-    updated_at: (/* @__PURE__ */ new Date()).toISOString()
-  }, { onConflict: "assembly_id,location_id" });
-  if (upsertErr) throw new Error(upsertErr.message || "Failed to update storeroom stock");
-  await maybeNotifyStoreroomLowStock(sb, aid);
-  return { assembly_id: aid, location_id: locId, quantity: next, received: delta };
+    quantity: Number(invRow?.quantity) || 0,
+    received: delta
+  };
 }
-var ASSEMBLIES6, INVENTORY4;
+var ASSEMBLIES6, INVENTORY4, STANDALONE_CREATE_CLIENT_KEY;
 var init_storeroomStockMutations = __esm({
   "src/utils/storeroomStockMutations.js"() {
     init_carpentryUom();
     init_materialUomMutations();
     init_warehouseScanResolver();
     init_warehouseRandomSku();
+    init_firestoreAdapter();
+    init_warehouseCatalogPersistence();
+    init_warehouseProductGroups();
+    init_countryOfOrigin();
     init_productionPortalCatalog();
     init_storeroomMinQty();
     init_storeroomLowStockAlert();
+    init_warehouseSkuReservation();
     init_carpentryWarehouses();
+    init_storeroomPackaging();
+    init_storeroomInventoryAtomic();
     ASSEMBLIES6 = "warehouse_assemblies";
     INVENTORY4 = "warehouse_assembly_inventory";
+    STANDALONE_CREATE_CLIENT_KEY = "standalone";
   }
 });
 
@@ -10887,6 +13041,34 @@ var init_carpentryCatalogApi = __esm({
   }
 });
 
+// src/utils/warehousePalletLocation.js
+var warehousePalletLocation_exports = {};
+__export(warehousePalletLocation_exports, {
+  normalizePalletLocationNumber: () => normalizePalletLocationNumber,
+  readPalletLocationNumber: () => readPalletLocationNumber,
+  withPalletLocationMetadata: () => withPalletLocationMetadata
+});
+function normalizePalletLocationNumber(raw) {
+  return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 48);
+}
+function readPalletLocationNumber(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  return normalizePalletLocationNumber(
+    meta.pallet_location_number || meta.pallet_location || meta.palletLocationNumber || ""
+  );
+}
+function withPalletLocationMetadata(existing, palletLocationNumber) {
+  const prev = existing && typeof existing === "object" ? { ...existing } : {};
+  const next = normalizePalletLocationNumber(palletLocationNumber);
+  if (next) prev.pallet_location_number = next;
+  else delete prev.pallet_location_number;
+  return prev;
+}
+var init_warehousePalletLocation = __esm({
+  "src/utils/warehousePalletLocation.js"() {
+  }
+});
+
 // src/services/warehouseCatalog.js
 var warehouseCatalog_exports = {};
 __export(warehouseCatalog_exports, {
@@ -10902,6 +13084,7 @@ __export(warehouseCatalog_exports, {
   fetchWarehouseCatalog: () => fetchWarehouseCatalog,
   findOrCreateWarehouseCategory: () => findOrCreateWarehouseCategory,
   findOrCreateWarehouseColor: () => findOrCreateWarehouseColor,
+  generateUniqueNumericWarehouseSku: () => generateUniqueNumericWarehouseSku,
   generateUniqueWarehouseSku: () => generateUniqueWarehouseSku,
   incrementWarehousePacketByScan: () => incrementWarehousePacketByScan,
   invalidateWarehouseCatalogCache: () => invalidateWarehouseCatalogCache,
@@ -10917,15 +13100,26 @@ __export(warehouseCatalog_exports, {
   saveWarehouseAssembly: () => saveWarehouseAssembly,
   saveWarehouseFactorySetRecipeQuantities: () => saveWarehouseFactorySetRecipeQuantities,
   saveWarehousePacket: () => saveWarehousePacket,
+  saveWarehouseProductGroup: () => saveWarehouseProductGroup,
+  saveWarehouseProductWithVariants: () => saveWarehouseProductWithVariants,
   setWarehouseAssemblyProductQuantity: () => setWarehouseAssemblyProductQuantity,
   setWarehouseAssemblyQuantity: () => setWarehouseAssemblyQuantity,
+  setWarehouseCatalogPersistence: () => setWarehouseCatalogPersistence2,
   setWarehousePacketQuantity: () => setWarehousePacketQuantity,
   setWarehouseSetQuantityFromRecipe: () => setWarehouseSetQuantityFromRecipe,
   showroomLocations: () => showroomLocations,
   uploadWarehouseAssemblyImage: () => uploadWarehouseAssemblyImage,
   uploadWarehouseFloor2WipFamilyImage: () => uploadWarehouseFloor2WipFamilyImage,
-  uploadWarehouseFloor2WipImage: () => uploadWarehouseFloor2WipImage
+  uploadWarehouseFloor2WipImage: () => uploadWarehouseFloor2WipImage,
+  uploadWarehouseProductGroupImage: () => uploadWarehouseProductGroupImage
 });
+function createAbsent2(table, id, data) {
+  return getCreateDocIfAbsent(createDocIfAbsent)(table, id, data);
+}
+function setWarehouseCatalogPersistence2(opts = {}) {
+  setWarehouseCatalogPersistence(opts);
+  db = getWarehouseCatalogDb(dataClient_default);
+}
 function invalidateWarehouseCatalogCache() {
   cacheClear(WAREHOUSE_CATALOG_CACHE_KEY);
   fetchWarehouseCatalog._inFlight = null;
@@ -10937,29 +13131,35 @@ function invalidateWarehouseCatalogCache() {
 async function ensureWarehouseFloorInventoryZeros(assemblyId) {
   const id = String(assemblyId || "").trim();
   if (!id) return;
-  const { data: locRows } = await dataClient_default.from("locations").select("id, name");
+  const { data: locRows } = await db.from("locations").select("id, name");
   const floor2Id = resolveWarehouseFloor2Location(locRows || [])?.id;
   const locIds = [WAREHOUSE_FACTORY_LOCATION_ID, floor2Id].map((v) => String(v || "").trim()).filter(Boolean);
   const unique = [...new Set(locIds)];
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   for (const locationId of unique) {
-    const { data: inv } = await dataClient_default.from(ASSEMBLY_INVENTORY5).select("quantity").eq("assembly_id", id).eq("location_id", locationId).maybeSingle();
-    if (inv) continue;
-    await dataClient_default.from(ASSEMBLY_INVENTORY5).upsert({
+    const docId = docIdForTable(ASSEMBLY_INVENTORY5, {
+      assembly_id: id,
+      location_id: locationId
+    });
+    const created = await createAbsent2(ASSEMBLY_INVENTORY5, docId, {
       assembly_id: id,
       location_id: locationId,
       quantity: 0,
-      updated_at: now2
-    }, { onConflict: "assembly_id,location_id" });
+      updated_at: now2,
+      opening_placeholder: true
+    });
+    if (created.error && !isAlreadyExistsError(created.error)) {
+      throw new Error(created.error.message || "Failed to seed floor inventory");
+    }
   }
 }
 async function markAssemblyListedOnFloorsWhenZero(assemblyId) {
   const id = String(assemblyId || "").trim();
   if (!id) return;
-  const { data: row } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const { data: row } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
   const prev = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
   if (prev.list_on_floors_when_zero === true) return;
-  await dataClient_default.from(ASSEMBLIES7).update({
+  await db.from(ASSEMBLIES7).update({
     metadata: { ...prev, list_on_floors_when_zero: true },
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", id);
@@ -11014,17 +13214,17 @@ async function fetchWarehouseCatalogFresh() {
     { data: categories, error: categoriesErr },
     { data: locations, error: locationsErr }
   ] = await Promise.all([
-    dataClient_default.from(ASSEMBLIES7).select("*").order("name", { ascending: true }),
-    dataClient_default.from(PACKETS4).select("*").order("packet_number", { ascending: true }),
-    dataClient_default.from(INVENTORY5).select("*"),
-    dataClient_default.from(ASSEMBLY_LOCATIONS2).select("*"),
-    dataClient_default.from(ASSEMBLY_INVENTORY5).select("*"),
-    dataClient_default.from(ASSEMBLY_COLORS2).select("*"),
-    dataClient_default.from(ASSEMBLY_PACKETS4).select("*"),
-    dataClient_default.from(SET_ITEMS5).select("*"),
-    dataClient_default.from(COLORS2).select("*").order("name", { ascending: true }),
-    dataClient_default.from("categories").select("id, name").order("name", { ascending: true }),
-    dataClient_default.from("locations").select("id, name, metadata").order("name", { ascending: true })
+    db.from(ASSEMBLIES7).select("*").order("name", { ascending: true }),
+    db.from(PACKETS4).select("*").order("packet_number", { ascending: true }),
+    db.from(INVENTORY5).select("*"),
+    db.from(ASSEMBLY_LOCATIONS2).select("*"),
+    db.from(ASSEMBLY_INVENTORY5).select("*"),
+    db.from(ASSEMBLY_COLORS2).select("*"),
+    db.from(ASSEMBLY_PACKETS4).select("*"),
+    db.from(SET_ITEMS5).select("*"),
+    db.from(COLORS2).select("*").order("name", { ascending: true }),
+    db.from("categories").select("id, name").order("name", { ascending: true }),
+    db.from("locations").select("id, name, metadata").order("name", { ascending: true })
   ]);
   if (assembliesErr) throw new Error(assembliesErr.message || "Failed to load warehouse products");
   if (packetsErr) throw new Error(packetsErr.message || "Failed to load warehouse packets");
@@ -11059,20 +13259,27 @@ async function assertUniqueWarehouseSku2(sku, {
   excludePacketId,
   linkedAssemblyId,
   linkedPacketIds,
-  farmCatalog = false
+  farmCatalog = false,
+  uniqueSkuOnly = false,
+  reservationOwner = "",
+  crossCatalogSku = false,
+  dim_length,
+  dim_width,
+  dim_height
 } = {}) {
-  const key = normalizeWarehouseSkuKey(sku);
+  const key = normalizeWarehouseSkuKey2(sku);
   if (!key) throw new Error("SKU is required");
   const familySku = normalizeWarehouseProductSku(sku);
   const packetSku = normalizeWarehousePacketScan(sku);
+  const dimKey2 = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
   const [
     { data: assemblies, error: aErr },
     { data: packets, error: pErr },
     { data: legacyProducts, error: lErr }
   ] = await Promise.all([
-    familySku ? dataClient_default.from(ASSEMBLIES7).select("id, name, family_sku, metadata").eq("family_sku", familySku) : Promise.resolve({ data: [], error: null }),
-    packetSku ? dataClient_default.from(PACKETS4).select("id, name, sku").eq("sku", packetSku) : Promise.resolve({ data: [], error: null }),
-    familySku ? dataClient_default.from("products").select("id, name, sku").eq("sku", familySku) : Promise.resolve({ data: [], error: null })
+    familySku ? db.from(ASSEMBLIES7).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height").eq("family_sku", familySku) : Promise.resolve({ data: [], error: null }),
+    packetSku ? db.from(PACKETS4).select("id, name, sku").eq("sku", packetSku) : Promise.resolve({ data: [], error: null }),
+    familySku ? db.from("products").select("id, name, sku").eq("sku", familySku) : Promise.resolve({ data: [], error: null })
   ]);
   if (aErr) throw new Error(aErr.message || "Failed to validate SKU");
   if (pErr) throw new Error(pErr.message || "Failed to validate SKU");
@@ -11082,14 +13289,21 @@ async function assertUniqueWarehouseSku2(sku, {
     return meta.farm_catalog === true || meta.farm_warehouse_product === true;
   };
   const productClash = (assemblies || []).find((row) => {
-    if (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row)) return false;
-    return normalizeWarehouseSkuKey(row.family_sku) === key && String(row.id) !== String(excludeAssemblyId || "");
+    if (!crossCatalogSku && (farmCatalog ? !isFarmMeta(row) : isFarmMeta(row))) return false;
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey2(row.family_sku) === key && String(row.id) !== String(excludeAssemblyId || "");
+    }
+    return warehouseSkuDimensionClash(row, {
+      skuKey: key,
+      dimKey: dimKey2,
+      excludeAssemblyId
+    });
   });
   if (productClash) {
-    const linkedOk = linkedAssemblyId && String(productClash.id) === String(linkedAssemblyId) && normalizeWarehouseSkuKey(productClash.family_sku) === key;
+    const linkedOk = linkedAssemblyId && String(productClash.id) === String(linkedAssemblyId) && normalizeWarehouseSkuKey2(productClash.family_sku) === key;
     if (!linkedOk) {
       throw new Error(
-        farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".`
+        uniqueSkuOnly ? farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}".` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}".` : farmCatalog ? `SKU already used by farm product "${productClash.name || productClash.family_sku}" with the same dimensions.` : `SKU already used by warehouse product "${productClash.name || productClash.family_sku}" with the same dimensions.`
       );
     }
   }
@@ -11097,18 +13311,26 @@ async function assertUniqueWarehouseSku2(sku, {
     [excludePacketId, ...linkedPacketIds || []].filter(Boolean).map(String)
   );
   const packetClash = (packets || []).find(
-    (row) => normalizeWarehouseSkuKey(row.sku) === key && !excludedPacketIds.has(String(row.id))
+    (row) => normalizeWarehouseSkuKey2(row.sku) === key && !excludedPacketIds.has(String(row.id))
   );
   if (!farmCatalog && packetClash) {
     throw new Error(`SKU already used by warehouse packet "${packetClash.name || packetClash.sku}".`);
   }
   if (!farmCatalog) {
     const legacyClash = (legacyProducts || []).find(
-      (row) => normalizeWarehouseSkuKey(row.sku) === key
+      (row) => normalizeWarehouseSkuKey2(row.sku) === key
     );
     if (legacyClash) {
       throw new Error(`SKU already used by catalog product "${legacyClash.name || legacyClash.sku}".`);
     }
+  }
+  const { data: reserved, error: rErr } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("id, committed_assembly_id, owner_id, reservation_owner").eq("id", familySku).maybeSingle();
+  if (rErr) throw new Error(rErr.message || "Failed to validate SKU reservation");
+  if (reserved?.id && !reservationIsConsumable(reserved, {
+    owner: reservationOwner,
+    excludeAssemblyId
+  })) {
+    throw new Error(`SKU already reserved ("${familySku}").`);
   }
 }
 async function duplicateFarmCatalogAssembly(sourceId) {
@@ -11123,7 +13345,7 @@ async function duplicateFarmCatalogAssembly(sourceId) {
   return run2;
 }
 async function duplicateFarmCatalogAssemblyOnce(sid) {
-  const { data: source, error } = await dataClient_default.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
+  const { data: source, error } = await db.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load product");
   if (!source || !isFarmCatalogAssembly(source)) {
     throw new Error("Farm product not found.");
@@ -11151,18 +13373,18 @@ async function duplicateFarmCatalogAssemblyOnce(sid) {
     created_at: now2,
     updated_at: now2
   };
-  let { data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(row).select("*").single();
+  let { data: created, error: insErr } = await db.from(ASSEMBLIES7).insert(row).select("*").single();
   if (insErr && /turkish_name|thumbnail_url|has_color_variants/i.test(String(insErr.message || ""))) {
     const slim = { ...row };
     delete slim.turkish_name;
     delete slim.thumbnail_url;
     delete slim.has_color_variants;
-    ({ data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(slim).select("*").single());
+    ({ data: created, error: insErr } = await db.from(ASSEMBLIES7).insert(slim).select("*").single());
   }
   if (insErr) {
     throw new Error(warehouseSkuInsertErrorMessage(insErr, { farmCatalog: true }));
   }
-  const { data: colorRows } = await dataClient_default.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
+  const { data: colorRows } = await db.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
   const colorIds = [...new Set((colorRows || []).map((c) => String(c.color_id || "").trim()).filter(Boolean))];
   if (colorIds.length) {
     await syncAssemblyColors2(created.id, colorIds);
@@ -11182,7 +13404,7 @@ async function duplicateWarehouseCatalogAssembly(sourceId) {
   return run2;
 }
 async function duplicateWarehouseCatalogAssemblyOnce(sid) {
-  const { data: source, error } = await dataClient_default.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
+  const { data: source, error } = await db.from(ASSEMBLIES7).select("*").eq("id", sid).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load product");
   if (!source) throw new Error("Product not found.");
   if (isFarmCatalogAssembly(source)) {
@@ -11210,18 +13432,18 @@ async function duplicateWarehouseCatalogAssemblyOnce(sid) {
     created_at: now2,
     updated_at: now2
   };
-  let { data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(row).select("*").single();
+  let { data: created, error: insErr } = await db.from(ASSEMBLIES7).insert(row).select("*").single();
   if (insErr && /turkish_name|thumbnail_url|has_color_variants/i.test(String(insErr.message || ""))) {
     const slim = { ...row };
     delete slim.turkish_name;
     delete slim.thumbnail_url;
     delete slim.has_color_variants;
-    ({ data: created, error: insErr } = await dataClient_default.from(ASSEMBLIES7).insert(slim).select("*").single());
+    ({ data: created, error: insErr } = await db.from(ASSEMBLIES7).insert(slim).select("*").single());
   }
   if (insErr) {
     throw new Error(warehouseSkuInsertErrorMessage(insErr, { farmCatalog: false }));
   }
-  const { data: colorRows } = await dataClient_default.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
+  const { data: colorRows } = await db.from(ASSEMBLY_COLORS2).select("color_id").eq("assembly_id", sid);
   const colorIds = [...new Set((colorRows || []).map((c) => String(c.color_id || "").trim()).filter(Boolean))];
   if (colorIds.length) {
     await syncAssemblyColors2(created.id, colorIds);
@@ -11233,7 +13455,7 @@ async function generateUniqueWarehouseSku(options = {}) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const sku = generateRandomWarehouseSku16();
     try {
-      await assertUniqueWarehouseSku2(sku, options);
+      await assertUniqueWarehouseSku2(sku, { ...options, uniqueSkuOnly: true });
       return sku;
     } catch (err) {
       const msg = String(err?.message || "");
@@ -11244,11 +13466,512 @@ async function generateUniqueWarehouseSku(options = {}) {
   }
   throw new Error("Could not generate a unique SKU. Try again.");
 }
+async function releaseSkuReservation(sku, owner) {
+  const id = String(sku || "");
+  if (!id) return;
+  const { data, error } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message || "Failed to read SKU reservation");
+  if (!data) return;
+  if (data.committed_assembly_id) return;
+  if (!reservationIsConsumable(data, { owner })) return;
+  const { error: delErr } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).delete().eq("id", id);
+  if (delErr) throw new Error(delErr.message || "Failed to release SKU reservation");
+}
+async function commitSkuReservation(sku, assemblyId, owner) {
+  const id = String(sku || "");
+  if (!id || !assemblyId) return;
+  const { data, error } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("committed_assembly_id, owner_id, reservation_owner").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message || "Failed to read SKU reservation");
+  if (data && !reservationIsConsumable(data, { owner, excludeAssemblyId: assemblyId })) {
+    throw new Error(`SKU already reserved ("${id}").`);
+  }
+  const { error: updErr } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
+    committed_assembly_id: String(assemblyId),
+    committed_at: (/* @__PURE__ */ new Date()).toISOString()
+  }).eq("id", id);
+  if (updErr) throw new Error(updErr.message || "Failed to commit SKU reservation");
+}
+async function generateUniqueNumericWarehouseSku(options = {}) {
+  const reservationOwner = String(options.reservationOwner || "").trim();
+  if (!reservationOwner) throw new Error("SKU reservation owner is required");
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const sku = generateNumericWarehouseSku16();
+    const reserved = await createAbsent2(WAREHOUSE_SKU_RESERVATIONS_TABLE, sku, {
+      sku,
+      owner_id: reservationOwner,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+    if (reserved.error) {
+      if (String(reserved.error.message || "").includes("ALREADY_EXISTS") || reserved.error.code === "already-exists") {
+        continue;
+      }
+      throw new Error(reserved.error.message || "Failed to reserve SKU");
+    }
+    try {
+      await assertUniqueWarehouseSku2(sku, {
+        ...options,
+        uniqueSkuOnly: true,
+        crossCatalogSku: true,
+        reservationOwner
+      });
+      return sku;
+    } catch (err) {
+      await releaseSkuReservation(sku, reservationOwner);
+      const msg = String(err?.message || "");
+      if (!msg.toLowerCase().includes("already used") && !msg.toLowerCase().includes("already reserved")) {
+        throw err;
+      }
+    }
+  }
+  throw new Error("Could not generate a unique variant SKU. Try again.");
+}
+async function saveWarehouseProductGroup(payload, { id } = {}) {
+  const name = String(payload?.name || "").trim();
+  if (!name) throw new Error("Product name is required");
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  if (id) {
+    const { data: existing, error: readErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", id).maybeSingle();
+    if (readErr) throw new Error(readErr.message || "Failed to load product");
+    if (!existing?.id) throw new Error("Product group not found");
+    const patch = productGroupUpdatePatch(existing, payload);
+    const { error: error2 } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update(patch).eq("id", id);
+    if (error2) throw new Error(error2.message || "Failed to update product");
+    const { data: saved, error: savedErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", id).maybeSingle();
+    if (savedErr) throw new Error(savedErr.message || "Failed to reload product");
+    return saved || { ...existing, ...patch, id };
+  }
+  const row = {
+    name,
+    category_id: payload?.category_id || null,
+    image_url: payload?.image_url || null,
+    description: String(payload?.description || "").trim() || null,
+    catalog_scope: String(payload?.catalog_scope || payload?.create_portal || "").trim() || null,
+    active: payload?.active !== false,
+    updated_at: now2,
+    created_at: now2
+  };
+  const operationId = String(payload?.create_operation_id || "").trim();
+  if (operationId) {
+    const { data: byId } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", operationId).maybeSingle();
+    if (byId?.id) return byId;
+    const { data: allGroups, error: listErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*");
+    if (listErr) throw new Error(listErr.message || "Failed to load products");
+    const byOp = (allGroups || []).find((g) => String(g.create_operation_id || "") === operationId);
+    if (byOp?.id) return byOp;
+    const reservationOwner = String(payload?.reservation_owner || "").trim();
+    const created = await createAbsent2(WAREHOUSE_PRODUCT_GROUPS_TABLE, operationId, {
+      ...row,
+      id: operationId,
+      create_operation_id: operationId,
+      reservation_owner: reservationOwner || void 0
+    });
+    if (created.error) {
+      if (String(created.error.message || "").includes("ALREADY_EXISTS") || created.error.code === "already-exists") {
+        const { data: raced } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", operationId).maybeSingle();
+        if (raced?.id) return raced;
+      }
+      throw new Error(created.error.message || "Failed to create product");
+    }
+    return created.data;
+  }
+  const { data, error } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).insert(row).select("*").single();
+  if (error) throw new Error(error.message || "Failed to create product");
+  return data;
+}
+async function applyDeferredOpeningStock({ assemblyId, variant, payload, operationId }) {
+  const { data: invRows, error: invErr } = await db.from(ASSEMBLY_INVENTORY5).select("assembly_id, location_id, quantity, opening_create_operation_id").eq("assembly_id", assemblyId);
+  if (invErr) throw new Error(invErr.message || "Failed to load opening stock");
+  if (openingInventoryAlreadyApplied(invRows, operationId)) return;
+  const createPortal = String(payload?.create_portal || payload?.portal || "");
+  const opts = { openingCreateOperationId: operationId };
+  if (createPortal === "warehouse-farm-1") {
+    const { data: locRows } = await db.from("locations").select("id, name, metadata");
+    const farmStockLoc = resolveFarmGroupStockLocation(locRows || [], payload?.warehouse_location_id);
+    const stockLocId = String(payload?.farm_stock_location_id || farmStockLoc?.id || "").trim();
+    if (!stockLocId) {
+      throw new Error("Farm group warehouse location is missing \u2014 stock was not stored. Run node scripts/ensureFarmWarehouseLocation.js");
+    }
+    const qty2 = Math.max(0, Number(variant?.farm_qty ?? variant?.stock_qty ?? variant?.quantity) || 0);
+    await setWarehouseAssemblyQuantity(assemblyId, stockLocId, qty2, opts);
+    return;
+  }
+  if (createPortal === "warehouse-floor-2") {
+    const { data: locRows } = await db.from("locations").select("id, name");
+    const floor2LocationId = resolveWarehouseFloor2Location(locRows || [])?.id || payload?.warehouse_location_id;
+    if (!floor2LocationId) {
+      throw new Error("Floor 2 location is missing \u2014 stock was not stored.");
+    }
+    const qty2 = Math.max(0, Math.floor(Number(variant?.floor2_wip_qty ?? variant?.floor2_product_qty) || 0));
+    await setWarehouseAssemblyQuantity(assemblyId, floor2LocationId, qty2, opts);
+    return;
+  }
+  const qty = Math.max(0, Math.floor(Number(variant?.floor1_qty ?? variant?.floor1_product_qty) || 0));
+  await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, qty, opts);
+}
+async function finishPersistedVariant({
+  assembly,
+  sku,
+  reservationOwner,
+  variant,
+  payload,
+  operationId,
+  clientKey,
+  group
+}) {
+  await applyDeferredOpeningStock({
+    assemblyId: assembly.id,
+    variant,
+    payload,
+    operationId
+  });
+  await commitSkuReservation(sku, assembly.id, reservationOwner);
+  const { error } = await db.from(ASSEMBLIES7).update({
+    metadata: mergeProductGroupMetadata(assembly.metadata, {
+      productGroupId: group.id,
+      variantName: variant.variant_name || variant.name,
+      parentName: group.name,
+      parentImageUrl: group.image_url,
+      createOperationId: operationId,
+      clientKey,
+      openingStockApplied: true,
+      reservationCommitted: true,
+      creationComplete: true
+    }),
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  }).eq("id", assembly.id);
+  if (error) throw new Error(error.message || "Failed to mark variant complete");
+}
+function findPeerForVariant(peers, { clientKey, operationId, defKey, groupId }) {
+  return findProductGroupPeer(peers, {
+    clientKey,
+    operationId,
+    defKey,
+    groupId
+  });
+}
+async function saveWarehouseProductWithVariants(rawPayload) {
+  const payload = stripExternalTestHooks(rawPayload);
+  const variants = Array.isArray(payload?.variants) ? payload.variants : [];
+  if (!variants.length) throw new Error("Add at least one variant.");
+  assertAllSubmittedCountriesValid(payload);
+  assertNewCreationCountriesRequired(payload);
+  const keys = /* @__PURE__ */ new Set();
+  variants.forEach((v) => {
+    const key = variantDefinitionKey(v);
+    if (keys.has(key)) throw new Error("Duplicate variant in this product.");
+    keys.add(key);
+  });
+  const operationId = String(payload?.create_operation_id || "").trim();
+  let groupIdHint = String(payload?.product_group_id || "").trim();
+  if (!groupIdHint && operationId) {
+    const { data: byOp } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", operationId).maybeSingle();
+    if (byOp?.id) groupIdHint = String(byOp.id);
+  }
+  const { data: allAssembliesRaw } = await db.from(ASSEMBLIES7).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height, image_url");
+  const allAssemblies = [...allAssembliesRaw || []];
+  const existingKeys = /* @__PURE__ */ new Set();
+  const existingByDef = /* @__PURE__ */ new Map();
+  const groupPeers = [];
+  allAssemblies.forEach((row) => {
+    const gid = readProductGroupId(row);
+    const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    if (groupIdHint && gid === groupIdHint) groupPeers.push(row);
+    else if (operationId && String(meta.create_operation_id || "") === operationId) groupPeers.push(row);
+    if (groupIdHint && gid !== groupIdHint) return;
+    if (!groupIdHint && String(meta.create_operation_id || "") !== operationId) return;
+    const defKey = variantDefinitionKey({
+      ...row,
+      variant_name: meta.variant_name
+    });
+    existingKeys.add(defKey);
+    existingByDef.set(defKey, row);
+  });
+  const groupPayload = {
+    ...payload,
+    reservation_owner: payload.reservation_owner
+  };
+  if (!groupPayload.reservation_owner && operationId) {
+    groupPayload.reservation_owner = `resown_${operationId}`;
+  }
+  const group = await saveWarehouseProductGroup(groupPayload, { id: groupIdHint || void 0 });
+  if (group.id && !String(group.reservation_owner || "").trim() && groupPayload.reservation_owner) {
+    await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
+      reservation_owner: groupPayload.reservation_owner,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    }).eq("id", group.id);
+    group.reservation_owner = groupPayload.reservation_owner;
+  }
+  if (group.id) {
+    await Promise.all(groupPeers.filter((row) => {
+      const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+      return String(meta.product_group_id || "") === String(group.id);
+    }).map((row) => db.from(ASSEMBLIES7).update({
+      metadata: mergeProductGroupMetadata(row.metadata, {
+        productGroupId: group.id,
+        parentName: group.name,
+        ...String(group.image_url || payload.image_url || "").trim() ? { parentImageUrl: group.image_url || payload.image_url } : {}
+      }),
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    }).eq("id", row.id)));
+  }
+  const created = [];
+  const reservedSkus = [];
+  const persistedChildren = [];
+  const reservationOwner = String(group.reservation_owner || groupPayload.reservation_owner || generateSkuReservationOwner());
+  const createdGroupThisCall = !groupIdHint;
+  const isFarm = String(payload?.create_portal) === "warehouse-farm-1";
+  const isStoreroom = String(payload?.create_portal || payload?.catalog_scope || "").includes("storeroom");
+  try {
+    for (const variant of variants) {
+      const defKey = variantDefinitionKey(variant);
+      const clientKey = String(variant.client_key || variant.key || "").trim();
+      const childDocId = operationId && clientKey ? childCreateRecordId(operationId, clientKey) : "";
+      let childOp = null;
+      if (childDocId) {
+        const { data: childRow } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId).maybeSingle();
+        childOp = childRow;
+      }
+      const persisted = (childOp?.assembly_id ? (allAssemblies || []).find((row) => String(row.id) === String(childOp.assembly_id)) : null) || findPeerForVariant(allAssemblies, {
+        clientKey,
+        operationId,
+        defKey,
+        groupId: group.id
+      });
+      if (persisted?.id && !variant.id) {
+        persistedChildren.push({ id: persisted.id, sku: persisted.family_sku });
+        if (!isVariantCreationComplete(persisted)) {
+          await finishPersistedVariant({
+            assembly: persisted,
+            sku: persisted.family_sku,
+            reservationOwner,
+            variant,
+            payload,
+            operationId,
+            clientKey,
+            group
+          });
+        }
+        created.push({ ...persisted, client_key: clientKey, family_sku: persisted.family_sku });
+        existingKeys.add(defKey);
+        continue;
+      }
+      const storeroomMeta = isStoreroom ? {
+        storeroom: {
+          is_storeroom_material: true,
+          default_uom: variant.uom || payload.uom || "",
+          image_url: variant.image_url || ""
+        }
+      } : {};
+      const mergedMeta = applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
+        ...variant.metadata && typeof variant.metadata === "object" ? variant.metadata : {},
+        ...storeroomMeta
+      }, {
+        productGroupId: group.id,
+        variantName: variant.variant_name || variant.name,
+        parentName: group.name,
+        parentImageUrl: group.image_url,
+        createOperationId: operationId,
+        clientKey
+      }), variant);
+      if (variant.id) {
+        const { data: existing, error: readErr } = await db.from(ASSEMBLIES7).select("id, family_sku, metadata, name, dim_length, dim_width, dim_height, image_url").eq("id", variant.id).maybeSingle();
+        if (readErr) throw new Error(readErr.message || "Failed to load variant");
+        if (!existing?.id) throw new Error("Variant not found");
+        if (!existingVariantBelongsToGroup(existing, group.id)) {
+          throw new Error("Variant does not belong to this product.");
+        }
+        const patch = {
+          name: String(variant.variant_name || variant.name || payload.name || existing.name || "").trim(),
+          metadata: applyCountryOfOriginToMetadata(mergeProductGroupMetadata(existing.metadata, {
+            productGroupId: group.id,
+            variantName: variant.variant_name || variant.name,
+            parentName: group.name,
+            parentImageUrl: group.image_url
+          }), variant),
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        };
+        if (variant.dim_length != null) patch.dim_length = variant.dim_length;
+        if (variant.dim_width != null) patch.dim_width = variant.dim_width;
+        if (variant.dim_height != null) patch.dim_height = variant.dim_height;
+        if (variant.image_url) patch.image_url = variant.image_url;
+        const { error: updErr } = await db.from(ASSEMBLIES7).update(patch).eq("id", existing.id);
+        if (updErr) throw new Error(updErr.message || "Failed to update variant");
+        created.push({
+          ...existing,
+          ...patch,
+          family_sku: existing.family_sku,
+          client_key: clientKey
+        });
+        existingKeys.add(defKey);
+        continue;
+      }
+      const canonicalId = canonicalVariantAssemblyId(operationId, clientKey);
+      if (childDocId) {
+        const claimed = await createAbsent2(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, childDocId, {
+          product_group_id: group.id,
+          create_operation_id: operationId,
+          client_key: clientKey,
+          reservation_owner: reservationOwner,
+          assembly_id: canonicalId
+        });
+        if (claimed.error) {
+          if (!isAlreadyExistsError(claimed.error)) {
+            throw new Error(claimed.error.message || "Failed to claim variant create");
+          }
+          const { data: existingClaim, error: claimReadErr } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId).maybeSingle();
+          if (claimReadErr) throw new Error(claimReadErr.message || "Failed to load variant create claim");
+          if (!existingClaim) throw new Error("Variant create claim exists but could not be loaded");
+          childOp = existingClaim;
+        } else {
+          childOp = claimed.data;
+        }
+      }
+      const claimedAssemblyId = String(childOp?.assembly_id || canonicalId || "").trim();
+      const existingById = claimedAssemblyId ? (allAssemblies || []).find((row) => String(row.id) === claimedAssemblyId) : null;
+      if (existingById?.id) {
+        persistedChildren.push({ id: existingById.id, sku: existingById.family_sku });
+        if (!isVariantCreationComplete(existingById)) {
+          await finishPersistedVariant({
+            assembly: existingById,
+            sku: existingById.family_sku || childOp?.sku,
+            reservationOwner,
+            variant,
+            payload,
+            operationId,
+            clientKey,
+            group
+          });
+        }
+        created.push({ ...existingById, client_key: clientKey, family_sku: existingById.family_sku });
+        existingKeys.add(defKey);
+        continue;
+      }
+      let sku = String(childOp?.sku || "").trim();
+      if (!sku) {
+        const candidate = await generateUniqueNumericWarehouseSku({
+          farmCatalog: isFarm,
+          reservationOwner
+        });
+        const skuLockId = childDocId ? `${childDocId}:sku` : "";
+        if (skuLockId) {
+          const skuLock = await createAbsent2(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE, skuLockId, {
+            sku: candidate,
+            create_operation_id: operationId,
+            client_key: clientKey,
+            kind: "sku_lock",
+            assembly_id: claimedAssemblyId || canonicalId
+          });
+          if (skuLock.error) {
+            if (!isAlreadyExistsError(skuLock.error)) {
+              throw new Error(skuLock.error.message || "Failed to claim variant SKU");
+            }
+            await releaseSkuReservation(candidate, reservationOwner);
+            const { data: lockRow } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", skuLockId).maybeSingle();
+            sku = String(lockRow?.sku || "").trim();
+            if (!sku) {
+              const { data: refreshed } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*").eq("id", childDocId).maybeSingle();
+              sku = String(refreshed?.sku || "").trim();
+            }
+          } else {
+            sku = candidate;
+            reservedSkus.push(sku);
+            await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+              sku,
+              assembly_id: claimedAssemblyId || canonicalId,
+              updated_at: (/* @__PURE__ */ new Date()).toISOString()
+            }).eq("id", childDocId);
+          }
+        } else {
+          sku = candidate;
+          reservedSkus.push(sku);
+        }
+        if (!sku) {
+          throw new Error("Variant creation is already in progress for this operation. Retry shortly.");
+        }
+      } else {
+        reservedSkus.push(sku);
+        const { data: reservedRow } = await db.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).select("id, committed_assembly_id, owner_id, reservation_owner").eq("id", sku).maybeSingle();
+        if (!reservedRow) {
+          await createAbsent2(WAREHOUSE_SKU_RESERVATIONS_TABLE, sku, {
+            sku,
+            owner_id: reservationOwner,
+            created_at: (/* @__PURE__ */ new Date()).toISOString()
+          });
+        }
+      }
+      const parentPayload = omitUndefinedStockKeys({
+        ...payload,
+        variants: void 0,
+        product_group_id: void 0,
+        image_url: void 0,
+        family_sku: void 0
+      });
+      const saved = await saveWarehouseAssembly({
+        ...parentPayload,
+        ...omitUndefinedStockKeys(variant),
+        canonical_assembly_id: claimedAssemblyId || void 0,
+        family_sku: sku,
+        unique_sku_only: true,
+        sku_reservation_owner: reservationOwner,
+        name: String(variant.variant_name || variant.name || payload.name || "").trim(),
+        image_url: variant.image_url || void 0,
+        metadata: mergedMeta
+      }, { deferOpeningStock: true });
+      persistedChildren.push({
+        id: saved?.id,
+        sku,
+        family_sku: sku
+      });
+      if (childDocId) {
+        await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).update({
+          assembly_id: saved.id,
+          sku,
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }).eq("id", childDocId);
+      }
+      await finishPersistedVariant({
+        assembly: { ...saved, metadata: mergedMeta },
+        sku,
+        reservationOwner,
+        variant,
+        payload,
+        operationId,
+        clientKey,
+        group
+      });
+      created.push({ ...saved, client_key: clientKey, family_sku: sku });
+      existingKeys.add(defKey);
+      allAssemblies.push({ ...saved, metadata: mergedMeta, family_sku: sku });
+    }
+  } catch (err) {
+    const { data: kids } = await db.from(ASSEMBLIES7).select("id, family_sku, metadata");
+    (kids || []).forEach((row) => {
+      if (String(readProductGroupId(row)) === String(group?.id || "")) {
+        persistedChildren.push({ id: row.id, sku: row.family_sku });
+      }
+    });
+    const { data: childOps } = await db.from(WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE).select("*");
+    const childSkus = (childOps || []).filter((row) => !operationId || String(row.create_operation_id || "") === operationId).map((row) => ({ sku: row.sku }));
+    const toRelease = reservationsSafeToRelease(reservedSkus, [...persistedChildren, ...childSkus]);
+    await Promise.all(toRelease.map((sku) => releaseSkuReservation(sku, reservationOwner)));
+    const queriedChildIds = (kids || []).filter((row) => String(readProductGroupId(row)) === String(group?.id || "")).map((row) => row.id);
+    if (!operationId && shouldDeleteNewParentGroup({
+      createdThisCall: createdGroupThisCall,
+      persistedChildIds: persistedChildren.map((row) => row.id),
+      queriedChildIds
+    }) && group?.id) {
+      await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).delete().eq("id", group.id);
+    }
+    throw err;
+  }
+  invalidateWarehouseCatalogCache();
+  return { group, variants: created };
+}
 async function assertUniqueWarehousePacketName(name, { excludePacketId } = {}) {
   const trimmed = String(name || "").trim();
   if (!trimmed) throw new Error("Name is required");
   const key = normalizeWarehousePacketNameKey(trimmed);
-  const { data, error } = await dataClient_default.from(PACKETS4).select("id, name");
+  const { data, error } = await db.from(PACKETS4).select("id, name");
   if (error) throw new Error(error.message || "Failed to validate packet name");
   const clash = (data || []).find(
     (row) => normalizeWarehousePacketNameKey(row.name) === key && String(row.id) !== String(excludePacketId || "")
@@ -11261,7 +13984,7 @@ async function isWarehousePacketNameTaken(name, { excludePacketId } = {}) {
   const trimmed = String(name || "").trim();
   if (!trimmed) return false;
   const key = normalizeWarehousePacketNameKey(trimmed);
-  const { data, error } = await dataClient_default.from(PACKETS4).select("id, name");
+  const { data, error } = await db.from(PACKETS4).select("id, name");
   if (error) throw new Error(error.message || "Failed to validate packet name");
   return (data || []).some(
     (row) => normalizeWarehousePacketNameKey(row.name) === key && String(row.id) !== String(excludePacketId || "")
@@ -11270,14 +13993,14 @@ async function isWarehousePacketNameTaken(name, { excludePacketId } = {}) {
 async function findOrCreateWarehouseCategory(rawName) {
   const name = String(rawName || "").trim();
   if (!name) throw new Error("Category name is required.");
-  const { data, error } = await dataClient_default.from("categories").select("id, name");
+  const { data, error } = await db.from("categories").select("id, name");
   if (error) throw new Error(error.message || "Failed to load categories");
   const match = (data || []).find(
     (c) => String(c.name || "").trim().toLowerCase() === name.toLowerCase()
   );
   if (match) return match;
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data: created, error: insErr } = await dataClient_default.from("categories").insert({
+  const { data: created, error: insErr } = await db.from("categories").insert({
     name,
     created_at: now2,
     updated_at: now2
@@ -11290,7 +14013,7 @@ async function findOrCreateWarehouseColor(displayName) {
   const name = String(displayName || "").trim();
   if (!name) throw new Error("Color name is required");
   const nameKey = normalizeWarehouseColorKey(name);
-  const { data, error } = await dataClient_default.from(COLORS2).select("*");
+  const { data, error } = await db.from(COLORS2).select("*");
   if (error) throw new Error(error.message || "Failed to load colors");
   const match = (data || []).find((row) => {
     const key = row.name_key || normalizeWarehouseColorKey(row.name);
@@ -11298,7 +14021,7 @@ async function findOrCreateWarehouseColor(displayName) {
   });
   if (match) return match;
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data: created, error: insErr } = await dataClient_default.from(COLORS2).insert({
+  const { data: created, error: insErr } = await db.from(COLORS2).insert({
     name,
     name_key: nameKey,
     created_at: now2,
@@ -11310,10 +14033,10 @@ async function findOrCreateWarehouseColor(displayName) {
 async function syncAssemblyColors2(assemblyId, colorIds) {
   const id = String(assemblyId || "");
   if (!id) return;
-  await dataClient_default.from(ASSEMBLY_COLORS2).delete().eq("assembly_id", id);
+  await db.from(ASSEMBLY_COLORS2).delete().eq("assembly_id", id);
   const rows = (colorIds || []).filter(Boolean).map((colorId) => ({ assembly_id: id, color_id: colorId }));
   if (!rows.length) return;
-  const { error } = await dataClient_default.from(ASSEMBLY_COLORS2).upsert(rows, {
+  const { error } = await db.from(ASSEMBLY_COLORS2).upsert(rows, {
     onConflict: "assembly_id,color_id"
   });
   if (error) throw new Error(error.message || "Failed to save product colors");
@@ -11321,10 +14044,10 @@ async function syncAssemblyColors2(assemblyId, colorIds) {
 async function syncAssemblyLocations2(assemblyId, locationIds) {
   const id = String(assemblyId || "");
   if (!id) return;
-  await dataClient_default.from(ASSEMBLY_LOCATIONS2).delete().eq("assembly_id", id);
+  await db.from(ASSEMBLY_LOCATIONS2).delete().eq("assembly_id", id);
   const rows = (locationIds || []).filter(Boolean).map((locationId) => ({ assembly_id: id, location_id: locationId }));
   if (rows.length) {
-    const { error } = await dataClient_default.from(ASSEMBLY_LOCATIONS2).upsert(rows, {
+    const { error } = await db.from(ASSEMBLY_LOCATIONS2).upsert(rows, {
       onConflict: "assembly_id,location_id"
     });
     if (error) throw new Error(error.message || "Failed to save product locations");
@@ -11335,13 +14058,13 @@ async function validateAssemblyPacketNumbers2(assemblyId, packetCount) {
   if (!Number.isFinite(required) || required < 1) {
     throw new Error("Set total packets on the product first.");
   }
-  const { data: links, error: linkErr } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("packet_id, qty_per_unit").eq("assembly_id", assemblyId);
+  const { data: links, error: linkErr } = await db.from(ASSEMBLY_PACKETS4).select("packet_id, qty_per_unit").eq("assembly_id", assemblyId);
   if (linkErr) throw linkErr;
   const packetIds = (links || []).map((l) => l.packet_id).filter(Boolean);
   if (!packetIds.length) {
     return analyzeAssemblyPacketBom(required, []);
   }
-  const { data: packets, error } = await dataClient_default.from(PACKETS4).select("id, packet_number, qty_per_unit").in("id", packetIds);
+  const { data: packets, error } = await db.from(PACKETS4).select("id, packet_number, qty_per_unit").in("id", packetIds);
   if (error) throw error;
   const qtyByPacket = new Map(
     (links || []).map((l) => [String(l.packet_id), Math.max(1, Number(l.qty_per_unit) || 1)])
@@ -11365,23 +14088,23 @@ function normalizePacketLinks2(packetLinks, legacyPacketIds) {
   })).filter((link) => link.packet_id);
 }
 async function detachPacketInventoryForFinishedProduct({ familySku, name, assemblyId }) {
-  const key = normalizeWarehouseSkuKey(familySku);
+  const key = normalizeWarehouseSkuKey2(familySku);
   if (!key) return [];
-  const { data: packets, error: pErr } = await dataClient_default.from(PACKETS4).select("id, name, sku");
+  const { data: packets, error: pErr } = await db.from(PACKETS4).select("id, name, sku");
   if (pErr) throw new Error(pErr.message || "Failed to load packets");
   const nameNorm = String(name || "").trim().toLowerCase();
   const match = (packets || []).find(
-    (p) => normalizeWarehouseSkuKey(p.sku) === key && String(p.name || "").trim().toLowerCase() === nameNorm
+    (p) => normalizeWarehouseSkuKey2(p.sku) === key && String(p.name || "").trim().toLowerCase() === nameNorm
   );
   if (!match) return [];
-  const { data: links, error: lErr } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("assembly_id").eq("packet_id", match.id);
+  const { data: links, error: lErr } = await db.from(ASSEMBLY_PACKETS4).select("assembly_id").eq("packet_id", match.id);
   if (lErr) throw new Error(lErr.message || "Failed to read packet links");
   const foreign = (links || []).filter(
     (row) => assemblyId && String(row.assembly_id) !== String(assemblyId)
   );
   if (foreign.length > 0) return [];
   if (!assemblyId && (links || []).length > 0) return [];
-  const { data: invRows, error: invErr } = await dataClient_default.from(INVENTORY5).select("*").eq("packet_id", match.id);
+  const { data: invRows, error: invErr } = await db.from(INVENTORY5).select("*").eq("packet_id", match.id);
   if (invErr) throw new Error(invErr.message || "Failed to read packet stock");
   await deleteWarehousePacket(match.id);
   return invRows || [];
@@ -11394,7 +14117,7 @@ async function mergePacketInventoryIntoAssembly(assemblyId, inventoryRows) {
     if (!locId) continue;
     const add = Math.max(0, Number(row.quantity) || 0);
     if (add <= 0) continue;
-    const { data: existing } = await dataClient_default.from(ASSEMBLY_INVENTORY5).select("quantity").eq("assembly_id", aid).eq("location_id", locId).maybeSingle();
+    const { data: existing } = await db.from(ASSEMBLY_INVENTORY5).select("quantity").eq("assembly_id", aid).eq("location_id", locId).maybeSingle();
     const prev = Math.max(0, Number(existing?.quantity) || 0);
     await setWarehouseAssemblyQuantity(aid, locId, prev + add);
   }
@@ -11402,10 +14125,10 @@ async function mergePacketInventoryIntoAssembly(assemblyId, inventoryRows) {
 async function refreshPacketPrimaryAssemblyId2(packetId) {
   const pid = String(packetId || "");
   if (!pid) return;
-  const { data: rows, error } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("assembly_id").eq("packet_id", pid);
+  const { data: rows, error } = await db.from(ASSEMBLY_PACKETS4).select("assembly_id").eq("packet_id", pid);
   if (error) throw new Error(error.message || "Failed to read packet assignments");
   const primary = rows?.[0]?.assembly_id ?? null;
-  const { error: updErr } = await dataClient_default.from(PACKETS4).update({
+  const { error: updErr } = await db.from(PACKETS4).update({
     assembly_id: primary,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", pid);
@@ -11416,12 +14139,12 @@ async function syncAssemblyPackets2(assemblyId, packetLinks, warehouseLocationId
   if (!id) throw new Error("Product id is required to link packets");
   const links = normalizePacketLinks2(packetLinks, legacyPacketIds);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data: prevLinks, error: prevErr } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id);
+  const { data: prevLinks, error: prevErr } = await db.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id);
   if (prevErr) throw new Error(prevErr.message || "Failed to read packet links");
-  const { error: delErr } = await dataClient_default.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", id);
+  const { error: delErr } = await db.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", id);
   if (delErr) throw new Error(delErr.message || "Failed to update packet links");
   for (const link of links) {
-    const { error } = await dataClient_default.from(ASSEMBLY_PACKETS4).upsert({
+    const { error } = await db.from(ASSEMBLY_PACKETS4).upsert({
       assembly_id: id,
       packet_id: link.packet_id,
       qty_per_unit: link.qty_per_unit,
@@ -11429,7 +14152,7 @@ async function syncAssemblyPackets2(assemblyId, packetLinks, warehouseLocationId
       updated_at: now2
     }, { onConflict: "assembly_id,packet_id" });
     if (error) throw new Error(error.message || "Failed to link packet");
-    const { error: pktErr } = await dataClient_default.from(PACKETS4).update({
+    const { error: pktErr } = await db.from(PACKETS4).update({
       location_id: warehouseLocationId,
       qty_per_unit: link.qty_per_unit,
       updated_at: now2
@@ -11452,9 +14175,9 @@ async function syncAssemblySetItems(setAssemblyId, setLocationId, setComponents,
   const locationId = String(setLocationId || "");
   if (!setId) return;
   if (!isWarehouseSetRecipeLocation(locationId, { portal })) {
-    throw new Error("Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.");
+    throw new Error("Set recipe location must be Warehouse (factory), a farm-group warehouse, Kitwe, or Lusaka.");
   }
-  await dataClient_default.from(SET_ITEMS5).delete().eq("set_assembly_id", setId).eq("location_id", locationId);
+  await db.from(SET_ITEMS5).delete().eq("set_assembly_id", setId).eq("location_id", locationId);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const rows = [];
   const seen = /* @__PURE__ */ new Set();
@@ -11476,7 +14199,7 @@ async function syncAssemblySetItems(setAssemblyId, setLocationId, setComponents,
   if (!rows.length) {
     throw new Error("Add at least one product to this set.");
   }
-  const { error } = await dataClient_default.from(SET_ITEMS5).upsert(rows, {
+  const { error } = await db.from(SET_ITEMS5).upsert(rows, {
     onConflict: "location_id,set_assembly_id,component_assembly_id"
   });
   if (error) throw new Error(error.message || "Failed to save set components");
@@ -11484,14 +14207,14 @@ async function syncAssemblySetItems(setAssemblyId, setLocationId, setComponents,
 async function applySeaterSetCoverImageForAssembly(setAssemblyId, componentIds) {
   const ids = [...new Set((componentIds || []).map((id) => String(id || "").trim()).filter(Boolean))];
   if (!ids.length) return;
-  const { data: components, error: compErr } = await dataClient_default.from(ASSEMBLIES7).select("id, name, category_id, image_url, thumbnail_url, cover_image_url, photo_url").in("id", ids);
+  const { data: components, error: compErr } = await db.from(ASSEMBLIES7).select("id, name, category_id, image_url, thumbnail_url, cover_image_url, photo_url").in("id", ids);
   if (compErr) throw new Error(compErr.message || "Failed to load set products for cover image");
-  const { data: categories, error: catErr } = await dataClient_default.from("categories").select("id, name");
+  const { data: categories, error: catErr } = await db.from("categories").select("id, name");
   if (catErr) throw new Error(catErr.message || "Failed to load categories");
   const categoryIndex = buildWarehouseCategoryIndex(categories || []);
   const coverUrl = resolveSeaterSetCoverImageUrl(components || [], categoryIndex);
   if (coverUrl === void 0) return;
-  const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({ image_url: coverUrl, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", setAssemblyId);
+  const { error: updErr } = await db.from(ASSEMBLIES7).update({ image_url: coverUrl, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", setAssemblyId);
   if (updErr) throw new Error(updErr.message || "Failed to set cover image on set");
 }
 function parseFarmStockQtyFromPayload(payload) {
@@ -11500,7 +14223,10 @@ function parseFarmStockQtyFromPayload(payload) {
   if (String(raw ?? "").trim() === "" || !Number.isFinite(parsed)) return 0;
   return Math.max(0, parsed);
 }
-async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
+async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, deferOpeningStock = false } = {}) {
+  const payload = stripExternalTestHooks(rawPayload);
+  assertAllSubmittedCountriesValid(id ? { ...payload, id } : payload);
+  assertNewCreationCountriesRequired(id ? { ...payload, id } : payload);
   const name = titleCaseWords(String(payload?.name || "").trim());
   const familySku = normalizeWarehouseProductSku(payload?.family_sku);
   const categoryId = payload?.category_id || null;
@@ -11526,7 +14252,7 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
   if (!familySku) throw new Error("Product SKU is required");
   const createPortal = payload?.create_portal || payload?.portal || "";
   if (isSet && !isWarehouseSetRecipeLocation(setLocationId, { portal: createPortal })) {
-    throw new Error("Set recipe location must be Warehouse (factory), Kitwe, or Lusaka.");
+    throw new Error("Set recipe location must be Warehouse (factory), a farm-group warehouse, Kitwe, or Lusaka.");
   }
   if (isSet && createPortal === "warehouse-products") {
     const factoryId = warehouseLocationId || WAREHOUSE_FACTORY_LOCATION_ID;
@@ -11558,26 +14284,32 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
   }
   let existingLinkedPacketIds = [];
   if (id) {
-    const { data: existingLinks, error: linkErr } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id);
+    const { data: existingLinks, error: linkErr } = await db.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id);
     if (linkErr) throw new Error(linkErr.message || "Failed to read packet links");
     existingLinkedPacketIds = (existingLinks || []).map((row2) => row2.packet_id);
   }
   const isFarmPortal = String(createPortal) === "warehouse-farm-1";
+  const canonicalId = String(payload?.canonical_assembly_id || "").trim();
   await assertUniqueWarehouseSku2(familySku, {
-    excludeAssemblyId: id,
+    excludeAssemblyId: id || canonicalId || void 0,
     linkedPacketIds: [...linkedPacketIds, ...existingLinkedPacketIds],
     excludePacketId,
-    farmCatalog: isFarmPortal
+    farmCatalog: isFarmPortal,
+    uniqueSkuOnly: payload?.unique_sku_only === true,
+    reservationOwner: String(payload?.sku_reservation_owner || "").trim(),
+    dim_length: payload?.dim_length ?? payload?.dimLength,
+    dim_width: payload?.dim_width ?? payload?.dimWidth,
+    dim_height: payload?.dim_height ?? payload?.dimHeight
   });
   let farmFloor2Match = null;
   let farmHomeWarehouseKey = "";
   if (isFarmPortal && !id) {
-    const { data: skuPeers, error: skuPeerErr } = await dataClient_default.from(ASSEMBLIES7).select("id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height, units_per_carton");
+    const { data: skuPeers, error: skuPeerErr } = await db.from(ASSEMBLIES7).select("id, name, family_sku, metadata, image_url, thumbnail_url, category_id, dim_length, dim_width, dim_height, units_per_carton");
     if (skuPeerErr) throw new Error(skuPeerErr.message || "Failed to match Floor 2 SKU");
     const skuFamilyPeers = assembliesWithMatchingSkuFromList(skuPeers || [], familySku);
     const identitySource = pickSkuFamilyIdentitySource(skuFamilyPeers);
     farmFloor2Match = identitySource && !isFarmCatalogAssembly(identitySource) ? identitySource : findAssemblyBySkuInScope(skuPeers || [], familySku, { farmCatalog: false });
-    const { data: homeLocRows } = await dataClient_default.from("locations").select("id, name, metadata");
+    const { data: homeLocRows } = await db.from("locations").select("id, name, metadata");
     const farmStockLoc = resolveFarmGroupStockLocation(homeLocRows || [], warehouseLocationId);
     farmHomeWarehouseKey = String(farmStockLoc?.key || "farm").toLowerCase();
   }
@@ -11624,10 +14356,35 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
       )
     } : {}
   };
-  if (isFarmPortal && !isSet) {
+  if (!isSet) {
     row.dim_length = dimLength;
     row.dim_width = dimWidth;
     row.dim_height = dimHeight;
+  }
+  const copyImageUrl = String(payload?.image_url || "").trim();
+  if (copyImageUrl) row.image_url = copyImageUrl;
+  const copyThumbUrl = String(payload?.thumbnail_url || "").trim();
+  if (copyThumbUrl) row.thumbnail_url = copyThumbUrl;
+  if (payload?.metadata && typeof payload.metadata === "object") {
+    row.metadata = {
+      ...row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+      ...payload.metadata
+    };
+  }
+  if (countryOfOriginFromPayload(payload).present) {
+    if (id) {
+      const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+      const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === "object" ? existingMetaRow.metadata : {};
+      row.metadata = applyCountryOfOriginToMetadata({
+        ...existingMeta,
+        ...row.metadata && typeof row.metadata === "object" ? row.metadata : {}
+      }, payload);
+    } else {
+      row.metadata = applyCountryOfOriginToMetadata(
+        row.metadata && typeof row.metadata === "object" ? row.metadata : {},
+        payload
+      );
+    }
   }
   const farmDimFieldProvided = (field) => String(payload?.[field] ?? "").trim() !== "";
   if (isFarmPortal && !id && farmFloor2Match) {
@@ -11648,7 +14405,7 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
     if (copied.units_per_carton != null) row.units_per_carton = copied.units_per_carton;
   }
   if (isFarmPortal && id && !isSet) {
-    const { data: existingMetaRow } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+    const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
     const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === "object" ? existingMetaRow.metadata : {};
     row.metadata = farmCatalogMetadata({
       ...existingMeta,
@@ -11657,10 +14414,48 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
   }
   let assemblyId = id;
   if (id) {
-    const { error } = await dataClient_default.from(ASSEMBLIES7).update(row).eq("id", id);
+    const { error } = await db.from(ASSEMBLIES7).update(row).eq("id", id);
     if (error) throw new Error(error.message || "Failed to update product");
+  } else if (canonicalId) {
+    const ownership = {
+      operationId: String(payload?.metadata?.create_operation_id || payload?.create_operation_id || "").trim(),
+      clientKey: String(payload?.metadata?.client_key || payload?.client_key || "").trim(),
+      groupId: String(payload?.metadata?.product_group_id || payload?.product_group_id || "").trim(),
+      canonicalId
+    };
+    const { data: existingCanonical, error: existingErr } = await db.from(ASSEMBLIES7).select("*").eq("id", canonicalId).maybeSingle();
+    if (existingErr) throw new Error(existingErr.message || "Failed to load product");
+    if (existingCanonical?.id) {
+      if (!authorizedCreateChildMatches(existingCanonical, ownership)) {
+        throw new Error("A product already exists for this identity and does not belong to this create operation.");
+      }
+      assemblyId = existingCanonical.id;
+    } else {
+      const insertRow = {
+        ...row,
+        id: canonicalId,
+        created_at: row.updated_at
+      };
+      const claimed = await createAbsent2(ASSEMBLIES7, canonicalId, insertRow);
+      if (claimed.error) {
+        if (!isAlreadyExistsError(claimed.error)) {
+          throw new Error(warehouseSkuInsertErrorMessage(claimed.error, {
+            farmCatalog: isFarmPortal,
+            floor2Match: Boolean(farmFloor2Match)
+          }));
+        }
+        const { data: raced, error: raceErr } = await db.from(ASSEMBLIES7).select("*").eq("id", canonicalId).maybeSingle();
+        if (raceErr) throw new Error(raceErr.message || "Failed to load product");
+        if (!raced?.id || !authorizedCreateChildMatches(raced, ownership)) {
+          throw new Error("A product already exists for this identity and does not belong to this create operation.");
+        }
+        assemblyId = raced.id;
+      } else {
+        assemblyId = claimed.data.id;
+      }
+    }
   } else {
-    const { data, error } = await dataClient_default.from(ASSEMBLIES7).insert({
+    const { data, error } = await db.from(ASSEMBLIES7).insert({
       ...row,
       created_at: row.updated_at
     }).select("*").single();
@@ -11672,24 +14467,31 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
     }
     assemblyId = data.id;
   }
-  if (Object.prototype.hasOwnProperty.call(payload || {}, "accessory_subcategory_ids")) {
-    const { data: existingMeta } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
-    const ids = [...new Set((payload.accessory_subcategory_ids || []).map((v) => String(v || "").trim()).filter(Boolean))];
-    const { error: accErr } = await dataClient_default.from(ASSEMBLIES7).update({
-      metadata: {
-        ...existingMeta?.metadata && typeof existingMeta.metadata === "object" ? existingMeta.metadata : {},
-        accessory_subcategory_ids: ids
-      },
+  const wantsPallet = Object.prototype.hasOwnProperty.call(payload || {}, "pallet_location_number");
+  const wantsAccessories = Object.prototype.hasOwnProperty.call(payload || {}, "accessory_subcategory_ids");
+  if (wantsPallet || wantsAccessories) {
+    const { withPalletLocationMetadata: withPalletLocationMetadata2 } = await Promise.resolve().then(() => (init_warehousePalletLocation(), warehousePalletLocation_exports));
+    const { data: existingMeta } = await db.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
+    let nextMeta = existingMeta?.metadata && typeof existingMeta.metadata === "object" ? { ...existingMeta.metadata } : {};
+    if (wantsAccessories) {
+      const ids = [...new Set((payload.accessory_subcategory_ids || []).map((v) => String(v || "").trim()).filter(Boolean))];
+      nextMeta.accessory_subcategory_ids = ids;
+    }
+    if (wantsPallet) {
+      nextMeta = withPalletLocationMetadata2(nextMeta, payload.pallet_location_number);
+    }
+    const { error: metaErr } = await db.from(ASSEMBLIES7).update({
+      metadata: nextMeta,
       updated_at: (/* @__PURE__ */ new Date()).toISOString()
     }).eq("id", assemblyId);
-    if (accErr) throw new Error(accErr.message || "Failed to save product accessory subcategories");
+    if (metaErr) throw new Error(metaErr.message || "Failed to save product location details");
   }
   await syncAssemblyLocations2(assemblyId, locationIds);
   await syncAssemblyColors2(assemblyId, colorIds);
   if (isSet) {
-    const { data: allAssemblies } = await dataClient_default.from(ASSEMBLIES7).select("id, item_kind");
+    const { data: allAssemblies } = await db.from(ASSEMBLIES7).select("id, item_kind");
     const assembliesById = new Map((allAssemblies || []).map((a) => [String(a.id), a]));
-    await dataClient_default.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", assemblyId);
+    await db.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", assemblyId);
     await syncAssemblySetItems(assemblyId, setLocationId, setComponents, assembliesById, createPortal);
     const componentIds = (setComponents || []).map(
       (line) => String(line?.component_assembly_id || line?.assembly_id || "").trim()
@@ -11715,23 +14517,24 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
     try {
       await ensureWarehouseFloorInventoryZeros(assemblyId);
       await markAssemblyListedOnFloorsWhenZero(assemblyId);
-      const floor1Qty = Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
+      const floor1Qty = deferOpeningStock ? 0 : Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0));
       if (floor1Qty > 0) {
         await setWarehouseAssemblyQuantity(assemblyId, WAREHOUSE_FACTORY_LOCATION_ID, floor1Qty);
       }
     } catch (floorSeedErr) {
+      if (payload?.unique_sku_only === true || deferOpeningStock) throw floorSeedErr;
       console.warn("[saveWarehouseAssembly] Floor inventory seed failed:", floorSeedErr?.message || floorSeedErr);
     }
   }
   let warehouseFloor2AssemblyId = null;
   if (!isSet && isFarmPortal) {
-    const { data: locRows } = await dataClient_default.from("locations").select("id, name");
+    const { data: locRows } = await db.from("locations").select("id, name");
     const farmStockLoc = resolveFarmGroupStockLocation(locRows || [], warehouseLocationId);
     const farmLocationId = farmStockLoc?.id ? String(farmStockLoc.id) : "";
     if (!id) {
-      const { data: existingMeta } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
+      const { data: existingMeta } = await db.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
       const prevMeta = existingMeta?.metadata && typeof existingMeta.metadata === "object" ? existingMeta.metadata : {};
-      const { error: farmMetaErr } = await dataClient_default.from(ASSEMBLIES7).update({
+      const { error: farmMetaErr } = await db.from(ASSEMBLIES7).update({
         metadata: farmCatalogMetadata(prevMeta, {
           farmHomeWarehouseId: farmLocationId || warehouseLocationId,
           farmHomeWarehouseKey: farmStockLoc?.key || farmHomeWarehouseKey || "farm"
@@ -11740,7 +14543,7 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
       }).eq("id", assemblyId);
       if (farmMetaErr) throw new Error(farmMetaErr.message || "Failed to tag farm catalog product");
     }
-    const shouldWriteFarmQty = !id || Object.prototype.hasOwnProperty.call(payload || {}, "farm_qty");
+    const shouldWriteFarmQty = !deferOpeningStock && shouldWriteFarmQtyOnAssemblySave(payload, !id);
     if (shouldWriteFarmQty) {
       const farmQtyWritten = parseFarmStockQtyFromPayload(payload);
       const stockLocId = String(
@@ -11754,7 +14557,7 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
     if (!id) {
       try {
         const { ensureWarehouseFloor2FromFarmCatalogCreate: ensureWarehouseFloor2FromFarmCatalogCreate2 } = await Promise.resolve().then(() => (init_carpentryCatalogMutations(), carpentryCatalogMutations_exports));
-        const mirror = await ensureWarehouseFloor2FromFarmCatalogCreate2(dataClient_default, {
+        const mirror = await ensureWarehouseFloor2FromFarmCatalogCreate2(db, {
           farmAssemblyId: assemblyId,
           familySku
         });
@@ -11768,40 +14571,32 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
         );
       }
     }
-    if (shouldWriteFarmQty) {
-      const stockLocId = String(
-        payload?.farm_stock_location_id || farmLocationId || ""
-      ).trim();
-      if (stockLocId) {
-        const farmQtyAgain = parseFarmStockQtyFromPayload(payload);
-        await setWarehouseAssemblyQuantity(assemblyId, stockLocId, farmQtyAgain);
-      }
-    }
   }
-  if (!id && !isSet && createPortal === "warehouse-floor-2") {
+  if (!id && !isSet && createPortal === "warehouse-floor-2" && !deferOpeningStock) {
     try {
       const { addFloor2ProductToFloor1Local: addFloor2ProductToFloor1Local2, saveCarpentryProductSelection: saveCarpentryProductSelection2 } = await Promise.resolve().then(() => (init_carpentryCatalogMutations(), carpentryCatalogMutations_exports));
-      await saveCarpentryProductSelection2(dataClient_default, assemblyId, true);
+      await saveCarpentryProductSelection2(db, assemblyId, true);
       const floor2Qty = Math.max(
         0,
         Math.floor(Number(payload?.floor2_wip_qty ?? payload?.floor2_product_qty) || 0)
       );
-      const { data: locRows } = await dataClient_default.from("locations").select("id, name");
+      const { data: locRows } = await db.from("locations").select("id, name");
       const floor2LocationId = resolveWarehouseFloor2Location(locRows || [])?.id || warehouseLocationId;
       if (floor2LocationId) {
         await setWarehouseAssemblyQuantity(assemblyId, floor2LocationId, floor2Qty);
       }
-      const floor1Qty = Math.max(
-        0,
-        Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0)
-      );
-      await addFloor2ProductToFloor1Local2(dataClient_default, {
-        assemblyId,
-        productQty: floor1Qty,
-        userId: null,
-        ensureInventoryRow: true
-      });
+      const explicitFloor1 = hasExplicitStockField(payload, "floor1_qty") || hasExplicitStockField(payload, "floor1_product_qty");
+      const floor1Qty = explicitFloor1 ? Math.max(0, Math.floor(Number(payload?.floor1_qty ?? payload?.floor1_product_qty) || 0)) : 0;
+      if (explicitFloor1 || floor1Qty > 0) {
+        await addFloor2ProductToFloor1Local2(db, {
+          assemblyId,
+          productQty: floor1Qty,
+          userId: null,
+          ensureInventoryRow: true
+        });
+      }
     } catch (floor1Err) {
+      if (payload?.unique_sku_only === true) throw floor1Err;
       console.warn("[saveWarehouseAssembly] Floor 2 qty / Floor 1 catalog mirror failed:", floor1Err?.message || floor1Err);
     }
   }
@@ -11813,7 +14608,7 @@ async function saveWarehouseAssembly(payload, { id, excludePacketId } = {}) {
   };
 }
 async function setWarehouseSetQuantityFromRecipe(setAssemblyId, locationId, targetUnits, options = {}) {
-  const result = await applyWarehouseSetQuantityFromRecipe(dataClient_default, {
+  const result = await applyWarehouseSetQuantityFromRecipe(db, {
     setAssemblyId,
     locationId,
     targetUnits,
@@ -11836,15 +14631,38 @@ async function saveWarehouseFactorySetRecipeQuantities(setAssemblyId, lines = []
   );
   invalidateWarehouseCatalogCache();
 }
-async function setWarehouseAssemblyQuantity(assemblyId, locationId, quantity) {
+async function setWarehouseAssemblyQuantity(assemblyId, locationId, quantity, options = {}) {
   const qty = Math.max(0, Number(quantity) || 0);
   if (!assemblyId || !locationId) throw new Error("Product and location are required");
-  const { error } = await dataClient_default.from(ASSEMBLY_INVENTORY5).upsert({
+  const openingOp = String(options.openingCreateOperationId || "").trim();
+  if (openingOp) {
+    const apply = getApplyOpeningInventoryIfSafe(applyOpeningInventoryIfSafe);
+    const result = await apply({
+      assemblyId,
+      locationId,
+      quantity: qty,
+      operationId: openingOp
+    });
+    if (result?.error) {
+      const err = new Error(result.error.message || "Failed to apply opening stock");
+      err.code = result.error.code;
+      throw err;
+    }
+    invalidateWarehouseCatalogCache();
+    return;
+  }
+  const { data: existing, error: readErr } = await db.from(ASSEMBLY_INVENTORY5).select("assembly_id, location_id, quantity, opening_create_operation_id, opening_placeholder").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
+  if (readErr) throw new Error(readErr.message || "Failed to read finished quantity");
+  const existingOp = String(existing?.opening_create_operation_id || "").trim();
+  const row = {
     assembly_id: assemblyId,
     location_id: locationId,
     quantity: qty,
-    updated_at: (/* @__PURE__ */ new Date()).toISOString()
-  }, { onConflict: "assembly_id,location_id" });
+    updated_at: (/* @__PURE__ */ new Date()).toISOString(),
+    opening_placeholder: false,
+    ...existingOp ? { opening_create_operation_id: existingOp } : {}
+  };
+  const { error } = await db.from(ASSEMBLY_INVENTORY5).upsert(row, { onConflict: "assembly_id,location_id" });
   if (error) throw new Error(error.message || "Failed to update finished quantity");
   invalidateWarehouseCatalogCache();
 }
@@ -11860,11 +14678,11 @@ async function setWarehouseAssemblyProductQuantity(assemblyId, locationId, targe
     { data: inventoryRows, error: iErr },
     { data: assemblyInvRows, error: aiErr }
   ] = await Promise.all([
-    dataClient_default.from(ASSEMBLIES7).select("*").eq("id", aid).maybeSingle(),
-    dataClient_default.from(PACKETS4).select("id, sku, name, packet_number, qty_per_unit, assembly_id"),
-    dataClient_default.from(ASSEMBLY_PACKETS4).select("*"),
-    dataClient_default.from(INVENTORY5).select("packet_id, quantity").eq("location_id", locId),
-    dataClient_default.from(ASSEMBLY_INVENTORY5).select("assembly_id, location_id, quantity").eq("location_id", locId)
+    db.from(ASSEMBLIES7).select("*").eq("id", aid).maybeSingle(),
+    db.from(PACKETS4).select("id, sku, name, packet_number, qty_per_unit, assembly_id"),
+    db.from(ASSEMBLY_PACKETS4).select("*"),
+    db.from(INVENTORY5).select("packet_id, quantity").eq("location_id", locId),
+    db.from(ASSEMBLY_INVENTORY5).select("assembly_id, location_id, quantity").eq("location_id", locId)
   ]);
   if (aErr) throw new Error(aErr.message || "Failed to load product");
   if (pErr) throw new Error(pErr.message || "Failed to load packets");
@@ -11952,15 +14770,15 @@ async function deleteWarehouseAssembly(assemblyId) {
   const { purgeWarehouseAssemblyInventoryAndFloorRuns: purgeWarehouseAssemblyInventoryAndFloorRuns2 } = await Promise.resolve().then(() => (init_warehouseAssemblyDelete(), warehouseAssemblyDelete_exports));
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const [, , , { data: links }, , , , , { error }] = await Promise.all([
-    purgeWarehouseAssemblyInventoryAndFloorRuns2(dataClient_default, id, { skipRecompute: true }),
-    dataClient_default.from(SET_ITEMS5).delete().eq("set_assembly_id", id),
-    dataClient_default.from(SET_ITEMS5).delete().eq("component_assembly_id", id),
-    dataClient_default.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id),
-    dataClient_default.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", id),
-    dataClient_default.from(PACKETS4).update({ assembly_id: null, updated_at: now2 }).eq("assembly_id", id),
-    dataClient_default.from(ASSEMBLY_LOCATIONS2).delete().eq("assembly_id", id),
-    dataClient_default.from(ASSEMBLY_COLORS2).delete().eq("assembly_id", id),
-    dataClient_default.from(ASSEMBLIES7).delete().eq("id", id)
+    purgeWarehouseAssemblyInventoryAndFloorRuns2(db, id, { skipRecompute: true }),
+    db.from(SET_ITEMS5).delete().eq("set_assembly_id", id),
+    db.from(SET_ITEMS5).delete().eq("component_assembly_id", id),
+    db.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", id),
+    db.from(ASSEMBLY_PACKETS4).delete().eq("assembly_id", id),
+    db.from(PACKETS4).update({ assembly_id: null, updated_at: now2 }).eq("assembly_id", id),
+    db.from(ASSEMBLY_LOCATIONS2).delete().eq("assembly_id", id),
+    db.from(ASSEMBLY_COLORS2).delete().eq("assembly_id", id),
+    db.from(ASSEMBLIES7).delete().eq("id", id)
   ]);
   if (error) throw new Error(error.message || "Failed to delete product");
   invalidateWarehouseCatalogCache();
@@ -11990,7 +14808,7 @@ async function saveWarehousePacket(payload, { id } = {}) {
     linkedAssemblyId: assemblyId
   });
   if (assemblyId) {
-    const { data: assembly, error: aErr } = await dataClient_default.from(ASSEMBLIES7).select("packet_count").eq("id", assemblyId).maybeSingle();
+    const { data: assembly, error: aErr } = await db.from(ASSEMBLIES7).select("packet_count").eq("id", assemblyId).maybeSingle();
     if (aErr) throw new Error(aErr.message || "Failed to load product");
     const required = Number(assembly?.packet_count);
     if (!Number.isFinite(required) || required < 1) {
@@ -11999,10 +14817,10 @@ async function saveWarehousePacket(payload, { id } = {}) {
     if (packetNumber > required) {
       throw new Error(`Packet # must be between 1 and ${required} for this product.`);
     }
-    const { data: linkRows } = await dataClient_default.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", assemblyId);
+    const { data: linkRows } = await db.from(ASSEMBLY_PACKETS4).select("packet_id").eq("assembly_id", assemblyId);
     const siblingIds = (linkRows || []).map((r) => r.packet_id).filter(Boolean);
     if (siblingIds.length) {
-      const { data: siblings } = await dataClient_default.from(PACKETS4).select("id, packet_number").in("id", siblingIds);
+      const { data: siblings } = await db.from(PACKETS4).select("id, packet_number").in("id", siblingIds);
       const clash = (siblings || []).find(
         (p) => String(p.id) !== String(id || "") && Number(p.packet_number) === packetNumber
       );
@@ -12024,7 +14842,7 @@ async function saveWarehousePacket(payload, { id } = {}) {
   const syncPacketAssemblyLink = async (packetId) => {
     if (!assemblyId) return;
     const now2 = row.updated_at;
-    await dataClient_default.from(ASSEMBLY_PACKETS4).upsert({
+    await db.from(ASSEMBLY_PACKETS4).upsert({
       assembly_id: assemblyId,
       packet_id: packetId,
       qty_per_unit: qtyPerUnit,
@@ -12034,19 +14852,19 @@ async function saveWarehousePacket(payload, { id } = {}) {
     await refreshPacketPrimaryAssemblyId2(packetId);
   };
   if (id) {
-    const { error: error2 } = await dataClient_default.from(PACKETS4).update(row).eq("id", id);
+    const { error: error2 } = await db.from(PACKETS4).update(row).eq("id", id);
     if (error2) throw new Error(error2.message || "Failed to update packet");
     await syncPacketAssemblyLink(id);
     invalidateWarehouseCatalogCache();
     return { ...row, id };
   }
-  const { data, error } = await dataClient_default.from(PACKETS4).insert({
+  const { data, error } = await db.from(PACKETS4).insert({
     ...row,
     created_at: row.updated_at
   }).select("*").single();
   if (error) throw new Error(error.message || "Failed to create packet");
   const startingQty = Math.max(0, Number(payload?.initial_quantity) || 0);
-  await dataClient_default.from(INVENTORY5).upsert({
+  await db.from(INVENTORY5).upsert({
     packet_id: data.id,
     location_id: warehouseLocationId,
     quantity: startingQty
@@ -12062,10 +14880,10 @@ async function convertWarehousePacketToProduct(packetId, {
   const pid = String(packetId || "");
   if (!pid) throw new Error("Packet is required");
   if (!warehouseLocationId) throw new Error("Warehouse location is not configured");
-  const { data: packet, error: pErr } = await dataClient_default.from(PACKETS4).select("*").eq("id", pid).maybeSingle();
+  const { data: packet, error: pErr } = await db.from(PACKETS4).select("*").eq("id", pid).maybeSingle();
   if (pErr) throw new Error(pErr.message || "Failed to load packet");
   if (!packet) throw new Error("Packet not found");
-  const { data: inventoryRows, error: invErr } = await dataClient_default.from(INVENTORY5).select("*").eq("packet_id", pid);
+  const { data: inventoryRows, error: invErr } = await db.from(INVENTORY5).select("*").eq("packet_id", pid);
   if (invErr) throw new Error(invErr.message || "Failed to read packet stock");
   await deleteWarehousePacket(pid);
   const result = await saveWarehouseAssembly({
@@ -12085,18 +14903,18 @@ async function convertWarehousePacketToProduct(packetId, {
 async function deleteWarehousePacket(packetId) {
   const id = String(packetId || "");
   if (!id) return;
-  await dataClient_default.from(ASSEMBLY_PACKETS4).delete().eq("packet_id", id);
-  await dataClient_default.from(INVENTORY5).delete().eq("packet_id", id);
-  const { error } = await dataClient_default.from(PACKETS4).delete().eq("id", id);
+  await db.from(ASSEMBLY_PACKETS4).delete().eq("packet_id", id);
+  await db.from(INVENTORY5).delete().eq("packet_id", id);
+  const { error } = await db.from(PACKETS4).delete().eq("id", id);
   if (error) throw new Error(error.message || "Failed to delete packet");
   invalidateWarehouseCatalogCache();
 }
 async function incrementWarehousePacketByScan(scan, warehouseLocationId, delta = 1) {
-  const { data: packets, error } = await dataClient_default.from(PACKETS4).select("*");
+  const { data: packets, error } = await db.from(PACKETS4).select("*");
   if (error) throw new Error(error.message || "Failed to load packets");
   const packet = resolvePacketFromScan(scan, packets || []);
   if (!packet) throw new Error(`No packet matches scan: ${String(scan || "").slice(0, 40)}`);
-  const { data: packetInventory } = await dataClient_default.from(INVENTORY5).select("quantity").eq("packet_id", packet.id).eq("location_id", warehouseLocationId).maybeSingle();
+  const { data: packetInventory } = await db.from(INVENTORY5).select("quantity").eq("packet_id", packet.id).eq("location_id", warehouseLocationId).maybeSingle();
   const prevQty = Math.max(0, Number(packetInventory?.quantity) || 0);
   const next = Math.max(0, prevQty + Number(delta || 0));
   await setWarehousePacketQuantity(packet.id, warehouseLocationId, next);
@@ -12105,7 +14923,7 @@ async function incrementWarehousePacketByScan(scan, warehouseLocationId, delta =
 async function setWarehousePacketQuantity(packetId, locationId, quantity) {
   const qty = Math.max(0, Number(quantity) || 0);
   if (!packetId || !locationId) throw new Error("Packet and location are required");
-  const { error } = await dataClient_default.from(INVENTORY5).upsert({
+  const { error } = await db.from(INVENTORY5).upsert({
     packet_id: packetId,
     location_id: locationId,
     quantity: qty,
@@ -12117,44 +14935,87 @@ async function setWarehousePacketQuantity(packetId, locationId, quantity) {
   invalidateWarehouseCatalogCache();
 }
 function warehouseAssemblyImageFolder(assemblyId) {
-  return `warehouse-assemblies/${String(assemblyId)}`;
+  return warehouseVariantImageFolder(assemblyId);
 }
-async function purgeWarehouseAssemblyImages(assemblyId) {
+async function purgeWarehouseAssemblyImages(assemblyId, keepPath = "") {
   const folderPath = warehouseAssemblyImageFolder(assemblyId);
   try {
-    const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+    const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
     const { data: entries, error } = await bucket.list(folderPath, { limit: 100 });
     if (error || !Array.isArray(entries) || !entries.length) return;
-    const targets = entries.map((entry) => `${folderPath}/${entry.name}`);
-    await bucket.remove(targets);
+    const keep = String(keepPath || "").trim();
+    const targets = entries.map((entry) => `${folderPath}/${entry.name}`).filter((path3) => path3 !== keep);
+    if (targets.length) await bucket.remove(targets);
   } catch (err) {
     console.warn("Failed to purge warehouse assembly images", err);
   }
 }
-async function uploadWarehouseAssemblyImage(assemblyId, file) {
-  const id = String(assemblyId || "").trim();
-  if (!id) throw new Error("Product id is required");
+async function uploadWarehouseProductGroupImage(groupId, file) {
+  const id = String(groupId || "").trim();
+  if (!id) throw new Error("Product group is required");
   if (!file) throw new Error("No image file selected");
-  await purgeWarehouseAssemblyImages(id);
+  const folderPath = warehouseProductGroupImageFolder(id);
   const fallbackExt = "jpg";
   const rawExt = (file.name || "").split(".").pop();
   const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, "").toLowerCase() || fallbackExt;
-  const filePath = `${warehouseAssemblyImageFolder(id)}/main-${Date.now()}.${ext}`;
-  const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+  const filePath = `${folderPath}/main-${Date.now()}.${ext}`;
+  const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
   const { error: uploadError } = await bucket.upload(filePath, file, { upsert: true });
   if (uploadError) throw new Error(uploadError.message || "Image upload failed");
   const { data: publicUrlData } = bucket.getPublicUrl(filePath);
   const publicUrl = publicUrlData?.publicUrl;
   if (!publicUrl) throw new Error("Failed to get public URL for image.");
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({
+  const { error: updErr } = await db.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
     image_url: publicUrl,
     updated_at: now2
   }).eq("id", id);
+  if (updErr) throw new Error(updErr.message || "Failed to save parent photo");
+  const { data: peers } = await db.from(ASSEMBLIES7).select("id, metadata");
+  await Promise.all((peers || []).filter((row) => {
+    const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    return String(meta.product_group_id || "") === id;
+  }).map((row) => db.from(ASSEMBLIES7).update({
+    metadata: mergeProductGroupMetadata(row.metadata, {
+      productGroupId: id,
+      parentImageUrl: publicUrl
+    }),
+    updated_at: now2
+  }).eq("id", row.id)));
+  invalidateWarehouseCatalogCache();
+  return publicUrl;
+}
+async function uploadWarehouseAssemblyImage(assemblyId, file) {
+  const id = String(assemblyId || "").trim();
+  if (!id) throw new Error("Product id is required");
+  if (!file) throw new Error("No image file selected");
+  const fallbackExt = "jpg";
+  const rawExt = (file.name || "").split(".").pop();
+  const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, "").toLowerCase() || fallbackExt;
+  const filePath = `${warehouseAssemblyImageFolder(id)}/main-${Date.now()}.${ext}`;
+  const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
+  const { error: uploadError } = await bucket.upload(filePath, file, { upsert: true });
+  if (uploadError) throw new Error(uploadError.message || "Image upload failed");
+  const { data: publicUrlData } = bucket.getPublicUrl(filePath);
+  const publicUrl = publicUrlData?.publicUrl;
+  if (!publicUrl) throw new Error("Failed to get public URL for image.");
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === "object" ? existingMetaRow.metadata : {};
+  const store = existingMeta.storeroom && typeof existingMeta.storeroom === "object" ? { ...existingMeta.storeroom } : {};
+  if (store.is_storeroom_material === true) {
+    store.image_url = publicUrl;
+  }
+  const { error: updErr } = await db.from(ASSEMBLIES7).update({
+    image_url: publicUrl,
+    ...store.is_storeroom_material === true ? { metadata: { ...existingMeta, storeroom: store } } : {},
+    updated_at: now2
+  }).eq("id", id);
   if (updErr) throw new Error(updErr.message || "Failed to save image on product");
+  await purgeWarehouseAssemblyImages(id, filePath);
   try {
     const { syncWarehouseSkuFamilyFloor1CatalogImage: syncWarehouseSkuFamilyFloor1CatalogImage2 } = await Promise.resolve().then(() => (init_warehouseFloor1CatalogImage(), warehouseFloor1CatalogImage_exports));
-    await syncWarehouseSkuFamilyFloor1CatalogImage2(dataClient_default, id, publicUrl);
+    await syncWarehouseSkuFamilyFloor1CatalogImage2(db, id, publicUrl);
   } catch (syncErr) {
     console.warn("[uploadWarehouseAssemblyImage] SKU family image sync failed:", syncErr?.message || syncErr);
   }
@@ -12165,7 +15026,7 @@ async function removeWarehouseAssemblyImage(assemblyId) {
   const id = String(assemblyId || "").trim();
   if (!id) throw new Error("Product id is required");
   await purgeWarehouseAssemblyImages(id);
-  const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({
+  const { error: updErr } = await db.from(ASSEMBLIES7).update({
     image_url: null,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", id);
@@ -12178,7 +15039,7 @@ function warehouseFloor2WipImageFolder(assemblyId) {
 async function purgeWarehouseFloor2WipImages(assemblyId) {
   const folderPath = warehouseFloor2WipImageFolder(assemblyId);
   try {
-    const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+    const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
     const { data: entries, error } = await bucket.list(folderPath, { limit: 100 });
     if (error || !Array.isArray(entries) || !entries.length) return;
     const targets = entries.map((entry) => `${folderPath}/${entry.name}`);
@@ -12191,14 +15052,14 @@ async function uploadWarehouseFloor2WipImage(assemblyId, file) {
   const id = String(assemblyId || "").trim();
   if (!id) throw new Error("Product id is required");
   if (!file) throw new Error("No image file selected");
-  const { data: existing, error: loadErr } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const { data: existing, error: loadErr } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
   if (loadErr) throw new Error(loadErr.message || "Failed to load product");
   await purgeWarehouseFloor2WipImages(id);
   const fallbackExt = "jpg";
   const rawExt = (file.name || "").split(".").pop();
   const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, "").toLowerCase() || fallbackExt;
   const filePath = `${warehouseFloor2WipImageFolder(id)}/main-${Date.now()}.${ext}`;
-  const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+  const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
   const { error: uploadError } = await bucket.upload(filePath, file, { upsert: true });
   if (uploadError) throw new Error(uploadError.message || "Image upload failed");
   const { data: publicUrlData } = bucket.getPublicUrl(filePath);
@@ -12206,30 +15067,30 @@ async function uploadWarehouseFloor2WipImage(assemblyId, file) {
   if (!publicUrl) throw new Error("Failed to get public URL for image.");
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const metadata = mergeWarehouseFloor2WipImageMetadata(existing?.metadata, publicUrl);
-  const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({
+  const { error: updErr } = await db.from(ASSEMBLIES7).update({
     metadata,
     updated_at: now2
   }).eq("id", id);
   if (updErr) throw new Error(updErr.message || "Failed to save Floor 2 WIP image");
   const { syncWarehouseSkuFamilyFloor2WipImage: syncWarehouseSkuFamilyFloor2WipImage2 } = await Promise.resolve().then(() => (init_warehouseSkuFamilyIdentity(), warehouseSkuFamilyIdentity_exports));
-  await syncWarehouseSkuFamilyFloor2WipImage2(dataClient_default, id, publicUrl);
+  await syncWarehouseSkuFamilyFloor2WipImage2(db, id, publicUrl);
   invalidateWarehouseCatalogCache();
   return publicUrl;
 }
 async function removeWarehouseFloor2WipImage(assemblyId) {
   const id = String(assemblyId || "").trim();
   if (!id) throw new Error("Product id is required");
-  const { data: existing, error: loadErr } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const { data: existing, error: loadErr } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
   if (loadErr) throw new Error(loadErr.message || "Failed to load product");
   await purgeWarehouseFloor2WipImages(id);
   const metadata = mergeWarehouseFloor2WipImageMetadata(existing?.metadata, "");
-  const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({
+  const { error: updErr } = await db.from(ASSEMBLIES7).update({
     metadata,
     updated_at: (/* @__PURE__ */ new Date()).toISOString()
   }).eq("id", id);
   if (updErr) throw new Error(updErr.message || "Failed to remove Floor 2 WIP image");
   const { syncWarehouseSkuFamilyFloor2WipImage: syncWarehouseSkuFamilyFloor2WipImage2 } = await Promise.resolve().then(() => (init_warehouseSkuFamilyIdentity(), warehouseSkuFamilyIdentity_exports));
-  await syncWarehouseSkuFamilyFloor2WipImage2(dataClient_default, id, "");
+  await syncWarehouseSkuFamilyFloor2WipImage2(db, id, "");
   invalidateWarehouseCatalogCache();
 }
 async function applyFloor2WipFamilyImageToAssemblies(assemblyIds, publicUrl) {
@@ -12237,10 +15098,10 @@ async function applyFloor2WipFamilyImageToAssemblies(assemblyIds, publicUrl) {
   if (!ids.length) throw new Error("assembly_ids required");
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   for (const id of ids) {
-    const { data: existing, error: loadErr } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+    const { data: existing, error: loadErr } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
     if (loadErr) throw new Error(loadErr.message || "Failed to load product");
     const metadata = mergeWarehouseFloor2WipFamilyImageMetadata(existing?.metadata, publicUrl);
-    const { error: updErr } = await dataClient_default.from(ASSEMBLIES7).update({ metadata, updated_at: now2 }).eq("id", id);
+    const { error: updErr } = await db.from(ASSEMBLIES7).update({ metadata, updated_at: now2 }).eq("id", id);
     if (updErr) throw new Error(updErr.message || "Failed to save family WIP image");
   }
 }
@@ -12254,7 +15115,7 @@ async function uploadWarehouseFloor2WipFamilyImage(assemblyIds, file) {
   const rawExt = (file.name || "").split(".").pop();
   const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, "").toLowerCase() || fallbackExt;
   const filePath = `${warehouseFloor2WipImageFolder(primaryId)}/family-${Date.now()}.${ext}`;
-  const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+  const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
   const { error: uploadError } = await bucket.upload(filePath, file, { upsert: true });
   if (uploadError) throw new Error(uploadError.message || "Image upload failed");
   const { data: publicUrlData } = bucket.getPublicUrl(filePath);
@@ -12273,7 +15134,7 @@ async function removeWarehouseFloor2WipFamilyImage(assemblyIds) {
 async function purgeWarehouseFloor2WipFamilyImages(assemblyId) {
   const folderPath = warehouseFloor2WipImageFolder(assemblyId);
   try {
-    const bucket = dataClient_default.storage.from(WAREHOUSE_IMAGE_BUCKET);
+    const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
     const { data: entries, error } = await bucket.list(folderPath, { limit: 100 });
     if (error || !Array.isArray(entries) || !entries.length) return;
     const targets = entries.filter((entry) => String(entry.name || "").startsWith("family-")).map((entry) => `${folderPath}/${entry.name}`);
@@ -12289,7 +15150,13 @@ async function patchWarehouseAssemblyFields(assemblyId, fields) {
   if (Object.prototype.hasOwnProperty.call(fields || {}, "family_sku")) {
     const familySku = normalizeWarehouseProductSku(fields.family_sku);
     if (!familySku) throw new Error("SKU is required");
-    await assertUniqueWarehouseSku2(familySku, { excludeAssemblyId: id });
+    const { data: current } = await db.from(ASSEMBLIES7).select("dim_length, dim_width, dim_height").eq("id", id).maybeSingle();
+    await assertUniqueWarehouseSku2(familySku, {
+      excludeAssemblyId: id,
+      dim_length: current?.dim_length,
+      dim_width: current?.dim_width,
+      dim_height: current?.dim_height
+    });
     patch.family_sku = familySku;
   }
   if (Object.prototype.hasOwnProperty.call(fields || {}, "name")) {
@@ -12302,13 +15169,21 @@ async function patchWarehouseAssemblyFields(assemblyId, fields) {
     patch.category_id = cid == null || cid === "" ? null : String(cid);
   }
   if (Object.prototype.hasOwnProperty.call(fields || {}, "accessory_subcategory_ids")) {
-    const { data: existingMeta, error: metaErr } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+    const { data: existingMeta, error: metaErr } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
     if (metaErr) throw new Error(metaErr.message || "Failed to load product metadata");
     const ids = [...new Set((fields.accessory_subcategory_ids || []).map((v) => String(v || "").trim()).filter(Boolean))];
     patch.metadata = {
       ...existingMeta?.metadata && typeof existingMeta.metadata === "object" ? existingMeta.metadata : {},
       accessory_subcategory_ids: ids
     };
+  }
+  if (countryOfOriginFromPayload(fields).present) {
+    const { data: existingMeta, error: metaErr } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+    if (metaErr) throw new Error(metaErr.message || "Failed to load product metadata");
+    patch.metadata = applyCountryOfOriginToMetadata({
+      ...existingMeta?.metadata && typeof existingMeta.metadata === "object" ? existingMeta.metadata : {},
+      ...patch.metadata && typeof patch.metadata === "object" ? patch.metadata : {}
+    }, fields);
   }
   Object.entries(fields || {}).forEach(([key, raw]) => {
     if (!INLINE_ASSEMBLY_NUMERIC_FIELDS.has(key)) return;
@@ -12322,20 +15197,31 @@ async function patchWarehouseAssemblyFields(assemblyId, fields) {
     }
     patch[key] = n;
   });
+  if (INLINE_ASSEMBLY_NUMERIC_FIELDS.has("dim_length") && ["dim_length", "dim_width", "dim_height"].some((k) => Object.prototype.hasOwnProperty.call(patch, k))) {
+    const { data: current } = await db.from(ASSEMBLIES7).select("family_sku, dim_length, dim_width, dim_height, metadata").eq("id", id).maybeSingle();
+    const meta = current?.metadata && typeof current.metadata === "object" ? current.metadata : {};
+    await assertUniqueWarehouseSku2(current?.family_sku || patch.family_sku, {
+      excludeAssemblyId: id,
+      farmCatalog: meta.farm_catalog === true || meta.farm_warehouse_product === true,
+      dim_length: patch.dim_length !== void 0 ? patch.dim_length : current?.dim_length,
+      dim_width: patch.dim_width !== void 0 ? patch.dim_width : current?.dim_width,
+      dim_height: patch.dim_height !== void 0 ? patch.dim_height : current?.dim_height
+    });
+  }
   if (Object.keys(patch).length <= 1) return { id };
-  const { error } = await dataClient_default.from(ASSEMBLIES7).update(patch).eq("id", id);
+  const { error } = await db.from(ASSEMBLIES7).update(patch).eq("id", id);
   if (error) throw new Error(error.message || "Failed to update product");
   const { syncWarehouseSkuFamilyIdentityRows: syncWarehouseSkuFamilyIdentityRows2 } = await Promise.resolve().then(() => (init_warehouseSkuFamilyIdentity(), warehouseSkuFamilyIdentity_exports));
-  await syncWarehouseSkuFamilyIdentityRows2(dataClient_default, id, patch);
+  await syncWarehouseSkuFamilyIdentityRows2(db, id, patch);
   invalidateWarehouseCatalogCache();
   return { id, ...patch };
 }
 async function saveWarehouseAccessorySubcategory(rawName) {
   const name = titleCaseWords(String(rawName || "").trim());
   if (!name) throw new Error("Subcategory name is required.");
-  const { data: existing, error: loadErr } = await dataClient_default.from(ASSEMBLIES7).select("id, name, metadata").contains("metadata", { catalog_role: WAREHOUSE_CATALOG_ROLE.ACCESSORY_SUBCATEGORY });
+  const { data: existing, error: loadErr } = await db.from(ASSEMBLIES7).select("id, name, metadata").contains("metadata", { catalog_role: WAREHOUSE_CATALOG_ROLE.ACCESSORY_SUBCATEGORY });
   if (loadErr) {
-    const { data: all, error: allErr } = await dataClient_default.from(ASSEMBLIES7).select("id, name, metadata");
+    const { data: all, error: allErr } = await db.from(ASSEMBLIES7).select("id, name, metadata");
     if (allErr) throw new Error(allErr.message || "Failed to load accessory subcategories");
     const match = (all || []).find((row) => {
       const role = String(row?.metadata?.catalog_role || "").toLowerCase();
@@ -12350,7 +15236,7 @@ async function saveWarehouseAccessorySubcategory(rawName) {
   }
   const sku = await generateUniqueWarehouseSku();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data, error } = await dataClient_default.from(ASSEMBLIES7).insert({
+  const { data, error } = await db.from(ASSEMBLIES7).insert({
     name,
     family_sku: sku,
     item_kind: WAREHOUSE_ITEM_KIND2.PRODUCT,
@@ -12380,7 +15266,7 @@ async function saveWarehouseAccessory({
   const sku = await generateUniqueWarehouseSku();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const quantity = Math.max(0, Math.floor(Number(qty) || 0));
-  const { data, error } = await dataClient_default.from(ASSEMBLIES7).insert({
+  const { data, error } = await db.from(ASSEMBLIES7).insert({
     name: title,
     family_sku: sku,
     item_kind: WAREHOUSE_ITEM_KIND2.PRODUCT,
@@ -12397,7 +15283,7 @@ async function saveWarehouseAccessory({
   }).select("*").single();
   if (error) throw new Error(error.message || "Failed to create accessory");
   const assemblyId = data.id;
-  const { data: locRows } = await dataClient_default.from("locations").select("id, name");
+  const { data: locRows } = await db.from("locations").select("id, name");
   const floorKey = String(floor || "1");
   let locationId = WAREHOUSE_FACTORY_LOCATION_ID;
   if (floorKey === "2") {
@@ -12410,18 +15296,20 @@ async function saveWarehouseAccessory({
   if (imageFile) {
     imageUrl = await uploadWarehouseAssemblyImage(assemblyId, imageFile);
     if (floorKey === "2") {
-      const { data: existing } = await dataClient_default.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
+      const { data: existing } = await db.from(ASSEMBLIES7).select("metadata").eq("id", assemblyId).maybeSingle();
       const metadata = mergeWarehouseFloor2WipImageMetadata(existing?.metadata, imageUrl);
-      await dataClient_default.from(ASSEMBLIES7).update({ metadata, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", assemblyId);
+      await db.from(ASSEMBLIES7).update({ metadata, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", assemblyId);
     }
   }
   invalidateWarehouseCatalogCache();
   return { ...data, image_url: imageUrl || data.image_url };
 }
-var WAREHOUSE_CATALOG_CACHE_KEY, ASSEMBLIES7, PACKETS4, INVENTORY5, ASSEMBLY_LOCATIONS2, COLORS2, ASSEMBLY_COLORS2, ASSEMBLY_INVENTORY5, ASSEMBLY_PACKETS4, SET_ITEMS5, WAREHOUSE_ITEM_KIND2, farmDuplicateInFlight, catalogDuplicateInFlight, WAREHOUSE_IMAGE_BUCKET, INLINE_ASSEMBLY_NUMERIC_FIELDS;
+var db, WAREHOUSE_CATALOG_CACHE_KEY, ASSEMBLIES7, PACKETS4, INVENTORY5, ASSEMBLY_LOCATIONS2, COLORS2, ASSEMBLY_COLORS2, ASSEMBLY_INVENTORY5, ASSEMBLY_PACKETS4, SET_ITEMS5, WAREHOUSE_ITEM_KIND2, farmDuplicateInFlight, catalogDuplicateInFlight, WAREHOUSE_IMAGE_BUCKET, INLINE_ASSEMBLY_NUMERIC_FIELDS;
 var init_warehouseCatalog = __esm({
   "src/services/warehouseCatalog.js"() {
     init_dataClient();
+    init_firestoreAdapter();
+    init_warehouseCatalogPersistence();
     init_warehouseAssemblyMath();
     init_warehouseShowroomLocations();
     init_warehouseCatalogHierarchy();
@@ -12432,6 +15320,8 @@ var init_warehouseCatalog = __esm({
     init_warehouseAssemblyProductQuantity();
     init_warehouseAssemblyMath();
     init_warehouseRandomSku();
+    init_warehouseSkuReservation();
+    init_warehouseProductGroups();
     init_productionItemName();
     init_warehouseFloor2WipImage();
     init_staleCache();
@@ -12445,6 +15335,10 @@ var init_warehouseCatalog = __esm({
     init_farmWarehouseCatalogView();
     init_farmBoardCatalogNumber();
     init_warehouseSkuFamilyIdentity();
+    init_warehouseSkuDimensionVariants();
+    init_docIds();
+    init_countryOfOrigin();
+    db = dataClient_default;
     WAREHOUSE_CATALOG_CACHE_KEY = "warehouse:catalog:v3";
     ASSEMBLIES7 = "warehouse_assemblies";
     PACKETS4 = "warehouse_packets";
@@ -12491,11 +15385,11 @@ function sumInventoryQuantity(rows = [], productId, locationId) {
   const deduped = dedupeInventoryRows(filtered);
   return deduped.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
 }
-async function upsertInventoryQuantity({ productId, locationId, quantity, updatedAt }, db) {
+async function upsertInventoryQuantity({ productId, locationId, quantity, updatedAt }, db2) {
   if (!productId || !locationId) {
     throw new Error("productId and locationId are required.");
   }
-  if (!db) {
+  if (!db2) {
     throw new Error("Data client required for inventory write.");
   }
   const nowIso2 = updatedAt || (/* @__PURE__ */ new Date()).toISOString();
@@ -12506,14 +15400,14 @@ async function upsertInventoryQuantity({ productId, locationId, quantity, update
     quantity: targetQty,
     updated_at: nowIso2
   };
-  const { error: upsertErr } = await db.from("inventory").upsert([payload], { onConflict: "product_id,location" });
+  const { error: upsertErr } = await db2.from("inventory").upsert([payload], { onConflict: "product_id,location" });
   if (upsertErr) throw upsertErr;
   const canonicalId = docIdFromOnConflict(payload, "product_id,location");
-  const { data: rows, error: lookupErr } = await db.from("inventory").select("id").eq("product_id", productId).eq("location", locationId);
+  const { data: rows, error: lookupErr } = await db2.from("inventory").select("id").eq("product_id", productId).eq("location", locationId);
   if (lookupErr) throw lookupErr;
   for (const row of rows || []) {
     if (row?.id == null || String(row.id) === String(canonicalId)) continue;
-    const { error: delErr } = await db.from("inventory").delete().eq("id", row.id);
+    const { error: delErr } = await db2.from("inventory").delete().eq("id", row.id);
     if (delErr) console.warn("[inventory] legacy duplicate cleanup failed", delErr);
   }
   return { ok: true, quantity: targetQty, id: canonicalId };
@@ -12932,10 +15826,10 @@ async function transferWarehouseAssemblyToCatalogProduct({
   };
 }
 function matchCatalogProductsByAssemblySku(assembly, catalogProducts) {
-  const key = normalizeWarehouseSkuKey(assembly?.family_sku);
+  const key = normalizeWarehouseSkuKey2(assembly?.family_sku);
   if (!key) return [];
   return (catalogProducts || []).filter(
-    (p) => normalizeWarehouseSkuKey(p.sku) === key
+    (p) => normalizeWarehouseSkuKey2(p.sku) === key
   );
 }
 async function transferWarehousePacketLines({
@@ -13209,16 +16103,16 @@ function isLoginAccessAdmin(email) {
   return normalizeEmail(email) === PRODUCTION_LOGIN_ACCESS_ADMIN_EMAIL;
 }
 async function getLoginAccessRecord(uid, emailFallback = "") {
-  const db = getFirestore();
-  if (!db) return null;
+  const db2 = getFirestore();
+  if (!db2) return null;
   try {
     if (uid) {
-      const snap = await db.collection(COLLECTION).doc(String(uid)).get();
+      const snap = await db2.collection(COLLECTION).doc(String(uid)).get();
       if (snap.exists) return { id: snap.id, ...snap.data() };
     }
     const normEmail = normalizeEmail(emailFallback);
     if (normEmail) {
-      const qSnap = await db.collection(COLLECTION).where("email", "==", normEmail).limit(1).get();
+      const qSnap = await db2.collection(COLLECTION).where("email", "==", normEmail).limit(1).get();
       if (!qSnap.empty) {
         const docSnap = qSnap.docs[0];
         return { id: docSnap.id, ...docSnap.data() };
@@ -13230,11 +16124,11 @@ async function getLoginAccessRecord(uid, emailFallback = "") {
   return null;
 }
 async function isLoginEmailBlocked(email) {
-  const db = getFirestore();
+  const db2 = getFirestore();
   const norm = normalizeEmail(email);
-  if (!db || !norm) return false;
+  if (!db2 || !norm) return false;
   try {
-    const snap = await db.collection(BLOCKED_EMAIL_COLLECTION).doc(norm).get();
+    const snap = await db2.collection(BLOCKED_EMAIL_COLLECTION).doc(norm).get();
     return snap.exists;
   } catch (err) {
     console.warn("[loginAccess] isLoginEmailBlocked failed:", err?.message || err);
@@ -13242,9 +16136,9 @@ async function isLoginEmailBlocked(email) {
   }
 }
 async function listLoginAccessRecords() {
-  const db = getFirestore();
-  if (!db) return [];
-  const snap = await db.collection(COLLECTION).get();
+  const db2 = getFirestore();
+  if (!db2) return [];
+  const snap = await db2.collection(COLLECTION).get();
   return snap.docs.map((docSnap) => ({
     id: docSnap.id,
     ...docSnap.data()
@@ -13255,9 +16149,9 @@ async function setLoginAccessEnabled({
   loginEnabled,
   actorEmail
 }) {
-  const db = getFirestore();
-  if (!db || !uid) throw new Error("User id is required.");
-  const ref2 = db.collection(COLLECTION).doc(String(uid));
+  const db2 = getFirestore();
+  if (!db2 || !uid) throw new Error("User id is required.");
+  const ref2 = db2.collection(COLLECTION).doc(String(uid));
   const existing = await ref2.get();
   if (!existing.exists) {
     throw new Error("User has not signed in yet. They must log in once before access can be managed.");
@@ -13292,14 +16186,14 @@ async function assertLoginAllowed(authUser) {
     error.status = 401;
     throw error;
   }
-  const db = getFirestore();
-  if (!db) return { uid, email, login_enabled: true };
+  const db2 = getFirestore();
+  if (!db2) return { uid, email, login_enabled: true };
   const displayName = authUser?.user_metadata?.full_name || authUser?.user_metadata?.name || authUser?.full_name || authUser?.displayName || null;
   try {
     if (await isLoginEmailBlocked(email)) {
       throw disabledError();
     }
-    const ref2 = db.collection(COLLECTION).doc(uid);
+    const ref2 = db2.collection(COLLECTION).doc(uid);
     const snap = await ref2.get();
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     if (!snap.exists) {
@@ -13375,11 +16269,11 @@ async function provisionGoogleLoginUser({
       emailVerified: true
     });
   }
-  const db = getFirestore();
+  const db2 = getFirestore();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const uid = userRecord.uid;
-  if (db) {
-    const ref2 = db.collection(COLLECTION).doc(uid);
+  if (db2) {
+    const ref2 = db2.collection(COLLECTION).doc(uid);
     const existing = await ref2.get();
     const base = existing.exists ? existing.data() || {} : {};
     await ref2.set({
@@ -13428,11 +16322,11 @@ async function createLoginAccessUser({
     displayName: String(displayName || "").trim() || void 0,
     emailVerified: false
   });
-  const db = getFirestore();
+  const db2 = getFirestore();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const uid = userRecord.uid;
-  if (db) {
-    await db.collection(COLLECTION).doc(uid).set({
+  if (db2) {
+    await db2.collection(COLLECTION).doc(uid).set({
       uid,
       email: normalizedEmail,
       display_name: String(displayName || "").trim() || null,
@@ -13443,7 +16337,7 @@ async function createLoginAccessUser({
       created_by: normalizeEmail(actorEmail) || null,
       mobile_access: defaultMobileAccessGrant2()
     });
-    const snap = await db.collection(COLLECTION).doc(uid).get();
+    const snap = await db2.collection(COLLECTION).doc(uid).get();
     return { id: snap.id, ...snap.data() };
   }
   return {
@@ -13461,9 +16355,9 @@ async function patchProductionAppAccess({
   mobileDisplayName,
   actorEmail
 }) {
-  const db = getFirestore();
-  if (!db || !uid) throw new Error("User id is required.");
-  const ref2 = db.collection(COLLECTION).doc(String(uid));
+  const db2 = getFirestore();
+  if (!db2 || !uid) throw new Error("User id is required.");
+  const ref2 = db2.collection(COLLECTION).doc(String(uid));
   const existing = await ref2.get();
   if (!existing.exists) {
     throw new Error("User has not signed in yet.");
@@ -13492,9 +16386,9 @@ async function setLoginAccessDisplayName({
   displayName,
   actorEmail
 }) {
-  const db = getFirestore();
-  if (!db || !uid) throw new Error("User id is required.");
-  const ref2 = db.collection(COLLECTION).doc(String(uid));
+  const db2 = getFirestore();
+  if (!db2 || !uid) throw new Error("User id is required.");
+  const ref2 = db2.collection(COLLECTION).doc(String(uid));
   const existing = await ref2.get();
   if (!existing.exists) {
     throw new Error("User has not signed in yet.");
@@ -13511,9 +16405,9 @@ async function setLoginAccessDisplayName({
   return { id: updated.id, ...updated.data() };
 }
 async function deleteLoginAccess({ uid, actorEmail }) {
-  const db = getFirestore();
-  if (!db || !uid) throw new Error("User id is required.");
-  const ref2 = db.collection(COLLECTION).doc(String(uid));
+  const db2 = getFirestore();
+  if (!db2 || !uid) throw new Error("User id is required.");
+  const ref2 = db2.collection(COLLECTION).doc(String(uid));
   const existing = await ref2.get();
   if (!existing.exists) {
     throw new Error("User has not signed in yet.");
@@ -13526,7 +16420,7 @@ async function deleteLoginAccess({ uid, actorEmail }) {
   }
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const actor = normalizeEmail(actorEmail) || null;
-  await db.collection(BLOCKED_EMAIL_COLLECTION).doc(email).set({
+  await db2.collection(BLOCKED_EMAIL_COLLECTION).doc(email).set({
     email,
     uid: String(uid),
     blocked_at: now2,
@@ -13551,9 +16445,9 @@ async function updateMobileAccessGrant({
   portalDisplayName,
   actorEmail
 }) {
-  const db = getFirestore();
-  if (!db || !uid) throw new Error("User id is required.");
-  const ref2 = db.collection(COLLECTION).doc(String(uid));
+  const db2 = getFirestore();
+  if (!db2 || !uid) throw new Error("User id is required.");
+  const ref2 = db2.collection(COLLECTION).doc(String(uid));
   const existing = await ref2.get();
   if (!existing.exists) {
     throw new Error("User has not signed in yet.");
@@ -15726,6 +18620,7 @@ function getDataClient() {
     error.status = 500;
     throw error;
   }
+  ensureStoreroomInventoryAdmin();
   return client2;
 }
 function isUsingFirebaseData() {
@@ -15734,6 +18629,7 @@ function isUsingFirebaseData() {
 var init_getDataClient = __esm({
   "server/lib/getDataClient.js"() {
     init_firestoreServerClient();
+    init_ensureStoreroomInventoryAdmin();
   }
 });
 
@@ -16168,13 +19064,13 @@ function daysBetween(startIso, endDate = /* @__PURE__ */ new Date()) {
   const ms = end.getTime() - start.getTime();
   return Math.max(0, Math.floor(ms / (24 * 60 * 60 * 1e3)));
 }
-async function computeLaybyOutstanding(db, laybyId) {
-  const { data: linkedSales, error: salesErr } = await db.from("sales").select("id, total_amount, discount, currency").eq("layby_id", laybyId);
+async function computeLaybyOutstanding(db2, laybyId) {
+  const { data: linkedSales, error: salesErr } = await db2.from("sales").select("id, total_amount, discount, currency").eq("layby_id", laybyId);
   if (salesErr) throw salesErr;
   const sales = linkedSales || [];
   const saleIds = sales.map((sale) => sale.id).filter(Boolean);
   if (!saleIds.length) return { outstanding: 0, currency: "K" };
-  const { data: payRows, error: payErr } = await db.from("sales_payments").select("sale_id, amount, payment_type").in("sale_id", saleIds);
+  const { data: payRows, error: payErr } = await db2.from("sales_payments").select("sale_id, amount, payment_type").in("sale_id", saleIds);
   if (payErr) throw payErr;
   const paidBySale = (payRows || []).reduce((acc, row) => {
     if (String(row.payment_type || "").toLowerCase() === "credit") return acc;
@@ -16206,8 +19102,8 @@ function isReminderDue(lastReminderAtIso, now2 = /* @__PURE__ */ new Date()) {
   if (Number.isNaN(last.getTime())) return true;
   return now2.getTime() - last.getTime() >= REMINDER_INTERVAL_MS;
 }
-async function fetchLaybysNeedingOverdueReminder(db, { now: now2 = /* @__PURE__ */ new Date() } = {}) {
-  const { data: laybys, error } = await db.from("laybys").select("id, customer_id, status, created_at, balance_due_days, balance_due_deadline, last_overdue_reminder_at").eq("status", "active");
+async function fetchLaybysNeedingOverdueReminder(db2, { now: now2 = /* @__PURE__ */ new Date() } = {}) {
+  const { data: laybys, error } = await db2.from("laybys").select("id, customer_id, status, created_at, balance_due_days, balance_due_deadline, last_overdue_reminder_at").eq("status", "active");
   if (error) throw error;
   const candidates = (laybys || []).filter((row) => {
     if (!row?.id || isFahmeCustomer(row.customer_id)) return false;
@@ -16219,13 +19115,13 @@ async function fetchLaybysNeedingOverdueReminder(db, { now: now2 = /* @__PURE__ 
   });
   if (!candidates.length) return [];
   const customerIds = Array.from(new Set(candidates.map((row) => String(row.customer_id)).filter(Boolean)));
-  const { data: customers, error: custErr } = await db.from("customers").select("id, name, phone").in("id", customerIds);
+  const { data: customers, error: custErr } = await db2.from("customers").select("id, name, phone").in("id", customerIds);
   if (custErr) throw custErr;
   const customerById = new Map((customers || []).map((row) => [String(row.id), row]));
   const rows = [];
   for (const layby of candidates) {
     if (!isReminderDue(layby.last_overdue_reminder_at, now2)) continue;
-    const { outstanding, currency } = await computeLaybyOutstanding(db, layby.id);
+    const { outstanding, currency } = await computeLaybyOutstanding(db2, layby.id);
     if (outstanding <= 0) continue;
     const customer = customerById.get(String(layby.customer_id)) || {};
     const deadlineIso = layby.balance_due_deadline || computeBalanceDueDeadline(layby.created_at, layby.balance_due_days);
@@ -16420,12 +19316,12 @@ var init_saleFinancials = __esm({
 });
 
 // src/utils/financials.js
-async function fetchSalesBundle(db, saleIds) {
+async function fetchSalesBundle(db2, saleIds) {
   const ids = Array.from(new Set((saleIds || []).filter((v) => v !== void 0 && v !== null)));
   if (!ids.length) {
     return { sales: [], items: [], payments: [] };
   }
-  const from = (table) => db && typeof db.from === "function" ? db.from(table) : fromPublic(table);
+  const from = (table) => db2 && typeof db2.from === "function" ? db2.from(table) : fromPublic(table);
   const [salesRes, itemsRes, paymentsRes] = await Promise.all([
     from("sales").select("id, customer_id, sale_date, created_at, currency, total_amount, discount, layby_id, status").in("id", ids),
     from("sales_items").select("sale_id, product_id, display_name, quantity, unit_price, currency, color").in("sale_id", ids),
@@ -16440,11 +19336,11 @@ async function fetchSalesBundle(db, saleIds) {
     payments: paymentsRes.data || []
   };
 }
-async function fetchCanonicalFinancials(db, saleIds) {
+async function fetchCanonicalFinancials(db2, saleIds) {
   const ids = Array.from(new Set((saleIds || []).filter((v) => v !== void 0 && v !== null)));
   if (!ids.length) return /* @__PURE__ */ new Map();
   try {
-    const { sales, items, payments } = await fetchSalesBundle(db, ids);
+    const { sales, items, payments } = await fetchSalesBundle(db2, ids);
     return buildFinancialsMap(sales, items, payments);
   } catch {
     return /* @__PURE__ */ new Map();
@@ -17745,8 +20641,8 @@ __export(monthlyBalanceDues_exports, {
   isScheduledMonthlyRunDay: () => isScheduledMonthlyRunDay,
   rollupOpenLaybyOutstanding: () => rollupOpenLaybyOutstanding
 });
-async function fetchCustomersWithBalanceDue(db) {
-  const laybyRows = await fetchLaybyCustomerRows(db);
+async function fetchCustomersWithBalanceDue(db2) {
+  const laybyRows = await fetchLaybyCustomerRows(db2);
   return laybyRowsToBalanceDueRows(laybyRows);
 }
 async function enrichBalanceDueRowsWithStoredPdfs(rows = []) {
@@ -18188,20 +21084,20 @@ function computeLaybyAdditionBalances(sales, payments, focusSaleId) {
     balanceDue: previousDueBalance + newSaleDue
   };
 }
-async function computeBasyouniCashBookBalanceDue(db, customerId, customerRow = {}) {
+async function computeBasyouniCashBookBalanceDue(db2, customerId, customerRow = {}) {
   const startingDueBalance = getStartingDueBalance(customerRow);
   const cid = String(customerId || "").trim();
   if (!cid) {
     return { balanceDue: startingDueBalance, startingDueBalance };
   }
-  const { data: salesRows } = await db.from("sales").select(LAYBY_SALE_SELECT).eq("customer_id", customerId);
+  const { data: salesRows } = await db2.from("sales").select(LAYBY_SALE_SELECT).eq("customer_id", customerId);
   const sales = (salesRows || []).filter((sale) => String(sale?.status || "").toLowerCase() === "layby");
   const saleIds = sales.map((sale) => sale.id).filter((value) => value != null);
   const paymentSelect = "sale_id, amount, discount_amount, payment_type, payment_date, reference, notes";
   const [{ data: payRows }, { data: laybyPayRows }, { data: customerLaybyPay }] = await Promise.all([
-    saleIds.length ? db.from("sales_payments").select(paymentSelect).in("sale_id", saleIds).order("payment_date", { ascending: true }) : Promise.resolve({ data: [] }),
-    saleIds.length ? db.from("layby_payments").select(paymentSelect).in("sale_id", saleIds).order("payment_date", { ascending: true }) : Promise.resolve({ data: [] }),
-    db.from("layby_payments").select(paymentSelect).eq("customer_id", customerId).order("payment_date", { ascending: true })
+    saleIds.length ? db2.from("sales_payments").select(paymentSelect).in("sale_id", saleIds).order("payment_date", { ascending: true }) : Promise.resolve({ data: [] }),
+    saleIds.length ? db2.from("layby_payments").select(paymentSelect).in("sale_id", saleIds).order("payment_date", { ascending: true }) : Promise.resolve({ data: [] }),
+    db2.from("layby_payments").select(paymentSelect).eq("customer_id", customerId).order("payment_date", { ascending: true })
   ]);
   const payments = dedupeLaybyPaymentRows2([...payRows || [], ...laybyPayRows || [], ...customerLaybyPay || []]);
   let salesOutstanding = 0;
@@ -18225,28 +21121,28 @@ function mergeSaleRows(existing, extra) {
   });
   return rows;
 }
-async function fetchSaleRowById(db, saleId) {
+async function fetchSaleRowById(db2, saleId) {
   const id = saleId != null ? String(saleId).trim() : "";
   if (!id) return null;
-  const { data } = await db.from("sales").select(LAYBY_SALE_SELECT).eq("id", saleId).maybeSingle();
+  const { data } = await db2.from("sales").select(LAYBY_SALE_SELECT).eq("id", saleId).maybeSingle();
   return data || null;
 }
-async function loadLaybySalesForNotify(db, layby, focusSaleId) {
+async function loadLaybySalesForNotify(db2, layby, focusSaleId) {
   let sales = [];
   const laybyId = layby?.id;
   if (laybyId != null) {
-    const { data: byLayby } = await db.from("sales").select(LAYBY_SALE_SELECT).eq("layby_id", laybyId);
+    const { data: byLayby } = await db2.from("sales").select(LAYBY_SALE_SELECT).eq("layby_id", laybyId);
     sales = mergeSaleRows(sales, byLayby);
     const laybyIdNum = typeof laybyId === "string" ? parseInt(laybyId, 10) : laybyId;
     if (Number.isFinite(laybyIdNum) && String(laybyIdNum) !== String(laybyId)) {
-      const { data: byLaybyNum } = await db.from("sales").select(LAYBY_SALE_SELECT).eq("layby_id", laybyIdNum);
+      const { data: byLaybyNum } = await db2.from("sales").select(LAYBY_SALE_SELECT).eq("layby_id", laybyIdNum);
       sales = mergeSaleRows(sales, byLaybyNum);
     }
   }
   const extraIds = [layby?.sale_id, focusSaleId].filter((value) => value != null);
   for (const saleId of extraIds) {
     if (sales.some((row2) => String(row2.id) === String(saleId))) continue;
-    const row = await fetchSaleRowById(db, saleId);
+    const row = await fetchSaleRowById(db2, saleId);
     if (row) sales = mergeSaleRows(sales, [row]);
   }
   return sales;
@@ -18270,12 +21166,12 @@ function pickPooledWhatsAppTotals(totalsByCurrency, preferredCurrency, { foldUsd
   const [code, bucket] = Object.entries(display)[0] || ["K", { total: 0, paid: 0, due: 0, discount: 0 }];
   return { currency: code || "K", ...bucket || { total: 0, paid: 0, due: 0, discount: 0 } };
 }
-async function loadCustomerLaybyNotifyStatement(db, customerId) {
+async function loadCustomerLaybyNotifyStatement(db2, customerId) {
   const cid = String(customerId || "").trim();
   if (!cid) return { sales: [], items: [], payments: [] };
   const [{ data: laybyRows }, { data: salesRows }] = await Promise.all([
-    db.from("laybys").select("id, sale_id").eq("customer_id", cid),
-    db.from("sales").select(`${LAYBY_SALE_SELECT}, layby_id, customer_id, status`).eq("customer_id", cid)
+    db2.from("laybys").select("id, sale_id").eq("customer_id", cid),
+    db2.from("sales").select(`${LAYBY_SALE_SELECT}, layby_id, customer_id, status`).eq("customer_id", cid)
   ]);
   const laybyIds = new Set((laybyRows || []).map((row) => String(row.id || "")).filter(Boolean));
   const laybySaleIds = new Set((laybyRows || []).map((row) => String(row.sale_id || "")).filter(Boolean));
@@ -18286,9 +21182,9 @@ async function loadCustomerLaybyNotifyStatement(db, customerId) {
   const saleIds = sales.map((sale) => sale.id).filter((value) => value != null);
   if (!saleIds.length) return { sales, items: [], payments: [] };
   const [{ data: itemRows }, { data: payRows }, { data: laybyPayRows }] = await Promise.all([
-    db.from("sales_items").select("sale_id, display_name, product_id, quantity, unit_price, color").in("sale_id", saleIds),
-    db.from("sales_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds),
-    db.from("layby_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds)
+    db2.from("sales_items").select("sale_id, display_name, product_id, quantity, unit_price, color").in("sale_id", saleIds),
+    db2.from("sales_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds),
+    db2.from("layby_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds)
   ]);
   return {
     sales,
@@ -18309,14 +21205,14 @@ function pickFocusSale(sales, focusSaleId) {
     return bTs - aTs;
   })[0];
 }
-async function loadProductPriceMap(db, items) {
+async function loadProductPriceMap(db2, items) {
   const productIds = Array.from(new Set((items || []).map((item) => item.product_id).filter(Boolean)));
   const map = /* @__PURE__ */ new Map();
   if (!productIds.length) return map;
   const chunkSize = 100;
   for (let i = 0; i < productIds.length; i += chunkSize) {
     const chunk = productIds.slice(i, i + chunkSize);
-    const { data: products, error } = await db.from("products").select("id, name, price, promotional_price").in("id", chunk);
+    const { data: products, error } = await db2.from("products").select("id, name, price, promotional_price").in("id", chunk);
     if (error) console.warn("loadProductPriceMap products query failed:", error.message || error);
     (products || []).forEach((row) => {
       map.set(String(row.id), row);
@@ -18326,7 +21222,7 @@ async function loadProductPriceMap(db, items) {
   if (missing.length) {
     for (let i = 0; i < missing.length; i += chunkSize) {
       const chunk = missing.slice(i, i + chunkSize);
-      const { data: quoteProducts } = await db.from("quotation_products").select("id, name").in("id", chunk);
+      const { data: quoteProducts } = await db2.from("quotation_products").select("id, name").in("id", chunk);
       (quoteProducts || []).forEach((row) => {
         map.set(String(row.id), {
           id: row.id,
@@ -18360,7 +21256,7 @@ function safeProductLabel(item, productMap) {
 function resolveItemUnitPrice(item, productMap, locationPriceMap) {
   return resolveItemPrices(item, productMap, locationPriceMap).unit;
 }
-async function loadProductLocationPriceMap(db, items, locationId) {
+async function loadProductLocationPriceMap(db2, items, locationId) {
   const map = /* @__PURE__ */ new Map();
   if (!locationId) return map;
   const productIds = new Set(
@@ -18380,7 +21276,7 @@ async function loadProductLocationPriceMap(db, items, locationId) {
     console.warn("loadProductLocationPriceMap firestore query failed:", err?.message || err);
   }
   if (!rows.length) {
-    const { data, error } = await db.from("product_location_prices").select("product_id, location_id, price, promotional_price").eq("location_id", locationId);
+    const { data, error } = await db2.from("product_location_prices").select("product_id, location_id, price, promotional_price").eq("location_id", locationId);
     if (error) console.warn("loadProductLocationPriceMap client query failed:", error.message || error);
     rows = data || [];
   }
@@ -19043,8 +21939,8 @@ async function handleWhatsAppSale(body) {
     err.stage = "validate";
     throw err;
   }
-  const db = await getDbClient();
-  const { data: sale, error: saleErr } = await db.from("sales").select("id, customer_id, sale_date, created_at, status, total_amount, discount, currency, receipt_number, layby_id, location_id").eq("id", saleId).maybeSingle();
+  const db2 = await getDbClient();
+  const { data: sale, error: saleErr } = await db2.from("sales").select("id, customer_id, sale_date, created_at, status, total_amount, discount, currency, receipt_number, layby_id, location_id").eq("id", saleId).maybeSingle();
   if (saleErr || !sale) {
     const err = new Error(saleErr?.message || "Sale not found");
     err.status = 404;
@@ -19052,7 +21948,7 @@ async function handleWhatsAppSale(body) {
     throw err;
   }
   if (String(sale.status || "").toLowerCase() === "layby") {
-    const { data: customerForLaybySkip } = await db.from("customers").select("name").eq("id", sale.customer_id).maybeSingle();
+    const { data: customerForLaybySkip } = await db2.from("customers").select("name").eq("id", sale.customer_id).maybeSingle();
     if (!isBasyouniCustomer(sale.customer_id, customerForLaybySkip?.name)) {
       if (isPreview) {
         return {
@@ -19076,23 +21972,23 @@ async function handleWhatsAppSale(body) {
     }
     return { ok: true, skipped: "fahme_layby_pdf_only" };
   }
-  const { data: customer } = await db.from("customers").select("name, phone, address, city, tpin, currency, starting_due_balance, starting_due_balance_date").eq("id", sale.customer_id).maybeSingle();
+  const { data: customer } = await db2.from("customers").select("name, phone, address, city, tpin, currency, starting_due_balance, starting_due_balance_date").eq("id", sale.customer_id).maybeSingle();
   const pdfUrl = String(body.pdfUrl || "").trim();
   const customerNameForFile = String(customer?.name || "Customer").replace(/[^a-zA-Z0-9 _-]/g, "").replace(/\s+/g, "_").trim() || "Customer";
   const pdfFilename = String(body.pdfFilename || "").trim() || `${customerNameForFile}_Sales_Receipt.pdf`;
   const isWebSale = String(body.channel || "").trim().toLowerCase() === "web";
-  const { data: itemsRows } = await db.from("sales_items").select("display_name, product_id, quantity, unit_price, currency, color, sale_id").eq("sale_id", sale.id);
+  const { data: itemsRows } = await db2.from("sales_items").select("display_name, product_id, quantity, unit_price, currency, color, sale_id").eq("sale_id", sale.id);
   const items = Array.isArray(itemsRows) ? itemsRows : [];
-  const { data: payRows } = await db.from("sales_payments").select("amount, payment_type, payment_date, reference, notes, currency").eq("sale_id", sale.id).order("payment_date", { ascending: true });
+  const { data: payRows } = await db2.from("sales_payments").select("amount, payment_type, payment_date, reference, notes, currency").eq("sale_id", sale.id).order("payment_date", { ascending: true });
   const payments = Array.isArray(payRows) ? payRows : [];
   let locationName = "";
   if (sale.location_id) {
-    const { data: loc } = await db.from("locations").select("name").eq("id", sale.location_id).maybeSingle();
+    const { data: loc } = await db2.from("locations").select("name").eq("id", sale.location_id).maybeSingle();
     locationName = loc?.name || "";
   }
   const currency = normalizeCurrency5(sale.currency || customer?.currency || "K");
-  const productMap = await loadProductPriceMap(db, items);
-  const locationPriceMap = await loadProductLocationPriceMap(db, items, sale.location_id);
+  const productMap = await loadProductPriceMap(db2, items);
+  const locationPriceMap = await loadProductLocationPriceMap(db2, items, sale.location_id);
   const summaryTotal = Number(sale.total_amount || 0);
   const discountAmount = Number(sale.discount || 0);
   const productLines = buildProductLines(items, currency, productMap, {
@@ -19107,7 +22003,7 @@ async function handleWhatsAppSale(body) {
   let cashBookStartingDue = 0;
   let resolvedBalanceDue = balanceDue;
   if (basyouni) {
-    const cashBookBalances = await computeBasyouniCashBookBalanceDue(db, sale.customer_id, customer);
+    const cashBookBalances = await computeBasyouniCashBookBalanceDue(db2, sale.customer_id, customer);
     cashBookStartingDue = cashBookBalances.startingDueBalance;
     resolvedBalanceDue = cashBookBalances.balanceDue;
   }
@@ -19174,8 +22070,8 @@ async function handleWhatsAppAdjustment(body) {
     err.stage = "validate";
     throw err;
   }
-  const db = await getDbClient();
-  const { data: sale, error: saleErr } = await db.from("sales").select("id, customer_id, sale_date, created_at, status, total_amount, discount, currency, receipt_number, layby_id, location_id").eq("id", saleId).maybeSingle();
+  const db2 = await getDbClient();
+  const { data: sale, error: saleErr } = await db2.from("sales").select("id, customer_id, sale_date, created_at, status, total_amount, discount, currency, receipt_number, layby_id, location_id").eq("id", saleId).maybeSingle();
   if (saleErr || !sale) {
     const err = new Error(saleErr?.message || "Sale not found");
     err.status = 404;
@@ -19194,25 +22090,25 @@ async function handleWhatsAppAdjustment(body) {
     err.stage = "env";
     throw err;
   }
-  const { data: customer } = await db.from("customers").select("name, phone, address, city, tpin, currency").eq("id", sale.customer_id).maybeSingle();
-  const { data: itemsRows } = await db.from("sales_items").select("display_name, product_id, quantity, unit_price, currency, color, sale_id").eq("sale_id", sale.id);
+  const { data: customer } = await db2.from("customers").select("name, phone, address, city, tpin, currency").eq("id", sale.customer_id).maybeSingle();
+  const { data: itemsRows } = await db2.from("sales_items").select("display_name, product_id, quantity, unit_price, currency, color, sale_id").eq("sale_id", sale.id);
   const items = Array.isArray(itemsRows) ? itemsRows : [];
   let saleIds = [sale.id];
   if (sale.layby_id) {
-    const { data: linkedSales } = await db.from("sales").select("id").eq("layby_id", sale.layby_id);
+    const { data: linkedSales } = await db2.from("sales").select("id").eq("layby_id", sale.layby_id);
     const linkedIds = (linkedSales || []).map((row) => row.id).filter((value) => value != null);
     if (linkedIds.length) saleIds = linkedIds;
   }
-  const { data: payRows } = await db.from("sales_payments").select("amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds).order("payment_date", { ascending: true });
+  const { data: payRows } = await db2.from("sales_payments").select("amount, payment_type, payment_date, reference, notes, currency").in("sale_id", saleIds).order("payment_date", { ascending: true });
   const payments = (payRows || []).filter((p) => String(p.payment_type || "").toLowerCase() !== "credit");
   let locationName = "";
   if (sale.location_id) {
-    const { data: loc } = await db.from("locations").select("name").eq("id", sale.location_id).maybeSingle();
+    const { data: loc } = await db2.from("locations").select("name").eq("id", sale.location_id).maybeSingle();
     locationName = loc?.name || "";
   }
   const currency = normalizeCurrency5(sale.currency || customer?.currency || "K");
-  const productMap = await loadProductPriceMap(db, items);
-  const locationPriceMap = await loadProductLocationPriceMap(db, items, sale.location_id);
+  const productMap = await loadProductPriceMap(db2, items);
+  const locationPriceMap = await loadProductLocationPriceMap(db2, items, sale.location_id);
   const summaryTotal = Number(sale.total_amount || 0);
   const discountAmount = Number(sale.discount || 0);
   const productLines = buildProductLines(items, currency, productMap, {
@@ -19263,21 +22159,21 @@ async function handleWhatsAppLayby(body) {
     err.stage = "validate";
     throw err;
   }
-  const db = await getDbClient();
-  const { data: layby, error: laybyErr } = await db.from("laybys").select("id, customer_id, total_amount, paid_amount, status, sale_id, created_at, updated_at, balance_due_days, balance_due_deadline").eq("id", laybyId).maybeSingle();
+  const db2 = await getDbClient();
+  const { data: layby, error: laybyErr } = await db2.from("laybys").select("id, customer_id, total_amount, paid_amount, status, sale_id, created_at, updated_at, balance_due_days, balance_due_deadline").eq("id", laybyId).maybeSingle();
   if (laybyErr || !layby) {
     const err = new Error(laybyErr?.message || "Layby not found");
     err.status = 404;
     err.stage = "layby";
     throw err;
   }
-  const { data: customer } = await db.from("customers").select("name, phone, address, city, tpin, currency, starting_due_balance, starting_due_balance_date").eq("id", layby.customer_id).maybeSingle();
-  const sales = await loadLaybySalesForNotify(db, layby, focusSaleId);
+  const { data: customer } = await db2.from("customers").select("name, phone, address, city, tpin, currency, starting_due_balance, starting_due_balance_date").eq("id", layby.customer_id).maybeSingle();
+  const sales = await loadLaybySalesForNotify(db2, layby, focusSaleId);
   const saleIds = sales.map((sale) => sale.id).filter((value) => value != null);
   if (!saleIds.length && layby.sale_id) saleIds.push(layby.sale_id);
   let isQuoteLayby = eventType === "quote_convert";
   if (!isQuoteLayby && saleIds.length) {
-    const { data: qRows } = await db.from("quotations").select("id").in("sale_id", saleIds).limit(1);
+    const { data: qRows } = await db2.from("quotations").select("id").in("sale_id", saleIds).limit(1);
     isQuoteLayby = Array.isArray(qRows) && qRows.length > 0;
   }
   const focusSale = pickFocusSale(sales, focusSaleId || layby.sale_id);
@@ -19285,14 +22181,14 @@ async function handleWhatsAppLayby(body) {
   let locationName = "";
   const locationId = focusSale?.location_id || sales[0]?.location_id;
   if (locationId) {
-    const { data: loc } = await db.from("locations").select("name").eq("id", locationId).maybeSingle();
+    const { data: loc } = await db2.from("locations").select("name").eq("id", locationId).maybeSingle();
     locationName = loc?.name || "";
   }
   let payments = [];
   if (saleIds.length) {
     const [{ data: payRows }, { data: laybyPayRows }] = await Promise.all([
-      db.from("sales_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes").in("sale_id", saleIds).order("payment_date", { ascending: true }),
-      db.from("layby_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes").in("sale_id", saleIds).order("payment_date", { ascending: true })
+      db2.from("sales_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes").in("sale_id", saleIds).order("payment_date", { ascending: true }),
+      db2.from("layby_payments").select("sale_id, amount, discount_amount, payment_type, payment_date, reference, notes").in("sale_id", saleIds).order("payment_date", { ascending: true })
     ]);
     payments = dedupeLaybyPaymentRows2([...payRows || [], ...laybyPayRows || []]);
   }
@@ -19304,17 +22200,17 @@ async function handleWhatsAppLayby(body) {
   } else if (eventType === "statement") {
     eventPayments = [];
   }
-  const { data: itemRows } = saleIds.length ? await db.from("sales_items").select("sale_id, display_name, product_id, quantity, unit_price, color").in("sale_id", saleIds) : { data: [] };
+  const { data: itemRows } = saleIds.length ? await db2.from("sales_items").select("sale_id, display_name, product_id, quantity, unit_price, color").in("sale_id", saleIds) : { data: [] };
   const items = Array.isArray(itemRows) ? itemRows : [];
-  const productMap = await loadProductPriceMap(db, items);
+  const productMap = await loadProductPriceMap(db2, items);
   const pricingLocationId = focusSale?.location_id || sales[0]?.location_id || null;
-  const locationPriceMap = await loadProductLocationPriceMap(db, items, pricingLocationId);
+  const locationPriceMap = await loadProductLocationPriceMap(db2, items, pricingLocationId);
   const itemScopeSaleId = (eventType === "new_layby" || eventType === "quote_convert" || eventType === "layby_addition") && focusSale ? focusSale.id : null;
   let statementSales = sales;
   let statementItems = items;
   let statementPayments = payments;
   if (eventType === "statement" && layby.customer_id) {
-    const pooledStmt = await loadCustomerLaybyNotifyStatement(db, layby.customer_id);
+    const pooledStmt = await loadCustomerLaybyNotifyStatement(db2, layby.customer_id);
     if ((pooledStmt.sales || []).length) {
       statementSales = pooledStmt.sales;
       statementItems = pooledStmt.items;
@@ -19359,7 +22255,7 @@ async function handleWhatsAppLayby(body) {
   const cashBookLaybySale = basyouni && ["new_layby", "layby_addition", "quote_convert"].includes(eventType);
   let cashBookStartingDue = 0;
   if (basyouni && (cashBookLaybySale || compactPayment)) {
-    const cashBookBalances = await computeBasyouniCashBookBalanceDue(db, layby.customer_id, customer);
+    const cashBookBalances = await computeBasyouniCashBookBalanceDue(db2, layby.customer_id, customer);
     balanceDue = normalizeBalanceDue2(cashBookBalances.balanceDue, currency);
     cashBookStartingDue = cashBookBalances.startingDueBalance;
   }
@@ -20026,10 +22922,10 @@ async function handleLaybyOverdueReminders(req) {
     err.stage = "auth";
     throw err;
   }
-  const db = await getDbClient();
+  const db2 = await getDbClient();
   let rows = [];
   try {
-    rows = await fetchLaybysNeedingOverdueReminder2(db);
+    rows = await fetchLaybysNeedingOverdueReminder2(db2);
   } catch (error) {
     const err = new Error(error?.message || "Failed to load overdue laybys");
     err.status = 500;
@@ -20055,7 +22951,7 @@ async function handleLaybyOverdueReminders(req) {
   const remindedAt = (/* @__PURE__ */ new Date()).toISOString();
   for (const row of rows) {
     try {
-      await db.from("laybys").update({ last_overdue_reminder_at: remindedAt, updated_at: remindedAt }).eq("id", row.laybyId);
+      await db2.from("laybys").update({ last_overdue_reminder_at: remindedAt, updated_at: remindedAt }).eq("id", row.laybyId);
     } catch (error) {
       console.warn("Failed to update layby overdue reminder timestamp", row.laybyId, error?.message || error);
     }
@@ -20085,10 +22981,10 @@ async function handleMonthlyBalanceDues(req) {
     err.stage = "auth";
     throw err;
   }
-  const db = await getDbClient();
+  const db2 = await getDbClient();
   let rows = [];
   try {
-    rows = await fetchCustomersWithBalanceDue2(db);
+    rows = await fetchCustomersWithBalanceDue2(db2);
     rows = await enrichBalanceDueRowsWithStoredPdfs2(rows);
   } catch (error) {
     const err = new Error(error?.message || "Failed to load customer balances");
@@ -20761,9 +23657,9 @@ var init_catalogDirectPhotoUpload = __esm({
 
 // server/lib/warehouseProductionLog.js
 function getDb() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firestore is not configured");
-  return db;
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firestore is not configured");
+  return db2;
 }
 function actorFields(user) {
   return {
@@ -20788,7 +23684,7 @@ async function logWarehouseProductionCreate({
   warehouseLocationId,
   source
 }) {
-  const db = getDb();
+  const db2 = getDb();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
   const sku = packet?.sku || assembly?.family_sku || assembly?.sku || null;
@@ -20808,7 +23704,7 @@ async function logWarehouseProductionCreate({
     created_at: now2,
     ...actorFields(user)
   };
-  await db.collection(COLLECTION2).doc(id).set(row);
+  await db2.collection(COLLECTION2).doc(id).set(row);
   return row;
 }
 async function logWarehouseProductionStockIncrease({
@@ -20821,7 +23717,7 @@ async function logWarehouseProductionStockIncrease({
   warehouseLocationId,
   source
 }) {
-  const db = getDb();
+  const db2 = getDb();
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
   const sku = packet?.sku || assembly?.family_sku || assembly?.sku || null;
@@ -20841,7 +23737,7 @@ async function logWarehouseProductionStockIncrease({
     created_at: now2,
     ...actorFields(user)
   };
-  await db.collection(COLLECTION2).doc(id).set(row);
+  await db2.collection(COLLECTION2).doc(id).set(row);
   return row;
 }
 async function listRecentProductionBaseNames(limit = 2) {
@@ -20864,9 +23760,9 @@ async function listWarehouseProductionLog({
   startAt,
   endAt
 } = {}) {
-  const db = getDb();
+  const db2 = getDb();
   const cap = Math.min(5e3, Math.max(1, Number(limit) || 500));
-  let query3 = db.collection(COLLECTION2);
+  let query3 = db2.collection(COLLECTION2);
   const start = String(startAt || "").trim();
   const end = String(endAt || "").trim();
   if (start && end) {
@@ -20882,16 +23778,16 @@ async function listWarehouseProductionLog({
 async function getWarehouseProductionLogEntry(logId) {
   const id = String(logId || "").trim();
   if (!id) return null;
-  const db = getDb();
-  const snap = await db.collection(COLLECTION2).doc(id).get();
+  const db2 = getDb();
+  const snap = await db2.collection(COLLECTION2).doc(id).get();
   if (!snap.exists) return null;
   return { id: snap.id, ...snap.data() };
 }
 async function updateWarehouseProductionLogEntry(logId, patch) {
   const id = String(logId || "").trim();
   if (!id) throw new Error("log_id is required.");
-  const db = getDb();
-  const ref2 = db.collection(COLLECTION2).doc(id);
+  const db2 = getDb();
+  const ref2 = db2.collection(COLLECTION2).doc(id);
   const snap = await ref2.get();
   if (!snap.exists) throw new Error("Production log entry not found.");
   const next = { ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
@@ -20902,11 +23798,11 @@ async function updateWarehouseProductionLogEntry(logId, patch) {
 async function syncWarehouseProductionLogPacketName(packetId, name) {
   const pid = String(packetId || "").trim();
   if (!pid) return 0;
-  const db = getDb();
-  const snap = await db.collection(COLLECTION2).where("packet_id", "==", pid).get();
+  const db2 = getDb();
+  const snap = await db2.collection(COLLECTION2).where("packet_id", "==", pid).get();
   if (!snap.size) return 0;
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const batch = db.batch();
+  const batch = db2.batch();
   snap.docs.forEach((doc2) => {
     batch.set(doc2.ref, { name, updated_at: now2 }, { merge: true });
   });
@@ -21387,6 +24283,185 @@ function buildProductPhotoQrUrl(sku, { photoFloor } = {}) {
   if (floor === LABEL_PHOTO_FLOOR2) params.set("floor", "2");
   return `${base}/api/health?${params.toString()}`;
 }
+function pickImageUrl(product, imageRows) {
+  if (!product) return "";
+  const pid = String(product.id || "");
+  const fromJoin = (imageRows || []).find((row) => String(row?.product_id) === pid);
+  const raw = String(product.image_url || fromJoin?.image_url || "").trim();
+  if (!raw) return "";
+  return rewriteLegacyProductImageUrl(raw) || raw;
+}
+async function loadProductImageBySku(db2, sku) {
+  const clean2 = String(sku || "").trim();
+  if (!clean2) return "";
+  const variants = [clean2, clean2.toUpperCase(), clean2.toLowerCase()];
+  let product = null;
+  for (const candidate of variants) {
+    const { data: products, error } = await db2.from("products").select("id, image_url, sku").eq("sku", candidate).limit(1);
+    if (!error && Array.isArray(products) && products[0]) {
+      product = products[0];
+      break;
+    }
+  }
+  if (!product) return "";
+  const { data: images } = await db2.from("product_images").select("product_id, image_url").eq("product_id", product.id).limit(3);
+  return pickImageUrl(product, images);
+}
+function isFarmCatalogAssemblyRow(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  return meta.farm_catalog === true || meta.farm_warehouse_product === true;
+}
+function assemblyCatalogImageUrl(assembly) {
+  const meta = assembly?.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
+  const candidates = [
+    assembly?.image_url,
+    assembly?.cover_image_url,
+    assembly?.thumbnail_url,
+    assembly?.photo_url,
+    meta.image_url,
+    meta.photo_url,
+    meta.thumbnail_url,
+    store.image_url,
+    meta.parent_image_url
+  ];
+  const raw = candidates.map((v) => String(v || "").trim()).find(Boolean) || "";
+  if (!raw) return "";
+  return rewriteLegacyProductImageUrl(raw) || raw;
+}
+function assemblyImageUrl(assembly, { allowWip = false } = {}) {
+  const catalog = assemblyCatalogImageUrl(assembly);
+  if (catalog) return catalog;
+  if (!allowWip) return "";
+  const wip = readWarehouseFloor2WipImageUrl(assembly);
+  if (!wip) return "";
+  return rewriteLegacyProductImageUrl(wip) || wip;
+}
+function skuLookupCandidates(sku) {
+  const clean2 = String(sku || "").trim();
+  const out = /* @__PURE__ */ new Set();
+  if (!clean2) return out;
+  out.add(clean2);
+  out.add(clean2.toUpperCase());
+  out.add(clean2.toLowerCase());
+  const normalized = normalizeWarehouseProductSku(clean2);
+  if (normalized) {
+    out.add(normalized);
+    expandWarehouseSkuMatchKeys(normalized).forEach((k) => {
+      if (k) out.add(k);
+    });
+  }
+  return out;
+}
+function skuKeysMatch(rowSku, targetKey, candidateKeys) {
+  const raw = String(rowSku || "").trim();
+  if (candidateKeys.has(raw) || candidateKeys.has(raw.toUpperCase()) || candidateKeys.has(raw.toLowerCase())) {
+    return true;
+  }
+  return normalizeWarehouseSkuKey2(raw) === targetKey;
+}
+async function findWarehouseAssembliesByFamilySku(db2, sku) {
+  const candidates = skuLookupCandidates(sku);
+  if (!candidates.size) return [];
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const candidate of candidates) {
+    const { data: rows, error } = await db2.from("warehouse_assemblies").select(ASSEMBLY_PHOTO_SELECT).eq("family_sku", candidate);
+    if (error || !Array.isArray(rows)) continue;
+    rows.forEach((row) => {
+      const id = String(row?.id || "");
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      found.push(row);
+    });
+  }
+  if (found.length) return found;
+  const targetKey = normalizeWarehouseSkuKey2(
+    normalizeWarehouseProductSku(sku) || String(sku || "").trim()
+  );
+  if (!targetKey) return [];
+  const { data: assemblies, error: listErr } = await db2.from("warehouse_assemblies").select(ASSEMBLY_PHOTO_SELECT);
+  if (listErr || !Array.isArray(assemblies)) return [];
+  return assemblies.filter((row) => {
+    const id = String(row?.id || "");
+    if (!id || seen.has(id)) return false;
+    if (!skuKeysMatch(row?.family_sku, targetKey, candidates)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+function pickPhotoFromAssemblies(assemblies, { allowWip = false } = {}) {
+  const rows = Array.isArray(assemblies) ? assemblies : [];
+  const catalogHits = rows.map((row) => ({
+    row,
+    url: assemblyCatalogImageUrl(row),
+    farm: isFarmCatalogAssemblyRow(row)
+  })).filter((hit) => hit.url);
+  const farmHit = catalogHits.find((hit) => hit.farm);
+  if (farmHit) return farmHit.url;
+  if (catalogHits[0]) return catalogHits[0].url;
+  if (!allowWip) return "";
+  for (const row of rows) {
+    const wip = assemblyImageUrl(row, { allowWip: true });
+    if (wip) return wip;
+  }
+  return "";
+}
+async function loadWarehouseAssemblyImageByFamilySku(db2, sku, { allowWip = true } = {}) {
+  const assemblies = await findWarehouseAssembliesByFamilySku(db2, sku);
+  return pickPhotoFromAssemblies(assemblies, { allowWip });
+}
+async function loadAssemblyImageForPacket(db2, packet) {
+  if (!packet?.id) return "";
+  let assemblyId = String(packet.assembly_id || "").trim();
+  if (!assemblyId) {
+    const { data: links } = await db2.from("warehouse_assembly_packets").select("assembly_id").eq("packet_id", packet.id).limit(1);
+    assemblyId = String(links?.[0]?.assembly_id || "").trim();
+  }
+  if (!assemblyId) return "";
+  const { data: assembly, error: aErr } = await db2.from("warehouse_assemblies").select("image_url, cover_image_url, thumbnail_url, metadata").eq("id", assemblyId).maybeSingle();
+  if (aErr || !assembly) return "";
+  return assemblyImageUrl(assembly);
+}
+async function loadWarehousePacketImageBySku(db2, sku) {
+  const candidates = skuLookupCandidates(sku);
+  if (!candidates.size) return "";
+  let packet = null;
+  for (const candidate of candidates) {
+    const { data: packets, error } = await db2.from("warehouse_packets").select("id, sku, assembly_id, image_url").eq("sku", candidate).limit(1);
+    if (!error && Array.isArray(packets) && packets[0]) {
+      packet = packets[0];
+      break;
+    }
+  }
+  if (!packet) return "";
+  const direct = String(packet.image_url || "").trim();
+  if (direct) return rewriteLegacyProductImageUrl(direct) || direct;
+  return loadAssemblyImageForPacket(db2, packet);
+}
+async function loadWarehouseFloor2WipImageByFamilySku(db2, sku) {
+  const assemblies = await findWarehouseAssembliesByFamilySku(db2, sku);
+  for (const row of assemblies) {
+    const wip = readWarehouseFloor2WipImageUrl(row);
+    if (!wip) continue;
+    return rewriteLegacyProductImageUrl(wip) || wip;
+  }
+  return pickPhotoFromAssemblies(assemblies, { allowWip: false });
+}
+async function resolveProductImageUrlForSku(db2, sku, { photoFloor } = {}) {
+  const floor = normalizeLabelPhotoFloor(photoFloor);
+  if (floor === LABEL_PHOTO_FLOOR2) {
+    const fromWip = await loadWarehouseFloor2WipImageByFamilySku(db2, sku);
+    if (fromWip) return fromWip;
+    return "";
+  }
+  const fromProduct = await loadProductImageBySku(db2, sku);
+  if (fromProduct) return fromProduct;
+  const fromAssembly = await loadWarehouseAssemblyImageByFamilySku(db2, sku, { allowWip: true });
+  if (fromAssembly) return fromAssembly;
+  return loadWarehousePacketImageBySku(db2, sku);
+}
+var ASSEMBLY_PHOTO_SELECT;
 var init_productPhotoBySku = __esm({
   "server/lib/productPhotoBySku.js"() {
     init_storageImageUrl();
@@ -21394,6 +24469,7 @@ var init_productPhotoBySku = __esm({
     init_warehouseScanResolver();
     init_warehouseLabelPhotoFloor();
     init_warehouseFloor2WipImage();
+    ASSEMBLY_PHOTO_SELECT = "id, family_sku, image_url, cover_image_url, thumbnail_url, metadata";
   }
 });
 
@@ -22124,7 +25200,7 @@ var productionLabelPrint_exports = {};
 __export(productionLabelPrint_exports, {
   enqueueWarehouseProductionLabelJob: () => enqueueWarehouseProductionLabelJob
 });
-async function enqueueWarehouseProductionLabelJob(db, {
+async function enqueueWarehouseProductionLabelJob(db2, {
   name,
   sku,
   qty = 1,
@@ -22181,7 +25257,7 @@ async function enqueueWarehouseProductionLabelJob(db, {
       await sendZplToZebraPrinter({ zpl: zpl2 });
       return "zebra-weblink";
     }
-    const { data: data2, error: error2 } = await db.from("label_print_jobs").insert([{
+    const { data: data2, error: error2 } = await db2.from("label_print_jobs").insert([{
       payload: {
         job_type: "warehouse_customer_order",
         source,
@@ -22278,7 +25354,7 @@ async function enqueueWarehouseProductionLabelJob(db, {
     printed_by: operator,
     items: [{ name: labelName, sku: labelSku, qty: copies, zpl, image_qr_url: imageQrUrl }]
   };
-  const { data, error } = await db.from("label_print_jobs").insert([{ payload }]).select("id").single();
+  const { data, error } = await db2.from("label_print_jobs").insert([{ payload }]).select("id").single();
   if (error) {
     console.warn("[productionLabelPrint] enqueue failed:", error.message || error);
     return null;
@@ -23070,8 +26146,8 @@ function parseReturnSequence(returnNumber) {
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
-async function bootstrapFromExisting(db) {
-  const snap = await db.collection("warehouse_return_orders").orderBy("created_at", "desc").limit(200).get();
+async function bootstrapFromExisting(db2) {
+  const snap = await db2.collection("warehouse_return_orders").orderBy("created_at", "desc").limit(200).get();
   let max = 0;
   snap.forEach((doc2) => {
     const n = parseReturnSequence(doc2.data()?.return_number);
@@ -23080,10 +26156,10 @@ async function bootstrapFromExisting(db) {
   return max;
 }
 async function allocateWarehouseReturnNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC2);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC2);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
@@ -23091,10 +26167,10 @@ async function allocateWarehouseReturnNumber() {
       value = Number(data.value);
       if (!Number.isFinite(value)) value = 0;
       if (value < 1 && data.skip_bootstrap !== true) {
-        value = await bootstrapFromExisting(db);
+        value = await bootstrapFromExisting(db2);
       }
     } else {
-      value = await bootstrapFromExisting(db);
+      value = await bootstrapFromExisting(db2);
     }
     const next = value + 1;
     tx.set(
@@ -23129,8 +26205,8 @@ function parseSeq(prefix, deliveryNumber) {
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
-async function bootstrapFromSessions(db, prefix) {
-  const snap = await db.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(300).get();
+async function bootstrapFromSessions(db2, prefix) {
+  const snap = await db2.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(300).get();
   let max = 0;
   snap.forEach((doc2) => {
     const n = parseSeq(prefix, doc2.data()?.delivery_number);
@@ -23139,10 +26215,10 @@ async function bootstrapFromSessions(db, prefix) {
   return max;
 }
 async function allocateSeq(docId, prefix, formatter) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(docId);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(docId);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
@@ -23150,10 +26226,10 @@ async function allocateSeq(docId, prefix, formatter) {
       value = Number(data.value);
       if (!Number.isFinite(value)) value = 0;
       if (value < 1 && data.skip_bootstrap !== true) {
-        value = await bootstrapFromSessions(db, prefix);
+        value = await bootstrapFromSessions(db2, prefix);
       }
     } else {
-      value = await bootstrapFromSessions(db, prefix);
+      value = await bootstrapFromSessions(db2, prefix);
     }
     const next = value + 1;
     tx.set(
@@ -23360,10 +26436,10 @@ function formatWarehouseStorageNumber(seq) {
   return `${PREFIX4}${String(n).padStart(10, "0")}`;
 }
 async function allocateWarehouseStorageNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC3);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC3);
     const seqSnap = await tx.get(seqRef);
     let value = Number(seqSnap.exists ? seqSnap.data()?.value : 0);
     if (!Number.isFinite(value) || value < 0) value = 0;
@@ -23619,7 +26695,7 @@ var warehouseStorageSaleLabelPrint_exports = {};
 __export(warehouseStorageSaleLabelPrint_exports, {
   printWarehouseStorageSaleLabel: () => printWarehouseStorageSaleLabel
 });
-async function printWarehouseStorageSaleLabel(db, {
+async function printWarehouseStorageSaleLabel(db2, {
   name,
   sku,
   customerName,
@@ -23668,7 +26744,7 @@ async function printWarehouseStorageSaleLabel(db, {
       customer_phone: custPhone
     }]
   };
-  const { data, error } = await db.from("label_print_jobs").insert([{ payload }]).select("id").single();
+  const { data, error } = await db2.from("label_print_jobs").insert([{ payload }]).select("id").single();
   if (error) throw new Error(error.message || "Label queue failed.");
   return { channel: "label_print_jobs", job_id: data?.id, copies };
 }
@@ -23717,8 +26793,8 @@ async function registerProductionPushToken({
   appTarget = "upholstery",
   pushPrefs: pushPrefsInput = null
 } = {}) {
-  const db = getFirestore();
-  if (!db) return { ok: false, skipped: true, reason: "no_firestore" };
+  const db2 = getFirestore();
+  if (!db2) return { ok: false, skipped: true, reason: "no_firestore" };
   const token = String(expoPushToken || "").trim();
   if (!token) throw new Error("Push token is required.");
   const uid = String(userId || email || "").trim();
@@ -23731,7 +26807,7 @@ async function registerProductionPushToken({
     jobs: true,
     painting_jobs: true
   };
-  await db.collection(TOKENS_COLLECTION).doc(docId).set({
+  await db2.collection(TOKENS_COLLECTION).doc(docId).set({
     user_id: userId || null,
     email: String(email || "").trim().toLowerCase() || null,
     token,
@@ -23754,10 +26830,10 @@ function tokenAllowsEvent(prefs, eventType) {
   return true;
 }
 async function loadPushTokensForTargets(targets, eventType = "") {
-  const db = getFirestore();
-  if (!db) return [];
+  const db2 = getFirestore();
+  if (!db2) return [];
   const want = new Set((targets || []).map(normalizePushAppTarget));
-  const snap = await db.collection(TOKENS_COLLECTION).get();
+  const snap = await db2.collection(TOKENS_COLLECTION).get();
   const staleBeforeMs = Date.now() - 90 * 24 * 60 * 60 * 1e3;
   const tokens = [];
   snap.forEach((doc2) => {
@@ -23779,8 +26855,8 @@ async function sendProductionOperatorPush({
   data = {},
   appTargets = ["upholstery"]
 } = {}) {
-  const db = getFirestore();
-  if (!db) return { ok: false, skipped: true, reason: "no_firestore" };
+  const db2 = getFirestore();
+  if (!db2) return { ok: false, skipped: true, reason: "no_firestore" };
   const eventType = String(data?.event_type || data?.eventType || "").trim();
   const tokens = await loadPushTokensForTargets(appTargets, eventType);
   if (!tokens.length) return { ok: true, sent: 0, skipped: true, reason: "no_tokens" };
@@ -23815,12 +26891,12 @@ async function sendProductionOperatorPush({
   return { ok: true, sent };
 }
 async function cleanupStaleProductionPushTokens({ maxAgeDays = 90 } = {}) {
-  const db = getFirestore();
-  if (!db) return { ok: false, skipped: true, reason: "no_firestore" };
+  const db2 = getFirestore();
+  if (!db2) return { ok: false, skipped: true, reason: "no_firestore" };
   const cutoff = Date.now() - Math.max(1, Number(maxAgeDays) || 90) * 24 * 60 * 60 * 1e3;
-  const snap = await db.collection(TOKENS_COLLECTION).get();
+  const snap = await db2.collection(TOKENS_COLLECTION).get();
   let deleted = 0;
-  const batch = db.batch();
+  const batch = db2.batch();
   let ops = 0;
   snap.forEach((doc2) => {
     const data = doc2.data() || {};
@@ -24106,7 +27182,7 @@ async function findAssemblyForProduct(sb, productId, displayName) {
   if (productId) {
     const { data: product } = await sb.from("products").select("id, sku, name").eq("id", productId).maybeSingle();
     if (product?.sku) {
-      const skuKey2 = normalizeWarehouseSku(product.sku);
+      const skuKey2 = normalizeWarehouseSku2(product.sku);
       const { data: bySku } = await sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind").eq("family_sku", skuKey2).limit(5);
       const hit = pickWarehouseAssemblyMatch(bySku);
       if (hit) return hit;
@@ -24130,7 +27206,7 @@ async function createAssemblyFromSaleItem(sb, { productId, displayName }) {
   let name = String(displayName || "").trim() || "POS Product";
   if (productId) {
     const { data: product } = await sb.from("products").select("id, sku, name").eq("id", productId).maybeSingle();
-    if (product?.sku) sku = normalizeWarehouseSku(product.sku);
+    if (product?.sku) sku = normalizeWarehouseSku2(product.sku);
     if (product?.name) name = String(product.name).trim() || name;
   }
   if (!sku) {
@@ -26044,6 +29120,7 @@ var init_storeroomScanOutEvents = __esm({
 var storeroomBomDeduction_exports = {};
 __export(storeroomBomDeduction_exports, {
   adjustAssemblyInventory: () => adjustAssemblyInventory,
+  allocateAcrossWarehouses: () => allocateAcrossWarehouses,
   deductStoreroomBomMaterials: () => deductStoreroomBomMaterials,
   loadAssemblyInventoryQty: () => loadAssemblyInventoryQty,
   resolveCarpentryStoreroomLocations: () => resolveCarpentryStoreroomLocations,
@@ -26053,20 +29130,27 @@ async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
   const { data } = await sb.from(ASSEMBLY_INVENTORY8).select("quantity").eq("assembly_id", assemblyId).eq("location_id", locationId).maybeSingle();
   return Number(data?.quantity) || 0;
 }
-async function adjustAssemblyInventory(sb, assemblyId, locationId, delta) {
+async function adjustAssemblyInventory(sb, assemblyId, locationId, delta, options = {}) {
   const aid = String(assemblyId || "").trim();
   const loc = String(locationId || "").trim();
   const d = Number(delta) || 0;
   if (!aid || !loc || !d) return;
-  const current = await loadAssemblyInventoryQty(sb, aid, loc);
-  const next = Math.max(0, current + d);
-  const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  await sb.from(ASSEMBLY_INVENTORY8).upsert({
-    assembly_id: aid,
-    location_id: loc,
-    quantity: next,
-    updated_at: now2
-  }, { onConflict: "assembly_id,location_id" });
+  const result = await applyStoreroomInventoryPlan({
+    operationId: options.stock_op_id,
+    keys: [{ assemblyId: aid, locationId: loc }],
+    reason: options.reason,
+    compute: (qtyMap) => {
+      const current = Number(qtyMap.get(stockKey(aid, loc)) || 0);
+      if (d < 0 && current + d < -1e-6) {
+        throw new Error(`Insufficient material stock (available ${current})`);
+      }
+      return {
+        moves: [{ assemblyId: aid, locationId: loc, delta: d }]
+      };
+    }
+  });
+  if (result?.duplicate) return result;
+  return result?.inventory?.[0] || result;
 }
 async function resolveCarpentryStoreroomLocations(sb) {
   const { data, error } = await sb.from(LOCATIONS3).select("id, name").order("name");
@@ -26108,42 +29192,64 @@ async function deductStoreroomBomMaterials(sb, materials, productQty, storeroomL
   const preferredDefault = String(options.preferredStoreroomLocationId || "").trim() || null;
   const uomAllowed = await loadMaterialUomAllowedSet(sb);
   const materialIds = [...new Set(lines.map((m) => String(m.material_assembly_id)))];
-  const qtyMap = /* @__PURE__ */ new Map();
-  await Promise.all(
-    storeroomLocs.flatMap(
-      (loc) => materialIds.map(async (mid) => {
-        const q = await loadAssemblyInventoryQty(sb, mid, loc.id);
-        qtyMap.set(`${mid}:${loc.id}`, q);
-      })
-    )
-  );
-  const usageRows = [];
-  for (const line of lines) {
-    const mid = String(line.material_assembly_id);
-    const need = (Number(line.quantity) || 0) * qty;
-    if (need <= 0) continue;
-    const linePref = String(line.warehouse_location_id || "").trim() || preferredDefault || "";
-    const order = warehousePickOrder(storeroomLocs, linePref);
-    const byLoc = new Map(order.map((locId) => [locId, qtyMap.get(`${mid}:${locId}`) ?? 0]));
-    const moves = allocateAcrossWarehouses(need, byLoc, order);
-    for (const move of moves) {
-      const before = Number(qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0);
-      await adjustAssemblyInventory(sb, mid, move.warehouse_location_id, -move.quantity);
-      const after = Math.max(0, before - move.quantity);
-      qtyMap.set(`${mid}:${move.warehouse_location_id}`, after);
-      usageRows.push({
-        material_assembly_id: mid,
-        warehouse_location_id: move.warehouse_location_id,
-        quantity: move.quantity,
-        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0),
-        name: String(line.name || line.material_name || "").trim(),
-        family_sku: String(line.family_sku || line.sku || "").trim(),
-        qty_before: before,
-        qty_after: after
-      });
+  const keys = [];
+  for (const mid of materialIds) {
+    for (const loc of storeroomLocs) {
+      keys.push({ assemblyId: mid, locationId: loc.id });
     }
   }
-  if (options.scanOut) {
+  const plannedLines = lines.map((line) => ({
+    mid: String(line.material_assembly_id),
+    need: (Number(line.quantity) || 0) * qty,
+    linePref: String(line.warehouse_location_id || "").trim() || preferredDefault || "",
+    uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : void 0),
+    name: String(line.name || line.material_name || "").trim(),
+    family_sku: String(line.family_sku || line.sku || "").trim()
+  })).filter((row) => row.need > 0);
+  const deductOp = String(options.stock_op_id || options.deduct_operation_id || "").trim();
+  const result = await applyStoreroomInventoryPlan({
+    operationId: deductOp,
+    action: "deduct",
+    fingerprint: deductOp ? `deduct:${plannedLines.map((l) => `${l.mid}:${l.need}`).join(",")}` : "",
+    keys,
+    compute: (qtyMap) => {
+      const moves = [];
+      const usageRows2 = [];
+      const working = new Map(qtyMap);
+      for (const line of plannedLines) {
+        const order = warehousePickOrder(storeroomLocs, line.linePref);
+        const byLoc = new Map(order.map((locId) => [
+          locId,
+          Number(working.get(stockKey(line.mid, locId)) || 0)
+        ]));
+        const allocated = allocateAcrossWarehouses(line.need, byLoc, order);
+        for (const move of allocated) {
+          const key = stockKey(line.mid, move.warehouse_location_id);
+          const before = Number(working.get(key) || 0);
+          const after = before - move.quantity;
+          working.set(key, after);
+          moves.push({
+            assemblyId: line.mid,
+            locationId: move.warehouse_location_id,
+            delta: -move.quantity
+          });
+          usageRows2.push({
+            material_assembly_id: line.mid,
+            warehouse_location_id: move.warehouse_location_id,
+            quantity: move.quantity,
+            uom: line.uom,
+            name: line.name,
+            family_sku: line.family_sku,
+            qty_before: before,
+            qty_after: after
+          });
+        }
+      }
+      return { moves, extra: { usageRows: usageRows2 } };
+    }
+  });
+  const usageRows = result?.duplicate ? result.extra?.usageRows || [] : result.extra?.usageRows || [];
+  if (options.scanOut && !result?.duplicate) {
     try {
       const { recordStoreroomScanOutEvents: recordStoreroomScanOutEvents2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
       await recordStoreroomScanOutEvents2(sb, usageRows, options.scanOut);
@@ -26165,6 +29271,7 @@ var init_storeroomBomDeduction = __esm({
     init_carpentryWarehouses();
     init_carpentryUom();
     init_materialUomMutations();
+    init_storeroomInventoryAtomic();
     ASSEMBLY_INVENTORY8 = "warehouse_assembly_inventory";
     LOCATIONS3 = "locations";
   }
@@ -27597,7 +30704,7 @@ var warehouseReturnCustomerLabelPrint_exports = {};
 __export(warehouseReturnCustomerLabelPrint_exports, {
   printWarehouseReturnCustomerLabel: () => printWarehouseReturnCustomerLabel
 });
-async function printWarehouseReturnCustomerLabel(db, {
+async function printWarehouseReturnCustomerLabel(db2, {
   name,
   sku,
   customerName,
@@ -27648,7 +30755,7 @@ async function printWarehouseReturnCustomerLabel(db, {
       customer_phone: custPhone
     }]
   };
-  const { data, error } = await db.from("label_print_jobs").insert([{ payload }]).select("id").single();
+  const { data, error } = await db2.from("label_print_jobs").insert([{ payload }]).select("id").single();
   if (error) throw new Error(error.message || "Label queue failed.");
   return { channel: "label_print_jobs", job_id: data?.id, copies };
 }
@@ -29703,7 +32810,7 @@ function parseProductPhotoQrSku(raw) {
   return "";
 }
 function productionScanResolveCandidates(raw) {
-  const trimmed = sanitizeWarehouseScannerInput2(raw);
+  const trimmed = sanitizeWarehouseScannerInput(raw);
   if (!trimmed) return [];
   const out = [];
   const push = (v) => {
@@ -30910,7 +34017,7 @@ async function enrichPaintingJobsWithAssemblyPhotos(sb, jobs) {
   const byId = new Map((assemblies || []).map((row) => [String(row.id), row]));
   return list.map((job) => {
     const asm = byId.get(String(job.assembly_id || ""));
-    const wip = readWarehouseFloor2WipImageUrl2(asm);
+    const wip = readWarehouseFloor2WipImageUrl(asm);
     const fromFloor1 = String(job.inventory_source || "").toLowerCase() === "floor1";
     const photo = fromFloor1 ? String(asm?.image_url || "").trim() : wip;
     return {
@@ -34359,7 +37466,8 @@ async function saveProductionJobMaterials(sb, {
   materialLines = [],
   preferredStoreroomLocationId = null,
   department = null,
-  user = null
+  user = null,
+  stock_op_id: stockOpId = null
 }) {
   const kind = String(jobKind || "").trim().toLowerCase();
   const quoteRoute = kind === "quote" ? normalizeProductionRoute(productionRoute) : "";
@@ -34421,6 +37529,8 @@ async function saveProductionJobMaterials(sb, {
   const nextMap = new Map(desired.map((r) => [lineKey(r), r.quantity]));
   const allKeys = [.../* @__PURE__ */ new Set([...prevMap.keys(), ...nextMap.keys()])];
   const usageRows = [];
+  const plannedMoves = [];
+  const txKeys = [];
   for (const key of allKeys) {
     const prev = prevMap.get(key) || 0;
     const next = nextMap.get(key) || 0;
@@ -34444,45 +37554,43 @@ async function saveProductionJobMaterials(sb, {
         if (kind !== "quote") {
           throw new Error("Floor 1 finished products can only be used on Hassan quote orders.");
         }
-        const have = await loadAssemblyInventoryQty(sb, aid, floor1LocationId);
-        if (have + 1e-6 < delta) {
-          throw new Error("Insufficient Floor 1 stock for this product");
-        }
-        await adjustAssemblyInventory(sb, aid, floor1LocationId, -delta);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: floor1LocationId,
-          quantity: delta,
-          uom: lineMeta?.uom || "ea",
-          name: String(lineMeta?.name || "").trim(),
-          family_sku: String(lineMeta?.family_sku || "").trim(),
-          uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 1",
-          source: "floor1_finished",
-          qty_before: have,
-          qty_after: have - delta,
-          event_id: newUuid()
+        txKeys.push({ assemblyId: aid, locationId: floor1LocationId });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: floor1LocationId,
+          delta: -delta,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: floor1LocationId,
+            quantity: delta,
+            uom: lineMeta?.uom || "ea",
+            name: String(lineMeta?.name || "").trim(),
+            family_sku: String(lineMeta?.family_sku || "").trim(),
+            uom_label: String(lineMeta?.uom_label || "").trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 1",
+            source: "floor1_finished",
+            event_id: newUuid()
+          }
         });
         continue;
       }
       if (isFloor2Line) {
-        const have = await loadAssemblyInventoryQty(sb, aid, floor2LocationId);
-        if (have + 1e-6 < delta) {
-          throw new Error("Insufficient Floor 2 WIP stock for this material");
-        }
-        await adjustAssemblyInventory(sb, aid, floor2LocationId, -delta);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: floor2LocationId,
-          quantity: delta,
-          uom: lineMeta?.uom || "ea",
-          name: String(lineMeta?.name || "").trim(),
-          family_sku: String(lineMeta?.family_sku || "").trim(),
-          uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 2",
-          qty_before: have,
-          qty_after: have - delta,
-          event_id: newUuid()
+        txKeys.push({ assemblyId: aid, locationId: floor2LocationId });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: floor2LocationId,
+          delta: -delta,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: floor2LocationId,
+            quantity: delta,
+            uom: lineMeta?.uom || "ea",
+            name: String(lineMeta?.name || "").trim(),
+            family_sku: String(lineMeta?.family_sku || "").trim(),
+            uom_label: String(lineMeta?.uom_label || "").trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || "").trim() || "Warehouse Floor 2",
+            event_id: newUuid()
+          }
         });
         continue;
       }
@@ -34503,39 +37611,138 @@ async function saveProductionJobMaterials(sb, {
       }
       const moves = allocateAcrossWarehouses3(delta, byLoc, order);
       for (const move of moves) {
-        const before = Number(byLoc.get(move.warehouse_location_id) || 0);
-        await adjustAssemblyInventory(sb, aid, move.warehouse_location_id, -move.quantity);
-        byLoc.set(move.warehouse_location_id, Math.max(0, before - move.quantity));
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: move.warehouse_location_id,
-          quantity: move.quantity,
-          uom: lineMeta?.uom || "ea",
-          name: String(lineMeta?.name || "").trim(),
-          family_sku: String(lineMeta?.family_sku || "").trim(),
-          uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs),
-          qty_before: before,
-          qty_after: Math.max(0, before - move.quantity),
-          event_id: newUuid()
+        txKeys.push({ assemblyId: aid, locationId: move.warehouse_location_id });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: move.warehouse_location_id,
+          delta: -move.quantity,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: move.warehouse_location_id,
+            quantity: move.quantity,
+            uom: lineMeta?.uom || "ea",
+            name: String(lineMeta?.name || "").trim(),
+            family_sku: String(lineMeta?.family_sku || "").trim(),
+            uom_label: String(lineMeta?.uom_label || "").trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs),
+            event_id: newUuid()
+          }
         });
       }
     } else {
       const addBack = -delta;
       const creditLoc = lineLoc || String(storeroomLocs[0]?.id || "");
       if (creditLoc) {
-        await adjustAssemblyInventory(sb, aid, creditLoc, addBack);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: creditLoc,
-          quantity: -addBack,
-          uom: lineMeta?.uom || "ea",
-          name: String(lineMeta?.name || "").trim(),
-          family_sku: String(lineMeta?.family_sku || "").trim(),
-          uom_label: String(lineMeta?.uom_label || "").trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(creditLoc, storeroomLocs)
+        txKeys.push({ assemblyId: aid, locationId: creditLoc });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: creditLoc,
+          delta: addBack,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: creditLoc,
+            quantity: -addBack,
+            uom: lineMeta?.uom || "ea",
+            name: String(lineMeta?.name || "").trim(),
+            family_sku: String(lineMeta?.family_sku || "").trim(),
+            uom_label: String(lineMeta?.uom_label || "").trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || "").trim() || storeroomDisplayLabelForId(creditLoc, storeroomLocs)
+          }
         });
       }
+    }
+  }
+  const jobDocId = String(entity.id || jobId);
+  const prevFingerprint = JSON.stringify([...prevMap.entries()].sort());
+  const durableOpId = String(stockOpId || "").trim() || newUuid();
+  const enrichedLines = await enrichManualMaterialLines(sb, desired);
+  const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
+  const quoteRunId = kind === "quote" ? await findActiveQuoteRunId(sb, jobId) : "";
+  let historyInTx = false;
+  if (plannedMoves.length) {
+    const txResult = await applyStoreroomInventoryPlan({
+      operationId: durableOpId,
+      action: `job-mat:${kind}:${jobDocId}`,
+      fingerprint: `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(";")}`,
+      keys: txKeys,
+      relatedGets: table && jobDocId ? [{ key: "job", table, id: jobDocId }] : [],
+      compute: (qtyMap, related) => {
+        const liveMeta = related?.job?.data?.metadata;
+        if (liveMeta && typeof liveMeta === "object") {
+          const livePrev = new Map(normalizeLines(liveMeta.manual_material_lines || []).map((r) => [lineKey(r), r.quantity]));
+          const liveFp = JSON.stringify([...livePrev.entries()].sort());
+          if (liveFp !== prevFingerprint) {
+            throw new Error("Job materials changed. Refresh and try again.");
+          }
+        }
+        const working = new Map(qtyMap);
+        const usage = [];
+        const moves = [];
+        for (const planned of plannedMoves) {
+          const key = stockKey(planned.assemblyId, planned.locationId);
+          const before = Number(working.get(key) || 0);
+          const after = before + planned.delta;
+          if (after < -1e-6) {
+            throw new Error(`Insufficient material stock (available ${before})`);
+          }
+          working.set(key, after);
+          moves.push({
+            assemblyId: planned.assemblyId,
+            locationId: planned.locationId,
+            delta: planned.delta
+          });
+          usage.push({
+            ...planned.usage,
+            qty_before: before,
+            qty_after: after
+          });
+        }
+        const mergedUsage2 = [...normalizeLines(meta.material_usage_rows || [])];
+        for (const row of usage) {
+          if (row.quantity < 0) continue;
+          mergedUsage2.push(row);
+        }
+        const nextMeta2 = {
+          ...meta,
+          manual_material_lines: enrichedLines,
+          material_usage_rows: mergedUsage2,
+          storeroom_location_ids: storeroomLocs.map((l) => l.id).filter(Boolean),
+          floor1_order_fulfillment: usedFloor1
+        };
+        const relatedSets = [];
+        if (table && jobDocId) {
+          relatedSets.push({ table, id: jobDocId, data: { metadata: nextMeta2 } });
+        }
+        if (quoteRunId) {
+          for (const row of usage) {
+            if (row.quantity <= 0) continue;
+            relatedSets.push({
+              table: QUOTE_USAGE,
+              id: row.event_id || newUuid(),
+              data: {
+                run_id: quoteRunId,
+                material_assembly_id: row.material_assembly_id,
+                warehouse_location_id: row.warehouse_location_id,
+                quantity: row.quantity,
+                uom: row.uom,
+                created_at: (/* @__PURE__ */ new Date()).toISOString()
+              }
+            });
+          }
+        }
+        return { moves, extra: { usageRows: usage, nextMeta: nextMeta2 }, relatedSets };
+      }
+    });
+    if (txResult?.duplicate && txResult?.job_history_applied) {
+      return { ok: true, duplicate: true, job_id: jobDocId };
+    }
+    if (txResult?.duplicate && !txResult?.job_history_applied) {
+      throw new Error("Stock applied but job material history is incomplete. Retry this save.");
+    }
+    usageRows.push(...txResult?.extra?.usageRows || []);
+    historyInTx = Boolean(txResult?.job_history_applied);
+    if (!historyInTx) {
+      throw new Error("Stock applied but job material history is incomplete. Retry this save.");
     }
   }
   const mergedUsage = [...normalizeLines(meta.material_usage_rows || [])];
@@ -34543,8 +37750,6 @@ async function saveProductionJobMaterials(sb, {
     if (row.quantity < 0) continue;
     mergedUsage.push(row);
   }
-  const enrichedLines = await enrichManualMaterialLines(sb, desired);
-  const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
   const nextMeta = {
     ...meta,
     manual_material_lines: enrichedLines,
@@ -34553,29 +37758,17 @@ async function saveProductionJobMaterials(sb, {
     floor1_order_fulfillment: usedFloor1
   };
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  if (kind === "quote") {
-    const { error: qErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("quote_id", jobId);
-    if (qErr) throw new Error(qErr.message || "Failed to save quote materials");
-    const runId = await findActiveQuoteRunId(sb, jobId);
-    if (runId) {
-      for (const row of usageRows) {
-        if (row.quantity <= 0) continue;
-        const { error: uErr } = await sb.from(QUOTE_USAGE).insert({
-          id: newUuid(),
-          run_id: runId,
-          material_assembly_id: row.material_assembly_id,
-          warehouse_location_id: row.warehouse_location_id,
-          quantity: row.quantity,
-          uom: row.uom,
-          created_at: now2
-        });
-        if (uErr) throw new Error(uErr.message || "Failed to record quote material usage");
-      }
+  if (!historyInTx) {
+    if (kind === "quote") {
+      const { error: qErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("quote_id", jobId);
+      if (qErr) throw new Error(qErr.message || "Failed to save quote materials");
+    } else if (kind === "repair") {
+      const { error: rErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
+      if (rErr) throw new Error(rErr.message || "Failed to save repair materials");
+    } else {
+      const { error: jErr } = await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
+      if (jErr) throw new Error(jErr.message || "Failed to save job materials");
     }
-  } else if (kind === "repair") {
-    await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
-  } else {
-    await sb.from(table).update({ metadata: nextMeta, updated_at: now2 }).eq("id", jobId);
   }
   try {
     const { recordStoreroomScanOutEvents: recordStoreroomScanOutEvents2, normalizeScanOutDepartment: normalizeScanOutDepartment2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
@@ -34597,7 +37790,7 @@ async function saveProductionJobMaterials(sb, {
       remarks: "Job materials scan-out"
     });
   } catch (err) {
-    console.warn("[storeroom-scan-out] job materials:", err?.message || err);
+    throw new Error(err?.message || "Failed to record storeroom scan-out history");
   }
   for (const loc of storeroomLocs) {
     await recomputeWarehouseLocationStockServer(sb, loc.id);
@@ -34621,6 +37814,7 @@ var init_productionJobMaterials = __esm({
     init_carpentryUom();
     init_productionPortalCatalog();
     init_storeroomBomDeduction();
+    init_storeroomInventoryAtomic();
     init_quoteProductionRouting();
     init_uuid();
     init_materialUomMutations();
@@ -34686,7 +37880,7 @@ async function enrichCarpentryJobsWithAssemblyPhotos(sb, jobs) {
   const byId = new Map((assemblies || []).map((row) => [String(row.id), row]));
   return list.map((job) => {
     const asm = byId.get(String(job.assembly_id || ""));
-    const wip = readWarehouseFloor2WipImageUrl2(asm);
+    const wip = readWarehouseFloor2WipImageUrl(asm);
     const next = {
       ...job,
       floor2_image_url: wip || job.floor2_image_url || "",
@@ -34919,7 +38113,8 @@ async function finishCarpentryProductionJob(sb, {
   userId = null,
   producedBy = "",
   preferredStoreroomLocationId = null,
-  destination = "delivery"
+  destination = "delivery",
+  stock_op_id: stockOpId = null
 }) {
   const destRaw = String(destination || "delivery").trim().toLowerCase();
   const job = await loadJob2(sb, jobId);
@@ -34941,13 +38136,21 @@ async function finishCarpentryProductionJob(sb, {
   if (catalogManufacture) {
     if (meta.catalog_manufacture === true) {
       const { completeCarpentryCatalogManufacture: completeCarpentryCatalogManufacture2 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
+      const finishOpId = String(stockOpId || meta.pending_manufacture_stock_op_id || "").trim() || newUuid();
+      if (finishOpId !== meta.pending_manufacture_stock_op_id) {
+        await sb.from(JOBS3).update({
+          metadata: { ...meta, pending_manufacture_stock_op_id: finishOpId },
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }).eq("id", job.id);
+      }
       manufactureResult = await completeCarpentryCatalogManufacture2(sb, {
         assemblyId: productId,
         productQty: qty,
         userId,
         producedBy,
         carpentryJobId: job.id,
-        preferredStoreroomLocationId
+        preferredStoreroomLocationId,
+        stock_op_id: finishOpId
       });
       runId = manufactureResult.run_id;
     } else if (productId && outputLocationId) {
@@ -35139,7 +38342,7 @@ async function listCarpentryManufactureCandidates(sb) {
   const products = carpentryRows.map((p) => {
     const id = String(p.id);
     const raw = assemblyById.get(id) || {};
-    const floor2ImageUrl = readWarehouseFloor2WipImageUrl2(raw);
+    const floor2ImageUrl = readWarehouseFloor2WipImageUrl(raw);
     return {
       id,
       raw_assembly_id: id,
@@ -35198,7 +38401,8 @@ async function completeCarpentryCatalogManufacture(sb, {
   userId = null,
   producedBy = "",
   carpentryJobId = null,
-  preferredStoreroomLocationId = null
+  preferredStoreroomLocationId = null,
+  stock_op_id: stockOpId = null
 }) {
   const productId = String(assemblyId || "").trim();
   const qty = Math.max(1, Math.floor(Number(productQty) || 1));
@@ -35219,8 +38423,10 @@ async function completeCarpentryCatalogManufacture(sb, {
     if (!storeroomLocs.length) {
       throw new Error("Storerooms not configured \u2014 run seedCarpentryWarehouseLocations.js");
     }
+    const manufactureOpId = String(stockOpId || "").trim() || newUuid();
     materialUsageRows = await deductStoreroomBomMaterials(sb, bomMaterials, qty, storeroomLocs, {
       preferredStoreroomLocationId,
+      stock_op_id: manufactureOpId,
       scanOut: {
         department: "carpentry",
         user_id: userId,
@@ -37209,10 +40415,10 @@ async function makeQrPng2(text, sizePx) {
   });
   return (0, import_sharp6.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
 }
-function rasterizeLabelSvg2(textSvg) {
+function rasterizeLabelSvg2(textSvg2) {
   const fontFile = dejavuSansFontPath();
   const fontFiles = fontFile ? [fontFile] : [];
-  const resvg = new import_resvg_js2.Resvg(textSvg, {
+  const resvg = new import_resvg_js2.Resvg(textSvg2, {
     fitTo: { mode: "width", value: W2 },
     font: {
       fontFiles,
@@ -37277,7 +40483,7 @@ async function buildWarehouseStorageSaleLabelPngBuffer(opts = {}) {
   const imageQrPng = await makeQrPng2(meta.imageQrUrl, qrSizePx);
   const imageQrLeft = mmToPx2(layout.imageQrLeftMm);
   const qrTop = mmToPx2(layout.qrBlockYMm);
-  const textSvg = `
+  const textSvg2 = `
 <svg width="${W2}" height="${H2}" xmlns="http://www.w3.org/2000/svg">
   <rect width="100%" height="100%" fill="#ffffff"/>
   <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H2 - marginPx * 2}" fill="none" stroke="${BORDER2}" stroke-width="3"/>
@@ -37332,7 +40538,7 @@ async function buildWarehouseStorageSaleLabelPngBuffer(opts = {}) {
     value: meta.setName
   }) : ""}
 </svg>`;
-  const base = rasterizeLabelSvg2(textSvg);
+  const base = rasterizeLabelSvg2(textSvg2);
   return (0, import_sharp6.default)(base).composite([
     { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
     { input: imageQrPng, left: imageQrLeft, top: qrTop }
@@ -37446,8 +40652,8 @@ function parseFarmSequence(deliveryNumber) {
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
-async function bootstrapFromSessions2(db) {
-  const snap = await db.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(200).get();
+async function bootstrapFromSessions2(db2) {
+  const snap = await db2.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(200).get();
   let max = 0;
   snap.forEach((doc2) => {
     const n = parseFarmSequence(doc2.data()?.delivery_number);
@@ -37456,20 +40662,20 @@ async function bootstrapFromSessions2(db) {
   return max;
 }
 async function allocateFarmDeliveryNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC4);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC4);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
       value = Number(seqSnap.data()?.value);
       if (!Number.isFinite(value)) value = 0;
       if (value < 1 && seqSnap.data()?.skip_bootstrap !== true) {
-        value = await bootstrapFromSessions2(db);
+        value = await bootstrapFromSessions2(db2);
       }
     } else {
-      value = await bootstrapFromSessions2(db);
+      value = await bootstrapFromSessions2(db2);
     }
     const next = value + 1;
     tx.set(seqRef, { value: next, skip_bootstrap: false, updated_at: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
@@ -37495,8 +40701,8 @@ function parseFarmReturnSequence(deliveryNumber) {
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
-async function bootstrapFromSessions3(db) {
-  const snap = await db.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(300).get();
+async function bootstrapFromSessions3(db2) {
+  const snap = await db2.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(300).get();
   let max = 0;
   snap.forEach((doc2) => {
     const n = parseFarmReturnSequence(doc2.data()?.delivery_number);
@@ -37505,20 +40711,20 @@ async function bootstrapFromSessions3(db) {
   return max;
 }
 async function allocateFarmReturnNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC5);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC5);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
       value = Number(seqSnap.data()?.value);
       if (!Number.isFinite(value)) value = 0;
       if (value < 1 && seqSnap.data()?.skip_bootstrap !== true) {
-        value = await bootstrapFromSessions3(db);
+        value = await bootstrapFromSessions3(db2);
       }
     } else {
-      value = await bootstrapFromSessions3(db);
+      value = await bootstrapFromSessions3(db2);
     }
     const next = value + 1;
     tx.set(seqRef, { value: next, skip_bootstrap: false, updated_at: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
@@ -37592,6 +40798,101 @@ var init_ensureFarmWarehouseLocation = __esm({
   "server/lib/ensureFarmWarehouseLocation.js"() {
     init_farmWarehouseLocations();
     init_uuid();
+  }
+});
+
+// src/utils/warehouseMaterialRolls.js
+function normalizeMaterialRollCategoryIds(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  return [...new Set(list.map((id) => String(id || "").trim()).filter(Boolean))];
+}
+function readMaterialRollCategoryIds(source) {
+  const meta = source?.metadata && typeof source.metadata === "object" ? source.metadata : {};
+  return normalizeMaterialRollCategoryIds(
+    source?.material_roll_category_ids || meta[MATERIAL_ROLL_CATEGORY_IDS_META_KEY]
+  );
+}
+var MATERIAL_ROLL_CATEGORY_IDS_META_KEY;
+var init_warehouseMaterialRolls = __esm({
+  "src/utils/warehouseMaterialRolls.js"() {
+    MATERIAL_ROLL_CATEGORY_IDS_META_KEY = "material_roll_category_ids";
+  }
+});
+
+// src/utils/farmWarehouseSetDisplay.js
+var farmWarehouseSetDisplay_exports = {};
+__export(farmWarehouseSetDisplay_exports, {
+  buildFarmWarehouseSetStockMaps: () => buildFarmWarehouseSetStockMaps,
+  shouldShowFarmWarehouseSetAwareRow: () => shouldShowFarmWarehouseSetAwareRow
+});
+function shouldShowFarmWarehouseSetAwareRow(assembly, {
+  setComponentIds,
+  leftoverQty = 0,
+  setQty = 0,
+  searchActive = false
+} = {}) {
+  if (!assembly) return false;
+  if (isWarehouseSetAssembly(assembly)) {
+    if (searchActive) return true;
+    return Math.max(0, Math.floor(Number(setQty) || 0)) > 0;
+  }
+  const id = String(assembly.id || assembly.assembly_id || "");
+  if (!id) return true;
+  if (!(setComponentIds instanceof Set) || !setComponentIds.has(id)) return true;
+  if (searchActive) return true;
+  return Math.max(0, Math.floor(Number(leftoverQty) || 0)) > 0;
+}
+function buildFarmWarehouseSetStockMaps({
+  assemblies,
+  setItems,
+  recipeLocationId,
+  qtyAt,
+  locationIds = []
+} = {}) {
+  const loc = String(recipeLocationId || "").trim();
+  const setComponentIds = collectFactorySetComponentAssemblyIds(setItems, loc);
+  const leftoverByLocation = {};
+  const setQtyByLocation = {};
+  const lids = (locationIds || []).map((id) => String(id || "").trim()).filter(Boolean);
+  lids.forEach((lid) => {
+    const qtyMap = {};
+    (assemblies || []).forEach((asm) => {
+      const id = String(asm.id || "");
+      if (!id) return;
+      const onHand = Math.max(0, Math.floor(Number(qtyAt?.(id, lid)) || 0));
+      if (isWarehouseSetAssembly(asm)) {
+        const buildable = computeWarehouseSetBuildableQty(
+          id,
+          setItems,
+          (componentId) => Math.max(0, Math.floor(Number(qtyAt?.(componentId, lid)) || 0)),
+          loc
+        );
+        qtyMap[id] = buildable;
+      } else {
+        qtyMap[id] = onHand;
+      }
+    });
+    leftoverByLocation[lid] = buildWarehouseAssemblyLeftoverQtyMap(
+      qtyMap,
+      setItems,
+      assemblies,
+      { locationId: loc }
+    );
+    const setQty = {};
+    (assemblies || []).forEach((asm) => {
+      if (!isWarehouseSetAssembly(asm)) return;
+      const id = String(asm.id);
+      setQty[id] = qtyMap[id] || 0;
+    });
+    setQtyByLocation[lid] = setQty;
+  });
+  return { setComponentIds, leftoverByLocation, setQtyByLocation };
+}
+var init_farmWarehouseSetDisplay = __esm({
+  "src/utils/farmWarehouseSetDisplay.js"() {
+    init_warehouseCatalogHierarchy();
+    init_warehouseSetItems();
+    init_warehouseSetMath();
   }
 });
 
@@ -37835,10 +41136,10 @@ async function insertWarehouseCloneFromFarm(sb, farmAsm, line) {
 }
 async function findOrCreateKitweProductsAssemblyFromFarm(sb, farmAsm, line) {
   const sku = normalizeWarehouseProductSku(line?.sku || farmAsm?.family_sku || "");
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   const all = await loadAssembliesForFarmSku(sb);
   const listed = (all || []).find((row) => {
-    if (normalizeWarehouseSkuKey2(row.family_sku) !== key) return false;
+    if (normalizeWarehouseSkuKey(row.family_sku) !== key) return false;
     const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
     return meta.kitwe_portal_listed === true || meta.kitwe_from_factory_delivery === true || meta.create_portal === "kitwe-products";
   });
@@ -38456,10 +41757,11 @@ async function catalogFarmList(sb) {
     };
   });
   const locIds = [...new Set([floor2Id, ...warehouses.map((w) => w.id)].filter(Boolean))];
-  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, { data: catRows }] = await Promise.all([
+  const [{ data: assemblies, error: aErr }, { data: invRows, error: invErr }, { data: catRows }, { data: setItems }] = await Promise.all([
     sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, category_id, image_url, thumbnail_url, dim_length, dim_width, dim_height, units_per_carton"),
     sb.from("warehouse_assembly_inventory").select("assembly_id, quantity, location_id").in("location_id", locIds),
-    sb.from("categories").select("id, name")
+    sb.from("categories").select("id, name"),
+    sb.from("warehouse_set_items").select("*")
   ]);
   if (aErr) throw new Error(aErr.message || "Failed to load catalog");
   if (invErr) throw new Error(invErr.message || "Failed to load stock");
@@ -38478,6 +41780,18 @@ async function catalogFarmList(sb) {
   };
   const asmById = new Map((assemblies || []).map((row) => [String(row.id), row]));
   const categoryNameById = new Map((catRows || []).map((c) => [String(c.id), String(c.name || "").trim()]));
+  const { buildFarmWarehouseSetStockMaps: buildFarmWarehouseSetStockMaps2 } = await Promise.resolve().then(() => (init_farmWarehouseSetDisplay(), farmWarehouseSetDisplay_exports));
+  const { isWarehouseSetAssembly: isWarehouseSetAssembly3 } = await Promise.resolve().then(() => (init_warehouseCatalogHierarchy(), warehouseCatalogHierarchy_exports));
+  const { resolveSeaterSetCoverImageUrl: resolveSeaterSetCoverImageUrl2 } = await Promise.resolve().then(() => (init_warehouseSeaterSetCoverImage(), warehouseSeaterSetCoverImage_exports));
+  const { buildWarehouseCategoryIndex: buildWarehouseCategoryIndex2 } = await Promise.resolve().then(() => (init_warehouseCategoryLookup(), warehouseCategoryLookup_exports));
+  const farmSetMaps = buildFarmWarehouseSetStockMaps2({
+    assemblies: (assemblies || []).filter((row) => isFarmCatalogAssembly(row)),
+    setItems: setItems || [],
+    recipeLocationId: farmId,
+    qtyAt,
+    locationIds: warehouses.map((w) => w.id)
+  });
+  const categoryIndex = buildWarehouseCategoryIndex2(catRows || []);
   const candidates = buildFarmWarehouseCandidates2(assemblies, floor2Inv, farmInv, floor2Id, farmId).filter((row) => {
     const asm = asmById.get(String(row.assembly_id || row.id));
     return isFarmCatalogAssembly(asm || row) || row.farm_catalog === true;
@@ -38487,14 +41801,36 @@ async function catalogFarmList(sb) {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
     const catalogImage = farmImageUrl(asm || row);
-    const wipImage = readWarehouseFloor2WipImageUrl(asm || row);
+    const wipImage = warehouseAssemblyFloor2WipImageUrl(asm || row);
     const categoryId = asm?.category_id || row.category_id || null;
     const qty_by_location = {};
     for (const wh of warehouses) {
       qty_by_location[wh.id] = qtyAt(aid, wh.id);
     }
-    const grandQty = Object.values(qty_by_location).reduce((sum, n) => sum + n, 0);
-    const farmQty = qty_by_location[farmId] || 0;
+    const leftover_by_location = {};
+    const set_qty_by_location = {};
+    for (const wh of warehouses) {
+      leftover_by_location[wh.id] = Math.max(
+        0,
+        Math.floor(Number(farmSetMaps.leftoverByLocation[wh.id]?.[aid]) || 0)
+      );
+      set_qty_by_location[wh.id] = Math.max(
+        0,
+        Math.floor(Number(farmSetMaps.setQtyByLocation[wh.id]?.[aid]) || 0)
+      );
+    }
+    const isSet = isWarehouseSetAssembly3(asm || row);
+    let setCover = "";
+    if (isSet) {
+      const recipeLines = (setItems || []).filter(
+        (line) => String(line.set_assembly_id) === aid && String(line.location_id) === String(farmId)
+      );
+      const comps = recipeLines.map((line) => asmById.get(String(line.component_assembly_id))).filter(Boolean);
+      setCover = String(resolveSeaterSetCoverImageUrl2(comps, categoryIndex) || "").trim();
+    }
+    const grandQty = isSet ? Object.values(set_qty_by_location).reduce((sum, n) => sum + n, 0) : Object.values(qty_by_location).reduce((sum, n) => sum + n, 0);
+    const farmQty = isSet ? set_qty_by_location[farmId] || 0 : qty_by_location[farmId] || 0;
+    const displayImage = setCover || wipImage || catalogImage;
     const product = {
       id: aid,
       assembly_id: aid,
@@ -38507,23 +41843,34 @@ async function catalogFarmList(sb) {
       quantity: grandQty,
       farm_qty: farmQty,
       grand_qty: grandQty,
-      qty_by_location,
+      qty_by_location: isSet ? set_qty_by_location : qty_by_location,
+      leftover_by_location,
+      set_qty_by_location,
+      item_kind: isSet ? "set" : "product",
+      set_component: farmSetMaps.setComponentIds.has(aid),
       farm_catalog: true,
       floor2_qty: row.floor2_qty,
-      floor2_image_url: wipImage,
-      image_url: wipImage || catalogImage,
+      floor2_image_url: displayImage,
+      image_url: displayImage,
       dim_length: asm?.dim_length ?? row.dim_length,
       dim_width: asm?.dim_width ?? row.dim_width,
       dim_height: asm?.dim_height ?? row.dim_height,
-      units_per_carton: resolveFarmUnitsPerCarton(asm || row, assemblies)
+      units_per_carton: resolveFarmUnitsPerCarton(asm || row, assemblies),
+      pallet_location_number: readPalletLocationNumber(asm || row),
+      metadata: asm?.metadata || row.metadata || {}
     };
     products.push(product);
   }
+  const factoryLoc = (locFresh || []).find((r) => String(r.id) === WAREHOUSE_FACTORY_LOCATION_ID);
+  const { data: productGroups } = await sb.from("warehouse_product_groups").select("id, name, image_url, category_id, active, description");
   return {
     products,
     farm_location_id: farmId,
     floor2_location_id: floor2Id,
-    warehouses
+    warehouses,
+    set_component_ids: [...farmSetMaps.setComponentIds],
+    material_roll_category_ids: readMaterialRollCategoryIds(factoryLoc),
+    product_groups: productGroups || []
   };
 }
 async function farmReturnCatalog(sb, { farmLocationId } = {}) {
@@ -38539,6 +41886,7 @@ async function farmReturnCatalog(sb, { farmLocationId } = {}) {
   if (invErr) throw new Error(invErr.message || "Failed to load stock");
   const floor2Inv = (invRows || []).filter((r) => String(r.location_id) === floor2Id);
   const farmInv = (invRows || []).filter((r) => String(r.location_id) === farmId);
+  const asmById = new Map((assemblies || []).map((row) => [String(row.id), row]));
   const products = buildFarmReturnSendCatalogRows(
     assemblies || [],
     floor2Inv,
@@ -38558,7 +41906,8 @@ async function farmReturnCatalog(sb, { farmLocationId } = {}) {
     dim_length: row.dim_length ?? null,
     dim_width: row.dim_width ?? null,
     dim_height: row.dim_height ?? null,
-    units_per_carton: resolveFarmUnitsPerCarton(row, assemblies || [])
+    units_per_carton: resolveFarmUnitsPerCarton(row, assemblies || []),
+    item_kind: String(asmById.get(String(row.assembly_id || row.id))?.item_kind || "product")
   }));
   return {
     products,
@@ -38769,7 +42118,12 @@ async function submitFarmReturnDelivery(sb, body, user) {
   if (!lines.length) throw new Error("Add at least one product to the cart.");
   const skuAssemblies = await loadAssembliesForFarmSku(sb);
   for (const line of lines) {
-    const { data: routeAsm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, metadata, units_per_carton").eq("id", line.assembly_id).maybeSingle();
+    const { data: routeAsm } = await sb.from("warehouse_assemblies").select("id, name, family_sku, metadata, units_per_carton, item_kind").eq("id", line.assembly_id).maybeSingle();
+    if (isWarehouseSetAssembly(routeAsm)) {
+      throw new Error(
+        `${line.name || routeAsm?.name || "This set"} cannot be sent from Farm \u2014 send the individual products.`
+      );
+    }
     const sku = line.sku || routeAsm?.family_sku || "";
     const split = farmDeliveryBoxesAndPieces(routeAsm, line.quantity, skuAssemblies);
     const need = split.pieces;
@@ -39022,6 +42376,7 @@ var init_farmWarehouseDelivery = __esm({
     init_warehouseFloorLocations();
     init_farmWarehouseLocations();
     init_farmWarehouseCatalogView();
+    init_warehouseCatalogHierarchy();
     init_warehouseScanResolver();
     init_warehouseFloor2WipImage();
     init_warehouseFarmDeliveryNumber();
@@ -39036,6 +42391,8 @@ var init_farmWarehouseDelivery = __esm({
     init_warehouseDeliveryBoxUnits();
     init_carpentryWarehouses();
     init_farmBoardCatalogNumber();
+    init_warehousePalletLocation();
+    init_warehouseMaterialRolls();
     init_farmDeliveryRoutes();
     init_farmWarehouseFootprint();
     farmDuplicateServerInFlight = /* @__PURE__ */ new Map();
@@ -39708,7 +43065,7 @@ async function opOrdersKitweHassanInbound(sb) {
 }
 async function opOrdersShowroomFloor2List(sb) {
   const { resolveWarehouseFloor2Location: resolveWarehouseFloor2Location2 } = await Promise.resolve().then(() => (init_warehouseFloorLocations(), warehouseFloorLocations_exports));
-  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl3 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
+  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl2 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
   const { parseUpholsteryMeta: parseUpholsteryMeta2 } = await Promise.resolve().then(() => (init_upholsteryCatalogView(), upholsteryCatalogView_exports));
   const { buildCarpentryFinishingCandidates: buildCarpentryFinishingCandidates2 } = await Promise.resolve().then(() => (init_carpentryFinishingView(), carpentryFinishingView_exports));
   const [{ data: assemblies, error: aErr }, { data: locRows, error: locErr }, { data: catRows }] = await Promise.all([
@@ -39733,7 +43090,7 @@ async function opOrdersShowroomFloor2List(sb) {
   const products = candidates.map((row) => {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
-    const wipImage = readWarehouseFloor2WipImageUrl3(asm || row);
+    const wipImage = readWarehouseFloor2WipImageUrl2(asm || row);
     const floor2SetName = String(asm?.metadata?.floor2_set_name || "").trim();
     const workshop_route = parseUpholsteryMeta2(asm || {}).selected ? "upholstery" : "carpentry";
     const categoryId = asm?.category_id || row.category_id || null;
@@ -39999,11 +43356,11 @@ async function deductRawFromWarehouseFloor2(sb, rawAssemblyId, qty, floor2Locati
   await adjustAssemblyInventory4(sb, rawAssemblyId, loc, -qty);
 }
 async function findWarehouseAssemblyBySku(sb, sku) {
-  const key = normalizeWarehouseSkuKey2(sku);
+  const key = normalizeWarehouseSkuKey(sku);
   if (!key) return null;
   const { data, error } = await sb.from(ASSEMBLIES17).select("*");
   if (error) throw new Error(error.message || "Failed to load warehouse catalog");
-  return (data || []).find((row) => normalizeWarehouseSkuKey2(row.family_sku) === key) || null;
+  return (data || []).find((row) => normalizeWarehouseSkuKey(row.family_sku) === key) || null;
 }
 async function resolveOrCreateFinishedAtFactory(sb, templateAssembly, qty) {
   const sku = normalizeWarehouseProductSku(templateAssembly.family_sku);
@@ -40079,7 +43436,9 @@ async function loadUpholsteryManufactureContext(sb, rawAssemblyId) {
   };
 }
 async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
-  deductStoreroomBom = false
+  deductStoreroomBom = false,
+  stock_op_id: stockOpId = null,
+  job_id: jobId = null
 } = {}) {
   const qty = Math.max(1, Math.floor(Number(productQty) || 1));
   const { rawId, floor2Loc, upholsteryMaterials } = ctx;
@@ -40098,6 +43457,7 @@ async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
       qty,
       storeroomLocsForRecompute,
       {
+        stock_op_id: String(stockOpId || "").trim() || newUuid(),
         scanOut: {
           department: "upholstery",
           job_kind: "upholstery",
@@ -40190,8 +43550,8 @@ async function listUpholsteryManufactureCandidates(sb) {
     const rawAsm = assemblyById.get(rawId) || {};
     if (!parseCarpentryMeta(rawAsm).selected) continue;
     const rawQty = floor2QtyByAssembly.get(rawId) || 0;
-    const rawWip = readWarehouseFloor2WipImageUrl2(rawAsm);
-    const finishedWip = readWarehouseFloor2WipImageUrl2(finishedAsm);
+    const rawWip = readWarehouseFloor2WipImageUrl(rawAsm);
+    const finishedWip = readWarehouseFloor2WipImageUrl(finishedAsm);
     const familyWip = readWarehouseFloor2WipFamilyImageUrl(finishedAsm);
     const floor2Image = rawWip || finishedWip || familyWip || "";
     products.push({
@@ -40255,6 +43615,7 @@ var init_upholsteryManufacture = __esm({
     init_upholsteryCatalogView();
     init_storeroomBomDeduction();
     init_warehouseLocationStockRecompute();
+    init_uuid();
     init_warehouseCatalogMobile();
     init_warehouseFloor2WipImage();
     init_warehouseAssemblySpecs();
@@ -40312,6 +43673,62 @@ var init_assemblyFloor2WipPhoto = __esm({
     init_firebaseStorage();
     init_warehouseFloor2WipImage();
     MAX_IMAGE_BASE64_CHARS2 = 32e5;
+  }
+});
+
+// src/utils/storeroomStockPermissions.js
+var storeroomStockPermissions_exports = {};
+__export(storeroomStockPermissions_exports, {
+  assertStoreroomReceiveOrCorrectAccess: () => assertStoreroomReceiveOrCorrectAccess
+});
+function assertStoreroomReceiveOrCorrectAccess({
+  correct = false,
+  delta,
+  quantity,
+  canReceive = false,
+  canCorrect = false,
+  reason = ""
+} = {}) {
+  const isCorrect = correct === true;
+  if (isCorrect) {
+    if (!canCorrect) {
+      const err = new Error("Storeroom stock correction is disabled for your account in User Access.");
+      err.status = 403;
+      throw err;
+    }
+    if (!String(reason || "").trim()) {
+      throw new Error("A reason is required for stock corrections.");
+    }
+    if (quantity === "" || quantity == null) {
+      throw new Error("Correction quantity is required.");
+    }
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty)) {
+      throw new Error("Correction quantity is invalid.");
+    }
+    if (qty < 0) {
+      throw new Error("Correction quantity cannot be negative.");
+    }
+    return "correct";
+  }
+  const d = Number(delta);
+  if (!Number.isFinite(d) || d === 0) {
+    throw new Error("Enter a quantity greater than zero to receive stock.");
+  }
+  if (d < 0) {
+    const err = new Error("Receiving stock cannot reduce quantity. Use stock correction.");
+    err.status = 403;
+    throw err;
+  }
+  if (!canReceive) {
+    const err = new Error("Storeroom stock receiving is disabled for your account in User Access.");
+    err.status = 403;
+    throw err;
+  }
+  return "receive";
+}
+var init_storeroomStockPermissions = __esm({
+  "src/utils/storeroomStockPermissions.js"() {
   }
 });
 
@@ -40499,7 +43916,7 @@ async function listUpholsteryProductionJobs(sb, { activeOnly = true } = {}) {
       job.dim_height = dims.dim_height;
       const display = formatAssemblyDimensions(dims);
       if (display) job.dimensions_display = display;
-      const wip = readWarehouseFloor2WipImageUrl2(rawAsm) || readWarehouseFloor2WipImageUrl2(finishedAsm);
+      const wip = readWarehouseFloor2WipImageUrl(rawAsm) || readWarehouseFloor2WipImageUrl(finishedAsm);
       if (wip) {
         job.floor2_image_url = wip;
         job.product_image_url = wip;
@@ -40628,7 +44045,8 @@ async function finishUpholsteryProductionJob(sb, {
   userId = null,
   user = null,
   labelPrintedBy = "Upholstery production",
-  destination = "delivery"
+  destination = "delivery",
+  stock_op_id: stockOpId = null
 }) {
   const job = await loadJob3(sb, jobId);
   if (!ACTIVE_STATUSES4.has(normalizeJobStatus3(job.status))) throw new Error("Job is not active");
@@ -40656,11 +44074,16 @@ async function finishUpholsteryProductionJob(sb, {
     }
   }
   if (deductRawOnFinish) {
+    const finishOpId = String(stockOpId || meta.pending_manufacture_stock_op_id || "").trim() || newUuid();
     const { storeroomLocsForRecompute: storeroomLocs2 } = await consumeUpholsteryRawAndMaterials(
       sb,
       ctx,
       qty,
-      { deductStoreroomBom: false }
+      {
+        deductStoreroomBom: false,
+        job_id: job.id,
+        stock_op_id: finishOpId
+      }
     );
     storeroomLocsForRecompute = storeroomLocs2 || [];
   }
@@ -41666,6 +45089,1207 @@ var init_quoteArabicTranslate2 = __esm({
   }
 });
 
+// server/lib/zebraGraphicGfa.js
+function packMonoBitmapToGfaHex(pixels, width, height) {
+  const w = Math.floor(Number(width));
+  const h = Math.floor(Number(height));
+  if (!w || !h || !pixels || pixels.length < w * h) {
+    throw new Error("Invalid monochrome bitmap");
+  }
+  const bytesPerRow = Math.ceil(w / 8);
+  const bytes = Buffer.alloc(bytesPerRow * h, 0);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const on = pixels[y * w + x] ? 1 : 0;
+      if (!on) continue;
+      const byteIndex = y * bytesPerRow + Math.floor(x / 8);
+      const bit = 7 - x % 8;
+      bytes[byteIndex] |= 1 << bit;
+    }
+  }
+  return {
+    bytesPerRow,
+    totalBytes: bytes.length,
+    hex: bytes.toString("hex").toUpperCase()
+  };
+}
+function decodeGfaHexToPixels(hex, width, height) {
+  const w = Math.floor(Number(width));
+  const h = Math.floor(Number(height));
+  const bytesPerRow = Math.ceil(w / 8);
+  const buf = Buffer.from(String(hex || "").replace(/\s+/g, ""), "hex");
+  const pixels = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const byte = buf[y * bytesPerRow + Math.floor(x / 8)] || 0;
+      const bit = 7 - x % 8;
+      pixels[y * w + x] = byte >> bit & 1;
+    }
+  }
+  return pixels;
+}
+function buildGfaZplField({ hex, bytesPerRow, totalBytes, x = 0, y = 0 }) {
+  return `^FO${x},${y}^GFA,${totalBytes},${totalBytes},${bytesPerRow},${hex}^FS`;
+}
+var init_zebraGraphicGfa = __esm({
+  "server/lib/zebraGraphicGfa.js"() {
+  }
+});
+
+// src/utils/storeroomLabelV2.js
+function storeroomLabelDotsPerMm(dpi = 203) {
+  const n = Number(dpi);
+  if (!Number.isFinite(n) || n <= 0) return STOREROOM_LABEL_REF_DPMM;
+  if (Math.round(n) === 203) return STOREROOM_LABEL_REF_DPMM;
+  return n / 25.4;
+}
+function mmToStoreroomDots(mm, dpmm = STOREROOM_LABEL_REF_DPMM) {
+  return Math.round(Number(mm) * Number(dpmm));
+}
+function storeroomLabelFaceDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  return {
+    width: mmToStoreroomDots(STOREROOM_LABEL_FACE_WIDTH_MM, dpmm),
+    height: mmToStoreroomDots(STOREROOM_LABEL_FACE_HEIGHT_MM, dpmm),
+    gap: mmToStoreroomDots(STOREROOM_LABEL_GAP_MM, dpmm),
+    inset: mmToStoreroomDots(STOREROOM_LABEL_MIN_INSET_MM, dpmm)
+  };
+}
+function storeroomLabelPitchDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  const face = storeroomLabelFaceDots(dpmm);
+  return face.height + face.gap;
+}
+function storeroomLabelV2Zones(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  const s = Number(dpmm) / STOREROOM_LABEL_REF_DPMM;
+  const z = (n) => Math.round(n * s);
+  return {
+    header: { x: z(16), y: z(20), w: z(608), h: z(52) },
+    details: { x: z(26), y: z(84), w: z(374), h: z(219) },
+    qrPanel: { x: z(414), y: z(79), w: z(205), h: z(226) },
+    sepTop: { y: z(316) },
+    barcode: { x: z(26), y: z(337), w: z(588), h: z(82) },
+    skuText: { x: z(26), y: z(430), w: z(588), h: z(40) },
+    sepBottom: { y: z(483) },
+    footer: { x: z(16), y: z(494), w: z(608), h: z(31) },
+    face: storeroomLabelFaceDots(dpmm)
+  };
+}
+function storeroomLabelPitchMm() {
+  return STOREROOM_LABEL_FACE_HEIGHT_MM + STOREROOM_LABEL_GAP_MM;
+}
+function validateStoreroomLabelCopies(raw) {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 1) {
+    throw new Error("Copies must be a positive whole number.");
+  }
+  if (n > STOREROOM_LABEL_MAX_COPIES) {
+    throw new Error(`Copies cannot exceed ${STOREROOM_LABEL_MAX_COPIES}.`);
+  }
+  return n;
+}
+function dedupeStoreroomLabelSelections(items = []) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of items) {
+    const id = String(item?.assembly_id || item?.id || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
+}
+function formatStoreroomLabelCatStamp(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) throw new Error("Invalid printedAt");
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lusaka",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(d);
+  const pick = (type) => parts.find((p) => p.type === type)?.value ?? "";
+  const month = pick("month").replace(".", "").toUpperCase();
+  return `${pick("day")} ${month} ${pick("year")} ${pick("hour")}:${pick("minute")} CAT`;
+}
+function positiveMeasure(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+function formatStoreroomLabelSize(input = {}) {
+  const unit = String(input.unit || input.dim_unit || "").trim();
+  const diameter = positiveMeasure(input.diameter ?? input.dim_diameter);
+  const length = positiveMeasure(input.length ?? input.dim_length);
+  const width = positiveMeasure(input.width ?? input.dim_width);
+  const height = positiveMeasure(input.height ?? input.dim_height);
+  const thickness = positiveMeasure(input.thickness ?? input.dim_thickness);
+  const known = [diameter, length, width, height, thickness].filter((v) => v != null);
+  if (!known.length) return { line: "", omitted: true, ambiguous: false };
+  if (!unit) {
+    return { line: "", omitted: true, ambiguous: true };
+  }
+  const fmt = (n) => String(n);
+  if (diameter != null && length == null && width == null && height == null && thickness == null) {
+    return { line: `\xD8 ${fmt(diameter)} ${unit}`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && height != null) {
+    return { line: `${fmt(height)} ${unit} (H)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && length != null) {
+    return { line: `${fmt(length)} ${unit} (L)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && width != null) {
+    return { line: `${fmt(width)} ${unit} (W)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && thickness != null) {
+    return { line: `${fmt(thickness)} ${unit} (T)`, omitted: false, ambiguous: false };
+  }
+  if (width != null && height != null && length == null && thickness == null && diameter == null) {
+    return { line: `${fmt(width)} \xD7 ${fmt(height)} ${unit} (W \xD7 H)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null && thickness != null && height == null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(thickness)} ${unit} (L \xD7 W \xD7 T)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null && height != null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(height)} ${unit} (L \xD7 W \xD7 H)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} ${unit} (L \xD7 W)`, omitted: false, ambiguous: false };
+  }
+  return { line: "", omitted: true, ambiguous: true };
+}
+function wrapStoreroomLabelText(text, maxChars, maxLines) {
+  const raw = String(text || "").trim();
+  if (!raw) return [];
+  const width = Math.max(8, Math.floor(Number(maxChars) || 24));
+  const lines = [];
+  const words = raw.split(/\s+/);
+  let cur = "";
+  for (const word of words) {
+    const next = cur ? `${cur} ${word}` : word;
+    if (next.length <= width) {
+      cur = next;
+      continue;
+    }
+    if (cur) lines.push(cur);
+    if (word.length > width) {
+      for (let i = 0; i < word.length; i += width) {
+        lines.push(word.slice(i, i + width));
+      }
+      cur = "";
+    } else {
+      cur = word;
+    }
+  }
+  if (cur) lines.push(cur);
+  const cap = Math.max(1, Math.floor(Number(maxLines) || 2));
+  if (lines.length > cap) {
+    const err = new Error("Name does not fit the label.");
+    err.code = "label-fit";
+    err.field = "name";
+    throw err;
+  }
+  return lines;
+}
+function exactStoreroomLabelSku(raw) {
+  return String(raw ?? "");
+}
+function formatStoreroomLabelUom(code, label) {
+  const slug = String(code || "").trim().toLowerCase();
+  if (UOM_DISPLAY[slug]) return UOM_DISPLAY[slug];
+  const pretty = String(label || "").trim();
+  const c = String(code || "").trim();
+  if (pretty && c && pretty.toLowerCase() !== c.toLowerCase()) {
+    return `${pretty} (${c.toUpperCase()})`;
+  }
+  if (pretty) return pretty;
+  return c;
+}
+var STOREROOM_LABEL_KIND, STOREROOM_LABEL_FACE_WIDTH_MM, STOREROOM_LABEL_FACE_HEIGHT_MM, STOREROOM_LABEL_GAP_MM, STOREROOM_LABEL_MIN_INSET_MM, STOREROOM_LABEL_MAX_COPIES, STOREROOM_LABEL_REF_DPMM, UOM_DISPLAY;
+var init_storeroomLabelV2 = __esm({
+  "src/utils/storeroomLabelV2.js"() {
+    STOREROOM_LABEL_KIND = "storeroom";
+    STOREROOM_LABEL_FACE_WIDTH_MM = 80;
+    STOREROOM_LABEL_FACE_HEIGHT_MM = 68;
+    STOREROOM_LABEL_GAP_MM = 3;
+    STOREROOM_LABEL_MIN_INSET_MM = 2;
+    STOREROOM_LABEL_MAX_COPIES = 99;
+    STOREROOM_LABEL_REF_DPMM = 8;
+    UOM_DISPLAY = {
+      pcs: "Piece (PCS)",
+      piece: "Piece (PCS)",
+      ea: "Piece (PCS)",
+      each: "Piece (PCS)",
+      m: "Meter (m)",
+      meter: "Meter (m)",
+      metre: "Meter (m)",
+      l: "Liter (L)",
+      liter: "Liter (L)",
+      litre: "Liter (L)",
+      kg: "Kilogram (kg)",
+      kilogram: "Kilogram (kg)",
+      sheet: "Sheet",
+      roll: "Roll",
+      set: "Set",
+      pair: "Pair"
+    };
+  }
+});
+
+// server/lib/decodeMonoBarcode.js
+function rowRuns(pixels, width, y) {
+  const runs = [];
+  let cur = pixels[y * width];
+  let len = 1;
+  for (let x = 1; x < width; x += 1) {
+    const v = pixels[y * width + x];
+    if (v === cur) len += 1;
+    else {
+      runs.push({ color: cur, len });
+      cur = v;
+      len = 1;
+    }
+  }
+  runs.push({ color: cur, len });
+  return runs;
+}
+function modulesFromRuns(runs) {
+  const black = runs.filter((r) => r.color);
+  if (!black.length) return "";
+  const module2 = Math.max(1, Math.round(Math.min(...black.map((r) => r.len))));
+  let bits = "";
+  runs.forEach((r) => {
+    const n = Math.max(1, Math.round(r.len / module2));
+    bits += (r.color ? "1" : "0").repeat(n);
+  });
+  return bits.replace(/^0+/, "");
+}
+function code128Value(code, set) {
+  if (set === "C") {
+    return String(code).padStart(2, "0");
+  }
+  if (set === "A") {
+    if (code < 64) return String.fromCharCode(code + 32);
+    if (code < 96) return String.fromCharCode(code - 64);
+    return "";
+  }
+  if (code < 95) return String.fromCharCode(code + 32);
+  return "";
+}
+function decodeCode128FromMonoPixels(pixels, width, height) {
+  const mid = Math.floor(height / 2);
+  for (let y = mid - 8; y <= mid + 8; y += 1) {
+    if (y < 0 || y >= height) continue;
+    const bits = modulesFromRuns(rowRuns(pixels, width, y));
+    const stopAt = bits.indexOf(STOP);
+    if (stopAt < 11) continue;
+    const body = bits.slice(0, stopAt);
+    if (body.length % 11 !== 0) continue;
+    const codes = [];
+    for (let i = 0; i < body.length; i += 11) {
+      const sym = LOOKUP.get(body.slice(i, i + 11));
+      if (sym == null) {
+        codes.length = 0;
+        break;
+      }
+      codes.push(sym);
+    }
+    if (codes.length < 3) continue;
+    const start = codes[0];
+    if (start !== START_A && start !== START_B && start !== START_C) continue;
+    let set = start === START_A ? "A" : start === START_C ? "C" : "B";
+    const dataCodes = codes.slice(1, -1);
+    const check = codes[codes.length - 1];
+    let sum = start;
+    let text = "";
+    dataCodes.forEach((code, idx) => {
+      sum += code * (idx + 1);
+      if (code === 99) {
+        set = "C";
+        return;
+      }
+      if (code === 100) {
+        set = "B";
+        return;
+      }
+      if (code === 101) {
+        set = "A";
+        return;
+      }
+      text += code128Value(code, set);
+    });
+    if (sum % 103 !== check) continue;
+    return text;
+  }
+  return "";
+}
+var PATTERNS, START_A, START_B, START_C, STOP, LOOKUP;
+var init_decodeMonoBarcode = __esm({
+  "server/lib/decodeMonoBarcode.js"() {
+    PATTERNS = [
+      "11011001100",
+      "11001101100",
+      "11001100110",
+      "10010011000",
+      "10010001100",
+      "10001001100",
+      "10011001000",
+      "10011000100",
+      "10001100100",
+      "11001001000",
+      "11001000100",
+      "11000100100",
+      "10110011100",
+      "10011011100",
+      "10011001110",
+      "10111001100",
+      "10011101100",
+      "10011100110",
+      "11001110010",
+      "11001011100",
+      "11001001110",
+      "11011100100",
+      "11001110100",
+      "11101101110",
+      "11101001100",
+      "11100101100",
+      "11100100110",
+      "11101100100",
+      "11100110100",
+      "11100110010",
+      "11011011000",
+      "11011000110",
+      "11000110110",
+      "10100011000",
+      "10001011000",
+      "10001000110",
+      "10110001000",
+      "10001101000",
+      "10001100010",
+      "11010001000",
+      "11000101000",
+      "11000100010",
+      "10110111000",
+      "10110001110",
+      "10001101110",
+      "10111011000",
+      "10111000110",
+      "10001110110",
+      "11101110110",
+      "11010001110",
+      "11000101110",
+      "11011101000",
+      "11011100010",
+      "11011101110",
+      "11101011000",
+      "11101000110",
+      "11100010110",
+      "11101101000",
+      "11101100010",
+      "11100011010",
+      "11101111010",
+      "11001000010",
+      "11110001010",
+      "10100110000",
+      "10100001100",
+      "10010110000",
+      "10010000110",
+      "10000101100",
+      "10000100110",
+      "10110010000",
+      "10110000100",
+      "10011010000",
+      "10011000010",
+      "10000110100",
+      "10000110010",
+      "11000010010",
+      "11001010000",
+      "11110111010",
+      "11000010100",
+      "10001111010",
+      "10100111100",
+      "10010111100",
+      "10010011110",
+      "10111100100",
+      "10011110100",
+      "10011110010",
+      "11110100100",
+      "11110010100",
+      "11110010010",
+      "11011011110",
+      "11011110110",
+      "11110110110",
+      "10101111000",
+      "10100011110",
+      "10001011110",
+      "10111101000",
+      "10111100010",
+      "11110101000",
+      "11110100010",
+      "10111011110",
+      "10111101110",
+      "11101011110",
+      "11110101110",
+      "11010000100",
+      "11010010000",
+      "11010011100",
+      "11000111010"
+    ];
+    START_A = 103;
+    START_B = 104;
+    START_C = 105;
+    STOP = "1100011101011";
+    LOOKUP = new Map(PATTERNS.map((p, i) => [p, i]));
+  }
+});
+
+// server/lib/storeroomLabelV2Render.js
+var storeroomLabelV2Render_exports = {};
+__export(storeroomLabelV2Render_exports, {
+  buildStoreroomLabelPayload: () => buildStoreroomLabelPayload,
+  previewNeedsPhotoWarning: () => previewNeedsPhotoWarning,
+  renderStoreroomCalibrationLabel: () => renderStoreroomCalibrationLabel,
+  renderStoreroomLabelV2: () => renderStoreroomLabelV2,
+  storeroomLabelPrinterGeometry: () => storeroomLabelPrinterGeometry
+});
+function escapeXml3(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function labelFitError(sku, field, message) {
+  const err = new Error(message);
+  err.code = "label-fit";
+  err.field = field;
+  err.sku = sku;
+  return err;
+}
+function rectsOverlap(a, b, pad = 0) {
+  return !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
+}
+function assertInsideFace(box, face, inset, sku, field) {
+  if (box.x < inset || box.y < inset || box.x + box.w > face.width - inset || box.y + box.h > face.height - inset) {
+    throw labelFitError(sku, field, `${field} extends into the ${inset}-dot hardware inset.`);
+  }
+}
+function assertNoCollisions(boxes, sku) {
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      if (rectsOverlap(boxes[i], boxes[j])) {
+        throw labelFitError(
+          sku,
+          boxes[i].field,
+          `${boxes[i].field} intersects ${boxes[j].field}.`
+        );
+      }
+    }
+  }
+}
+function printerDpi() {
+  return Number(process.env.ZEBRA_PRINTER_DPI || 203);
+}
+function storeroomLabelPrinterGeometry() {
+  const dpi = printerDpi();
+  const dpmm = storeroomLabelDotsPerMm(dpi);
+  const face = storeroomLabelFaceDots(dpmm);
+  return {
+    dpi,
+    dpmm,
+    face,
+    pitchDots: storeroomLabelPitchDots(dpmm),
+    pitchMm: storeroomLabelPitchMm(),
+    gapMm: STOREROOM_LABEL_GAP_MM,
+    gapDots: face.gap,
+    widthMm: STOREROOM_LABEL_FACE_WIDTH_MM,
+    heightMm: STOREROOM_LABEL_FACE_HEIGHT_MM,
+    zones: storeroomLabelV2Zones(dpmm)
+  };
+}
+function estimateTextWidth(text, fontPx) {
+  return Math.ceil(String(text || "").length * fontPx * 0.62);
+}
+function uomCountWord(uomDisplay) {
+  if (/^Piece/i.test(uomDisplay)) return "Pieces";
+  if (/^Meter/i.test(uomDisplay)) return "Meters";
+  if (/^Liter/i.test(uomDisplay)) return "Liters";
+  if (/^Kilogram/i.test(uomDisplay)) return "Kilograms";
+  const base = String(uomDisplay || "Units").split(" ")[0];
+  return base || "Units";
+}
+function packagingLines(packaging, uomDisplay) {
+  const conf = normalizeStoreroomPackaging(packaging);
+  if (!packagingIsEnabled(conf)) return [];
+  const word = uomCountWord(uomDisplay);
+  if (conf.mode === "packet_unit") {
+    return [`1 Packet = ${conf.units_per_packet} ${word}`];
+  }
+  if (conf.mode === "box_unit") {
+    return [`1 Box = ${conf.units_per_box} ${word}`];
+  }
+  if (conf.mode === "box_packet_unit") {
+    return [
+      `1 Packet = ${conf.units_per_packet} ${word}`,
+      `1 Box = ${conf.packets_per_box} Packets`
+    ];
+  }
+  return [];
+}
+function buildStoreroomLabelPayload(input = {}) {
+  const sku = exactStoreroomLabelSku(input.sku);
+  if (!sku) throw new Error("SKU is required.");
+  const productName = String(input.print_name || input.product_name || input.name || "").trim();
+  if (!productName) throw new Error("Product name is required.");
+  const variationName = String(input.variation_name || input.variant_name || "").trim();
+  const roomName = String(input.room_name || input.storeroom_name || "").trim();
+  if (!roomName) throw new Error("Storeroom name is required.");
+  const printedAt = input.printed_at ? new Date(input.printed_at) : /* @__PURE__ */ new Date();
+  const size = formatStoreroomLabelSize(input.size || input);
+  const skipQr = input.skip_qr === true || input.skipQr === true;
+  const photoUrl = buildProductPhotoQrUrl(sku);
+  return {
+    kind: STOREROOM_LABEL_KIND,
+    sku,
+    product_name: productName,
+    variation_name: variationName,
+    room_name: roomName,
+    company_name: String(input.company_name || COMPANY_NAME || "").trim().toUpperCase(),
+    size_line: size.line,
+    size_omitted: size.omitted,
+    size_ambiguous: size.ambiguous,
+    uom_display: formatStoreroomLabelUom(
+      input.defaultUom || input.default_uom,
+      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
+    ),
+    packaging_lines: packagingLines(input.packaging, formatStoreroomLabelUom(
+      input.defaultUom || input.default_uom,
+      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
+    )),
+    printed_at: printedAt.toISOString(),
+    printed_stamp: formatStoreroomLabelCatStamp(printedAt),
+    photo_qr_url: skipQr ? "" : photoUrl,
+    skip_qr: skipQr
+  };
+}
+function stampMono(dest, destW, destH, src, srcW, srcH, dx, dy) {
+  for (let y = 0; y < srcH; y += 1) {
+    const ty = dy + y;
+    if (ty < 0 || ty >= destH) continue;
+    for (let x = 0; x < srcW; x += 1) {
+      const tx = dx + x;
+      if (tx < 0 || tx >= destW) continue;
+      dest[ty * destW + tx] = src[y * srcW + x];
+    }
+  }
+}
+async function pngBufferToMono(png) {
+  const { data, info } = await (0, import_sharp7.default)(png).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(info.width * info.height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  return { pixels, width: info.width, height: info.height };
+}
+async function encodeCode128Mono(sku, maxWidth, maxHeight) {
+  let lastW = 0;
+  for (let scale = 4; scale >= 2; scale -= 1) {
+    const raw = await import_bwip_js3.default.toBuffer({
+      bcid: "code128",
+      text: sku,
+      scale,
+      height: 11,
+      includetext: false,
+      paddingwidth: 10,
+      paddingheight: 0,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono(raw);
+    lastW = mono.width;
+    if (mono.width <= maxWidth && mono.height <= maxHeight) {
+      const decoded = decodeCode128FromMonoPixels(mono.pixels, mono.width, mono.height);
+      if (decoded !== sku) {
+        throw labelFitError(sku, "sku", `Encoded Code 128 decoded as "${decoded}" instead of "${sku}".`);
+      }
+      return { ...mono, scale };
+    }
+  }
+  throw labelFitError(sku, "sku", `Code 128 with quiet zones is ${lastW} dots wide and does not fit ${maxWidth} dots.`);
+}
+async function encodeQrMono(url, maxSize) {
+  let last = 0;
+  for (let scale = 6; scale >= 2; scale -= 1) {
+    const raw = await import_bwip_js3.default.toBuffer({
+      bcid: "qrcode",
+      text: url,
+      eclevel: "M",
+      scale,
+      paddingwidth: 4,
+      paddingheight: 4,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono(raw);
+    last = mono.width;
+    if (mono.width <= maxSize && mono.height <= maxSize) {
+      return { ...mono, scale };
+    }
+  }
+  throw labelFitError("", "qr", `QR including quiet zone is ${last} dots and does not fit ${maxSize} dots.`);
+}
+function wrapName(text, maxChars, maxLines, sku, field) {
+  try {
+    return wrapStoreroomLabelText(text, maxChars, maxLines);
+  } catch (err) {
+    throw labelFitError(sku, field, err.message || `${field} does not fit. Enter a print-only short name.`);
+  }
+}
+function textSvg({ geo, payload, withQr }) {
+  const { face } = geo;
+  const font = "DejaVu Sans, sans-serif";
+  const detailsRight = withQr ? 400 : 613;
+  const detailsWidth = detailsRight - 26;
+  const nameChars = Math.max(12, Math.floor(detailsWidth / (withQr ? 14 : 16)));
+  const nameLines = wrapName(payload.product_name, nameChars, 3, payload.sku, "name");
+  const varLines = payload.variation_name ? wrapName(payload.variation_name, nameChars + 4, 2, payload.sku, "variation") : [];
+  const nameSize = nameLines.length > 2 ? 22 : nameLines.join("").length < 16 ? 36 : nameLines.join("").length < 28 ? 28 : 24;
+  const varSize = varLines.length > 1 ? 20 : 26;
+  let y = 84 + nameSize;
+  const parts = [];
+  nameLines.forEach((line, i) => {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${nameSize}" font-weight="700" fill="#000">${escapeXml3(line)}</text>`);
+    if (i < nameLines.length - 1) y += nameSize + 2;
+  });
+  if (varLines.length) {
+    y += varSize + 6;
+    varLines.forEach((line, i) => {
+      parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${varSize}" font-weight="700" fill="#000">${escapeXml3(line)}</text>`);
+      if (i < varLines.length - 1) y += varSize + 2;
+    });
+  }
+  y += 10;
+  parts.push(`<line x1="26" y1="${y}" x2="${detailsRight}" y2="${y}" stroke="#000" stroke-width="2"/>`);
+  y += 24;
+  if (payload.size_ambiguous && !payload.size_line) {
+    throw labelFitError(payload.sku, "size", "SIZE data is present but units or axes are ambiguous.");
+  }
+  if (payload.size_line) {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">SIZE</text>`);
+    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml3(payload.size_line)}</text>`);
+    y += 22;
+  }
+  if (payload.uom_display) {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">UOM</text>`);
+    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml3(payload.uom_display)}</text>`);
+    y += 22;
+  }
+  (payload.packaging_lines || []).forEach((line) => {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="16" font-weight="600" fill="#000">${escapeXml3(line)}</text>`);
+    y += 20;
+  });
+  if (y > 310) {
+    throw labelFitError(payload.sku, "name", "Details overflow the product panel. Enter a print-only short name.");
+  }
+  const skuLabel = `SKU  ${payload.sku}`;
+  let skuSize = 32;
+  while (skuSize >= 18 && estimateTextWidth(skuLabel, skuSize) > 580) skuSize -= 2;
+  if (estimateTextWidth(skuLabel, skuSize) > 580) {
+    throw labelFitError(payload.sku, "sku", "Human-readable SKU does not fit.");
+  }
+  const badgeText = payload.room_name.toUpperCase();
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <text x="27" y="52" font-family="${font}" font-size="24" font-weight="700" fill="#000">${escapeXml3(payload.company_name)}</text>
+  <rect x="418" y="20" width="195" height="38" fill="#000"/>
+  <text x="515.5" y="46" text-anchor="middle" font-family="${font}" font-size="16" font-weight="700" fill="#fff">${escapeXml3(badgeText)}</text>
+  <line x1="27" y1="70" x2="613" y2="70" stroke="#000" stroke-width="3"/>
+  ${parts.join("\n")}
+  ${withQr ? `<text x="516" y="298" text-anchor="middle" font-family="${font}" font-size="14" font-weight="700" fill="#000">PRODUCT PHOTO</text>` : ""}
+  <line x1="27" y1="316" x2="613" y2="316" stroke="#000" stroke-width="2"/>
+  <text x="320" y="462" text-anchor="middle" font-family="${font}" font-size="${skuSize}" font-weight="700" fill="#000">${escapeXml3(skuLabel)}</text>
+  <line x1="27" y1="483" x2="613" y2="483" stroke="#000" stroke-width="2"/>
+  <text x="27" y="518" font-family="${font}" font-size="20" font-weight="700" fill="#000">PRINTED</text>
+  <text x="613" y="518" text-anchor="end" font-family="${font}" font-size="21" font-weight="700" fill="#000">${escapeXml3(payload.printed_stamp)}</text>
+</svg>`;
+}
+async function pngToMonoPixels(png, width, height) {
+  const img = (0, import_sharp7.default)(png).greyscale();
+  const meta = await (0, import_sharp7.default)(png).metadata();
+  const pipeline = meta.width === width && meta.height === height ? img : img.resize(width, height, { fit: "fill", kernel: "nearest" });
+  const { data } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  return pixels;
+}
+async function renderStoreroomLabelV2(input = {}) {
+  const geo = storeroomLabelPrinterGeometry();
+  const payload = buildStoreroomLabelPayload(input);
+  const withQr = Boolean(payload.photo_qr_url);
+  const boxes = [
+    { x: 27, y: 20, w: 370, h: 52, field: "header" },
+    { x: 418, y: 20, w: 195, h: 38, field: "badge" },
+    { x: 26, y: 84, w: withQr ? 374 : 587, h: 219, field: "details" },
+    { x: 27, y: 316, w: 586, h: 2, field: "sep-mid" },
+    { x: 27, y: 337, w: 586, h: 88, field: "barcode" },
+    { x: 27, y: 431, w: 586, h: 43, field: "sku-text" },
+    { x: 27, y: 483, w: 586, h: 2, field: "sep-foot" },
+    { x: 27, y: 494, w: 586, h: 34, field: "footer" }
+  ];
+  if (withQr) boxes.push({ x: 414, y: 79, w: 205, h: 226, field: "qr" });
+  boxes.forEach((b) => assertInsideFace(b, geo.face, 16, payload.sku, b.field));
+  assertNoCollisions(boxes, payload.sku);
+  const fontFile = dejavuSansFontPath();
+  const svg = textSvg({ geo, payload, withQr });
+  const resvg = new import_resvg_js3.Resvg(svg, {
+    fitTo: { mode: "width", value: geo.face.width },
+    font: {
+      fontFiles: fontFile ? [fontFile] : [],
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  const canvas = Buffer.from(resvg.render().asPng());
+  const pixels = await pngToMonoPixels(canvas, geo.face.width, geo.face.height);
+  const bar = await encodeCode128Mono(payload.sku, 586, 88);
+  const barX = 27 + Math.floor((586 - bar.width) / 2);
+  const barY = 337 + Math.floor((88 - bar.height) / 2);
+  stampMono(pixels, geo.face.width, geo.face.height, bar.pixels, bar.width, bar.height, barX, barY);
+  let qrMeta = null;
+  if (withQr) {
+    const qr = await encodeQrMono(payload.photo_qr_url, 200);
+    const qx = 414 + Math.floor((205 - qr.width) / 2);
+    const qy = 79 + Math.floor((200 - qr.height) / 2);
+    stampMono(pixels, geo.face.width, geo.face.height, qr.pixels, qr.width, qr.height, qx, qy);
+    qrMeta = { x: qx, y: qy, width: qr.width, height: qr.height, scale: qr.scale };
+  }
+  const gfa = packMonoBitmapToGfaHex(pixels, geo.face.width, geo.face.height);
+  const decodedGfa = decodeGfaHexToPixels(gfa.hex, geo.face.width, geo.face.height);
+  for (let i = 0; i < pixels.length; i += 1) {
+    if (pixels[i] !== decodedGfa[i]) throw new Error("GFA round-trip mismatch");
+  }
+  const barCrop = new Uint8Array(bar.width * bar.height);
+  for (let y = 0; y < bar.height; y += 1) {
+    for (let x = 0; x < bar.width; x += 1) {
+      barCrop[y * bar.width + x] = pixels[(barY + y) * geo.face.width + (barX + x)];
+    }
+  }
+  const decodedSku = decodeCode128FromMonoPixels(barCrop, bar.width, bar.height);
+  if (decodedSku !== payload.sku) {
+    throw labelFitError(payload.sku, "sku", `Final raster Code 128 decoded as "${decodedSku}".`);
+  }
+  const monoPng = await (0, import_sharp7.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width: geo.face.width, height: geo.face.height, channels: 1 }
+  }).png().toBuffer();
+  const zpl = [
+    "^XA",
+    "^CI28",
+    `^PW${geo.face.width}`,
+    `^LL${geo.pitchDots}`,
+    "^LH0,0",
+    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+    `^PQ${Math.max(1, Math.floor(Number(input.copies) || 1))},0,1,Y`,
+    "^XZ"
+  ].join("\n");
+  return {
+    payload,
+    geometry: geo,
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    pixels,
+    gfa,
+    zpl,
+    kind: STOREROOM_LABEL_KIND,
+    decoded_sku: decodedSku,
+    qr: qrMeta,
+    barcode: { x: barX, y: barY, width: bar.width, height: bar.height, scale: bar.scale }
+  };
+}
+async function renderStoreroomCalibrationLabel() {
+  const geo = storeroomLabelPrinterGeometry();
+  const { face } = geo;
+  const inset = face.inset;
+  const lineDots = mmToStoreroomDots(50, geo.dpmm);
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <rect x="${inset}" y="${inset}" width="${face.width - inset * 2}" height="${face.height - inset * 2}" fill="none" stroke="#000" stroke-width="2"/>
+  <line x1="${inset}" y1="${inset}" x2="${inset + 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${inset}" x2="${inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset - 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${face.height - inset}" x2="${inset + 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${face.height - inset}" x2="${inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset - 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset + 20}" y1="${Math.round(face.height / 2)}" x2="${inset + 20 + lineDots}" y2="${Math.round(face.height / 2)}" stroke="#000" stroke-width="4"/>
+  <text x="${face.width / 2}" y="${Math.round(face.height / 2) - 16}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#000">50 mm REFERENCE</text>
+  <text x="${face.width / 2}" y="${face.height - inset - 12}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#000">CALIBRATION \xB7 ${STOREROOM_LABEL_FACE_WIDTH_MM}\xD7${STOREROOM_LABEL_FACE_HEIGHT_MM} mm face \xB7 gap ${STOREROOM_LABEL_GAP_MM} mm outside</text>
+</svg>`;
+  const fontFile = dejavuSansFontPath();
+  const resvg = new import_resvg_js3.Resvg(svg, {
+    fitTo: { mode: "width", value: face.width },
+    font: {
+      fontFiles: fontFile ? [fontFile] : [],
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  const png = Buffer.from(resvg.render().asPng());
+  const pixels = await pngToMonoPixels(png, face.width, face.height);
+  const gfa = packMonoBitmapToGfaHex(pixels, face.width, face.height);
+  const monoPng = await (0, import_sharp7.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width: face.width, height: face.height, channels: 1 }
+  }).png().toBuffer();
+  const zpl = [
+    "^XA",
+    "^CI28",
+    `^PW${face.width}`,
+    `^LL${geo.pitchDots}`,
+    "^LH0,0",
+    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+    "^PQ1,0,1,Y",
+    "^XZ"
+  ].join("\n");
+  return {
+    kind: "storeroom_calibration",
+    geometry: geo,
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    zpl,
+    reference_line_mm: 50,
+    reference_line_dots: lineDots,
+    note: "Software proof only. Measure on the physical printer before bulk use."
+  };
+}
+async function previewNeedsPhotoWarning(db2, sku) {
+  if (!db2) return false;
+  try {
+    const url = await resolveProductImageUrlForSku(db2, sku);
+    return !String(url || "").trim();
+  } catch {
+    return true;
+  }
+}
+var import_resvg_js3, import_bwip_js3, import_sharp7;
+var init_storeroomLabelV2Render = __esm({
+  "server/lib/storeroomLabelV2Render.js"() {
+    import_resvg_js3 = require("@resvg/resvg-js");
+    import_bwip_js3 = __toESM(require("bwip-js"));
+    import_sharp7 = __toESM(require("sharp"));
+    init_warehouseProductionLabelLayout();
+    init_dejavuSansFontPath();
+    init_productPhotoBySku();
+    init_zebraGraphicGfa();
+    init_storeroomPackaging();
+    init_carpentryUom();
+    init_storeroomLabelV2();
+    init_decodeMonoBarcode();
+  }
+});
+
+// server/lib/storeroomLabelPrint.js
+var storeroomLabelPrint_exports = {};
+__export(storeroomLabelPrint_exports, {
+  assertStoreroomLocationScope: () => assertStoreroomLocationScope,
+  buildStoreroomLabelRenderInput: () => buildStoreroomLabelRenderInput,
+  isStoreroomMaterialAssembly: () => isStoreroomMaterialAssembly3,
+  loadAuthoritativeStoreroomAssembly: () => loadAuthoritativeStoreroomAssembly,
+  previewStoreroomLabels: () => previewStoreroomLabels,
+  printStoreroomLabels: () => printStoreroomLabels
+});
+function rememberPrintId(id) {
+  const key = String(id || "").trim();
+  if (!key) return false;
+  const now2 = Date.now();
+  for (const [k, at] of recentPrintIds) {
+    if (now2 - at > PRINT_ID_TTL_MS) recentPrintIds.delete(k);
+  }
+  if (recentPrintIds.has(key)) return true;
+  recentPrintIds.set(key, now2);
+  return false;
+}
+function isStoreroomMaterialAssembly3(assembly) {
+  return assembly?.metadata?.storeroom?.is_storeroom_material === true;
+}
+async function assertStoreroomLocationScope(sb, locationId) {
+  const lid = String(locationId || "").trim();
+  if (!lid) {
+    const err = new Error("Select a specific storeroom before printing.");
+    err.status = 400;
+    throw err;
+  }
+  const { data: locs, error } = await sb.from("locations").select("id, name, metadata");
+  if (error) throw new Error(error.message || "Failed to load locations");
+  const rooms = listStoreroomLocations(locs || []);
+  const room = rooms.find((r) => String(r.id) === lid);
+  if (!room) {
+    const err = new Error("Print location is not a storeroom.");
+    err.status = 403;
+    throw err;
+  }
+  return room;
+}
+async function loadAuthoritativeStoreroomAssembly(sb, assemblyId, locationId) {
+  const id = String(assemblyId || "").trim();
+  if (!id) throw new Error("assembly_id is required.");
+  const { data: assembly, error } = await sb.from("warehouse_assemblies").select("id, name, family_sku, metadata, dim_length, dim_width, dim_height").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message || "Failed to load product");
+  if (!assembly || !isStoreroomMaterialAssembly3(assembly)) {
+    const err = new Error("Item is not a storeroom product.");
+    err.status = 400;
+    throw err;
+  }
+  const sku = String(assembly.family_sku || "");
+  if (!sku.trim() || sku.trim() === "\u2014") {
+    const err = new Error("This parent has no SKU. Select a variation.");
+    err.status = 400;
+    err.code = "need-variant";
+    throw err;
+  }
+  const { data: inv, error: invErr } = await sb.from("warehouse_assembly_inventory").select("assembly_id, location_id").eq("assembly_id", id).eq("location_id", locationId).limit(1);
+  if (invErr) throw new Error(invErr.message || "Failed to check location stock");
+  if (!inv?.length) {
+    const err = new Error("Item is not in the selected storeroom.");
+    err.status = 403;
+    throw err;
+  }
+  return assembly;
+}
+function sizeFromAssembly(assembly) {
+  const meta = assembly.metadata && typeof assembly.metadata === "object" ? assembly.metadata : {};
+  const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
+  return {
+    length: assembly.dim_length,
+    width: assembly.dim_width,
+    height: assembly.dim_height,
+    thickness: store.dim_thickness ?? meta.dim_thickness,
+    diameter: store.dim_diameter ?? meta.dim_diameter,
+    unit: store.dim_unit || meta.dim_unit || ""
+  };
+}
+async function buildStoreroomLabelRenderInput(sb, {
+  assembly,
+  room,
+  printedAt,
+  printName,
+  skipQr,
+  copies
+}) {
+  const meta = parseStoreroomMaterialMeta(assembly);
+  const variantName = readVariantName(assembly);
+  const productName = String(printName || assembly.name || "").trim();
+  const sku = String(assembly.family_sku || "");
+  const missingPhoto = await previewNeedsPhotoWarning(sb, sku);
+  return {
+    sku,
+    product_name: productName,
+    variation_name: variantName,
+    room_name: room.label || room.name,
+    defaultUom: meta.default_uom,
+    packaging: packagingFromAssembly(assembly),
+    printed_at: printedAt,
+    skip_qr: skipQr === true,
+    copies,
+    product_group_id: readProductGroupId(assembly),
+    missing_photo: missingPhoto,
+    ...sizeFromAssembly(assembly)
+  };
+}
+function classifyPrintStatus({ jobId, error, queued }) {
+  if (error && /timeout|timed out|abort/i.test(String(error.message || error))) {
+    return { status: "unknown", error: error.message };
+  }
+  if (error) return { status: "failed", error: formatZebraPrintError(error) };
+  if (jobId === "zebra-weblink") return { status: "sent", job_id: jobId };
+  if (queued && jobId) return { status: "queued", job_id: jobId };
+  if (!jobId) return { status: "unknown", error: "Printer did not confirm the job." };
+  return { status: "sent", job_id: jobId };
+}
+async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
+  if (isZebraWeblinkPrintConfigured()) {
+    await sendZplToZebraPrinter({ zpl });
+    return { jobId: "zebra-weblink", queued: false };
+  }
+  const preferCloudOnly = String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || "true").trim().toLowerCase() !== "false";
+  if (preferCloudOnly) {
+    return { jobId: null, queued: false };
+  }
+  const { data, error } = await sb.from("label_print_jobs").insert([{
+    payload: {
+      job_type: "storeroom_label_v2",
+      label_kind: STOREROOM_LABEL_KIND,
+      source,
+      printed_at: printedAt,
+      items: [{ name, sku, qty: copies, zpl }]
+    }
+  }]).select("id").single();
+  if (error) throw error;
+  return { jobId: data?.id ? String(data.id) : null, queued: true };
+}
+async function previewStoreroomLabels(sb, body, { calibration = false } = {}) {
+  if (calibration) {
+    const { renderStoreroomCalibrationLabel: renderStoreroomCalibrationLabel2 } = await Promise.resolve().then(() => (init_storeroomLabelV2Render(), storeroomLabelV2Render_exports));
+    const cal = await renderStoreroomCalibrationLabel2();
+    return {
+      status: "preview",
+      calibration: true,
+      labels: [{
+        png_base64: cal.png_base64,
+        kind: cal.kind,
+        geometry: cal.geometry,
+        note: cal.note
+      }]
+    };
+  }
+  const locationId = String(body.location_id || body.locationId || "").trim();
+  const room = await assertStoreroomLocationScope(sb, locationId);
+  const printedAt = body.printed_at || (/* @__PURE__ */ new Date()).toISOString();
+  const items = dedupeStoreroomLabelSelections(body.items || []);
+  if (!items.length) throw new Error("Select at least one product.");
+  const labels = [];
+  for (const item of items) {
+    const assembly = await loadAuthoritativeStoreroomAssembly(sb, item.assembly_id || item.id, locationId);
+    const copies = validateStoreroomLabelCopies(item.copies ?? 1);
+    const renderInput = await buildStoreroomLabelRenderInput(sb, {
+      assembly,
+      room,
+      printedAt,
+      printName: item.print_name,
+      skipQr: item.skip_qr === true,
+      copies
+    });
+    if (renderInput.missing_photo && item.skip_qr !== true && item.allow_missing_photo !== true) {
+      labels.push({
+        assembly_id: assembly.id,
+        sku: renderInput.sku,
+        status: "preview",
+        missing_photo: true,
+        copies,
+        error: "No product photo. Skip QR or Print without QR."
+      });
+      continue;
+    }
+    const rendered = await renderStoreroomLabelV2({
+      ...renderInput,
+      skip_qr: item.skip_qr === true || item.allow_missing_photo === true
+    });
+    labels.push({
+      assembly_id: assembly.id,
+      sku: rendered.payload.sku,
+      copies,
+      status: "preview",
+      missing_photo: renderInput.missing_photo,
+      png_base64: rendered.png_base64,
+      printed_stamp: rendered.payload.printed_stamp,
+      printed_at: rendered.payload.printed_at,
+      size_line: rendered.payload.size_line,
+      kind: STOREROOM_LABEL_KIND
+    });
+  }
+  return { status: "preview", printed_at: printedAt, labels };
+}
+async function printStoreroomLabels(sb, body) {
+  const clientPrintId = String(body.client_print_id || body.print_batch_id || "").trim();
+  if (clientPrintId && rememberPrintId(clientPrintId)) {
+    const err = new Error("This print batch was already submitted.");
+    err.status = 409;
+    err.code = "duplicate-submit";
+    throw err;
+  }
+  const locationId = String(body.location_id || body.locationId || "").trim();
+  const room = await assertStoreroomLocationScope(sb, locationId);
+  const printedAt = body.printed_at || (/* @__PURE__ */ new Date()).toISOString();
+  const source = String(body.client_source || "storeroom_portal");
+  const items = dedupeStoreroomLabelSelections(body.items || []);
+  if (!items.length) throw new Error("Select at least one product.");
+  const results = [];
+  for (const item of items) {
+    const assemblyId = String(item.assembly_id || item.id || "");
+    try {
+      const assembly = await loadAuthoritativeStoreroomAssembly(sb, assemblyId, locationId);
+      const copies = validateStoreroomLabelCopies(item.copies ?? 1);
+      const renderInput = await buildStoreroomLabelRenderInput(sb, {
+        assembly,
+        room,
+        printedAt,
+        printName: item.print_name,
+        skipQr: item.skip_qr === true || item.allow_missing_photo === true,
+        copies
+      });
+      if (renderInput.missing_photo && item.skip_qr !== true && item.allow_missing_photo !== true) {
+        results.push({
+          assembly_id: assembly.id,
+          sku: renderInput.sku,
+          status: "failed",
+          copies,
+          error: "No product photo. Skip QR or Print without QR."
+        });
+        continue;
+      }
+      const rendered = await renderStoreroomLabelV2(renderInput);
+      let jobId = null;
+      let queued = false;
+      try {
+        const sent = await submitZpl(sb, {
+          zpl: rendered.zpl,
+          copies,
+          source,
+          printedAt,
+          sku: rendered.payload.sku,
+          name: rendered.payload.product_name
+        });
+        jobId = sent.jobId;
+        queued = sent.queued;
+      } catch (printErr) {
+        results.push({
+          assembly_id: assembly.id,
+          sku: rendered.payload.sku,
+          copies,
+          png_base64: rendered.png_base64,
+          ...classifyPrintStatus({ error: printErr })
+        });
+        continue;
+      }
+      results.push({
+        assembly_id: assembly.id,
+        sku: rendered.payload.sku,
+        copies,
+        png_base64: rendered.png_base64,
+        printed_stamp: rendered.payload.printed_stamp,
+        ...classifyPrintStatus({ jobId, queued })
+      });
+    } catch (err) {
+      results.push({
+        assembly_id: assemblyId,
+        sku: String(item.sku || ""),
+        status: err.code === "label-fit" ? "failed" : "failed",
+        error: err.message,
+        field: err.field || null
+      });
+    }
+  }
+  return {
+    kind: STOREROOM_LABEL_KIND,
+    printed_at: printedAt,
+    results,
+    stock_mutated: false
+  };
+}
+var recentPrintIds, PRINT_ID_TTL_MS;
+var init_storeroomLabelPrint = __esm({
+  "server/lib/storeroomLabelPrint.js"() {
+    init_zebraSendFileToPrinter();
+    init_storeroomLabelV2Render();
+    init_storeroomLabelV2();
+    init_carpentryWarehouses();
+    init_productionPortalCatalog();
+    init_storeroomPackaging();
+    init_warehouseProductGroups();
+    init_formatZebraPrintError();
+    recentPrintIds = /* @__PURE__ */ new Map();
+    PRINT_ID_TTL_MS = 10 * 60 * 1e3;
+  }
+});
+
 // server/lib/warehouseSetPartialDelivery.js
 var warehouseSetPartialDelivery_exports2 = {};
 __export(warehouseSetPartialDelivery_exports2, {
@@ -41935,10 +46559,10 @@ function formatAluminumJobDocumentNumber(seq) {
   return `${PREFIX7}${String(n).padStart(10, "0")}`;
 }
 async function allocateAluminumJobDocumentNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC6);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC6);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
@@ -42028,8 +46652,8 @@ function sanitizeMeasurementImages(images) {
   }).filter((img) => img.url);
 }
 async function uploadAluminumMeasurementPhoto(user, body) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
   const sessionId = String(body.id || body.session_id || body.sessionId || "").trim();
   if (!sessionId) throw new Error("session_id required");
   const imageBase64 = String(body.image_base64 || body.imageBase64 || "").trim();
@@ -42037,7 +46661,7 @@ async function uploadAluminumMeasurementPhoto(user, body) {
   if (imageBase64.length > 32e5) {
     throw new Error("Photo is too large. Retake closer to the opening.");
   }
-  const ref2 = db.collection(SESSIONS).doc(sessionId);
+  const ref2 = db2.collection(SESSIONS).doc(sessionId);
   const snap = await ref2.get();
   if (!snap.exists) throw new Error("Measurement session not found.");
   if (snap.data()?.status === "submitted") throw new Error("Measurement session already submitted.");
@@ -42085,10 +46709,10 @@ function recalcSession(session) {
   };
 }
 async function upsertAluminumMeasurementSession(user, body) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
   const id = String(body.id || body.session_id || "").trim() || newUuid();
-  const ref2 = db.collection(SESSIONS).doc(id);
+  const ref2 = db2.collection(SESSIONS).doc(id);
   const existing = await ref2.get();
   if (existing.exists && existing.data()?.status === "submitted") {
     throw new Error("Measurement session already submitted.");
@@ -42115,11 +46739,11 @@ async function upsertAluminumMeasurementSession(user, body) {
   return { session: draft };
 }
 async function submitAluminumMeasurementSession(user, body) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
   const id = String(body.id || body.session_id || "").trim();
   if (!id) throw new Error("session_id required");
-  const ref2 = db.collection(SESSIONS).doc(id);
+  const ref2 = db2.collection(SESSIONS).doc(id);
   const snap = await ref2.get();
   if (!snap.exists) throw new Error("Measurement session not found.");
   const current = snap.data() || {};
@@ -42144,9 +46768,9 @@ async function submitAluminumMeasurementSession(user, body) {
   return { session: submitted };
 }
 async function listAluminumMeasurementSessions({ submittedOnly = true, limit = 100 } = {}) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  let query3 = db.collection(SESSIONS);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  let query3 = db2.collection(SESSIONS);
   if (submittedOnly) query3 = query3.where("status", "==", "submitted");
   const snap = await query3.limit(Math.min(300, Math.max(1, Number(limit) || 100))).get();
   const rows = [];
@@ -42155,9 +46779,9 @@ async function listAluminumMeasurementSessions({ submittedOnly = true, limit = 1
   return { sessions: rows };
 }
 async function getAluminumMeasurementSession(id) {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  const snap = await db.collection(SESSIONS).doc(String(id || "").trim()).get();
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  const snap = await db2.collection(SESSIONS).doc(String(id || "").trim()).get();
   if (!snap.exists) throw new Error("Measurement session not found.");
   return { session: { id: snap.id, ...snap.data() } };
 }
@@ -42177,9 +46801,9 @@ async function completeAluminumQuoteWithAck(sb, {
   if (!name) throw new Error("Customer full name is required.");
   if (!phone) throw new Error("Customer phone number is required.");
   if (!sig || sig.length < 80) throw new Error("Customer signature is required.");
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  const existingSnap = await db.collection(COMPLETIONS).where("quote_id", "==", qid).limit(1).get();
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  const existingSnap = await db2.collection(COMPLETIONS).where("quote_id", "==", qid).limit(1).get();
   let walm = "";
   let already = false;
   if (!existingSnap.empty) {
@@ -42221,7 +46845,7 @@ async function completeAluminumQuoteWithAck(sb, {
     created_at: (/* @__PURE__ */ new Date()).toISOString(),
     already_completed: already || result.already_completed === true
   };
-  await db.collection(COMPLETIONS).doc(walm).set(completion, { merge: true });
+  await db2.collection(COMPLETIONS).doc(walm).set(completion, { merge: true });
   try {
     const { deliverFactoryOrderGroupMessage: deliverFactoryOrderGroupMessage2 } = await Promise.resolve().then(() => (init_notify(), notify_exports));
     await deliverFactoryOrderGroupMessage2({
@@ -42367,6 +46991,7 @@ __export(warehouse_mobile_exports, {
 });
 module.exports = __toCommonJS(warehouse_mobile_exports);
 init_firestoreServerClient();
+init_ensureStoreroomInventoryAdmin();
 
 // server/lib/warehouseDeliveryNumber.js
 init_firestoreDb();
@@ -42381,8 +47006,8 @@ function parseWarehouseDeliverySequence(deliveryNumber) {
   if (!m) return 0;
   return Number(m[1]) || 0;
 }
-async function bootstrapSequenceFromExisting(db) {
-  const snap = await db.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(200).get();
+async function bootstrapSequenceFromExisting(db2) {
+  const snap = await db2.collection("warehouse_delivery_sessions").orderBy("created_at", "desc").limit(200).get();
   let max = 0;
   snap.forEach((doc2) => {
     const n = parseWarehouseDeliverySequence(doc2.data()?.delivery_number);
@@ -42391,10 +47016,10 @@ async function bootstrapSequenceFromExisting(db) {
   return max;
 }
 async function allocateWarehouseDeliveryNumber() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  return db.runTransaction(async (tx) => {
-    const seqRef = db.collection("_sequences").doc(SEQ_DOC);
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  return db2.runTransaction(async (tx) => {
+    const seqRef = db2.collection("_sequences").doc(SEQ_DOC);
     const seqSnap = await tx.get(seqRef);
     let value = 0;
     if (seqSnap.exists) {
@@ -42403,10 +47028,10 @@ async function allocateWarehouseDeliveryNumber() {
       if (!Number.isFinite(value)) value = 0;
       const skipBootstrap = data.skip_bootstrap === true;
       if (value < 1 && !skipBootstrap) {
-        value = await bootstrapSequenceFromExisting(db);
+        value = await bootstrapSequenceFromExisting(db2);
       }
     } else {
-      value = await bootstrapSequenceFromExisting(db);
+      value = await bootstrapSequenceFromExisting(db2);
     }
     const next = value + 1;
     tx.set(
@@ -42418,9 +47043,9 @@ async function allocateWarehouseDeliveryNumber() {
   });
 }
 async function resetWarehouseDeliveryNumberSequence() {
-  const db = getFirestore();
-  if (!db) throw new Error("Firebase admin not configured");
-  await db.collection("_sequences").doc(SEQ_DOC).set({
+  const db2 = getFirestore();
+  if (!db2) throw new Error("Firebase admin not configured");
+  await db2.collection("_sequences").doc(SEQ_DOC).set({
     value: 0,
     skip_bootstrap: true,
     reset_at: (/* @__PURE__ */ new Date()).toISOString()
@@ -42431,7 +47056,8 @@ async function resetWarehouseDeliveryNumberSequence() {
 // server/lib/warehouseMobileBom.js
 init_warehouseAssemblyMath();
 init_warehouseCatalogProductCompleteness();
-function isAssemblyDeliveryFinishedUnits(assembly, packetRows) {
+function isAssemblyDeliveryFinishedUnits(assembly, packetRows, options = {}) {
+  if (options.skipPacketBom) return true;
   if (!assembly) return false;
   const list = packetRows || [];
   if (isCustomerOrderTempFloor1Assembly(assembly)) return true;
@@ -42444,7 +47070,10 @@ function isAssemblyDeliveryFinishedUnits(assembly, packetRows) {
 function validateAssemblyShipmentBom(assembly, packetRows, scannedQtyByPacketId, units, options = {}) {
   const n = Math.max(1, Math.floor(Number(units) || 1));
   const list = packetRows || [];
-  if (isAssemblyDeliveryFinishedUnits(assembly, list)) {
+  if (options.skipPacketBom) {
+    return { ok: true, isComplete: true, missing: [], message: "" };
+  }
+  if (isAssemblyDeliveryFinishedUnits(assembly, list, options)) {
     if (!options.finishedDriverChecked) {
       return {
         ok: false,
@@ -42498,6 +47127,7 @@ init_warehouseUnitsPerCarton();
 init_uuid();
 init_warehouseAssemblyMath();
 init_warehouseScanResolver();
+init_warehouseSkuDimensionVariants();
 init_warehouseAssemblyPacketPool();
 init_warehouseCatalogMobile();
 init_warehouseAssemblyDelete();
@@ -43469,12 +48099,12 @@ function productionNamesConflict(proposedName, existingName) {
   }
   return false;
 }
-function isFarmCatalogAssemblyRow(row) {
+function isFarmCatalogAssemblyRow2(row) {
   const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
   return meta.farm_catalog === true || meta.farm_warehouse_product === true;
 }
 function assemblyRowInProductionNameCatalogScope(row, { farmCatalog = false } = {}) {
-  const isFarm = isFarmCatalogAssemblyRow(row);
+  const isFarm = isFarmCatalogAssemblyRow2(row);
   return farmCatalog ? isFarm : !isFarm;
 }
 async function findProductionNameClash(sb, proposedName, {
@@ -43637,10 +48267,10 @@ async function makeQrPng(text, sizePx) {
   });
   return (0, import_sharp5.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
 }
-function rasterizeLabelSvg(textSvg) {
+function rasterizeLabelSvg(textSvg2) {
   const fontFile = dejavuSansFontPath();
   const fontFiles = fontFile ? [fontFile] : [];
-  const resvg = new import_resvg_js.Resvg(textSvg, {
+  const resvg = new import_resvg_js.Resvg(textSvg2, {
     fitTo: { mode: "width", value: W },
     font: {
       fontFiles,
@@ -43738,7 +48368,7 @@ async function buildWarehouseProductionLabelPngBuffer({
   const imageQrPng = await makeQrPng(meta.image_qr_url, qrFootprintPx);
   const imageQrLeft = mmToPx(layout.imageQrLeftMm);
   const qrTop = mmToPx(layout.qrBlockYMm);
-  const textSvg = `
+  const textSvg2 = `
 <svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
   <rect width="100%" height="100%" fill="#ffffff"/>
   <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H - marginPx * 2}" fill="none" stroke="${BORDER}" stroke-width="3"/>
@@ -43782,7 +48412,7 @@ async function buildWarehouseProductionLabelPngBuffer({
   ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.dateRowMm, ROW_TEXT_MM), label: FIELD_LABELS.date, value: meta.print_date })}
   ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.timeRowMm, ROW_TEXT_MM), label: FIELD_LABELS.time, value: meta.print_time })}
 </svg>`;
-  const base = rasterizeLabelSvg(textSvg);
+  const base = rasterizeLabelSvg(textSvg2);
   return (0, import_sharp5.default)(base).composite([
     { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
     { input: imageQrPng, left: imageQrLeft, top: qrTop }
@@ -43822,7 +48452,7 @@ async function mirrorCarpentryProductionCatalogToFloor2Wip(sb, assemblyId, catal
   if (!isCarpentryProductionContext(body, portalResult)) return { mirrored: false };
   const { data: row, error: loadErr } = await sb.from("warehouse_assemblies").select("metadata").eq("id", aid).maybeSingle();
   if (loadErr) throw new Error(loadErr.message || "Failed to load assembly for Floor 2 photo");
-  if (readWarehouseFloor2WipImageUrl2(row || {})) {
+  if (readWarehouseFloor2WipImageUrl(row || {})) {
     return { mirrored: false, skipped: "wip_exists" };
   }
   const metadata = mergeWarehouseFloor2WipImageMetadata(row?.metadata, url);
@@ -44277,6 +48907,7 @@ function inferPresetFromCreateBody(body, productName) {
 function getService2() {
   const client2 = createFirestoreServerClient();
   if (!client2) throw new Error("Firebase admin not configured");
+  ensureStoreroomInventoryAdmin();
   return client2;
 }
 function warehouseMobileErrorMessage(err) {
@@ -44295,11 +48926,20 @@ async function mobileAccessGrantForUser(user) {
   const record = await getLoginAccessRecord(user?.id, user?.email);
   return normalizeMobileAccessGrant(record?.mobile_access || {}, user?.email);
 }
-async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId, farmCatalog = false } = {}) {
-  const key = normalizeWarehouseSkuKey(sku);
+async function assertUniqueSku(sb, sku, {
+  excludeAssemblyId,
+  excludePacketId,
+  farmCatalog = false,
+  uniqueSkuOnly = false,
+  dim_length,
+  dim_width,
+  dim_height
+} = {}) {
+  const key = normalizeWarehouseSkuKey2(sku);
   if (!key) throw new Error("SKU is required");
+  const dimKey2 = warehouseAssemblyDimensionKey({ dim_length, dim_width, dim_height });
   const [{ data: assemblies }, { data: packets }, { data: products }] = await Promise.all([
-    sb.from("warehouse_assemblies").select("id, name, family_sku, metadata"),
+    sb.from("warehouse_assemblies").select("id, name, family_sku, metadata, dim_length, dim_width, dim_height"),
     sb.from("warehouse_packets").select("id, name, sku"),
     sb.from("products").select("id, name, sku")
   ]);
@@ -44309,22 +48949,25 @@ async function assertUniqueSku(sb, sku, { excludeAssemblyId, excludePacketId, fa
   };
   const productClash = (assemblies || []).find((r) => {
     if (farmCatalog ? !isFarmMeta(r) : isFarmMeta(r)) return false;
-    return normalizeWarehouseSkuKey(r.family_sku) === key && String(r.id) !== String(excludeAssemblyId || "");
+    if (uniqueSkuOnly) {
+      return normalizeWarehouseSkuKey2(r.family_sku) === key && String(r.id) !== String(excludeAssemblyId || "");
+    }
+    return warehouseSkuDimensionClash(r, { skuKey: key, dimKey: dimKey2, excludeAssemblyId });
   });
   if (productClash) {
     throw new Error(
-      farmCatalog ? `SKU already used by farm product "${productClash.name}".` : `SKU already used by warehouse product "${productClash.name}".`
+      uniqueSkuOnly ? farmCatalog ? `SKU already used by farm product "${productClash.name}".` : `SKU already used by warehouse product "${productClash.name}".` : farmCatalog ? `SKU already used by farm product "${productClash.name}" with the same dimensions.` : `SKU already used by warehouse product "${productClash.name}" with the same dimensions.`
     );
   }
   if (!farmCatalog) {
     const packetClash = (packets || []).find(
-      (r) => normalizeWarehouseSkuKey(r.sku) === key && String(r.id) !== String(excludePacketId || "")
+      (r) => normalizeWarehouseSkuKey2(r.sku) === key && String(r.id) !== String(excludePacketId || "")
     );
     if (packetClash) {
       throw new Error(`SKU already used by warehouse packet "${packetClash.name}".`);
     }
     const legacyClash = (products || []).find(
-      (r) => normalizeWarehouseSkuKey(r.sku) === key
+      (r) => normalizeWarehouseSkuKey2(r.sku) === key
     );
     if (legacyClash) {
       throw new Error(`SKU already used by catalog product "${legacyClash.name}".`);
@@ -44337,7 +48980,8 @@ async function opGenerateUniqueSku(body) {
   const exclude = {
     excludeAssemblyId: body.exclude_assembly_id || body.excludeAssemblyId,
     excludePacketId: body.exclude_packet_id || body.excludePacketId,
-    farmCatalog
+    farmCatalog,
+    uniqueSkuOnly: true
   };
   for (let attempt = 0; attempt < 40; attempt += 1) {
     const sku = generateRandomWarehouseSku16();
@@ -44655,6 +49299,9 @@ async function assertStoreroomsCatalogUser(user) {
 function isStoreroomLocationStockAllowed(grant, screenId, email) {
   return isCatalogLocationStockIncreaseAllowed(grant, "warehouse_storerooms", email) || isCatalogLocationStockIncreaseAllowed(grant, screenId, email);
 }
+function isStoreroomLocationStockCorrectAllowed(grant, screenId, email) {
+  return isCatalogLocationStockCorrectAllowed(grant, "warehouse_storerooms", email) || isCatalogLocationStockCorrectAllowed(grant, screenId, email);
+}
 function isStoreroomLocationPhotoAllowed(grant, screenId, email) {
   return isCatalogLocationPhotoUploadAllowed(grant, "warehouse_storerooms", email) || isCatalogLocationPhotoUploadAllowed(grant, screenId, email);
 }
@@ -44680,7 +49327,7 @@ async function opCatalogFloor2List(user, { carpentryWorkshop = false, production
   }
   const sb = getService2();
   const { resolveWarehouseFloor2Location: resolveWarehouseFloor2Location2 } = await Promise.resolve().then(() => (init_warehouseFloorLocations(), warehouseFloorLocations_exports));
-  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl3 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
+  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl2 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
   const [{ data: assemblies, error: aErr }, { data: locRows, error: locErr }] = await Promise.all([
     sb.from("warehouse_assemblies").select("id, name, family_sku, item_kind, metadata, category_id, image_url, dim_length, dim_width, dim_height"),
     sb.from("locations").select("id, name")
@@ -44702,7 +49349,7 @@ async function opCatalogFloor2List(user, { carpentryWorkshop = false, production
   const products = candidates.map((row) => {
     const aid = String(row.assembly_id || row.id);
     const asm = asmById.get(aid);
-    const wipImage = readWarehouseFloor2WipImageUrl3(asm || row);
+    const wipImage = readWarehouseFloor2WipImageUrl2(asm || row);
     const floor2SetName = String(asm?.metadata?.floor2_set_name || "").trim();
     return {
       id: aid,
@@ -44866,7 +49513,8 @@ async function opCatalogFloor2CreateProduct(body, user, { carpentryWorkshop = fa
     packet_count: null,
     packet_links: [],
     location_ids: [],
-    units_per_carton: 1
+    units_per_carton: 1,
+    ...Object.prototype.hasOwnProperty.call(body || {}, "country_of_origin") ? { country_of_origin: body.country_of_origin } : {}
   });
   const assemblyId = String(assembly.id || "");
   if (!assemblyId) throw new Error("Failed to create product.");
@@ -45028,7 +49676,7 @@ async function opCatalogFloor2CreateSet(body, user) {
   const { resolveWarehouseFloor2Location: resolveWarehouseFloor2Location2 } = await Promise.resolve().then(() => (init_warehouseFloorLocations(), warehouseFloorLocations_exports));
   const {
     mergeWarehouseFloor2WipImageMetadata: mergeWarehouseFloor2WipImageMetadata2,
-    readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl3
+    readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl2
   } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
   const { data: locRows } = await sb.from("locations").select("id, name");
   const floor2Loc = resolveWarehouseFloor2Location2(locRows || []);
@@ -45090,7 +49738,7 @@ async function opCatalogFloor2CreateSet(body, user) {
         family_sku: String(existingAsm.family_sku || "").trim(),
         quantity: finalQty,
         floor2_qty: finalQty,
-        image_url: readWarehouseFloor2WipImageUrl3({ metadata: metadata2 }) || "",
+        image_url: readWarehouseFloor2WipImageUrl2({ metadata: metadata2 }) || "",
         floor2_set_name: baseName
       });
       continue;
@@ -45141,7 +49789,7 @@ async function opCatalogFloor2CreateSet(body, user) {
       family_sku: familySku,
       quantity: compQty,
       floor2_qty: compQty,
-      image_url: uploadedCoverUrl || readWarehouseFloor2WipImageUrl3({ metadata }) || "",
+      image_url: uploadedCoverUrl || readWarehouseFloor2WipImageUrl2({ metadata }) || "",
       floor2_set_name: baseName
     });
   }
@@ -45334,6 +49982,19 @@ async function opCatalogFarmCreate(body, user) {
     catalogNumber: body.catalog_number ?? body.catalogNumber ?? body.farm_catalog_number
   });
 }
+async function opCatalogProductGroupCreate(body, user) {
+  const portal = String(body.create_portal || body.createPortal || "");
+  const grant = await mobileAccessGrantForUser(user);
+  const farmOk = portal === "warehouse-farm-1" && isCatalogLocationStockIncreaseAllowed(grant, "warehouse_farm_1", user?.email);
+  const allowed = canManageCatalog(user) || isLoginAccessAdmin(user?.email) || isWarehouseCatalogAddProductAllowed(grant, user?.email) || farmOk;
+  if (!allowed) {
+    const err = new Error("You do not have permission to add products.");
+    err.status = 403;
+    throw err;
+  }
+  const { saveWarehouseProductWithVariants: saveWarehouseProductWithVariants2 } = await Promise.resolve().then(() => (init_warehouseCatalog(), warehouseCatalog_exports));
+  return saveWarehouseProductWithVariants2(body);
+}
 async function assertFarmDeliveryAccess(user) {
   if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
   const grant = await mobileAccessGrantForUser(user);
@@ -45447,7 +50108,7 @@ async function opCatalogStoreroomsCombinedList(user) {
   await assertStoreroomsCatalogUser(user);
   const { listStoreroomLocations: listStoreroomLocations2 } = await Promise.resolve().then(() => (init_carpentryWarehouses(), carpentryWarehouses_exports));
   const { parseStoreroomMaterialMeta: parseStoreroomMaterialMeta2 } = await Promise.resolve().then(() => (init_productionPortalCatalog(), productionPortalCatalog_exports));
-  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl3 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
+  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl2 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
   const { assemblyImageUrlFromRow: assemblyImageUrlFromRow2 } = await Promise.resolve().then(() => (init_warehouseSeaterSetCoverImage(), warehouseSeaterSetCoverImage_exports));
   const { normalizeWarehouseSkuKey: normalizeWarehouseSkuKey3 } = await Promise.resolve().then(() => (init_warehouseScanResolver(), warehouseScanResolver_exports));
   const { slugifyMaterialUomCode: slugifyMaterialUomCode2, labelFromMaterialUomCode: labelFromMaterialUomCode2 } = await Promise.resolve().then(() => (init_carpentryUom(), carpentryUom_exports));
@@ -45499,10 +50160,12 @@ async function opCatalogStoreroomsCombinedList(user) {
       grand += qty;
     }
     if (!isMaterial && grand <= 0) continue;
-    const skuKey2 = normalizeWarehouseSkuKey3(asm.family_sku) || `id:${asm.id}`;
-    const image = String(asm?.metadata?.storeroom?.image_url || "").trim() || readWarehouseFloor2WipImageUrl3(asm) || assemblyImageUrlFromRow2(asm) || "";
-    const existing = groups.get(skuKey2);
-    if (existing) {
+    const meta = asm.metadata && typeof asm.metadata === "object" ? asm.metadata : {};
+    const groupId = String(meta.product_group_id || "").trim();
+    const skuKey2 = groupId ? `group:${groupId}:${asm.id}` : normalizeWarehouseSkuKey3(asm.family_sku) || `id:${asm.id}`;
+    const image = String(meta.parent_image_url || meta.storeroom?.image_url || "").trim() || readWarehouseFloor2WipImageUrl2(asm) || assemblyImageUrlFromRow2(asm) || "";
+    const existing = !groupId ? groups.get(skuKey2) : null;
+    if (existing && !groupId) {
       for (const room of storerooms) {
         existing.qty_by_location[room.id] = (existing.qty_by_location[room.id] || 0) + (qtyByLocation[room.id] || 0);
       }
@@ -45516,7 +50179,8 @@ async function opCatalogStoreroomsCombinedList(user) {
     groups.set(skuKey2, {
       id: String(asm.id),
       assembly_id: String(asm.id),
-      name: String(asm.name || asm.id).trim(),
+      name: String(meta.parent_name || asm.name || asm.id).trim(),
+      variant_name: String(meta.variant_name || "").trim(),
       family_sku: String(asm.family_sku || "").trim(),
       category_id: categoryId,
       category_name: categoryId ? categoryNameById.get(categoryId) || "" : "",
@@ -45527,9 +50191,12 @@ async function opCatalogStoreroomsCombinedList(user) {
       dim_width: asm.dim_width,
       dim_height: asm.dim_height,
       qty_by_location: qtyByLocation,
-      grand_qty: grand
+      grand_qty: grand,
+      metadata: meta,
+      product_group_id: groupId
     });
   }
+  const { data: productGroups } = await sb.from("warehouse_product_groups").select("id, name, image_url, category_id, active");
   const materials = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   const { readWarehouseFootprintCapacityM3: readWarehouseFootprintCapacityM32 } = await Promise.resolve().then(() => (init_farmWarehouseFootprint(), farmWarehouseFootprint_exports));
   const roomsWithFootprint = storerooms.map((room) => ({
@@ -45538,7 +50205,12 @@ async function opCatalogStoreroomsCombinedList(user) {
     capacity_m3: readWarehouseFootprintCapacityM32(room)
   }));
   const uoms = [...uomLabelByCode.entries()].map(([code, label]) => ({ code, label }));
-  return { storerooms: roomsWithFootprint, materials, uoms };
+  return {
+    storerooms: roomsWithFootprint,
+    materials,
+    uoms,
+    product_groups: productGroups || []
+  };
 }
 async function opCatalogStoreroomList(body, user) {
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
@@ -45547,7 +50219,7 @@ async function opCatalogStoreroomList(body, user) {
   await assertStoreroomsCatalogUser(user);
   const { listStoreroomLocations: listStoreroomLocations2, storeroomLabelForWarehouseIndex: storeroomLabelForWarehouseIndex2 } = await Promise.resolve().then(() => (init_carpentryWarehouses(), carpentryWarehouses_exports));
   const { parseStoreroomMaterialMeta: parseStoreroomMaterialMeta2 } = await Promise.resolve().then(() => (init_productionPortalCatalog(), productionPortalCatalog_exports));
-  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl3 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
+  const { readWarehouseFloor2WipImageUrl: readWarehouseFloor2WipImageUrl2 } = await Promise.resolve().then(() => (init_warehouseFloor2WipImage(), warehouseFloor2WipImage_exports));
   const { assemblyImageUrlFromRow: assemblyImageUrlFromRow2 } = await Promise.resolve().then(() => (init_warehouseSeaterSetCoverImage(), warehouseSeaterSetCoverImage_exports));
   const sb = getService2();
   const [{ data: locs, error: locErr }, { data: assemblies, error: aErr }] = await Promise.all([
@@ -45579,7 +50251,7 @@ async function opCatalogStoreroomList(body, user) {
     const qtyHere = qtyByAssembly.get(String(asm.id)) || 0;
     if (!isMaterial && qtyHere <= 0) continue;
     const uom = parseStoreroomMaterialMeta2(asm).default_uom || "";
-    const storeroomImage = String(asm?.metadata?.storeroom?.image_url || "").trim() || readWarehouseFloor2WipImageUrl3(asm) || assemblyImageUrlFromRow2(asm) || "";
+    const storeroomImage = String(asm?.metadata?.storeroom?.image_url || "").trim() || readWarehouseFloor2WipImageUrl2(asm) || assemblyImageUrlFromRow2(asm) || "";
     materials.push({
       id: String(asm.id),
       assembly_id: String(asm.id),
@@ -45603,19 +50275,11 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error("storeroom_index must be 1, 2, or 3.");
   const grant = await assertStoreroomsCatalogUser(user);
-  if (!isStoreroomLocationStockAllowed(grant, screenId, user?.email) && !canManageCatalog(user) && !isLoginAccessAdmin(user?.email)) {
-    const err = new Error("Storeroom stock qty adjustment is disabled for your account in User Access.");
-    err.status = 403;
-    throw err;
-  }
   const assemblyId = String(body.assembly_id || body.assemblyId || "").trim();
-  const delta = Number(body.delta ?? body.quantity ?? 0);
   if (!assemblyId) throw new Error("assembly_id is required.");
-  if (!Number.isFinite(delta) || delta === 0) {
-    throw new Error("Enter a non-zero quantity to add or decrease.");
-  }
   const { listStoreroomLocations: listStoreroomLocations2, storeroomLabelForWarehouseIndex: storeroomLabelForWarehouseIndex2 } = await Promise.resolve().then(() => (init_carpentryWarehouses(), carpentryWarehouses_exports));
   const { receiveStoreroomMaterial: receiveStoreroomMaterial2, setStoreroomMaterialStockQty: setStoreroomMaterialStockQty2 } = await Promise.resolve().then(() => (init_storeroomStockMutations(), storeroomStockMutations_exports));
+  const { packagingFromAssembly: packagingFromAssembly2, unitsFromPackagingEntry: unitsFromPackagingEntry2 } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
   const sb = getService2();
   const { data: locs, error: locErr } = await sb.from("locations").select("id, name");
   if (locErr) throw new Error(locErr.message || "Failed to load locations");
@@ -45624,20 +50288,54 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     throw new Error(`Location "${storeroomLabelForWarehouseIndex2(storeroomIndex) || `Storeroom ${storeroomIndex}`}" not found.`);
   }
   const locId = String(loc.id);
-  if (delta > 0) {
-    return receiveStoreroomMaterial2(sb, {
-      assembly_id: assemblyId,
-      location_id: locId,
-      quantity: delta
+  const { data: asm } = await sb.from("warehouse_assemblies").select("id, metadata").eq("id", assemblyId).maybeSingle();
+  const pkg = packagingFromAssembly2(asm);
+  const { assertStoreroomReceiveOrCorrectAccess: assertStoreroomReceiveOrCorrectAccess2 } = await Promise.resolve().then(() => (init_storeroomStockPermissions(), storeroomStockPermissions_exports));
+  const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
+  const canCorrect = isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
+  let delta = Number(body.delta ?? body.quantity ?? 0);
+  if (body.boxes != null || body.packets != null || body.loose != null) {
+    delta = unitsFromPackagingEntry2(pkg, {
+      boxes: body.boxes,
+      packets: body.packets,
+      loose: body.loose
     });
   }
-  const { data: existing } = await sb.from("warehouse_assembly_inventory").select("quantity").eq("assembly_id", assemblyId).eq("location_id", locId).maybeSingle();
-  const currentQty = Math.max(0, Number(existing?.quantity) || 0);
-  const nextQty = Math.max(0, currentQty + delta);
-  return setStoreroomMaterialStockQty2(sb, {
+  const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();
+  const expected = body.expected_quantity;
+  if (body.correct === true) {
+    assertStoreroomReceiveOrCorrectAccess2({
+      correct: true,
+      quantity: delta,
+      canReceive,
+      canCorrect,
+      reason: body.reason
+    });
+    return setStoreroomMaterialStockQty2(sb, {
+      assembly_id: assemblyId,
+      location_id: locId,
+      quantity: Math.max(0, Number(delta) || 0),
+      expected_quantity: expected,
+      stock_op_id: stockOpId,
+      reason: String(body.reason || "").trim()
+    });
+  }
+  assertStoreroomReceiveOrCorrectAccess2({
+    correct: false,
+    delta,
+    canReceive,
+    canCorrect
+  });
+  return receiveStoreroomMaterial2(sb, {
     assembly_id: assemblyId,
     location_id: locId,
-    quantity: nextQty
+    quantity: delta,
+    packaging: pkg,
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    expected_quantity: expected,
+    stock_op_id: stockOpId
   });
 }
 async function opCatalogStoreroomPhotoUpload(body, user) {
@@ -45806,7 +50504,8 @@ async function opUpholsteryJobFinish(body, user) {
     userId: user?.id || user?.uid,
     user,
     labelPrintedBy: printedBy,
-    destination
+    destination,
+    stock_op_id: String(body.stock_op_id || body.manufacture_operation_id || "").trim() || null
   });
 }
 async function opCarpentryManufacture(body, user) {
@@ -45902,7 +50601,8 @@ async function opCarpentryJobFinish(body, user) {
     userId: user?.id || user?.uid,
     producedBy,
     preferredStoreroomLocationId,
-    destination
+    destination,
+    stock_op_id: String(body.stock_op_id || body.manufacture_operation_id || "").trim() || null
   });
 }
 async function opPaintingSendFromFloor2(body, user) {
@@ -46390,7 +51090,10 @@ async function opProductionJobMaterialsSave(body, user) {
     returnOrderId: jobKind === "repair" ? returnOrderId || jobId : null,
     productionRoute: jobKind === "quote" ? productionRoute : null,
     materialLines,
-    preferredStoreroomLocationId
+    preferredStoreroomLocationId,
+    department: String(body.department || "").trim() || null,
+    user,
+    stock_op_id: String(body.stock_op_id || body.material_save_operation_id || "").trim() || null
   });
 }
 async function promiseWithTimeout2(promise, ms, timeoutMessage) {
@@ -46436,7 +51139,7 @@ async function opProductionPacketCreate(body, user) {
   if (nameClash) {
     throw new Error(`"${nameClash.name}" is already in the warehouse. Choose a different name.`);
   }
-  await assertUniqueSku(sb, familySku);
+  await assertUniqueSku(sb, familySku, { uniqueSkuOnly: true });
   const presetLabel = String(body.preset || body.product_preset || "").trim();
   const categoryId = presetLabel ? await ensureCategoryIdForProductionPreset(sb, presetLabel) : null;
   const isCarpentryOnlyUser = evaluateCarpentryWorkshopAppAccess(grant, user?.email) && !evaluateWarehouseProductionAppAccess(grant, user?.email);
@@ -47126,6 +51829,33 @@ async function opProductionLabelPrint(body, user) {
     label_preview_png_base64: preview.label_preview_png_base64
   };
 }
+async function assertStoreroomLabelPrintUser(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) {
+    return;
+  }
+  const grant = await mobileAccessGrantForUser(user);
+  if (isCatalogPageLabelPrintAllowed(grant, "warehouse_storerooms", user?.email)) {
+    return;
+  }
+  const err = new Error("You do not have permission to print storeroom labels.");
+  err.status = 403;
+  throw err;
+}
+async function opStoreroomLabelPreview(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const { previewStoreroomLabels: previewStoreroomLabels2 } = await Promise.resolve().then(() => (init_storeroomLabelPrint(), storeroomLabelPrint_exports));
+  return previewStoreroomLabels2(getService2(), body, {
+    calibration: body.calibration === true || body.kind === "calibration"
+  });
+}
+async function opStoreroomLabelPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const { printStoreroomLabels: printStoreroomLabels2 } = await Promise.resolve().then(() => (init_storeroomLabelPrint(), storeroomLabelPrint_exports));
+  return printStoreroomLabels2(getService2(), {
+    ...body,
+    client_source: String(body.client_source || "").trim() || "storeroom_portal"
+  });
+}
 async function opProductionSuggestBaseName(body, user) {
   await assertProductionKioskUser2(user);
   const sb = getService2();
@@ -47159,7 +51889,7 @@ async function opPacketCreate(body, user) {
   if (!Number.isFinite(packetNumber) || packetNumber < 1) {
     throw new Error("packet_number must be at least 1.");
   }
-  await assertUniqueSku(sb, sku, { excludePacketId: body.id });
+  await assertUniqueSku(sb, sku, { excludePacketId: body.id, uniqueSkuOnly: true });
   await assertUniquePacketName(sb, name);
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
@@ -47204,7 +51934,7 @@ async function opPacketCreate(body, user) {
 }
 async function opAssemblyCreate(body, user) {
   const sb = getService2();
-  const familySku = normalizeWarehouseSku(body.family_sku);
+  const familySku = normalizeWarehouseSku2(body.family_sku);
   const name = String(body.name || "").trim();
   const packetCount = Number(body.packet_count);
   const warehouseLocationId = body.warehouse_location_id;
@@ -47213,7 +51943,11 @@ async function opAssemblyCreate(body, user) {
   if (!Number.isFinite(packetCount) || packetCount < 1) {
     throw new Error("packet_count is required.");
   }
-  await assertUniqueSku(sb, familySku);
+  await assertUniqueSku(sb, familySku, {
+    dim_length: body.dim_length,
+    dim_width: body.dim_width,
+    dim_height: body.dim_height
+  });
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   const id = newUuid();
   const row = {
@@ -47233,11 +51967,17 @@ async function opAssemblyCreate(body, user) {
 }
 async function opAssemblySave(body, user) {
   const updateId = String(body?.id || body?.assembly_id || "").trim();
+  const grant = await mobileAccessGrantForUser(user);
+  const allowed = canManageCatalog(user) || isLoginAccessAdmin(user?.email) || isWarehouseCatalogAddProductAllowed(grant, user?.email);
   if (!updateId) {
-    const grant = await mobileAccessGrantForUser(user);
-    const allowed = canManageCatalog(user) || isLoginAccessAdmin(user?.email) || isWarehouseCatalogAddProductAllowed(grant);
     if (!allowed) {
       const err = new Error("You do not have permission to add products.");
+      err.status = 403;
+      throw err;
+    }
+  } else if (body?.country_only === true) {
+    if (!allowed) {
+      const err = new Error("You do not have permission to edit country of origin.");
       err.status = 403;
       throw err;
     }
@@ -48035,6 +52775,11 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
   const { listOrderDeliveriesForMobile: listOrderDeliveriesForMobile2, assertAdminQueueDeliveryHold: assertAdminQueueDeliveryHold2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
   const orderRows = isFarmDelivery ? [] : await listOrderDeliveriesForMobile2(sb);
   const orderFloor2Map = new Map(orderRows.map((row) => [String(row.assembly_id), row]));
+  const skipPacketsForSession = deliverySessionSkipsFloor1PacketBom({
+    documentKind: body.document_kind || body.documentKind,
+    isFarmDelivery,
+    returnOrderId: submitReturnOrderId
+  });
   const entries = [];
   let totalCartons = 0;
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -48130,6 +52875,7 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
     }
     if (!assembly) throw new Error("Unknown product in shipment.");
     const packetRows = byAssembly.get(assemblyId) || [];
+    const skipPacketBom = skipPacketsForSession || Boolean(orderStagingEarly) || deliveryGroupSkipsFloor1PacketBom(group);
     const scanned = /* @__PURE__ */ new Map();
     (group.scans || []).forEach((line) => {
       const pid = String(line.packet_id || "");
@@ -48137,13 +52883,14 @@ async function opDeliverySubmit(body, user, { skipAccessCheck = false } = {}) {
       if (!pid || qty < 1) return;
       scanned.set(pid, (scanned.get(pid) || 0) + qty);
     });
-    if (isAssemblyDeliveryFinishedUnits(assembly, packetRows)) {
-      const finishedChecked = group.finished_driver_checked === true || scanLineDriverChecked({
+    if (skipPacketBom || isAssemblyDeliveryFinishedUnits(assembly, packetRows, { skipPacketBom })) {
+      const finishedChecked = skipPacketBom || group.finished_driver_checked === true || scanLineDriverChecked({
         driver_checked: group.finished_driver_checked,
         driver_checked_at: group.finished_driver_checked_at
       });
       const validation2 = validateAssemblyShipmentBom(assembly, packetRows, scanned, units, {
-        finishedDriverChecked: finishedChecked
+        finishedDriverChecked: finishedChecked,
+        skipPacketBom
       });
       if (!validation2.ok) {
         const err = new Error(validation2.message || "Finished product not confirmed");
@@ -48823,6 +53570,42 @@ async function opDeliveryAccept(body, user) {
   });
   return result;
 }
+async function opFollowUpList(body, user) {
+  const { canAccessFollowUp: canAccessFollowUp2, listDeliveryFollowUp: listDeliveryFollowUp2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
+  if (!canAccessFollowUp2(user)) {
+    const err = new Error("Follow Up is limited to Admin and Hassan Awad.");
+    err.status = 403;
+    throw err;
+  }
+  return listDeliveryFollowUp2(getService2(), body || {});
+}
+async function opFollowUpUpdate(body, user) {
+  const { canAccessFollowUp: canAccessFollowUp2, updateDeliveryFollowUp: updateDeliveryFollowUp2 } = await Promise.resolve().then(() => (init_deliveryFollowUp(), deliveryFollowUp_exports));
+  if (!canAccessFollowUp2(user)) {
+    const err = new Error("Follow Up is limited to Admin and Hassan Awad.");
+    err.status = 403;
+    throw err;
+  }
+  return updateDeliveryFollowUp2(getService2(), body || {}, user);
+}
+function assertStocksOutAdmin(user) {
+  if (!canManageCatalog(user) || isHassanAwadUser(user)) {
+    const err = new Error("Stocks Out is limited to Admin.");
+    err.status = 403;
+    throw err;
+  }
+}
+async function opStocksOutList(body, user) {
+  assertStocksOutAdmin(user);
+  const { listStoreroomScanOutEvents: listStoreroomScanOutEvents2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
+  return listStoreroomScanOutEvents2(getService2(), body || {});
+}
+async function opStocksOutExport(body, user) {
+  assertStocksOutAdmin(user);
+  const { listStoreroomScanOutEventsForExport: listStoreroomScanOutEventsForExport2 } = await Promise.resolve().then(() => (init_storeroomScanOutEvents(), storeroomScanOutEvents_exports));
+  const rows = await listStoreroomScanOutEventsForExport2(getService2(), body || {});
+  return { rows };
+}
 async function opDeliveryReceiverReturn(body, user) {
   if (!canWarehouseDeliveryReceiverActions(user)) {
     const err = new Error("Only Hassan can return delivery items to factory stock.");
@@ -49123,6 +53906,22 @@ async function handler2(req, res) {
         break;
       case "delivery-receiver-return":
         result = await opDeliveryReceiverReturn(body, user);
+        break;
+      case "returns-board-list":
+      case "follow-up-list":
+        result = await opFollowUpList(body, user);
+        break;
+      case "returns-board-update":
+      case "follow-up-update":
+        result = await opFollowUpUpdate(body, user);
+        break;
+      case "stock-out-list":
+      case "stocks-out-list":
+        result = await opStocksOutList(body, user);
+        break;
+      case "stock-out-export":
+      case "stocks-out-export":
+        result = await opStocksOutExport(body, user);
         break;
       case "delivery-quote-order-names":
         result = await opDeliveryQuoteOrderNames(body, user);
@@ -49532,6 +54331,9 @@ async function handler2(req, res) {
       case "catalog-farm-create":
         result = await opCatalogFarmCreate(body, user);
         break;
+      case "catalog-product-group-create":
+        result = await opCatalogProductGroupCreate(body, user);
+        break;
       case "catalog-farm-duplicate":
         result = await opCatalogFarmDuplicate(body, user);
         break;
@@ -49724,6 +54526,12 @@ async function handler2(req, res) {
         break;
       case "production-label-print":
         result = await opProductionLabelPrint(body, user);
+        break;
+      case "storeroom-label-preview":
+        result = await opStoreroomLabelPreview(body, user);
+        break;
+      case "storeroom-label-print":
+        result = await opStoreroomLabelPrint(body, user);
         break;
       case "production-packet-create":
         result = await opProductionPacketCreate(body, user);

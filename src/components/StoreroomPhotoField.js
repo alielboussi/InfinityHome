@@ -14,7 +14,7 @@ export default function StoreroomPhotoField({
 
   const takeFile = async (file) => {
     if (!file || disabled) return;
-    const square = await fileToSquareCatalogImage(file, undefined, { fit: 'contain' });
+    const square = await fileToSquareCatalogImage(file, undefined, { fit: 'contain', preserveCanvas: true });
     const url = URL.createObjectURL(square);
     onFile?.(square, url);
   };

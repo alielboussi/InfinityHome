@@ -60,6 +60,7 @@
     ]
   },
   "devDependencies": {
+    "jsqr": "^1.4.0",
     "pdf-parse": "^2.4.5"
   }
 }

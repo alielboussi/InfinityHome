@@ -319,6 +319,14 @@ export async function fetchProductionLabelPreview({
   });
 }
 
+export async function fetchStoreroomLabelPreview(body) {
+  return productionOp('storeroom-label-preview', body);
+}
+
+export async function printStoreroomLabels(body) {
+  return productionOp('storeroom-label-print', body);
+}
+
 export async function printWarehouseProductionLabel({
   name, sku, copies = 1, color = '', boxUnitsPerCarton = 0, dimLength, dimWidth, dimHeight, photoFloor,
   catalogNumber,

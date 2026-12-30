@@ -124,7 +124,7 @@ function resolveContentRect(img, w, h) {
  * so a square file with a wide TV stand in the middle is not a tiny strip in the list.
  * Contain never crops the product; cover is only used when a caller asks for it.
  */
-export function drawImageToSquareCanvas(img, size = WAREHOUSE_CATALOG_IMAGE_PX, { fit = 'contain' } = {}) {
+export function drawImageToSquareCanvas(img, size = WAREHOUSE_CATALOG_IMAGE_PX, { fit = 'contain', preserveCanvas = false } = {}) {
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   if (!w || !h) throw new Error('Invalid image dimensions');
@@ -135,7 +135,10 @@ export function drawImageToSquareCanvas(img, size = WAREHOUSE_CATALOG_IMAGE_PX, 
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas not supported');
 
-  const { x0, y0, cw, ch } = resolveContentRect(img, w, h);
+  const alreadySquareStudio = preserveCanvas && w === h && w >= 1000;
+  const { x0, y0, cw, ch } = alreadySquareStudio
+    ? { x0: 0, y0: 0, cw: w, ch: h }
+    : resolveContentRect(img, w, h);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, size, size);
 
@@ -167,7 +170,10 @@ export function drawImageToSquareCanvas(img, size = WAREHOUSE_CATALOG_IMAGE_PX, 
 export async function fileToSquareCatalogImage(file, size = WAREHOUSE_CATALOG_IMAGE_PX, options = {}) {
   const img = await loadImageFromFile(file);
   const fit = options.fit === 'cover' ? 'cover' : 'contain';
-  const canvas = drawImageToSquareCanvas(img, size, { fit });
+  const canvas = drawImageToSquareCanvas(img, size, {
+    fit,
+    preserveCanvas: options.preserveCanvas === true,
+  });
   const blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
   const base = (file.name || 'product').replace(/\.[^.]+$/, '');
   return new File([blob], `${base}-square.jpg`, { type: 'image/jpeg' });

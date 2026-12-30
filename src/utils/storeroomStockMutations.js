@@ -550,17 +550,22 @@ export async function createStoreroomMaterial(sb, rawBody) {
           continue;
         }
         const uom = normalizeCarpentryUom(
-          variant.uom || variant.default_uom || defaultUom,
+          variant.uom || variant.default_uom,
           uomAllowed.size ? uomAllowed : undefined,
         );
-        if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
+        if (!uom) throw new Error('Each variation needs its own unit of measure.');
         const variantQty = openingBaseQuantityFromBody(variant);
         const variantName = String(variant.variant_name || variant.name || '').trim();
+        const variantMin = variant.min_qty !== undefined && variant.min_qty !== null && String(variant.min_qty).trim() !== ''
+          ? parseStoreroomMinQty(variant.min_qty)
+          : null;
+        const dimUnit = String(variant.dim_unit || variant.unit || '').trim();
         const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
             default_uom: uom,
             is_storeroom_material: true,
-            ...(minQty != null ? { min_qty: minQty } : {}),
+            ...(variantMin != null ? { min_qty: variantMin } : {}),
+            ...(dimUnit ? { dim_unit: dimUnit } : {}),
             ...(variant.image_url ? { image_url: variant.image_url } : {}),
           },
         }, {
@@ -570,7 +575,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
           parentImageUrl: parentImageUrl || '',
           createOperationId: operationId,
           clientKey,
-        }), variant), variant.packaging != null ? variant.packaging : body.packaging);
+        }), variant), variant.packaging);
         let assemblyId = String(variant.id || '').trim();
         let sku = String(variant.family_sku || '').trim();
         if (assemblyId) {
@@ -910,11 +915,13 @@ export async function createStoreroomMaterial(sb, rawBody) {
   if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
 
   const operationId = String(createOperationIdInput || '').trim();
+  const dimUnitStandalone = String(body.dim_unit || '').trim();
   const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata({
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
       ...(minQty != null ? { min_qty: minQty } : {}),
+      ...(dimUnitStandalone ? { dim_unit: dimUnitStandalone } : {}),
     },
     ...(operationId ? {
       create_operation_id: operationId,
@@ -928,6 +935,9 @@ export async function createStoreroomMaterial(sb, rawBody) {
     category_id: null,
     inventory_mode: 'finished',
     item_kind: 'product',
+    dim_length: body.dim_length ?? null,
+    dim_width: body.dim_width ?? null,
+    dim_height: body.dim_height ?? null,
     metadata,
     created_at: now,
     updated_at: now,
