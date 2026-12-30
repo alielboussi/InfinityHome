@@ -16,8 +16,14 @@ export function assertStoreroomReceiveOrCorrectAccess({
     if (!String(reason || '').trim()) {
       throw new Error('A reason is required for stock corrections.');
     }
+    if (quantity === '' || quantity == null) {
+      throw new Error('Correction quantity is required.');
+    }
     const qty = Number(quantity);
-    if (!Number.isFinite(qty) || qty < 0) {
+    if (!Number.isFinite(qty)) {
+      throw new Error('Correction quantity is invalid.');
+    }
+    if (qty < 0) {
       throw new Error('Correction quantity cannot be negative.');
     }
     return 'correct';

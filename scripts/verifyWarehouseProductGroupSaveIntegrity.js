@@ -1445,7 +1445,7 @@ export async function runWarehouseProductGroupSaveIntegrity() {
     assert.equal(row.metadata.storeroom.image_url, 'preserved.jpg');
     assert.equal(JSON.stringify(peer), peerBefore);
     assert.equal(JSON.stringify(inventory), live);
-    await updateStoreroomMaterial(db, { ...payload, country_of_origin: '', quantity: 99 });
+    await updateStoreroomMaterial(db, { ...payload, country_of_origin: '' });
     assert.equal(readCountryOfOrigin(row), '');
     assert.equal(JSON.stringify(inventory), live);
     const mixed = storeroomEditPayload(row.id, STORE_ID, { ...draft, name: 'New name' });
@@ -1458,14 +1458,24 @@ export async function runWarehouseProductGroupSaveIntegrity() {
     assert.equal('country_of_origin' in explicit, false);
     let stale = false;
     try {
-      await updateStoreroomMaterial(db, explicit);
+      await updateStoreroomMaterial(db, {
+        ...explicit,
+        expected_quantity: 5,
+        reason: 'stale-check',
+        stock_op_id: 'corr-stale',
+      });
     } catch (err) {
       stale = /Stock changed/.test(err.message);
     }
     assert.equal(stale, true);
     assert.equal(JSON.stringify(inventory), live);
     inventory.quantity = 5;
-    await updateStoreroomMaterial(db, explicit);
+    await updateStoreroomMaterial(db, {
+      ...explicit,
+      expected_quantity: 5,
+      reason: 'count',
+      stock_op_id: 'corr-ok',
+    });
     assert.equal(snapshot(db).stock, 7);
     assert.equal(readCountryOfOrigin(row), 'ZM');
     return snapshot(db);

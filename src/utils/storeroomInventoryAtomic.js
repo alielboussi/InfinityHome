@@ -116,26 +116,6 @@ export async function applyStoreroomInventoryPlan(args) {
   if (injected) {
     const result = await injected(args);
     if (result?.error) {
-      const err = new Error(result.error.message || 'Stock transaction failed');
-      err.code = result.error.code;
-      throw err;
-    }
-    return result?.data || result;
-  }
-  const isBrowser = typeof window !== 'undefined';
-  if (!isBrowser) {
-    let adminMod;
-    try {
-      adminMod = await import('../../server/lib/storeroomStockOpsAdmin.js');
-    } catch (err) {
-      const fail = new Error(
-        `Server Firestore Admin is unavailable (${err?.message || 'import failed'}). Cannot mutate storeroom inventory.`,
-      );
-      fail.code = 'no-admin';
-      throw fail;
-    }
-    const result = await adminMod.applyStoreroomStockOpsAtomicAdmin(args);
-    if (result?.error) {
       const err = new Error(
         result.error.code === 'no-admin'
           ? 'Server Firestore Admin is not configured. Cannot mutate storeroom inventory.'
@@ -145,6 +125,13 @@ export async function applyStoreroomInventoryPlan(args) {
       throw err;
     }
     return result?.data || result;
+  }
+  if (typeof window === 'undefined') {
+    const fail = new Error(
+      'Server inventory persistence is not configured. Cannot mutate storeroom inventory.',
+    );
+    fail.code = 'no-admin';
+    throw fail;
   }
   const impl = (await import('../db/firestoreAdapter.js')).applyStoreroomStockOpsAtomic;
   const result = await impl(args);

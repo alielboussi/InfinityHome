@@ -30,6 +30,12 @@ import {
 } from './services/carpentryCatalogApi';
 import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
 import { generateProductCreateOperationId, generateVariantClientKey } from './utils/warehouseProductGroups';
+import {
+  clearPendingStockOp,
+  fingerprintStockOpPayload,
+  storeroomStockDraftKey,
+  takePendingStockOp,
+} from './utils/storeroomPendingStockOp';
 import { storeroomEditPayload } from './utils/storeroomEditPayload';
 import CountryOfOriginSelect from './components/CountryOfOriginSelect';
 import StoreroomPackagingFields from './components/StoreroomPackagingFields';
@@ -43,6 +49,7 @@ import {
   packagingFromAssembly,
   packagingIsEnabled,
   storeroomDisplayImageUrl,
+  unitsFromPackagingEntry,
 } from './utils/storeroomPackaging';
 import {
   uploadWarehouseAssemblyImage,
@@ -271,7 +278,12 @@ export default function CarpentryWarehouseStockPage({
     if (!locationId) return;
     const row = rows.find((r) => String(r.assembly_id) === String(assemblyId));
     const displayed = Number(row?.quantity) || 0;
-    const nextQty = Number(qtyDrafts[assemblyId]);
+    const rawNext = qtyDrafts[assemblyId];
+    if (rawNext === '' || rawNext == null) {
+      setError('Enter a valid stock quantity.');
+      return;
+    }
+    const nextQty = Number(rawNext);
     if (!Number.isFinite(nextQty) || nextQty < 0) {
       setError('Enter a valid stock quantity.');
       return;
@@ -282,10 +294,13 @@ export default function CarpentryWarehouseStockPage({
       setError('A reason is required for stock corrections.');
       return;
     }
-    const opKey = `${assemblyId}:${locationId}:${displayed}:${nextQty}`;
-    if (!correctOpIdRef.current[opKey]) {
-      correctOpIdRef.current[opKey] = `correct_${opKey}_${Date.now()}`;
-    }
+    const draftKey = storeroomStockDraftKey('correct', assemblyId, locationId);
+    const payloadFp = fingerprintStockOpPayload({
+      quantity: nextQty,
+      correct: true,
+      expected_quantity: displayed,
+    });
+    const stockOpId = takePendingStockOp(correctOpIdRef.current, draftKey, payloadFp);
     setStockBusyId(String(assemblyId));
     setError('');
     try {
@@ -295,8 +310,9 @@ export default function CarpentryWarehouseStockPage({
         quantity: nextQty,
         expected_quantity: displayed,
         reason: String(reason).trim(),
-        stock_op_id: correctOpIdRef.current[opKey],
+        stock_op_id: stockOpId,
       });
+      clearPendingStockOp(correctOpIdRef.current, draftKey);
       await load();
     } catch (err) {
       setError(err?.message || 'Failed to update stock');
@@ -306,12 +322,36 @@ export default function CarpentryWarehouseStockPage({
   };
 
   const receiveRowStock = async (row) => {
-    if (!locationId) return;
+    if (!locationId || stockBusyId) return;
     const id = String(row.assembly_id);
     const draft = receiveDrafts[id] || {};
     const pkg = row.packaging;
-    const opKey = `recv:${id}:${locationId}`;
-    if (!receiveOpIdRef.current[opKey]) receiveOpIdRef.current[opKey] = opKey;
+    const recvPayload = packagingIsEnabled(pkg)
+      ? { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 }
+      : { quantity: draft.quantity };
+    const draftKey = storeroomStockDraftKey('recv', id, locationId);
+    const payloadFp = fingerprintStockOpPayload({
+      ...recvPayload,
+      expected_quantity: Number(row.quantity) || 0,
+    });
+    const stockOpId = takePendingStockOp(receiveOpIdRef.current, draftKey, payloadFp);
+    let addQty = 0;
+    try {
+      addQty = packagingIsEnabled(pkg)
+        ? unitsFromPackagingEntry(pkg, recvPayload)
+        : Number(draft.quantity);
+    } catch (err) {
+      setError(err?.message || 'Invalid receive quantity');
+      return;
+    }
+    if (!(addQty > 0)) {
+      setError('Enter a quantity greater than zero.');
+      return;
+    }
+    const current = Number(row.quantity) || 0;
+    if (!window.confirm(`Current stock ${current}. Receive ${addQty}. Resulting stock ${current + addQty}. Continue?`)) {
+      return;
+    }
     setStockBusyId(`recv-${id}`);
     setError('');
     try {
@@ -319,12 +359,11 @@ export default function CarpentryWarehouseStockPage({
         assembly_id: id,
         location_id: locationId,
         expected_quantity: Number(row.quantity) || 0,
-        stock_op_id: receiveOpIdRef.current[opKey],
+        stock_op_id: stockOpId,
         packaging: pkg,
-        ...(packagingIsEnabled(pkg)
-          ? { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 }
-          : { quantity: draft.quantity }),
+        ...recvPayload,
       });
+      clearPendingStockOp(receiveOpIdRef.current, draftKey);
       setReceiveDrafts((prev) => ({ ...prev, [id]: {} }));
       await load();
     } catch (err) {
@@ -366,6 +405,25 @@ export default function CarpentryWarehouseStockPage({
       if (!payload) {
         cancelEditRow();
         return;
+      }
+      if (payload.quantity !== undefined) {
+        const reason = window.prompt('Reason for this stock correction (required):');
+        if (reason == null) return;
+        if (!String(reason).trim()) {
+          setError('A reason is required for stock corrections.');
+          return;
+        }
+        payload.reason = String(reason).trim();
+        const draftKey = storeroomStockDraftKey('correct-edit', id, locationId);
+        payload.stock_op_id = takePendingStockOp(
+          correctOpIdRef.current,
+          draftKey,
+          fingerprintStockOpPayload({
+            quantity: payload.quantity,
+            correct: true,
+            expected_quantity: payload.expected_quantity,
+          }),
+        );
       }
       const result = await postStoreroomUpdateMaterial(payload);
       const count = result?.updated_assembly_ids?.length || 1;
@@ -411,17 +469,20 @@ export default function CarpentryWarehouseStockPage({
     try {
       const picked = rows.find((r) => String(r.assembly_id) === String(stockPickId));
       const displayed = Number(picked?.quantity) || 0;
-      const opKey = `recv:${stockPickId}:${locationId}`;
-      if (!receiveOpIdRef.current[opKey]) {
-        receiveOpIdRef.current[opKey] = `recv_${opKey}`;
-      }
+      const draftKey = storeroomStockDraftKey('recv-existing', stockPickId, locationId);
+      const payloadFp = fingerprintStockOpPayload({
+        quantity: stockPickQty,
+        expected_quantity: displayed,
+      });
+      const stockOpId = takePendingStockOp(receiveOpIdRef.current, draftKey, payloadFp);
       await postStoreroomReceive({
         assembly_id: stockPickId,
         location_id: locationId,
         quantity: stockPickQty,
         expected_quantity: displayed,
-        stock_op_id: receiveOpIdRef.current[opKey],
+        stock_op_id: stockOpId,
       });
+      clearPendingStockOp(receiveOpIdRef.current, draftKey);
       setStockSearch('');
       setStockPickId('');
       setStockPickQty('1');
@@ -562,9 +623,13 @@ export default function CarpentryWarehouseStockPage({
           return;
         }
         setCountryFieldError('');
+        if (!createOperationIdRef.current) {
+          createOperationIdRef.current = generateProductCreateOperationId();
+        }
         const result = await postStoreroomCreate({
           name: materialName.trim(),
           location_id: locationId,
+          create_operation_id: createOperationIdRef.current,
           default_uom: createUom,
           min_qty: createMinQty,
           ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
@@ -803,6 +868,7 @@ export default function CarpentryWarehouseStockPage({
               boxes={createBoxes}
               packets={createPackets}
               loose={createLoose}
+              showStock={packagingIsEnabled(createPackaging) && createQtyEntry === 'packaging'}
               onStockChange={({ boxes, packets, loose }) => {
                 setCreateBoxes(boxes);
                 setCreatePackets(packets);
@@ -822,6 +888,7 @@ export default function CarpentryWarehouseStockPage({
                       i === index ? { ...v, variant_name: e.target.value } : v
                     )))}
                   />
+                  {!packagingIsEnabled(row.packaging) ? (
                   <input
                     className="kitwe-form-control kitwe-form-control--qty"
                     type="number"
@@ -833,6 +900,7 @@ export default function CarpentryWarehouseStockPage({
                       i === index ? { ...v, quantity: e.target.value } : v
                     )))}
                   />
+                  ) : null}
                   <input className="kitwe-form-control" placeholder="L" value={row.dim_length} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_length: e.target.value } : v)))} />
                   <input className="kitwe-form-control" placeholder="W" value={row.dim_width} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_width: e.target.value } : v)))} />
                   <input className="kitwe-form-control" placeholder="H" value={row.dim_height} onChange={(e) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (i === index ? { ...v, dim_height: e.target.value } : v)))} />
@@ -858,6 +926,7 @@ export default function CarpentryWarehouseStockPage({
                     boxes={row.boxes || '0'}
                     packets={row.packets || '0'}
                     loose={row.loose || '0'}
+                    showStock={packagingIsEnabled(row.packaging)}
                     onStockChange={({ boxes, packets, loose }) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
                       i === index ? { ...v, boxes, packets, loose } : v
                     )))}
@@ -917,6 +986,7 @@ export default function CarpentryWarehouseStockPage({
               placeholder="Opening qty at this storeroom"
               required={!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct'}
               disabled={packagingIsEnabled(createPackaging) && createQtyEntry !== 'direct'}
+              style={packagingIsEnabled(createPackaging) && createQtyEntry !== 'direct' ? { display: 'none' } : undefined}
             />
             <input
               type="number"

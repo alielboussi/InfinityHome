@@ -10,12 +10,18 @@ import {
   storeroomDisplayImageUrl,
   unitsFromPackagingEntry,
 } from '../src/utils/storeroomPackaging.js';
-import { executeStockOpTransaction } from '../src/utils/storeroomInventoryAtomic.js';
+import { applyStoreroomInventoryPlan, executeStockOpTransaction, stockKey } from '../src/utils/storeroomInventoryAtomic.js';
+import {
+  clearPendingStockOp,
+  fingerprintStockOpPayload,
+  storeroomStockDraftKey,
+  takePendingStockOp,
+} from '../src/utils/storeroomPendingStockOp.js';
+import { decideOpeningInventoryWrite } from '../src/utils/warehouseProductGroups.js';
 import { assertStoreroomReceiveOrCorrectAccess } from '../src/utils/storeroomStockPermissions.js';
 import { storeroomEditPayload } from '../src/utils/storeroomEditPayload.js';
 import { deductStoreroomBomMaterials } from '../server/lib/storeroomBomDeduction.js';
 import { setWarehouseCatalogPersistence } from '../src/utils/warehouseCatalogPersistence.js';
-import { applyStoreroomInventoryPlan, stockKey } from '../src/utils/storeroomInventoryAtomic.js';
 import {
   defaultMobileAccessGrant,
   isCatalogLocationStockCorrectAllowed,
@@ -700,6 +706,74 @@ function bindExecuteAtomic(sb) {
   const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'wood');
   assert.equal(Number(inv.quantity), 960);
   assert.equal(retry[0]?.quantity, 20);
+}
+
+{
+  const store = {};
+  const key = storeroomStockDraftKey('recv', 'p1', 'loc1');
+  const fp100 = fingerprintStockOpPayload({ quantity: 100, expected_quantity: 0 });
+  const id1 = takePendingStockOp(store, key, fp100);
+  const id1b = takePendingStockOp(store, key, fp100);
+  assert.equal(id1, id1b);
+  clearPendingStockOp(store, key);
+  const fp100b = fingerprintStockOpPayload({ quantity: 100, expected_quantity: 100 });
+  const id2 = takePendingStockOp(store, key, fp100b);
+  assert.notEqual(id1, id2);
+  clearPendingStockOp(store, key);
+  const fp50 = fingerprintStockOpPayload({ quantity: 50, expected_quantity: 200 });
+  const id3 = takePendingStockOp(store, key, fp50);
+  const id3retry = takePendingStockOp(store, key, fp50);
+  assert.equal(id3, id3retry);
+  assert.notEqual(id2, id3);
+  const ids = new Set([id1, id2, id3]);
+  assert.equal(ids.size, 3);
+}
+
+{
+  const conflict = decideOpeningInventoryWrite(
+    { assembly_id: 'a1', location_id: 's1', quantity: 500 },
+    { assemblyId: 'a1', locationId: 's1', quantity: 100, operationId: 'open-2' },
+  );
+  assert.equal(conflict.action, 'conflict');
+  assert.equal(conflict.currentQty, 500);
+  const zero = decideOpeningInventoryWrite(
+    { assembly_id: 'a1', location_id: 's1', quantity: 0 },
+    { assemblyId: 'a1', locationId: 's1', quantity: 100, operationId: 'open-3' },
+  );
+  assert.equal(zero.action, 'conflict');
+}
+
+{
+  setWarehouseCatalogPersistence({ applyStoreroomStockOpsAtomic: null });
+  let isolated = false;
+  try {
+    await applyStoreroomInventoryPlan({
+      operationId: 'x',
+      compute: () => ({ moves: [] }),
+    });
+  } catch (e) {
+    isolated = e.code === 'no-admin';
+  }
+  assert.equal(isolated, true);
+}
+
+{
+  let blank = false;
+  let neg = false;
+  let noReason = false;
+  try {
+    assertStoreroomReceiveOrCorrectAccess({ correct: true, quantity: '', canCorrect: true, reason: 'x' });
+  } catch { blank = true; }
+  try {
+    assertStoreroomReceiveOrCorrectAccess({ correct: true, quantity: -1, canCorrect: true, reason: 'x' });
+  } catch { neg = true; }
+  try {
+    assertStoreroomReceiveOrCorrectAccess({ correct: true, quantity: 0, canCorrect: true, reason: '' });
+  } catch { noReason = true; }
+  assert.equal(blank && neg && noReason, true);
+  assert.equal(assertStoreroomReceiveOrCorrectAccess({
+    correct: true, quantity: 0, canCorrect: true, reason: 'zero',
+  }), 'correct');
 }
 
 console.log('verifyStoreroomPackaging: ok');

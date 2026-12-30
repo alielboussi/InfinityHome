@@ -1,4 +1,5 @@
 import { createFirestoreServerClient } from '../lib/firestoreServerClient.js';
+import { ensureStoreroomInventoryAdmin } from '../lib/ensureStoreroomInventoryAdmin.js';
 import {
   allocateWarehouseDeliveryNumber,
   resetWarehouseDeliveryNumberSequence,
@@ -225,6 +226,7 @@ function inferPresetFromCreateBody(body, productName) {
 function getService() {
   const client = createFirestoreServerClient();
   if (!client) throw new Error('Firebase admin not configured');
+  ensureStoreroomInventoryAdmin();
   return client;
 }
 

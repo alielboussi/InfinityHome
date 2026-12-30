@@ -1,7 +1,8 @@
-/** Generate a UUID in the browser with a safe fallback. */
+/** Generate a UUID in the browser or Node with a safe fallback. */
 export function newUuid() {
   try {
-    const cryptoRef = typeof window !== 'undefined' ? window.crypto : null;
+    const root = typeof window !== 'undefined' ? window : (typeof global !== 'undefined' ? global : {});
+    const cryptoRef = root.crypto;
     if (cryptoRef && typeof cryptoRef.randomUUID === 'function') {
       return cryptoRef.randomUUID();
     }

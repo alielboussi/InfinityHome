@@ -44,6 +44,7 @@ import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
 import {
   applyPackagingToStoreroomMetadata,
   openingBaseQuantityFromBody,
+  packagingFromAssembly,
   packagingIsEnabled,
   unitsFromPackagingEntry,
 } from './storeroomPackaging.js';
@@ -391,7 +392,6 @@ export async function createStoreroomMaterial(sb, rawBody) {
     name,
     family_sku: familySkuInput,
     location_id: locationId,
-    quantity,
     default_uom: defaultUom,
     generate_sku: generateSku,
     min_qty: minQtyInput,
@@ -807,38 +807,34 @@ export async function createStoreroomMaterial(sb, rawBody) {
         || normalizeCarpentryUom(meta.default_uom, uomAllowed.size ? uomAllowed : undefined);
       if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
       await ensureStoreroomMaterialFlags(sb, existing.id, uom);
-      if (minQty != null) {
-        const { data: live } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', existing.id).maybeSingle();
-        if (live?.id) {
-          const metadata = {
-            ...(live.metadata || {}),
-            storeroom: {
-              ...(live.metadata?.storeroom && typeof live.metadata.storeroom === 'object'
-                ? live.metadata.storeroom
-                : {}),
-              default_uom: uom,
-              is_storeroom_material: true,
-              min_qty: minQty,
-            },
-          };
-          await sb.from(ASSEMBLIES).update({ metadata, updated_at: now }).eq('id', String(live.id));
-        }
-      }
       const assemblyId = String(existing.id);
-      const { error: upsertErr } = await sb.from(INVENTORY).upsert({
-        assembly_id: assemblyId,
-        location_id: locId,
-        quantity: qty,
-        updated_at: now,
-      }, { onConflict: 'assembly_id,location_id' });
-      if (upsertErr) throw new Error(upsertErr.message || 'Failed to set storeroom stock');
+      const { data: existingInv, error: invReadErr } = await sb
+        .from(INVENTORY)
+        .select('assembly_id, location_id, quantity')
+        .eq('assembly_id', assemblyId)
+        .eq('location_id', locId)
+        .maybeSingle();
+      if (invReadErr) throw new Error(invReadErr.message || 'Failed to read storeroom stock');
+      if (existingInv?.assembly_id) {
+        const currentQty = Number.isFinite(Number(existingInv.quantity))
+          ? Number(existingInv.quantity)
+          : 0;
+        const err = new Error(
+          `This SKU already exists at this storeroom (qty ${currentQty}). Use Receive Stock or Correct Stock.`,
+        );
+        err.code = 'already-exists-at-location';
+        err.currentQty = currentQty;
+        throw err;
+      }
+      const openOp = String(createOperationIdInput || '').trim();
+      const seeded = await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now, openOp);
       await maybeNotifyStoreroomLowStock(sb, assemblyId);
       return {
         assembly_id: assemblyId,
         name: existing.name,
         family_sku: existing.family_sku,
         location_id: locId,
-        quantity: qty,
+        quantity: seeded,
         default_uom: uom,
         min_qty: minQty != null ? minQty : parseStoreroomMinQty(meta.min_qty),
         linked_existing_storeroom_material: true,
@@ -1039,11 +1035,10 @@ export async function updateStoreroomMaterial(sb, body = {}) {
 
   let stockResult = {};
   if (quantity !== undefined && quantity !== null && String(quantity).trim() !== '') {
-    const qty = Math.max(0, Number(quantity) || 0);
     stockResult = await setStoreroomMaterialStockQty(sb, {
       assembly_id: aid,
       location_id: locId,
-      quantity: qty,
+      quantity,
       expected_quantity: body.expected_quantity,
       stock_op_id: body.stock_op_id,
       reason: body.reason,
@@ -1072,9 +1067,17 @@ export async function setStoreroomMaterialStockQty(sb, {
 }) {
   const aid = String(assemblyId || '').trim();
   const locId = String(locationId || '').trim();
-  const qty = Math.max(0, Number(quantity) || 0);
   if (!aid) throw new Error('assembly_id required');
   if (!locId) throw new Error('location_id required');
+  if (!String(reason || '').trim()) {
+    throw new Error('A reason is required for stock corrections.');
+  }
+  if (quantity === '' || quantity == null) {
+    throw new Error('Correction quantity is required.');
+  }
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty)) throw new Error('Correction quantity is invalid.');
+  if (qty < 0) throw new Error('Correction quantity cannot be negative.');
 
   const { data: row, error: readErr } = await sb
     .from(ASSEMBLIES)
@@ -1083,6 +1086,13 @@ export async function setStoreroomMaterialStockQty(sb, {
     .maybeSingle();
   if (readErr) throw new Error(readErr.message || 'Failed to read assembly');
   if (!row?.id) throw new Error('Material not found');
+  if (expectedQuantity === '' || expectedQuantity == null) {
+    throw new Error('expected_quantity is required for stock corrections.');
+  }
+  const pkg = packagingFromAssembly(row);
+  if (packagingIsEnabled(pkg) && pkg.mode !== 'unit' && qty !== Math.trunc(qty)) {
+    throw new Error('Packaged materials require a whole-number quantity.');
+  }
 
   const op = String(stockOpId || '').trim();
   const result = await applyStoreroomInventoryPlan({
