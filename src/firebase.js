@@ -45,7 +45,7 @@ export const firebaseAuth = getAuth(app);
 export const firestoreDb = getFirestore(app);
 export const firebaseStorage = getStorage(app);
 
-if (!isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
+if (typeof window !== 'undefined' && !isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
 
 if (isFirebaseEmulatorMode()) {
   assertEmulatorIsolation();

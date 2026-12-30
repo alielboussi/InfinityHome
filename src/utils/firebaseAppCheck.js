@@ -7,6 +7,7 @@ let started = false;
 export function startFirebaseAppCheck(app) {
   if (started) return appCheck;
   started = true;
+  if (typeof window === 'undefined') return null;
   if (isFirebaseEmulatorMode()) return null;
   const siteKey = String(process.env.REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY || '').trim();
   if (!siteKey || !app) return null;
