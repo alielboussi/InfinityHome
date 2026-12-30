@@ -55,6 +55,11 @@ try {
   for (const key of required) {
     productionLines.push(`${key}=${JSON.stringify(String(process.env[key]).trim())}`);
   }
+  if (process.env.REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY) {
+    productionLines.push(
+      `REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY=${JSON.stringify(String(process.env.REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY).trim())}`,
+    );
+  }
   fs.writeFileSync(productionEnvPath, `${productionLines.join('\n')}\n`, 'utf8');
   console.log('[env:ok] Wrote .env.production.local for CRA build.');
 } catch (err) {

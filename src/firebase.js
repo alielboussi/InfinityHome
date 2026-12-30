@@ -11,6 +11,7 @@ import {
   assertEmulatorIsolation,
   isFirebaseEmulatorMode,
 } from './utils/firebaseEmulatorMode.js';
+import { startFirebaseAppCheck } from './utils/firebaseAppCheck.js';
 
 function productionFirebaseConfig() {
   return {
@@ -43,6 +44,8 @@ export const firebaseApp = app;
 export const firebaseAuth = getAuth(app);
 export const firestoreDb = getFirestore(app);
 export const firebaseStorage = getStorage(app);
+
+if (!isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
 
 if (isFirebaseEmulatorMode()) {
   assertEmulatorIsolation();

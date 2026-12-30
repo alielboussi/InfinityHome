@@ -63,8 +63,34 @@ function parseServiceAccount() {
 function getServiceAccountConfig() {
   return parseServiceAccount();
 }
+function emulatorProjectId() {
+  return String(
+    process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || process.env.REACT_APP_FIREBASE_PROJECT_ID || "demo-ih-273-release"
+  ).trim();
+}
+function isLocalFirebaseEmulator() {
+  if (process.env.VERCEL === "1" || String(process.env.VERCEL_ENV || "") === "production") {
+    return false;
+  }
+  return Boolean(String(process.env.FIRESTORE_EMULATOR_HOST || "").trim());
+}
 function getFirebaseAdminApp() {
   if (initialized && import_firebase_admin.default.apps.length) return import_firebase_admin.default.apps[0];
+  if (isLocalFirebaseEmulator()) {
+    const projectId = emulatorProjectId();
+    if (!import_firebase_admin.default.apps.length) {
+      import_firebase_admin.default.initializeApp({
+        projectId,
+        storageBucket: process.env.FIREBASE_STORAGE_BUCKET || `${projectId}.appspot.com`
+      });
+      try {
+        import_firebase_admin.default.firestore().settings({ ignoreUndefinedProperties: true });
+      } catch {
+      }
+    }
+    initialized = true;
+    return import_firebase_admin.default.apps[0];
+  }
   const serviceAccount = parseServiceAccount();
   if (!serviceAccount) return null;
   if (!import_firebase_admin.default.apps.length) {
@@ -638,6 +664,38 @@ var init_firebaseEmulatorMode = __esm({
   }
 });
 
+// src/utils/firebaseAppCheck.js
+function startFirebaseAppCheck(app2) {
+  if (started) return appCheck;
+  started = true;
+  if (isFirebaseEmulatorMode()) return null;
+  const siteKey = String(process.env.REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY || "").trim();
+  if (!siteKey || !app2) return null;
+  appCheck = (0, import_app_check.initializeAppCheck)(app2, {
+    provider: new import_app_check.ReCaptchaEnterpriseProvider(siteKey),
+    isTokenAutoRefreshEnabled: true
+  });
+  return appCheck;
+}
+async function getPortalAppCheckHeaders() {
+  if (isFirebaseEmulatorMode()) return {};
+  if (!appCheck) {
+    throw new Error("Portal App Check is not initialized. Set REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY.");
+  }
+  const { token } = await (0, import_app_check.getToken)(appCheck, false);
+  if (!token) throw new Error("Portal App Check token is unavailable.");
+  return { "X-Firebase-AppCheck": token };
+}
+var import_app_check, appCheck, started;
+var init_firebaseAppCheck = __esm({
+  "src/utils/firebaseAppCheck.js"() {
+    import_app_check = require("firebase/app-check");
+    init_firebaseEmulatorMode();
+    appCheck = null;
+    started = false;
+  }
+});
+
 // src/firebase.js
 function productionFirebaseConfig() {
   return {
@@ -668,11 +726,13 @@ var init_firebase = __esm({
     import_firestore = require("firebase/firestore");
     import_storage = require("firebase/storage");
     init_firebaseEmulatorMode();
+    init_firebaseAppCheck();
     firebaseConfig = resolveFirebaseConfig();
     app = getFirebaseApp();
     firebaseAuth = (0, import_auth.getAuth)(app);
     firestoreDb = (0, import_firestore.getFirestore)(app);
     firebaseStorage = (0, import_storage.getStorage)(app);
+    if (!isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
     if (isFirebaseEmulatorMode()) {
       assertEmulatorIsolation();
       (0, import_firestore.connectFirestoreEmulator)(firestoreDb, FIRESTORE_EMULATOR_HOST, FIRESTORE_EMULATOR_PORT);
@@ -2547,6 +2607,48 @@ var init_warehouseScanResolver = __esm({
 });
 
 // src/utils/warehouseProductGroups.js
+var warehouseProductGroups_exports = {};
+__export(warehouseProductGroups_exports, {
+  WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE: () => WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE,
+  WAREHOUSE_PRODUCT_GROUPS_TABLE: () => WAREHOUSE_PRODUCT_GROUPS_TABLE,
+  WAREHOUSE_SKU_RESERVATIONS_TABLE: () => WAREHOUSE_SKU_RESERVATIONS_TABLE,
+  authorizedCreateChildMatches: () => authorizedCreateChildMatches,
+  canonicalVariantAssemblyId: () => canonicalVariantAssemblyId,
+  catalogGroupKey: () => catalogGroupKey,
+  catalogGroupMatchesSearch: () => catalogGroupMatchesSearch,
+  childCreateRecordId: () => childCreateRecordId,
+  collapseWarehouseCatalogGroups: () => collapseWarehouseCatalogGroups,
+  decideOpeningInventoryWrite: () => decideOpeningInventoryWrite,
+  filterCatalogGroupsByQty: () => filterCatalogGroupsByQty,
+  findProductGroupPeer: () => findProductGroupPeer,
+  generateProductCreateOperationId: () => generateProductCreateOperationId,
+  generateVariantClientKey: () => generateVariantClientKey,
+  isAlreadyExistsError: () => isAlreadyExistsError,
+  isOpeningPlaceholderRow: () => isOpeningPlaceholderRow,
+  isVariantCreationComplete: () => isVariantCreationComplete,
+  mergeProductGroupMetadata: () => mergeProductGroupMetadata,
+  openingInventoryAlreadyApplied: () => openingInventoryAlreadyApplied,
+  parentHasNoSku: () => parentHasNoSku,
+  productGroupUpdatePatch: () => productGroupUpdatePatch,
+  qtyFromResolver: () => qtyFromResolver,
+  readCountryOfOrigin: () => readCountryOfOrigin,
+  readParentProductImage: () => readParentProductImage,
+  readParentProductName: () => readParentProductName,
+  readProductGroupId: () => readProductGroupId,
+  readVariantName: () => readVariantName,
+  releaseUncommittedSku: () => releaseUncommittedSku,
+  reservationsSafeToRelease: () => reservationsSafeToRelease,
+  reserveSkuIfAbsent: () => reserveSkuIfAbsent,
+  resolveLiveInlayGroup: () => resolveLiveInlayGroup,
+  shouldDeleteNewParentGroup: () => shouldDeleteNewParentGroup,
+  showViewVariantsControl: () => showViewVariantsControl,
+  stripExternalTestHooks: () => stripExternalTestHooks,
+  variantDefinitionKey: () => variantDefinitionKey,
+  variantOpeningStockPayload: () => variantOpeningStockPayload,
+  variantPhotoFallback: () => variantPhotoFallback,
+  warehouseProductGroupImageFolder: () => warehouseProductGroupImageFolder,
+  warehouseVariantImageFolder: () => warehouseVariantImageFolder
+});
 function dimKey(assembly) {
   const n = (v) => {
     if (v == null || v === "") return "";
@@ -2554,6 +2656,12 @@ function dimKey(assembly) {
     return Number.isFinite(num) ? String(num) : "";
   };
   return `${n(assembly?.dim_length)}|${n(assembly?.dim_width)}|${n(assembly?.dim_height)}`;
+}
+function generateProductCreateOperationId() {
+  return `pgop_${newUuid2()}`;
+}
+function generateVariantClientKey() {
+  return `vck_${newUuid2()}`;
 }
 function childCreateRecordId(operationId, clientKey) {
   return `${String(operationId || "").trim()}:${String(clientKey || "").trim()}`;
@@ -2694,6 +2802,32 @@ function warehouseProductGroupImageFolder(groupId) {
 function warehouseVariantImageFolder(assemblyId) {
   return `warehouse-assemblies/${String(assemblyId || "").trim()}`;
 }
+function variantOpeningStockPayload(variant) {
+  if (variant?.id) return {};
+  return {
+    farm_qty: variant?.farm_qty,
+    floor1_qty: variant?.floor1_qty,
+    floor1_product_qty: variant?.floor1_product_qty,
+    floor2_wip_qty: variant?.floor2_wip_qty,
+    floor2_product_qty: variant?.floor2_product_qty,
+    quantity: variant?.quantity
+  };
+}
+function reserveSkuIfAbsent(store, sku) {
+  const id = String(sku || "");
+  if (!id) return { error: { message: "SKU required", code: "invalid" } };
+  if (store.has(id)) {
+    return { error: { message: "ALREADY_EXISTS", code: "already-exists" } };
+  }
+  store.set(id, { sku: id, committed_assembly_id: null });
+  return { data: { id, sku: id } };
+}
+function releaseUncommittedSku(store, sku) {
+  const row = store.get(String(sku || ""));
+  if (!row || row.committed_assembly_id) return false;
+  store.delete(String(sku));
+  return true;
+}
 function readProductGroupId(row) {
   if (!row) return "";
   const direct = String(row.product_group_id || "").trim();
@@ -2701,9 +2835,45 @@ function readProductGroupId(row) {
   const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
   return String(meta.product_group_id || "").trim();
 }
+function readCountryOfOrigin(row) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  const raw = String(meta.country_of_origin || row?.country_of_origin || "").trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(raw) ? raw : "";
+}
 function readVariantName(row) {
   const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
   return String(row?.variant_name || meta.variant_name || "").trim();
+}
+function readParentProductName(row, groupRecord) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  return String(
+    groupRecord?.name || meta.parent_name || row?.parent_name || ""
+  ).trim();
+}
+function readParentProductImage(row, groupRecord) {
+  const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+  return String(
+    groupRecord?.image_url || meta.parent_image_url || row?.parent_image_url || ""
+  ).trim();
+}
+function variantPhotoFallback(groupRecord, variants) {
+  const parent = String(groupRecord?.image_url || "").trim();
+  if (parent) return parent;
+  const list = variants || [];
+  for (let i = 0; i < list.length; i += 1) {
+    const row = list[i];
+    const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
+    const inherited = String(meta.parent_image_url || row?.parent_image_url || "").trim();
+    if (inherited) return inherited;
+  }
+  for (let i = 0; i < list.length; i += 1) {
+    const row = list[i];
+    const url = String(
+      row?.image_url || row?.thumbnail_url || row?.cover_image_url || row?.photo_url || ""
+    ).trim();
+    if (url) return url;
+  }
+  return "";
 }
 function productGroupUpdatePatch(existing, payload) {
   const prev = existing && typeof existing === "object" ? { ...existing } : {};
@@ -2737,11 +2907,121 @@ function reservationsSafeToRelease(reservedSkus, persistedChildren) {
   const keep = new Set((persistedChildren || []).map((row) => String(row?.sku || "").trim()).filter(Boolean));
   return (reservedSkus || []).filter((sku) => !keep.has(String(sku)));
 }
+function resolveLiveInlayGroup(inlay, filteredRows) {
+  if (!inlay) return null;
+  const key = String(inlay._group?.key || inlay.groupKey || "").trim();
+  const rows = filteredRows || [];
+  const liveRow = key ? rows.find((row) => String(row?.group?.key || row?.id || "") === key) : null;
+  const liveGroup = liveRow?.group || inlay._group || null;
+  if (!liveGroup) {
+    return { ...inlay, _group: null };
+  }
+  const host = liveGroup.variants?.[0] || liveRow?.assembly || inlay;
+  return {
+    ...host,
+    name: liveGroup.displayName || host?.name,
+    _group: liveGroup
+  };
+}
+function showViewVariantsControl(group) {
+  if (!group?.isProductGroup) return false;
+  const n = Number(group.visibleCount ?? group.variants?.length ?? group.items?.length ?? 0);
+  return n >= 1;
+}
+function catalogGroupKey(assembly) {
+  if (!assembly?.id && !readProductGroupId(assembly)) return "";
+  if (isWarehouseSetAssembly(assembly)) return `set:${assembly.id}`;
+  const gid = readProductGroupId(assembly);
+  if (gid) return `group:${gid}`;
+  const skuKey2 = normalizeWarehouseSkuKey(assembly.family_sku);
+  if (skuKey2) return `sku:${skuKey2}`;
+  return `id:${assembly.id}`;
+}
 function variantDefinitionKey(row) {
   const name = String(readVariantName(row) || row?.name || "").trim().toLowerCase().replace(/\s+/g, " ");
   const dim = dimKey(row);
   const color = String(row?.color || row?.color_id || "").trim().toLowerCase();
   return `${name}|${dim}|${color}`;
+}
+function collapseWarehouseCatalogGroups(assemblies, { groupRecords } = {}) {
+  const list = assemblies || [];
+  const groupsById = new Map((groupRecords || []).map((g) => [String(g.id), g]));
+  const seen = /* @__PURE__ */ new Map();
+  const order = [];
+  list.forEach((assembly) => {
+    if (!assembly?.id) return;
+    const key = catalogGroupKey(assembly);
+    if (!key) return;
+    if (!seen.has(key)) {
+      const gid = readProductGroupId(assembly);
+      const rec = gid ? groupsById.get(gid) : null;
+      seen.set(key, {
+        key,
+        groupId: gid || "",
+        isProductGroup: Boolean(gid),
+        groupRecord: rec || null,
+        assembly,
+        variants: [],
+        displayName: "",
+        imageUrl: ""
+      });
+      order.push(key);
+    }
+    seen.get(key).variants.push(assembly);
+  });
+  return order.map((key) => {
+    const g = seen.get(key);
+    const rec = g.groupRecord;
+    const parentName = g.isProductGroup ? readParentProductName(g.variants[0], rec) || rec?.name || g.variants[0]?.name || "" : String(g.variants[0]?.name || "");
+    return {
+      ...g,
+      displayName: parentName,
+      imageUrl: variantPhotoFallback(rec, g.variants),
+      allVariants: g.variants
+    };
+  });
+}
+function qtyFromResolver(row, qtyFor) {
+  if (typeof qtyFor === "function") return Math.max(0, Number(qtyFor(row)) || 0);
+  return Math.max(0, Number(row?.quantity ?? row?.qty ?? 0) || 0);
+}
+function filterCatalogGroupsByQty(groups, { qtyFor, qtyZero = false } = {}) {
+  return (groups || []).map((group) => {
+    const source = group.allVariants || group.variants || [];
+    const visible = source.filter((row) => {
+      const q = qtyFromResolver(row, qtyFor);
+      return qtyZero ? q === 0 : q > 0;
+    });
+    const displayQty = qtyZero ? 0 : visible.reduce((sum, row) => sum + qtyFromResolver(row, qtyFor), 0);
+    const qtyByLocation = {};
+    visible.forEach((row) => {
+      const by = row?.qty_by_location || {};
+      Object.keys(by).forEach((lid) => {
+        const n = Number(by[lid]);
+        qtyByLocation[lid] = (qtyByLocation[lid] || 0) + (Number.isFinite(n) ? n : 0);
+      });
+    });
+    return {
+      ...group,
+      variants: visible,
+      items: visible,
+      displayQty,
+      totalFarm: displayQty,
+      qtyByLocation,
+      visibleCount: visible.length
+    };
+  }).filter((group) => group.visibleCount > 0);
+}
+function catalogGroupMatchesSearch(group, query3) {
+  const q = String(query3 || "").trim().toLowerCase();
+  if (!q) return true;
+  if (String(group.displayName || "").toLowerCase().includes(q)) return true;
+  const pool = group.allVariants || group.variants || [];
+  return pool.some((row) => {
+    const sku = String(row.family_sku || row.sku || "").toLowerCase();
+    const name = String(readVariantName(row) || row.name || "").toLowerCase();
+    return sku.includes(q) || name.includes(q);
+  });
 }
 function mergeProductGroupMetadata(existing, {
   productGroupId,
@@ -2765,6 +3045,10 @@ function mergeProductGroupMetadata(existing, {
   if (reservationCommitted === true) meta.reservation_committed = true;
   if (creationComplete === true) meta.creation_complete = true;
   return meta;
+}
+function parentHasNoSku(groupRecord) {
+  if (!groupRecord) return true;
+  return !normalizeWarehouseProductSku(groupRecord.family_sku || groupRecord.sku || "");
 }
 var WAREHOUSE_PRODUCT_GROUPS_TABLE, WAREHOUSE_SKU_RESERVATIONS_TABLE, WAREHOUSE_PRODUCT_CREATE_CHILDREN_TABLE;
 var init_warehouseProductGroups = __esm({
@@ -4137,6 +4421,94 @@ function createFirestoreServerClient() {
         delete: () => new FirestoreDeleteQuery2(db2, table),
         upsert: (rows, opts) => new FirestoreUpsertQuery2(db2, table, rows, opts)
       };
+    },
+    async commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint
+    } = {}) {
+      const aid = String(assemblyId || "").trim();
+      if (!aid) throw new Error("assembly_id is required");
+      if (!historyRecord?.operation_id) {
+        const { error } = await client2.from("warehouse_assemblies").update({
+          metadata,
+          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
+          ...assemblyPatch || {}
+        }).eq("id", aid);
+        if (error) throw new Error(error.message || "Failed to update packaging");
+        return { ok: true };
+      }
+      return db2.runTransaction(async (tx) => {
+        const histRef = db2.collection(PACKAGING_HISTORY_COLLECTION).doc(String(historyRecord.operation_id));
+        const asmRef = db2.collection("warehouse_assemblies").doc(aid);
+        const histSnap = await tx.get(histRef);
+        const asmSnap = await tx.get(asmRef);
+        const existingHist = histSnap.exists ? { id: histSnap.id, ...histSnap.data() } : null;
+        const existingAsm = asmSnap.exists ? { id: asmSnap.id, ...asmSnap.data() } : null;
+        if (existingHist && packagingHistoryContentKey(existingHist) !== packagingHistoryContentKey(historyRecord)) {
+          throw new Error("Packaging history operation id already used for a different configuration change.");
+        }
+        if (existingHist && existingAsm) {
+          return { ok: true, duplicate: true, metadata: existingAsm.metadata };
+        }
+        const currentPkg = existingAsm?.metadata?.storeroom?.packaging;
+        if (existingAsm && expectedPackagingFingerprint && currentPkg) {
+          const liveFp = packagingFingerprint(currentPkg);
+          if (liveFp && liveFp !== expectedPackagingFingerprint) {
+            throw new Error("Packaging was changed by another user. Refresh and try again.");
+          }
+        }
+        const snapMeta = existingAsm?.metadata && typeof existingAsm.metadata === "object" ? existingAsm.metadata : createRow?.metadata || metadata || {};
+        const submitted = metadata && typeof metadata === "object" ? metadata : {};
+        const mergedIntent = {
+          ...snapMeta,
+          ...submitted,
+          storeroom: {
+            ...snapMeta.storeroom && typeof snapMeta.storeroom === "object" ? snapMeta.storeroom : {},
+            ...submitted.storeroom && typeof submitted.storeroom === "object" ? submitted.storeroom : {}
+          }
+        };
+        const mergedRaw = applyPackagingToStoreroomMetadata(mergedIntent, historyRecord.next, {
+          assembly_id: aid,
+          sku: historyRecord.sku,
+          actor: historyRecord.actor,
+          operation_id: historyRecord.operation_id,
+          variation_id: historyRecord.variation_id
+        });
+        const taken = takePendingPackagingHistory(mergedRaw);
+        const now2 = updatedAt || (/* @__PURE__ */ new Date()).toISOString();
+        const nextPkg = historyRecord.next || taken.metadata?.storeroom?.packaging;
+        const packagingLock = packagingFingerprint(nextPkg);
+        const packagingCanonical = JSON.stringify(nextPkg || {});
+        if (!existingHist) {
+          tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
+        }
+        if (createRow && !existingAsm) {
+          tx.set(asmRef, {
+            id: aid,
+            ...createRow,
+            metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
+            updated_at: now2
+          });
+        } else if (existingAsm) {
+          tx.update(asmRef, {
+            ...assemblyPatch || {},
+            metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
+            updated_at: now2
+          });
+        } else {
+          throw new Error("Material not found");
+        }
+        return { ok: true, duplicate: Boolean(existingHist) };
+      });
     }
   };
   return client2;
@@ -4150,6 +4522,7 @@ var init_firestoreServerClient = __esm({
     init_selectSpec();
     init_uuid();
     init_storeroomInventoryAtomic();
+    init_storeroomPackaging();
     NUMERIC_ID_TABLES = /* @__PURE__ */ new Set([
       "combos",
       "combo_items",
@@ -4698,6 +5071,7 @@ async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
               quantity: w.quantity,
               inventory_revision: w.inventory_revision || 0,
               physical_occupancy: occupancy,
+              storeroom_material: true,
               updated_at: now2,
               ...w.reason ? { last_stock_reason: String(w.reason).trim() } : {}
             }, { merge: true });
@@ -4732,6 +5106,70 @@ async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
     return { data: null, error: { message: err?.message || String(err), code: err?.code || "firestore" } };
   }
 }
+async function createDocIfAbsentAdmin(table, id, data) {
+  const db2 = getFirestore();
+  const docId = String(id || "").trim();
+  if (!db2) return { data: null, error: { message: "Server Firestore is not configured", code: "no-admin" } };
+  if (!docId) return { data: null, error: { message: "Document id is required", code: "invalid" } };
+  try {
+    await db2.runTransaction(async (tx) => {
+      const ref2 = db2.collection(table).doc(docId);
+      const snap = await tx.get(ref2);
+      if (snap.exists) {
+        const err = new Error("ALREADY_EXISTS");
+        err.code = "already-exists";
+        throw err;
+      }
+      tx.set(ref2, { id: docId, ...data });
+    });
+    return { data: { id: docId, ...data }, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || String(err), code: err?.code || "firestore" } };
+  }
+}
+async function applyOpeningInventoryIfSafeAdmin({
+  assemblyId,
+  locationId,
+  quantity,
+  operationId,
+  occupancy
+} = {}) {
+  const { decideOpeningInventoryWrite: decideOpeningInventoryWrite2 } = await Promise.resolve().then(() => (init_warehouseProductGroups(), warehouseProductGroups_exports));
+  const db2 = getFirestore();
+  const aid = String(assemblyId || "").trim();
+  const loc = String(locationId || "").trim();
+  if (!db2) return { data: null, error: { message: "Server Firestore is not configured", code: "no-admin" } };
+  if (!aid || !loc) {
+    return { data: null, error: { message: "Product and location are required", code: "invalid" } };
+  }
+  const docId = docIdForRow("warehouse_assembly_inventory", { assembly_id: aid, location_id: loc });
+  try {
+    const result = await db2.runTransaction(async (tx) => {
+      const ref2 = db2.collection("warehouse_assembly_inventory").doc(docId);
+      const snap = await tx.get(ref2);
+      const existing = snap.exists ? { id: snap.id, ...snap.data() } : null;
+      const decision = decideOpeningInventoryWrite2(existing, {
+        assemblyId: aid,
+        locationId: loc,
+        quantity,
+        operationId,
+        occupancy
+      });
+      if (decision.action === "skip") return { skipped: true };
+      if (decision.action === "conflict") {
+        const err = new Error(decision.message);
+        err.code = "opening-stock-conflict";
+        err.currentQty = decision.currentQty;
+        throw err;
+      }
+      tx.set(ref2, { id: docId, ...decision.row, storeroom_material: true }, { merge: true });
+      return { skipped: false, wrote: true };
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || String(err), code: err?.code || "firestore" } };
+  }
+}
 var init_storeroomStockOpsAdmin = __esm({
   "server/lib/storeroomStockOpsAdmin.js"() {
     init_firestoreDb();
@@ -4743,7 +5181,9 @@ var init_storeroomStockOpsAdmin = __esm({
 function ensureStoreroomInventoryAdmin() {
   if (configured) return;
   setWarehouseCatalogPersistence({
-    applyStoreroomStockOpsAtomic: applyStoreroomStockOpsAtomicAdmin
+    applyStoreroomStockOpsAtomic: applyStoreroomStockOpsAtomicAdmin,
+    createDocIfAbsent: createDocIfAbsentAdmin,
+    applyOpeningInventoryIfSafe: applyOpeningInventoryIfSafeAdmin
   });
   configured = true;
 }
@@ -9848,6 +10288,70 @@ var init_warehousePacketDimensions = __esm({
   }
 });
 
+// src/utils/storeroomAccessPolicy.js
+var storeroomAccessPolicy_exports = {};
+__export(storeroomAccessPolicy_exports, {
+  STOREROOM_CATALOG_CLIENT_MUTATIONS_DENIED: () => STOREROOM_CATALOG_CLIENT_MUTATIONS_DENIED,
+  STOREROOM_CATALOG_READONLY_MESSAGE: () => STOREROOM_CATALOG_READONLY_MESSAGE,
+  WEB_STOREROOM_SURFACE_HEADER: () => WEB_STOREROOM_SURFACE_HEADER,
+  WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE: () => WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE,
+  WEB_STOREROOM_SURFACE_VALUE: () => WEB_STOREROOM_SURFACE_VALUE,
+  WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE: () => WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE,
+  assertWebStoreroomManagementAccess: () => assertWebStoreroomManagementAccess,
+  assertWorkshopCannotCreditStoreroomStock: () => assertWorkshopCannotCreditStoreroomStock,
+  denyWarehouseCatalogStoreroomMutation: () => denyWarehouseCatalogStoreroomMutation
+});
+function denyWarehouseCatalogStoreroomMutation() {
+  const err = new Error(STOREROOM_CATALOG_READONLY_MESSAGE);
+  err.status = 403;
+  err.code = "storeroom-catalog-readonly";
+  throw err;
+}
+function headerLookup(headers, name) {
+  if (!headers || typeof headers !== "object") return "";
+  const want = String(name).toLowerCase();
+  if (typeof headers.get === "function") {
+    return String(headers.get(name) || headers.get(want) || "").trim();
+  }
+  const match = Object.keys(headers).find((key) => String(key).toLowerCase() === want);
+  return String(match ? headers[match] : "").trim();
+}
+function assertWebStoreroomManagementAccess(user, canManageCatalogFn, headers) {
+  if (typeof canManageCatalogFn !== "function" || !canManageCatalogFn(user)) {
+    const err = new Error("Catalog admin access required");
+    err.status = 403;
+    throw err;
+  }
+  if (headers) {
+    const surface = headerLookup(headers, WEB_STOREROOM_SURFACE_HEADER);
+    if (surface !== WEB_STOREROOM_SURFACE_VALUE) {
+      const err = new Error(WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE);
+      err.status = 403;
+      err.code = "storeroom-web-only";
+      throw err;
+    }
+  }
+}
+function assertWorkshopCannotCreditStoreroomStock(usageDelta, { finishedFloor = false } = {}) {
+  if (finishedFloor) return;
+  if (Number(usageDelta) < 0) {
+    const err = new Error(WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE);
+    err.status = 403;
+    throw err;
+  }
+}
+var STOREROOM_CATALOG_CLIENT_MUTATIONS_DENIED, STOREROOM_CATALOG_READONLY_MESSAGE, WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE, WEB_STOREROOM_SURFACE_HEADER, WEB_STOREROOM_SURFACE_VALUE, WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE;
+var init_storeroomAccessPolicy = __esm({
+  "src/utils/storeroomAccessPolicy.js"() {
+    STOREROOM_CATALOG_CLIENT_MUTATIONS_DENIED = true;
+    STOREROOM_CATALOG_READONLY_MESSAGE = "Storeroom materials are managed in the web portal. The Warehouse Catalog app is read-only for storeroom stock, photos, packaging, and product edits.";
+    WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE = "Workshop applications cannot increase storeroom stock. Use the web portal for receiving or corrections.";
+    WEB_STOREROOM_SURFACE_HEADER = "x-ih-client-surface";
+    WEB_STOREROOM_SURFACE_VALUE = "infinity-web-portal";
+    WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE = "Storeroom management is available on the web portal only.";
+  }
+});
+
 // server/lib/warehouseCatalogMobile.js
 var warehouseCatalogMobile_exports = {};
 __export(warehouseCatalogMobile_exports, {
@@ -10415,7 +10919,17 @@ async function saveSetRecipeQuantitiesForMobile(sb, payload, user) {
   return { saved: true, set_assembly_id: setId, saved_by: user?.email || null };
 }
 async function saveAssemblyForMobile(sb, payload) {
+  const { denyWarehouseCatalogStoreroomMutation: denyWarehouseCatalogStoreroomMutation2 } = await Promise.resolve().then(() => (init_storeroomAccessPolicy(), storeroomAccessPolicy_exports));
+  if (payload?.metadata?.storeroom?.is_storeroom_material === true) {
+    denyWarehouseCatalogStoreroomMutation2();
+  }
   const updateId = String(payload?.id || payload?.assembly_id || "").trim();
+  if (updateId) {
+    const { data: existingHint } = await sb.from(ASSEMBLIES4).select("id, metadata").eq("id", updateId).maybeSingle();
+    if (existingHint?.metadata?.storeroom?.is_storeroom_material === true) {
+      denyWarehouseCatalogStoreroomMutation2();
+    }
+  }
   if (updateId && payload?.country_only === true) {
     assertAllSubmittedCountriesValid(payload);
     const { data: existing, error: readErr } = await sb.from(ASSEMBLIES4).select("*").eq("id", updateId).maybeSingle();
@@ -14281,13 +14795,23 @@ __export(carpentryCatalogApi_exports, {
 function uniqueUrls(urls) {
   return [...new Set((urls || []).filter(Boolean))];
 }
+function emulatorApiBase() {
+  return String(process.env.REACT_APP_EMU_API_BASE || "").trim().replace(/\/+$/, "");
+}
 async function staffAuthHeaders() {
   const token = await firebaseGetAccessToken(false);
   if (!token) throw new Error("Sign in required to load Carpentry catalog");
-  return withApiHeaders({
+  const headers = withApiHeaders({
     Authorization: `Bearer ${token}`,
-    Accept: "application/json"
+    Accept: "application/json",
+    [WEB_STOREROOM_SURFACE_HEADER]: WEB_STOREROOM_SURFACE_VALUE
   });
+  if (isFirebaseEmulatorMode()) {
+    headers["x-ih-portal-proof"] = String(process.env.REACT_APP_EMU_PORTAL_PROOF || "ih-emu-portal-2746").trim();
+    return headers;
+  }
+  Object.assign(headers, await getPortalAppCheckHeaders());
+  return headers;
 }
 async function parseResponse(resp) {
   const raw = await resp.text().catch(() => "");
@@ -14392,19 +14916,32 @@ async function postCarpentryCatalog(body) {
     invalidateProductionPortalSnapshotCache();
     cacheClear(FLOOR_RUNS_CACHE_KEY);
   }
+  const protectedOp = PROTECTED_STOREROOM_OPS.has(op);
   let headers;
   try {
     headers = {
       "Content-Type": "application/json",
       ...await staffAuthHeaders()
     };
-  } catch {
+  } catch (authErr) {
+    if (protectedOp || isFirebaseEmulatorMode()) {
+      throw authErr instanceof Error ? authErr : new Error("Sign in required to save storeroom stock");
+    }
     return postCarpentryCatalogDirect(body);
   }
-  const urls = uniqueUrls([
-    apiUrl("/api/admin?adminAction=carpentry-catalog"),
-    `${CANONICAL}/api/admin?adminAction=carpentry-catalog`
-  ]);
+  const urls = [];
+  if (isFirebaseEmulatorMode()) {
+    const emu = emulatorApiBase();
+    if (!emu) {
+      throw new Error("Emulator API is not running (REACT_APP_EMU_API_BASE). Protected storeroom saves cannot use direct Firestore.");
+    }
+    urls.push(`${emu}/api/admin?adminAction=carpentry-catalog`);
+  } else {
+    urls.push(...uniqueUrls([
+      apiUrl("/api/admin?adminAction=carpentry-catalog"),
+      `${CANONICAL}/api/admin?adminAction=carpentry-catalog`
+    ]));
+  }
   let lastErr = "Save failed";
   for (const url of urls) {
     try {
@@ -14416,13 +14953,18 @@ async function postCarpentryCatalog(body) {
       const { payload, raw } = await parseResponse(resp);
       if (resp.ok && payload?.ok !== false) return payload;
       lastErr = payload?.error || raw || `Save failed (${resp.status})`;
-      if (!shouldFallbackFromAdminError(lastErr, resp.status)) {
+      if (protectedOp || isFirebaseEmulatorMode() || !shouldFallbackFromAdminError(lastErr, resp.status)) {
         throw new Error(lastErr);
       }
     } catch (netErr) {
       lastErr = netErr?.message || "Network error";
-      if (!shouldFallbackFromAdminError(lastErr, 0)) throw netErr;
+      if (protectedOp || isFirebaseEmulatorMode() || !shouldFallbackFromAdminError(lastErr, 0)) {
+        throw netErr instanceof Error ? netErr : new Error(lastErr);
+      }
     }
+  }
+  if (protectedOp || isFirebaseEmulatorMode()) {
+    throw new Error(lastErr || "carpentry-catalog failed");
   }
   try {
     return await postCarpentryCatalogDirect(body);
@@ -14777,7 +15319,7 @@ async function postStoreroomUpdateMaterial(body) {
 async function postStoreroomReceive(body) {
   return postCarpentryCatalog({ op: "receive-storeroom", ...body });
 }
-var CANONICAL, FLOOR_RUNS_CACHE_KEY, FARM_LIST_CACHE_KEY, farmListInFlight;
+var CANONICAL, FLOOR_RUNS_CACHE_KEY, PROTECTED_STOREROOM_OPS, FARM_LIST_CACHE_KEY, farmListInFlight;
 var init_carpentryCatalogApi = __esm({
   "src/services/carpentryCatalogApi.js"() {
     init_dataClient();
@@ -14787,12 +15329,23 @@ var init_carpentryCatalogApi = __esm({
     init_upholsteryCatalogView();
     init_loadProductionPortalCatalogInputs();
     init_accessControl();
+    init_firebaseEmulatorMode();
+    init_firebaseAppCheck();
+    init_storeroomAccessPolicy();
     init_carpentryCatalogMutations();
     init_storeroomStockMutations();
     init_staleCache();
     init_productionPortalCatalogCache();
     CANONICAL = (process.env.REACT_APP_CANONICAL_ORIGIN || "https://www.infinity-home.online").replace(/\/+$/, "");
     FLOOR_RUNS_CACHE_KEY = "warehouse:floor2Runs:v1";
+    PROTECTED_STOREROOM_OPS = /* @__PURE__ */ new Set([
+      "receive-storeroom",
+      "create-storeroom-material",
+      "set-storeroom-stock",
+      "delete-storeroom-stock",
+      "update-storeroom-material",
+      "upload-storeroom-photo"
+    ]);
     FARM_LIST_CACHE_KEY = "farm:catalog-list:v2";
     farmListInFlight = null;
   }
@@ -16749,10 +17302,47 @@ async function uploadWarehouseProductGroupImage(groupId, file) {
   invalidateWarehouseCatalogCache();
   return publicUrl;
 }
+async function fileToDataUrlBase64(file) {
+  if (typeof FileReader === "undefined") {
+    const buf = Buffer.from(await file.arrayBuffer());
+    return buf.toString("base64");
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || "");
+      resolve(raw.includes(",") ? raw.split(",").pop() : raw);
+    };
+    reader.onerror = () => reject(new Error("Could not read image file"));
+    reader.readAsDataURL(file);
+  });
+}
 async function uploadWarehouseAssemblyImage(assemblyId, file) {
   const id = String(assemblyId || "").trim();
   if (!id) throw new Error("Product id is required");
   if (!file) throw new Error("No image file selected");
+  const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
+  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === "object" ? existingMetaRow.metadata : {};
+  const store = existingMeta.storeroom && typeof existingMeta.storeroom === "object" ? { ...existingMeta.storeroom } : {};
+  if (store.is_storeroom_material === true) {
+    const { postCarpentryCatalog: postCarpentryCatalog2 } = await Promise.resolve().then(() => (init_carpentryCatalogApi(), carpentryCatalogApi_exports));
+    const imageBase64 = await fileToDataUrlBase64(file);
+    const result = await postCarpentryCatalog2({
+      op: "upload-storeroom-photo",
+      assembly_id: id,
+      image_base64: imageBase64
+    });
+    const publicUrl2 = String(result?.image_url || "").trim();
+    if (!publicUrl2) throw new Error("Failed to save storeroom photo");
+    try {
+      const { syncWarehouseSkuFamilyFloor1CatalogImage: syncWarehouseSkuFamilyFloor1CatalogImage2 } = await Promise.resolve().then(() => (init_warehouseFloor1CatalogImage(), warehouseFloor1CatalogImage_exports));
+      await syncWarehouseSkuFamilyFloor1CatalogImage2(db, id, publicUrl2);
+    } catch (syncErr) {
+      console.warn("[uploadWarehouseAssemblyImage] SKU family image sync failed:", syncErr?.message || syncErr);
+    }
+    invalidateWarehouseCatalogCache();
+    return publicUrl2;
+  }
   const fallbackExt = "jpg";
   const rawExt = (file.name || "").split(".").pop();
   const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, "").toLowerCase() || fallbackExt;
@@ -16764,12 +17354,6 @@ async function uploadWarehouseAssemblyImage(assemblyId, file) {
   const publicUrl = publicUrlData?.publicUrl;
   if (!publicUrl) throw new Error("Failed to get public URL for image.");
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data: existingMetaRow } = await db.from(ASSEMBLIES7).select("metadata").eq("id", id).maybeSingle();
-  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === "object" ? existingMetaRow.metadata : {};
-  const store = existingMeta.storeroom && typeof existingMeta.storeroom === "object" ? { ...existingMeta.storeroom } : {};
-  if (store.is_storeroom_material === true) {
-    store.image_url = publicUrl;
-  }
   const { error: updErr } = await db.from(ASSEMBLIES7).update({
     image_url: publicUrl,
     ...store.is_storeroom_material === true ? { metadata: { ...existingMeta, storeroom: store } } : {},
@@ -28188,10 +28772,10 @@ function parseReturnCreateLines(body, { maxQty = 999 } = {}) {
   return { assemblyId, lines, totalQty };
 }
 function returnOrderElapsedSeconds(row, nowMs = Date.now()) {
-  const started = row?.work_started_at || row?.accepted_at;
-  if (!started) return null;
+  const started2 = row?.work_started_at || row?.accepted_at;
+  if (!started2) return null;
   const end = row?.work_completed_at ? new Date(row.work_completed_at).getTime() : nowMs;
-  const startMs = new Date(started).getTime();
+  const startMs = new Date(started2).getTime();
   if (!Number.isFinite(startMs) || !Number.isFinite(end)) return null;
   return Math.max(0, Math.floor((end - startMs) / 1e3));
 }
@@ -32375,8 +32959,8 @@ function computeRepairElapsedMs(row, nowMs = Date.now()) {
   const meta = repairTimerMeta(row?.metadata);
   let ms = meta.accumulated_ms;
   if (row?.status === WAREHOUSE_RETURN_STATUSES.IN_PROGRESS && !meta.paused && meta.timer_started_at) {
-    const started = new Date(meta.timer_started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(meta.timer_started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   if (ms > 0) return ms;
   const sec = returnOrderElapsedSeconds(row, nowMs);
@@ -35453,8 +36037,8 @@ function normalizePaintingPhase(raw) {
 function computeElapsedMs(job, nowMs = Date.now()) {
   let ms = Math.max(0, Number(job.accumulated_ms) || 0);
   if (job.status === "running" && job.timer_started_at) {
-    const started = new Date(job.timer_started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(job.timer_started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   return ms;
 }
@@ -37741,9 +38325,9 @@ async function ensureActiveQuoteRun(sb, { quoteId, route, userId = null, product
   const existing = await findActiveQuoteRun(sb, quoteId, productionLineSet);
   if (existing && !existing.completed_at) return existing;
   await acceptQuoteProductionOrder(sb, { quoteId, route, userId, productionLineSet });
-  const started = await findActiveQuoteRun(sb, quoteId, productionLineSet);
-  if (!started || started.completed_at) throw new Error("No active production run for this quote");
-  return started;
+  const started2 = await findActiveQuoteRun(sb, quoteId, productionLineSet);
+  if (!started2 || started2.completed_at) throw new Error("No active production run for this quote");
+  return started2;
 }
 async function findLatestQuoteOrderRun(sb, quoteId, productionLineSet = null) {
   const lineSet = normalizeProductionLineSet(productionLineSet);
@@ -37762,8 +38346,8 @@ function computeQuoteRunElapsedMs(run2, nowMs = Date.now()) {
   let ms = Math.max(0, Number(meta.accumulated_ms) || 0);
   const paused = String(meta.timer_status || "").toLowerCase() === "paused" || Boolean(meta.paused_at);
   if (!paused && run2.started_at) {
-    const started = new Date(run2.started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(run2.started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   return ms;
 }
@@ -38336,9 +38920,9 @@ async function scanQuoteProductionMaterial(sb, {
   if (routing.completed_at) throw new Error("Quote already completed");
   let run2 = await findActiveQuoteRun(sb, qid);
   if (!run2 || run2.completed_at) {
-    const started = await acceptQuoteProductionOrder(sb, { quoteId: qid, route: normalized, userId });
+    const started2 = await acceptQuoteProductionOrder(sb, { quoteId: qid, route: normalized, userId });
     run2 = await findActiveQuoteRun(sb, qid);
-    if (!run2) throw new Error(started?.run_id ? "Run created but not found" : "Could not start run");
+    if (!run2) throw new Error(started2?.run_id ? "Run created but not found" : "Could not start run");
   }
   const materialAssemblyId = await resolveMaterialAssemblyFromScan(sb, scan);
   const usageRows = [];
@@ -38453,11 +39037,17 @@ __export(productionJobMaterials_exports, {
   quoteMaterialLineIsFloor1Finished: () => quoteMaterialLineIsFloor1Finished,
   quoteUsesFloor1FinishedStock: () => quoteUsesFloor1FinishedStock,
   reconcileManualMaterialLineWithUsage: () => reconcileManualMaterialLineWithUsage,
+  resolveJobMaterialsStockOpId: () => resolveJobMaterialsStockOpId,
   resolveStoreroomMaterialFromScan: () => resolveStoreroomMaterialFromScan,
   saveProductionJobMaterials: () => saveProductionJobMaterials,
   uuidsInMaterialRef: () => uuidsInMaterialRef,
   warehouseLocationIdFromStoredRow: () => warehouseLocationIdFromStoredRow
 });
+function resolveJobMaterialsStockOpId(stockOpId, fingerprint) {
+  const explicit = String(stockOpId || "").trim();
+  if (explicit) return explicit;
+  return String(fingerprint || "").trim();
+}
 function materialAssemblyIdFromStoredRow(row) {
   const raw = String(row?.material_assembly_id || row?.assembly_id || "").trim();
   return assemblyIdFromLineKey(raw);
@@ -38960,6 +39550,8 @@ async function saveProductionJobMaterials(sb, {
     const lineLoc = String(
       lineMeta?.warehouse_location_id || storeroomLocFromLineKey(key) || ""
     ).trim() || null;
+    const finishedFloor = lineLoc === floor1LocationId || Boolean(floor2LocationId && lineLoc === floor2LocationId);
+    assertWorkshopCannotCreditStoreroomStock(delta, { finishedFloor });
     if (delta > 0) {
       if (kind === "painting" && paintingFloor2BlockId && lineLoc === paintingFloor2BlockId) {
         throw new Error("Painting jobs can only deduct materials from carpentry storerooms, not Warehouse Floor 2.");
@@ -39073,16 +39665,18 @@ async function saveProductionJobMaterials(sb, {
   }
   const jobDocId = String(entity.id || jobId);
   const prevFingerprint = JSON.stringify([...prevMap.entries()].sort());
-  const durableOpId = String(stockOpId || "").trim() || newUuid();
+  const jobMatFingerprint = `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(";")}`;
+  const durableOpId = resolveJobMaterialsStockOpId(stockOpId, jobMatFingerprint);
   const enrichedLines = await enrichManualMaterialLines(sb, desired);
   const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
   const quoteRunId = kind === "quote" ? await findActiveQuoteRunId(sb, jobId) : "";
   let historyInTx = false;
+  let duplicateSave = false;
   if (plannedMoves.length) {
     const txResult = await applyStoreroomInventoryPlan({
       operationId: durableOpId,
       action: `job-mat:${kind}:${jobDocId}`,
-      fingerprint: `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(";")}`,
+      fingerprint: jobMatFingerprint,
       keys: txKeys,
       relatedGets: table && jobDocId ? [{ key: "job", table, id: jobDocId }] : [],
       compute: (qtyMap, related) => {
@@ -39152,12 +39746,10 @@ async function saveProductionJobMaterials(sb, {
         return { moves, extra: { usageRows: usage, nextMeta: nextMeta2 }, relatedSets };
       }
     });
-    if (txResult?.duplicate && txResult?.job_history_applied) {
-      return { ok: true, duplicate: true, job_id: jobDocId };
-    }
     if (txResult?.duplicate && !txResult?.job_history_applied) {
       throw new Error("Stock applied but job material history is incomplete. Retry this save.");
     }
+    duplicateSave = Boolean(txResult?.duplicate);
     usageRows.push(...txResult?.extra?.usageRows || []);
     historyInTx = Boolean(txResult?.job_history_applied);
     if (!historyInTx) {
@@ -39222,6 +39814,7 @@ async function saveProductionJobMaterials(sb, {
   }
   return {
     ok: true,
+    duplicate: duplicateSave,
     material_lines: enrichedLines,
     deducted_rows: usageRows.filter((r) => r.quantity > 0)
   };
@@ -39240,6 +39833,7 @@ var init_productionJobMaterials = __esm({
     init_warehouseLocationStockRecompute();
     init_warehouseScanResolver();
     init_warehouseShowroomLocations();
+    init_storeroomAccessPolicy();
     ASSEMBLIES12 = "warehouse_assemblies";
     ASSEMBLY_INVENTORY10 = "warehouse_assembly_inventory";
     JOB_TABLES = {
@@ -39284,8 +39878,8 @@ function normalizeJobStatus2(status) {
 function computeElapsedMs2(job, nowMs = Date.now()) {
   let ms = Math.max(0, Number(job.accumulated_ms) || 0);
   if (job.status === "running" && job.timer_started_at) {
-    const started = new Date(job.timer_started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(job.timer_started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   return ms;
 }
@@ -41446,8 +42040,8 @@ function normalizeDepartmentFilter(raw) {
 function computeElapsedMs3(job, nowMs = Date.now()) {
   let ms = Math.max(0, Number(job.accumulated_ms) || 0);
   if (job.status === "running" && job.timer_started_at) {
-    const started = new Date(job.timer_started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(job.timer_started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   return ms;
 }
@@ -45194,8 +45788,8 @@ function jobCheckedUnits2(job) {
 function computeElapsedMs4(job, nowMs = Date.now()) {
   let ms = Math.max(0, Number(job.accumulated_ms) || 0);
   if (job.status === "running" && job.timer_started_at) {
-    const started = new Date(job.timer_started_at).getTime();
-    if (Number.isFinite(started)) ms += Math.max(0, nowMs - started);
+    const started2 = new Date(job.timer_started_at).getTime();
+    if (Number.isFinite(started2)) ms += Math.max(0, nowMs - started2);
   }
   return ms;
 }
@@ -49171,6 +49765,7 @@ init_buildWarehouseDeliveryNotePdfBase64();
 init_mobileAccessDefaults();
 init_mobileAccessManifest();
 init_accessControl();
+init_storeroomAccessPolicy();
 init_productionItemName();
 
 // server/lib/productionPacketCatalogPhoto.js
@@ -52033,6 +52628,7 @@ async function opCatalogStoreroomList(body, user) {
   };
 }
 async function opCatalogStoreroomStockIncrease(body, user) {
+  denyWarehouseCatalogStoreroomMutation();
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error("storeroom_index must be 1, 2, or 3.");
@@ -52064,6 +52660,7 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   });
 }
 async function opCatalogStoreroomPhotoUpload(body, user) {
+  denyWarehouseCatalogStoreroomMutation();
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error("storeroom_index must be a positive storeroom number.");

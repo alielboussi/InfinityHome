@@ -13,8 +13,7 @@ process.env.REACT_APP_FIREBASE_PROJECT_ID = 'demo-ih-273-release';
 process.env.REACT_APP_API_BASE = '';
 delete process.env.REACT_APP_FORCE_API;
 
-import { signInAnonymously, signInWithEmailAndPassword } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import admin from 'firebase-admin';
 
 const DEMO = 'demo-ih-273-release';
 const HOST = '127.0.0.1';
@@ -71,26 +70,33 @@ if (!signup.ok && !/EMAIL_EXISTS/i.test(String(signupBody?.error?.message || '')
   fail(`could not create portal user: ${JSON.stringify(signupBody)}`);
 }
 
-const { firestoreDb, firebaseAuth } = await import('../src/firebase.js');
-await signInWithEmailAndPassword(firebaseAuth, portalEmail, portalPassword).catch(async () => {
-  await signInAnonymously(firebaseAuth);
-});
-const claimRes = await fetch(
-  `http://${HOST}:${AUTH_PORT}/identitytoolkit.googleapis.com/v1/projects/${DEMO}/accounts:update?key=fake-api-key`,
-  {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer owner',
-    },
-    body: JSON.stringify({
-      localId: firebaseAuth.currentUser.uid,
-      customAttributes: JSON.stringify({ ihRole: 'owner' }),
-    }),
+if (!admin.apps.length) {
+  admin.initializeApp({
+    projectId: DEMO,
+    storageBucket: `${DEMO}.appspot.com`,
+  });
+}
+const adb = admin.firestore();
+let portalUid = String(signupBody.localId || '').trim();
+if (!portalUid) {
+  try {
+    portalUid = (await admin.auth().getUserByEmail(portalEmail)).uid;
+  } catch {
+    fail('portal user exists but uid could not be resolved');
+  }
+}
+await admin.auth().setCustomUserClaims(portalUid, { ihRole: 'owner' }).catch(() => {});
+await adb.collection('app_login_access').doc(portalUid).set({
+  uid: portalUid,
+  email: portalEmail,
+  login_enabled: true,
+  mobile_access: {
+    warehouse_production_kiosk: 'allow',
+    warehouse_production_app: 'allow',
+    carpentry_workshop_app: 'allow',
+    painting_workshop_app: 'allow',
   },
-);
-if (!claimRes.ok) fail(`could not set seed owner role: ${await claimRes.text()}`);
-await firebaseAuth.currentUser.getIdToken(true);
+}, { merge: true });
 
 const FACTORY_ID = '39ffaa82-8aee-4a33-8de8-06584cbaffcf';
 const locations = [
@@ -172,7 +178,7 @@ const assemblies = [
 ];
 
 for (const loc of locations) {
-  await setDoc(doc(firestoreDb, 'locations', loc.id), {
+  await adb.collection('locations').doc(loc.id).set({
     id: loc.id,
     name: loc.name,
     metadata: {
@@ -182,13 +188,13 @@ for (const loc of locations) {
   });
 }
 for (const u of uoms) {
-  await setDoc(doc(firestoreDb, 'warehouse_material_uoms', u.id), {
+  await adb.collection('warehouse_material_uoms').doc(u.id).set({
     ...u,
     emulator_seed: true,
   });
 }
 for (const a of assemblies) {
-  await setDoc(doc(firestoreDb, 'warehouse_assemblies', a.id), {
+  await adb.collection('warehouse_assemblies').doc(a.id).set({
     ...a,
     updated_at: new Date().toISOString(),
     emulator_seed: true,
@@ -205,7 +211,7 @@ const inventory = [
 const { docIdForTable } = await import('../src/db/docIds.js');
 for (const row of inventory) {
   const id = docIdForTable('warehouse_assembly_inventory', row);
-  await setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', id), {
+  await adb.collection('warehouse_assembly_inventory').doc(id).set({
     ...row,
     revision: 1,
     physical_occupancy_m3: 0,
@@ -213,7 +219,7 @@ for (const row of inventory) {
   });
 }
 
-await setDoc(doc(firestoreDb, 'emulator_seed_meta', 'business'), {
+await adb.collection('emulator_seed_meta').doc('business').set({
   project: DEMO,
   seeded_at: new Date().toISOString(),
   synthetic: true,

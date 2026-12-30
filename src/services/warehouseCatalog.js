@@ -2365,11 +2365,55 @@ export async function uploadWarehouseProductGroupImage(groupId, file) {
   return publicUrl;
 }
 
+async function fileToDataUrlBase64(file) {
+  if (typeof FileReader === 'undefined') {
+    const buf = Buffer.from(await file.arrayBuffer());
+    return buf.toString('base64');
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || '');
+      resolve(raw.includes(',') ? raw.split(',').pop() : raw);
+    };
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /** Upload product photo; stored on warehouse_assemblies.image_url (syncs to mobile catalog). */
 export async function uploadWarehouseAssemblyImage(assemblyId, file) {
   const id = String(assemblyId || '').trim();
   if (!id) throw new Error('Product id is required');
   if (!file) throw new Error('No image file selected');
+
+  const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === 'object'
+    ? existingMetaRow.metadata
+    : {};
+  const store = existingMeta.storeroom && typeof existingMeta.storeroom === 'object'
+    ? { ...existingMeta.storeroom }
+    : {};
+
+  if (store.is_storeroom_material === true) {
+    const { postCarpentryCatalog } = await import('./carpentryCatalogApi');
+    const imageBase64 = await fileToDataUrlBase64(file);
+    const result = await postCarpentryCatalog({
+      op: 'upload-storeroom-photo',
+      assembly_id: id,
+      image_base64: imageBase64,
+    });
+    const publicUrl = String(result?.image_url || '').trim();
+    if (!publicUrl) throw new Error('Failed to save storeroom photo');
+    try {
+      const { syncWarehouseSkuFamilyFloor1CatalogImage } = await import('../utils/warehouseFloor1CatalogImage.js');
+      await syncWarehouseSkuFamilyFloor1CatalogImage(db, id, publicUrl);
+    } catch (syncErr) {
+      console.warn('[uploadWarehouseAssemblyImage] SKU family image sync failed:', syncErr?.message || syncErr);
+    }
+    invalidateWarehouseCatalogCache();
+    return publicUrl;
+  }
 
   const fallbackExt = 'jpg';
   const rawExt = (file.name || '').split('.').pop();
@@ -2385,16 +2429,6 @@ export async function uploadWarehouseAssemblyImage(assemblyId, file) {
   if (!publicUrl) throw new Error('Failed to get public URL for image.');
 
   const now = new Date().toISOString();
-  const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
-  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === 'object'
-    ? existingMetaRow.metadata
-    : {};
-  const store = existingMeta.storeroom && typeof existingMeta.storeroom === 'object'
-    ? { ...existingMeta.storeroom }
-    : {};
-  if (store.is_storeroom_material === true) {
-    store.image_url = publicUrl;
-  }
   const { error: updErr } = await db.from(ASSEMBLIES).update({
     image_url: publicUrl,
     ...(store.is_storeroom_material === true ? { metadata: { ...existingMeta, storeroom: store } } : {}),

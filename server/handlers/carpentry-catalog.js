@@ -2,6 +2,7 @@ import { requireBearerUser } from '../lib/verifyBearerUser.js';
 import { getDataClient } from '../lib/getDataClient.js';
 import { canManageCatalog } from '../../src/accessControl.js';
 import { assertWebStoreroomManagementAccess } from '../../src/utils/storeroomAccessPolicy.js';
+import { assertPortalStoreroomRequest } from '../lib/assertPortalStoreroomAccess.js';
 import {
   saveCarpentryProductMaterials,
   saveCarpentryProductSelection,
@@ -25,12 +26,12 @@ import {
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-ih-client-surface, x-ih-portal-proof, x-firebase-appcheck');
 }
 
 async function requireCatalogUser(req) {
   const user = await requireBearerUser(req);
-  assertWebStoreroomManagementAccess(user, canManageCatalog);
+  await assertPortalStoreroomRequest(req, user);
   const db = getDataClient();
   return { db, user };
 }
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { db } = await requireCatalogUser(req);
+    const { db, user } = await requireCatalogUser(req);
     const body = req.method === 'GET' ? req.query : (req.body || {});
     const op = String(body.op || body.action || 'list').trim().toLowerCase();
 
@@ -207,6 +208,57 @@ export default async function handler(req, res) {
         locationId: body.location_id || body.locationId || body.warehouse_id,
       });
       res.status(200).json({ ok: true, ...result });
+      return;
+    }
+
+    if (op === 'upload-storeroom-photo') {
+      const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
+      const imageBase64 = String(body.image_base64 || body.imageBase64 || '').trim();
+      if (!assemblyId) throw new Error('assembly_id is required.');
+      if (!imageBase64) throw new Error('Photo is required.');
+      if (imageBase64.length > 3_200_000) {
+        throw new Error('Photo is too large. Try selecting a smaller image.');
+      }
+      const { data: existing, error: loadErr } = await db
+        .from('warehouse_assemblies')
+        .select('id, name, metadata')
+        .eq('id', assemblyId)
+        .maybeSingle();
+      if (loadErr) throw new Error(loadErr.message || 'Failed to load material');
+      if (!existing) throw new Error('Material not found.');
+      const isStoreroom = existing?.metadata?.storeroom?.is_storeroom_material === true;
+      if (!isStoreroom) {
+        throw new Error('This upload path is for storeroom materials only.');
+      }
+      const { jpegBufferFromCatalogDirectUpload } = await import('../lib/catalogDirectPhotoUpload.js');
+      const { uploadBufferToFirebaseStorage, firebaseStoragePublicUrl } = await import('../lib/firebaseStorage.js');
+      const jpeg = await jpegBufferFromCatalogDirectUpload(imageBase64);
+      const objectPath = `warehouse-assemblies/${assemblyId}/storeroom/main-${Date.now()}.jpg`;
+      await uploadBufferToFirebaseStorage({
+        bucketFolder: 'productimages',
+        objectPath,
+        buffer: jpeg,
+        contentType: 'image/jpeg',
+        cacheControl: '86400',
+      });
+      const publicUrl = firebaseStoragePublicUrl('productimages', objectPath);
+      if (!publicUrl) throw new Error('Failed to resolve public image URL.');
+      const now = new Date().toISOString();
+      const prevMeta = existing.metadata && typeof existing.metadata === 'object' ? existing.metadata : {};
+      const prevStoreroom = prevMeta.storeroom && typeof prevMeta.storeroom === 'object' ? prevMeta.storeroom : {};
+      const metadata = {
+        ...prevMeta,
+        storeroom: {
+          ...prevStoreroom,
+          image_url: publicUrl,
+        },
+      };
+      const { error: updErr } = await db
+        .from('warehouse_assemblies')
+        .update({ metadata, image_url: publicUrl, updated_at: now })
+        .eq('id', assemblyId);
+      if (updErr) throw new Error(updErr.message || 'Failed to save material photo');
+      res.status(200).json({ ok: true, assembly_id: assemblyId, image_url: publicUrl });
       return;
     }
 

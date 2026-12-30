@@ -65,6 +65,7 @@ export async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
               quantity: w.quantity,
               inventory_revision: w.inventory_revision || 0,
               physical_occupancy: occupancy,
+              storeroom_material: true,
               updated_at: now,
               ...(w.reason ? { last_stock_reason: String(w.reason).trim() } : {}),
             }, { merge: true });
@@ -93,6 +94,72 @@ export async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
         },
       };
       return executeStockOpTransaction(io, args);
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || String(err), code: err?.code || 'firestore' } };
+  }
+}
+
+export async function createDocIfAbsentAdmin(table, id, data) {
+  const db = getFirestore();
+  const docId = String(id || '').trim();
+  if (!db) return { data: null, error: { message: 'Server Firestore is not configured', code: 'no-admin' } };
+  if (!docId) return { data: null, error: { message: 'Document id is required', code: 'invalid' } };
+  try {
+    await db.runTransaction(async (tx) => {
+      const ref = db.collection(table).doc(docId);
+      const snap = await tx.get(ref);
+      if (snap.exists) {
+        const err = new Error('ALREADY_EXISTS');
+        err.code = 'already-exists';
+        throw err;
+      }
+      tx.set(ref, { id: docId, ...data });
+    });
+    return { data: { id: docId, ...data }, error: null };
+  } catch (err) {
+    return { data: null, error: { message: err?.message || String(err), code: err?.code || 'firestore' } };
+  }
+}
+
+export async function applyOpeningInventoryIfSafeAdmin({
+  assemblyId,
+  locationId,
+  quantity,
+  operationId,
+  occupancy,
+} = {}) {
+  const { decideOpeningInventoryWrite } = await import('../../src/utils/warehouseProductGroups.js');
+  const db = getFirestore();
+  const aid = String(assemblyId || '').trim();
+  const loc = String(locationId || '').trim();
+  if (!db) return { data: null, error: { message: 'Server Firestore is not configured', code: 'no-admin' } };
+  if (!aid || !loc) {
+    return { data: null, error: { message: 'Product and location are required', code: 'invalid' } };
+  }
+  const docId = docIdForRow('warehouse_assembly_inventory', { assembly_id: aid, location_id: loc });
+  try {
+    const result = await db.runTransaction(async (tx) => {
+      const ref = db.collection('warehouse_assembly_inventory').doc(docId);
+      const snap = await tx.get(ref);
+      const existing = snap.exists ? { id: snap.id, ...snap.data() } : null;
+      const decision = decideOpeningInventoryWrite(existing, {
+        assemblyId: aid,
+        locationId: loc,
+        quantity,
+        operationId,
+        occupancy,
+      });
+      if (decision.action === 'skip') return { skipped: true };
+      if (decision.action === 'conflict') {
+        const err = new Error(decision.message);
+        err.code = 'opening-stock-conflict';
+        err.currentQty = decision.currentQty;
+        throw err;
+      }
+      tx.set(ref, { id: docId, ...decision.row, storeroom_material: true }, { merge: true });
+      return { skipped: false, wrote: true };
     });
     return { data: result, error: null };
   } catch (err) {

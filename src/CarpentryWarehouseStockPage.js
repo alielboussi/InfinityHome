@@ -641,7 +641,14 @@ export default function CarpentryWarehouseStockPage({
 
   const submitCreate = async (e) => {
     e.preventDefault();
-    if (!locationId || !materialName.trim()) return;
+    if (!locationId) {
+      setError('Select a storeroom before saving. The form was not submitted.');
+      return;
+    }
+    if (!materialName.trim()) {
+      setError('Enter a material name.');
+      return;
+    }
     setCreateBusy(true);
     setError('');
     try {

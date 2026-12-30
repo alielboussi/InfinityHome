@@ -8,6 +8,12 @@ import {
   invalidateProductionPortalSnapshotCache,
 } from '../utils/loadProductionPortalCatalogInputs';
 import { canManageCatalog, getCurrentUser } from '../accessControl';
+import { isFirebaseEmulatorMode } from '../utils/firebaseEmulatorMode';
+import { getPortalAppCheckHeaders } from '../utils/firebaseAppCheck';
+import {
+  WEB_STOREROOM_SURFACE_HEADER,
+  WEB_STOREROOM_SURFACE_VALUE,
+} from '../utils/storeroomAccessPolicy';
 import {
   saveCarpentryProductMaterials,
   saveCarpentryProductSelection,
@@ -35,13 +41,33 @@ function uniqueUrls(urls) {
   return [...new Set((urls || []).filter(Boolean))];
 }
 
+const PROTECTED_STOREROOM_OPS = new Set([
+  'receive-storeroom',
+  'create-storeroom-material',
+  'set-storeroom-stock',
+  'delete-storeroom-stock',
+  'update-storeroom-material',
+  'upload-storeroom-photo',
+]);
+
+function emulatorApiBase() {
+  return String(process.env.REACT_APP_EMU_API_BASE || '').trim().replace(/\/+$/, '');
+}
+
 async function staffAuthHeaders() {
   const token = await firebaseGetAccessToken(false);
   if (!token) throw new Error('Sign in required to load Carpentry catalog');
-  return withApiHeaders({
+  const headers = withApiHeaders({
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
+    [WEB_STOREROOM_SURFACE_HEADER]: WEB_STOREROOM_SURFACE_VALUE,
   });
+  if (isFirebaseEmulatorMode()) {
+    headers['x-ih-portal-proof'] = String(process.env.REACT_APP_EMU_PORTAL_PROOF || 'ih-emu-portal-2746').trim();
+    return headers;
+  }
+  Object.assign(headers, await getPortalAppCheckHeaders());
+  return headers;
 }
 
 async function parseResponse(resp) {
@@ -158,20 +184,34 @@ export async function postCarpentryCatalog(body) {
     cacheClear(FLOOR_RUNS_CACHE_KEY);
   }
 
+  const protectedOp = PROTECTED_STOREROOM_OPS.has(op);
+
   let headers;
   try {
     headers = {
       'Content-Type': 'application/json',
       ...(await staffAuthHeaders()),
     };
-  } catch {
+  } catch (authErr) {
+    if (protectedOp || isFirebaseEmulatorMode()) {
+      throw authErr instanceof Error ? authErr : new Error('Sign in required to save storeroom stock');
+    }
     return postCarpentryCatalogDirect(body);
   }
 
-  const urls = uniqueUrls([
-    apiUrl('/api/admin?adminAction=carpentry-catalog'),
-    `${CANONICAL}/api/admin?adminAction=carpentry-catalog`,
-  ]);
+  const urls = [];
+  if (isFirebaseEmulatorMode()) {
+    const emu = emulatorApiBase();
+    if (!emu) {
+      throw new Error('Emulator API is not running (REACT_APP_EMU_API_BASE). Protected storeroom saves cannot use direct Firestore.');
+    }
+    urls.push(`${emu}/api/admin?adminAction=carpentry-catalog`);
+  } else {
+    urls.push(...uniqueUrls([
+      apiUrl('/api/admin?adminAction=carpentry-catalog'),
+      `${CANONICAL}/api/admin?adminAction=carpentry-catalog`,
+    ]));
+  }
 
   let lastErr = 'Save failed';
   for (const url of urls) {
@@ -184,13 +224,19 @@ export async function postCarpentryCatalog(body) {
       const { payload, raw } = await parseResponse(resp);
       if (resp.ok && payload?.ok !== false) return payload;
       lastErr = payload?.error || raw || `Save failed (${resp.status})`;
-      if (!shouldFallbackFromAdminError(lastErr, resp.status)) {
+      if (protectedOp || isFirebaseEmulatorMode() || !shouldFallbackFromAdminError(lastErr, resp.status)) {
         throw new Error(lastErr);
       }
     } catch (netErr) {
       lastErr = netErr?.message || 'Network error';
-      if (!shouldFallbackFromAdminError(lastErr, 0)) throw netErr;
+      if (protectedOp || isFirebaseEmulatorMode() || !shouldFallbackFromAdminError(lastErr, 0)) {
+        throw netErr instanceof Error ? netErr : new Error(lastErr);
+      }
     }
+  }
+
+  if (protectedOp || isFirebaseEmulatorMode()) {
+    throw new Error(lastErr || 'carpentry-catalog failed');
   }
 
   try {

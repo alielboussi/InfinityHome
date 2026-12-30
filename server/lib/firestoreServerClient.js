@@ -4,6 +4,13 @@ import { docIdFromOnConflict } from '../../src/db/docIds.js';
 import { pickColumns, parseSelectSpec } from '../../src/db/selectSpec.js';
 import { newUuid } from './uuid.js';
 import { attachQtyWriteOccupancy } from '../../src/utils/storeroomInventoryAtomic.js';
+import {
+  PACKAGING_HISTORY_COLLECTION,
+  packagingHistoryContentKey,
+  applyPackagingToStoreroomMetadata,
+  takePendingPackagingHistory,
+  packagingFingerprint,
+} from '../../src/utils/storeroomPackaging.js';
 
 const NUMERIC_ID_TABLES = new Set([
   'combos',
@@ -781,6 +788,101 @@ export function createFirestoreServerClient() {
         delete: () => new FirestoreDeleteQuery(db, table),
         upsert: (rows, opts) => new FirestoreUpsertQuery(db, table, rows, opts),
       };
+    },
+    async commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint,
+    } = {}) {
+      const aid = String(assemblyId || '').trim();
+      if (!aid) throw new Error('assembly_id is required');
+      if (!historyRecord?.operation_id) {
+        const { error } = await client.from('warehouse_assemblies').update({
+          metadata,
+          updated_at: updatedAt || new Date().toISOString(),
+          ...(assemblyPatch || {}),
+        }).eq('id', aid);
+        if (error) throw new Error(error.message || 'Failed to update packaging');
+        return { ok: true };
+      }
+      return db.runTransaction(async (tx) => {
+        const histRef = db.collection(PACKAGING_HISTORY_COLLECTION).doc(String(historyRecord.operation_id));
+        const asmRef = db.collection('warehouse_assemblies').doc(aid);
+        const histSnap = await tx.get(histRef);
+        const asmSnap = await tx.get(asmRef);
+        const existingHist = histSnap.exists ? { id: histSnap.id, ...histSnap.data() } : null;
+        const existingAsm = asmSnap.exists ? { id: asmSnap.id, ...asmSnap.data() } : null;
+
+        if (existingHist
+          && packagingHistoryContentKey(existingHist) !== packagingHistoryContentKey(historyRecord)) {
+          throw new Error('Packaging history operation id already used for a different configuration change.');
+        }
+        if (existingHist && existingAsm) {
+          return { ok: true, duplicate: true, metadata: existingAsm.metadata };
+        }
+
+        const currentPkg = existingAsm?.metadata?.storeroom?.packaging;
+        if (existingAsm && expectedPackagingFingerprint && currentPkg) {
+          const liveFp = packagingFingerprint(currentPkg);
+          if (liveFp && liveFp !== expectedPackagingFingerprint) {
+            throw new Error('Packaging was changed by another user. Refresh and try again.');
+          }
+        }
+
+        const snapMeta = existingAsm?.metadata && typeof existingAsm.metadata === 'object'
+          ? existingAsm.metadata
+          : (createRow?.metadata || metadata || {});
+        const submitted = metadata && typeof metadata === 'object' ? metadata : {};
+        const mergedIntent = {
+          ...snapMeta,
+          ...submitted,
+          storeroom: {
+            ...(snapMeta.storeroom && typeof snapMeta.storeroom === 'object' ? snapMeta.storeroom : {}),
+            ...(submitted.storeroom && typeof submitted.storeroom === 'object' ? submitted.storeroom : {}),
+          },
+        };
+        const mergedRaw = applyPackagingToStoreroomMetadata(mergedIntent, historyRecord.next, {
+          assembly_id: aid,
+          sku: historyRecord.sku,
+          actor: historyRecord.actor,
+          operation_id: historyRecord.operation_id,
+          variation_id: historyRecord.variation_id,
+        });
+        const taken = takePendingPackagingHistory(mergedRaw);
+        const now = updatedAt || new Date().toISOString();
+        const nextPkg = historyRecord.next || taken.metadata?.storeroom?.packaging;
+        const packagingLock = packagingFingerprint(nextPkg);
+        const packagingCanonical = JSON.stringify(nextPkg || {});
+
+        if (!existingHist) {
+          tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
+        }
+        if (createRow && !existingAsm) {
+          tx.set(asmRef, {
+            id: aid,
+            ...createRow,
+            metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
+            updated_at: now,
+          });
+        } else if (existingAsm) {
+          tx.update(asmRef, {
+            ...(assemblyPatch || {}),
+            metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
+            updated_at: now,
+          });
+        } else {
+          throw new Error('Material not found');
+        }
+        return { ok: true, duplicate: Boolean(existingHist) };
+      });
     },
   };
   return client;

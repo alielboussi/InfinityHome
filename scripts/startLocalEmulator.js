@@ -99,6 +99,9 @@ Object.assign(childEnv, {
   REACT_APP_FIREBASE_APP_ID: 'demo-ih-273-release',
   REACT_APP_API_BASE: '',
   REACT_APP_FORCE_API: '',
+  REACT_APP_EMU_API_BASE: `http://${HOST}:3101`,
+  REACT_APP_EMU_PORTAL_PROOF: process.env.EMU_PORTAL_PROOF || 'ih-emu-portal-2746',
+  EMU_PORTAL_PROOF: process.env.EMU_PORTAL_PROOF || 'ih-emu-portal-2746',
   BROWSER: 'none',
   PORT: process.env.EMU_PORT || '3001',
 });
@@ -131,6 +134,12 @@ const emuArgs = [
   console.log('[start:emulator] Firestore %s:%s  Auth :%s  Storage :%s  project %s',
     HOST, FIRESTORE_PORT, AUTH_PORT, STORAGE_PORT, DEMO_PROJECT);
   console.log('[start:emulator] TEST ENVIRONMENT — LOCAL DATA ONLY');
+  const api = spawn(
+    process.execPath,
+    ['--import', './scripts/registerEsmJsOnly.mjs', 'scripts/startStoreroomEmuApi.mjs'],
+    { cwd: ROOT, env: childEnv, stdio: 'inherit' },
+  );
+  await waitPort(3101, 60000);
   const cra = spawn(
     process.platform === 'win32' ? 'npx.cmd' : 'npx',
     ['react-scripts', 'start'],
@@ -138,6 +147,7 @@ const emuArgs = [
   );
   const shutdown = () => {
     try { cra.kill(); } catch {}
+    try { api.kill(); } catch {}
     try { if (emu) emu.kill(); } catch {}
   };
   process.on('SIGINT', shutdown);

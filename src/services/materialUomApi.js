@@ -2,6 +2,12 @@ import db from '../dataClient';
 import { apiUrl, withApiHeaders } from '../utils/apiUrl';
 import { firebaseGetAccessToken } from '../utils/firebaseAuthApi';
 import { canManageCatalog, getCurrentUser } from '../accessControl';
+import { isFirebaseEmulatorMode } from '../utils/firebaseEmulatorMode';
+import { getPortalAppCheckHeaders } from '../utils/firebaseAppCheck';
+import {
+  WEB_STOREROOM_SURFACE_HEADER,
+  WEB_STOREROOM_SURFACE_VALUE,
+} from '../utils/storeroomAccessPolicy';
 import {
   createMaterialUom,
   listMaterialUoms,
@@ -13,10 +19,17 @@ const CANONICAL = (process.env.REACT_APP_CANONICAL_ORIGIN || 'https://www.infini
 async function staffAuthHeaders() {
   const token = await firebaseGetAccessToken(true);
   if (!token) throw new Error('Sign in required');
-  return withApiHeaders({
+  const headers = withApiHeaders({
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
+    [WEB_STOREROOM_SURFACE_HEADER]: WEB_STOREROOM_SURFACE_VALUE,
   });
+  if (isFirebaseEmulatorMode()) {
+    headers['x-ih-portal-proof'] = String(process.env.REACT_APP_EMU_PORTAL_PROOF || 'ih-emu-portal-2746').trim();
+    return headers;
+  }
+  Object.assign(headers, await getPortalAppCheckHeaders());
+  return headers;
 }
 
 async function parseResponse(resp) {
@@ -35,6 +48,9 @@ async function listFromFirestore() {
 }
 
 export async function fetchMaterialUoms() {
+  if (isFirebaseEmulatorMode()) {
+    return listFromFirestore();
+  }
   let headers;
   try {
     headers = await staffAuthHeaders();

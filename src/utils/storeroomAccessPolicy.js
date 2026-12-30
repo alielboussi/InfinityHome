@@ -14,6 +14,11 @@ export const STOREROOM_CATALOG_READONLY_MESSAGE =
 export const WORKSHOP_STOCK_CREDIT_DENIED_MESSAGE =
   'Workshop applications cannot increase storeroom stock. Use the web portal for receiving or corrections.';
 
+export const WEB_STOREROOM_SURFACE_HEADER = 'x-ih-client-surface';
+export const WEB_STOREROOM_SURFACE_VALUE = 'infinity-web-portal';
+export const WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE =
+  'Storeroom management is available on the web portal only.';
+
 export function denyWarehouseCatalogStoreroomMutation() {
   const err = new Error(STOREROOM_CATALOG_READONLY_MESSAGE);
   err.status = 403;
@@ -21,11 +26,30 @@ export function denyWarehouseCatalogStoreroomMutation() {
   throw err;
 }
 
-export function assertWebStoreroomManagementAccess(user, canManageCatalogFn) {
+function headerLookup(headers, name) {
+  if (!headers || typeof headers !== 'object') return '';
+  const want = String(name).toLowerCase();
+  if (typeof headers.get === 'function') {
+    return String(headers.get(name) || headers.get(want) || '').trim();
+  }
+  const match = Object.keys(headers).find((key) => String(key).toLowerCase() === want);
+  return String(match ? headers[match] : '').trim();
+}
+
+export function assertWebStoreroomManagementAccess(user, canManageCatalogFn, headers) {
   if (typeof canManageCatalogFn !== 'function' || !canManageCatalogFn(user)) {
     const err = new Error('Catalog admin access required');
     err.status = 403;
     throw err;
+  }
+  if (headers) {
+    const surface = headerLookup(headers, WEB_STOREROOM_SURFACE_HEADER);
+    if (surface !== WEB_STOREROOM_SURFACE_VALUE) {
+      const err = new Error(WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE);
+      err.status = 403;
+      err.code = 'storeroom-web-only';
+      throw err;
+    }
   }
 }
 

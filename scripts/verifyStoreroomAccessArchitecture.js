@@ -2,6 +2,7 @@
  * Phase 2.7.4.3 — web manage / catalog read-only / workshop deduct-only.
  */
 import { canManageCatalog } from '../src/accessControl.js';
+import { resolveJobMaterialsStockOpId } from '../server/lib/productionJobMaterials.js';
 import {
   STOREROOM_CATALOG_CLIENT_MUTATIONS_DENIED,
   STOREROOM_CATALOG_READONLY_MESSAGE,
@@ -9,6 +10,9 @@ import {
   assertWebStoreroomManagementAccess,
   assertWorkshopCannotCreditStoreroomStock,
   denyWarehouseCatalogStoreroomMutation,
+  WEB_STOREROOM_SURFACE_HEADER,
+  WEB_STOREROOM_SURFACE_VALUE,
+  WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE,
 } from '../src/utils/storeroomAccessPolicy.js';
 
 const failed = [];
@@ -38,6 +42,22 @@ try {
 }
 rec('unauthorized web user denied management', unauthWeb);
 
+const portalUser = { id: '00000000-0000-4000-8000-000000000099', email: 'emu@test.local' };
+let mobileTokenDenied = false;
+try {
+  assertWebStoreroomManagementAccess(portalUser, canManageCatalog, {
+    authorization: 'Bearer mobile-token',
+  });
+} catch (err) {
+  mobileTokenDenied = err.status === 403 && String(err.message) === WEB_STOREROOM_SURFACE_REQUIRED_MESSAGE;
+}
+rec('mobile credentials cannot call web storeroom management', mobileTokenDenied);
+
+assertWebStoreroomManagementAccess(portalUser, canManageCatalog, {
+  [WEB_STOREROOM_SURFACE_HEADER]: WEB_STOREROOM_SURFACE_VALUE,
+});
+rec('web portal surface header allows management', true);
+
 assertWorkshopCannotCreditStoreroomStock(12, { finishedFloor: false });
 rec('workshop usage increase (inventory deduct) allowed', true);
 
@@ -51,6 +71,10 @@ rec('workshop storeroom stock credit denied', creditDenied);
 
 assertWorkshopCannotCreditStoreroomStock(-3, { finishedFloor: true });
 rec('finished-floor usage reduce still allowed', true);
+
+const fp = 'job-mat:carpentry:job1:aid::loc=3';
+rec('old APK omitted stock_op_id uses fingerprint', resolveJobMaterialsStockOpId('', fp) === fp);
+rec('explicit stock_op_id wins', resolveJobMaterialsStockOpId('stockop_1', fp) === 'stockop_1');
 
 console.log(`\nAccess architecture: ${failed.length ? 'FAILED' : 'OK'}`);
 if (failed.length) {

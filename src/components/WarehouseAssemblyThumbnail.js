@@ -180,6 +180,7 @@ export default function WarehouseAssemblyThumbnail({
               className="warehouse-assembly-thumb-flyout__img"
               width={zoom.displayPx}
               height={zoom.displayPx}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#ffffff' }}
             />
           </div>,
           document.body,

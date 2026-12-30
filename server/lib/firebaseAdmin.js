@@ -37,8 +37,41 @@ export function getServiceAccountConfig() {
   return parseServiceAccount();
 }
 
+function emulatorProjectId() {
+  return String(
+    process.env.GCLOUD_PROJECT
+    || process.env.GOOGLE_CLOUD_PROJECT
+    || process.env.REACT_APP_FIREBASE_PROJECT_ID
+    || 'demo-ih-273-release',
+  ).trim();
+}
+
+function isLocalFirebaseEmulator() {
+  if (process.env.VERCEL === '1' || String(process.env.VERCEL_ENV || '') === 'production') {
+    return false;
+  }
+  return Boolean(String(process.env.FIRESTORE_EMULATOR_HOST || '').trim());
+}
+
 export function getFirebaseAdminApp() {
   if (initialized && admin.apps.length) return admin.apps[0];
+  if (isLocalFirebaseEmulator()) {
+    const projectId = emulatorProjectId();
+    if (!admin.apps.length) {
+      admin.initializeApp({
+        projectId,
+        storageBucket: process.env.FIREBASE_STORAGE_BUCKET
+          || `${projectId}.appspot.com`,
+      });
+      try {
+        admin.firestore().settings({ ignoreUndefinedProperties: true });
+      } catch {
+        /* settings already applied */
+      }
+    }
+    initialized = true;
+    return admin.apps[0];
+  }
   const serviceAccount = parseServiceAccount();
   if (!serviceAccount) return null;
   if (!admin.apps.length) {

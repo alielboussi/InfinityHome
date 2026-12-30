@@ -1,0 +1,81 @@
+rules_version = '2';
+// PRODUCTION-PROPOSED — do not firebase deploy until separately approved.
+// No ihRole claims. User Access is enforced on authenticated HTTP APIs (Admin SDK).
+// Client SDKs (old Catalog APKs, shared Google login) cannot write storeroom stock.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function packagingMap(data) {
+      return data.get('metadata', {}).get('storeroom', {}).get('packaging', {});
+    }
+    function packagingVersion(data) {
+      return packagingMap(data).get('version', 0);
+    }
+    function packagingPreserved() {
+      return packagingVersion(resource.data) < 2
+        || packagingVersion(request.resource.data) >= 2;
+    }
+    function storeroomFlag(data) {
+      return data.get('metadata', {}).get('storeroom', {}).get('is_storeroom_material', false) == true;
+    }
+    function isStoreroomResource() {
+      return resource.keys().hasAll(['metadata']) && storeroomFlag(resource.data);
+    }
+    function isStoreroomRequest() {
+      return request.resource.data.keys().hasAll(['metadata']) && storeroomFlag(request.resource.data);
+    }
+
+    match /warehouse_assemblies/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && !isStoreroomRequest();
+      allow update: if signedIn()
+        && !isStoreroomResource()
+        && !isStoreroomRequest()
+        && packagingPreserved();
+      allow delete: if false;
+    }
+
+    match /warehouse_assembly_inventory/{id} {
+      allow read: if signedIn();
+      // Storeroom rows are stamped storeroom_material=true by Admin.
+      // Floor/farm/transfer inventory without that flag stays writable for existing ERP flows.
+      allow create: if signedIn() && request.resource.data.get('storeroom_material', false) != true;
+      allow update: if signedIn()
+        && resource.data.get('storeroom_material', false) != true
+        && request.resource.data.get('storeroom_material', false) != true;
+      allow delete: if signedIn() && resource.data.get('storeroom_material', false) != true;
+    }
+
+    match /warehouse_stock_operations/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /warehouse_packaging_history/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /storeroom_scan_out_events/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    function otherAppCollection(col) {
+      return col != 'warehouse_assemblies'
+        && col != 'warehouse_assembly_inventory'
+        && col != 'warehouse_stock_operations'
+        && col != 'warehouse_packaging_history'
+        && col != 'storeroom_scan_out_events';
+    }
+
+    match /{col}/{docId} {
+      allow read, write: if signedIn() && otherAppCollection(col);
+    }
+    match /{col}/{docId}/{rest=**} {
+      allow read, write: if signedIn() && otherAppCollection(col);
+    }
+  }
+}

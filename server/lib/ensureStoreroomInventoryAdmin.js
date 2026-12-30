@@ -1,5 +1,9 @@
 import { setWarehouseCatalogPersistence } from '../../src/utils/warehouseCatalogPersistence.js';
-import { applyStoreroomStockOpsAtomicAdmin } from './storeroomStockOpsAdmin.js';
+import {
+  applyOpeningInventoryIfSafeAdmin,
+  applyStoreroomStockOpsAtomicAdmin,
+  createDocIfAbsentAdmin,
+} from './storeroomStockOpsAdmin.js';
 
 let configured = false;
 
@@ -8,6 +12,8 @@ export function ensureStoreroomInventoryAdmin() {
   if (configured) return;
   setWarehouseCatalogPersistence({
     applyStoreroomStockOpsAtomic: applyStoreroomStockOpsAtomicAdmin,
+    createDocIfAbsent: createDocIfAbsentAdmin,
+    applyOpeningInventoryIfSafe: applyOpeningInventoryIfSafeAdmin,
   });
   configured = true;
 }

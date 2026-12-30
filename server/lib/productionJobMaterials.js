@@ -31,6 +31,13 @@ import { assertWorkshopCannotCreditStoreroomStock } from '../../src/utils/storer
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
 
+/** Stable id so old APKs that omit stock_op_id cannot double-deduct the same payload. */
+export function resolveJobMaterialsStockOpId(stockOpId, fingerprint) {
+  const explicit = String(stockOpId || '').trim();
+  if (explicit) return explicit;
+  return String(fingerprint || '').trim();
+}
+
 const JOB_TABLES = {
   upholstery: 'upholstery_production_jobs',
   carpentry: 'carpentry_production_jobs',
@@ -738,17 +745,19 @@ export async function saveProductionJobMaterials(sb, {
 
   const jobDocId = String(entity.id || jobId);
   const prevFingerprint = JSON.stringify([...prevMap.entries()].sort());
-  const durableOpId = String(stockOpId || '').trim() || newUuid();
+  const jobMatFingerprint = `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(';')}`;
+  const durableOpId = resolveJobMaterialsStockOpId(stockOpId, jobMatFingerprint);
   const enrichedLines = await enrichManualMaterialLines(sb, desired);
   const usedFloor1 = desired.some((row) => quoteMaterialLineIsFloor1Finished(row, floor1LocationId));
   const quoteRunId = kind === 'quote' ? await findActiveQuoteRunId(sb, jobId) : '';
   let historyInTx = false;
+  let duplicateSave = false;
 
   if (plannedMoves.length) {
     const txResult = await applyStoreroomInventoryPlan({
       operationId: durableOpId,
       action: `job-mat:${kind}:${jobDocId}`,
-      fingerprint: `job-mat:${kind}:${jobDocId}:${desired.map((d) => `${lineKey(d)}=${d.quantity}`).join(';')}`,
+      fingerprint: jobMatFingerprint,
       keys: txKeys,
       relatedGets: table && jobDocId ? [{ key: 'job', table, id: jobDocId }] : [],
       compute: (qtyMap, related) => {
@@ -818,12 +827,10 @@ export async function saveProductionJobMaterials(sb, {
         return { moves, extra: { usageRows: usage, nextMeta }, relatedSets };
       },
     });
-    if (txResult?.duplicate && txResult?.job_history_applied) {
-      return { ok: true, duplicate: true, job_id: jobDocId };
-    }
     if (txResult?.duplicate && !txResult?.job_history_applied) {
       throw new Error('Stock applied but job material history is incomplete. Retry this save.');
     }
+    duplicateSave = Boolean(txResult?.duplicate);
     usageRows.push(...(txResult?.extra?.usageRows || []));
     historyInTx = Boolean(txResult?.job_history_applied);
     if (!historyInTx) {
@@ -899,6 +906,7 @@ export async function saveProductionJobMaterials(sb, {
 
   return {
     ok: true,
+    duplicate: duplicateSave,
     material_lines: enrichedLines,
     deducted_rows: usageRows.filter((r) => r.quantity > 0),
   };
