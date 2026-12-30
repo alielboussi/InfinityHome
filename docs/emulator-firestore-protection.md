@@ -11,7 +11,7 @@ Inventory quantity changes must bump `inventory_revision`. Receivers may only in
 | owner | yes | no (create only) | yes |
 | receiver | increase only | no | yes |
 | corrector | yes | no | yes |
-| production | deduct only; no opening create | no | yes |
+| production | deduct only; no opening create | no | no |
 | catalog_readonly | no (read yes) | no | no |
 | employee (signed in only) | no | no | no |
 | unauthenticated | no | no | no |

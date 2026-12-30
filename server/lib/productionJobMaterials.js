@@ -26,6 +26,7 @@ import {
   normalizeWarehouseProductSku,
 } from '../../src/utils/warehouseScanResolver.js';
 import { WAREHOUSE_FACTORY_LOCATION_ID } from '../../src/constants/warehouseShowroomLocations.js';
+import { assertWorkshopCannotCreditStoreroomStock } from '../../src/utils/storeroomAccessPolicy.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
@@ -618,6 +619,9 @@ export async function saveProductionJobMaterials(sb, {
     const lineLoc = String(
       lineMeta?.warehouse_location_id || storeroomLocFromLineKey(key) || '',
     ).trim() || null;
+    const finishedFloor = lineLoc === floor1LocationId
+      || Boolean(floor2LocationId && lineLoc === floor2LocationId);
+    assertWorkshopCannotCreditStoreroomStock(delta, { finishedFloor });
     if (delta > 0) {
       if (kind === 'painting' && paintingFloor2BlockId && lineLoc === paintingFloor2BlockId) {
         throw new Error('Painting jobs can only deduct materials from carpentry storerooms, not Warehouse Floor 2.');

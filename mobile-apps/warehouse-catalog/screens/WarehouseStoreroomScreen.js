@@ -17,9 +17,6 @@ import * as ImagePicker from 'expo-image-picker';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
-  isCatalogLocationPhotoUploadAllowed,
-  isCatalogLocationStockCorrectAllowed,
-  isCatalogLocationStockIncreaseAllowed,
   isCatalogPageLabelPrintAllowed,
 } from '../shared/mobileAccessManifest';
 import {
@@ -211,19 +208,11 @@ async function fetchMaterialUomLabelMap() {
 export default function WarehouseStoreroomScreen() {
   const grant = useSharedMobileAccessGrant();
   const userEmail = useSharedMobileAccessUserEmail();
-  const canUploadPhoto = isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storerooms', userEmail)
-    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_1', userEmail)
-    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_2', userEmail)
-    || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_3', userEmail);
+  // Storeroom materials: Catalog is view/search only. Mutations are web-portal APIs.
+  const canUploadPhoto = false;
   const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_storerooms', userEmail);
-  const canReceiveStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', userEmail)
-    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_1', userEmail)
-    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_2', userEmail)
-    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_3', userEmail);
-  const canCorrectStock = isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storerooms', userEmail)
-    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_1', userEmail)
-    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_2', userEmail)
-    || isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storeroom_3', userEmail);
+  const canReceiveStock = false;
+  const canCorrectStock = false;
   const receiveOpIdRef = useRef({});
   const [labelPrintItem, setLabelPrintItem] = useState(null);
 

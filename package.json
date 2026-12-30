@@ -40,6 +40,7 @@
     "test:emulator-adapters": "node --import ./scripts/registerEsmJsOnly.mjs scripts/verifyStoreroomEmulatorAdapters.mjs",
     "test:emulator-quantities": "node --import ./scripts/registerEsmJsOnly.mjs scripts/verifyStoreroomPortalQuantities.mjs",
     "test:emulator-adapters-five": "node scripts/runEmulatorAdapterFive.mjs",
+    "test:storeroom-access": "node --import ./scripts/registerEsmJsOnly.mjs scripts/verifyStoreroomAccessArchitecture.js",
     "test:product-group-save": "node --import ./scripts/registerEsmJsHook.mjs scripts/verifyWarehouseProductGroupSaveIntegrity.js",
     "build": "react-scripts build",
     "prebuild": "node scripts/checkEnv.js",

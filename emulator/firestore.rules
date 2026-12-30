@@ -65,7 +65,8 @@ service cloud.firestore {
       allow read: if true;
       allow create: if allowedInventoryCreate();
       allow delete: if isOwner();
-      allow update: if canMutateStock() && packagingPreserved();
+      // Web management roles only — production/catalog cannot edit products/packaging/photos.
+      allow update: if (isOwner() || canReceive() || canCorrect()) && packagingPreserved();
     }
 
     match /warehouse_assembly_inventory/{id} {

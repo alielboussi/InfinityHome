@@ -77,6 +77,7 @@ import {
   isWorkshopOrDeliveryScreenAllowed,
 } from '../../src/mobile/mobileAccessManifest.js';
 import { canManageCatalog, isHassanAwadUser } from '../../src/accessControl.js';
+import { denyWarehouseCatalogStoreroomMutation } from '../../src/utils/storeroomAccessPolicy.js';
 import {
   buildProductionItemName,
   extractProductionBaseName,
@@ -1953,6 +1954,7 @@ async function opCatalogStoreroomList(body, user) {
 }
 
 async function opCatalogStoreroomStockIncrease(body, user) {
+  denyWarehouseCatalogStoreroomMutation();
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error('storeroom_index must be 1, 2, or 3.');
@@ -1993,6 +1995,7 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 }
 
 async function opCatalogStoreroomPhotoUpload(body, user) {
+  denyWarehouseCatalogStoreroomMutation();
   const storeroomIndex = Math.floor(Number(body.storeroom_index ?? body.storeroomIndex ?? 0));
   const screenId = storeroomScreenIdForIndex(storeroomIndex);
   if (!screenId) throw new Error('storeroom_index must be a positive storeroom number.');

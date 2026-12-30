@@ -556,6 +556,9 @@ try {
   }), true);
 
   await signInAs('production');
+  await tryWrite('production assembly product edit', () => updateDoc(doc(firestoreDb, 'warehouse_assemblies', pkgAid), {
+    name: 'hijack-name',
+  }), false);
   await tryWrite('production opening inventory create', () => setDoc(doc(firestoreDb, 'warehouse_assembly_inventory', `${invDoc}-p`), {
     assembly_id: 'role', location_id: loc, quantity: 4,
   }), false);

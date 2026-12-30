@@ -1,6 +1,7 @@
 import { requireBearerUser } from '../lib/verifyBearerUser.js';
 import { getDataClient } from '../lib/getDataClient.js';
 import { canManageCatalog } from '../../src/accessControl.js';
+import { assertWebStoreroomManagementAccess } from '../../src/utils/storeroomAccessPolicy.js';
 import {
   saveCarpentryProductMaterials,
   saveCarpentryProductSelection,
@@ -29,11 +30,7 @@ function setCors(res) {
 
 async function requireCatalogUser(req) {
   const user = await requireBearerUser(req);
-  if (!canManageCatalog(user)) {
-    const err = new Error('Catalog admin access required');
-    err.status = 403;
-    throw err;
-  }
+  assertWebStoreroomManagementAccess(user, canManageCatalog);
   const db = getDataClient();
   return { db, user };
 }

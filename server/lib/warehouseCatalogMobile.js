@@ -811,7 +811,21 @@ export async function saveSetRecipeQuantitiesForMobile(sb, payload, user) {
 }
 
 export async function saveAssemblyForMobile(sb, payload) {
+  const { denyWarehouseCatalogStoreroomMutation } = await import('../../src/utils/storeroomAccessPolicy.js');
+  if (payload?.metadata?.storeroom?.is_storeroom_material === true) {
+    denyWarehouseCatalogStoreroomMutation();
+  }
   const updateId = String(payload?.id || payload?.assembly_id || '').trim();
+  if (updateId) {
+    const { data: existingHint } = await sb
+      .from(ASSEMBLIES)
+      .select('id, metadata')
+      .eq('id', updateId)
+      .maybeSingle();
+    if (existingHint?.metadata?.storeroom?.is_storeroom_material === true) {
+      denyWarehouseCatalogStoreroomMutation();
+    }
+  }
   if (updateId && payload?.country_only === true) {
     assertAllSubmittedCountriesValid(payload);
     const { data: existing, error: readErr } = await sb
