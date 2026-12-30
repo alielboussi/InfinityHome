@@ -257,10 +257,73 @@ function createMemoryDb(fail = {}) {
     { id: STORE_ID, name: 'Carpentry storeroom' },
   );
 
+  async function applyStoreroomStockOpsAtomic({ operationId, keys = [], compute } = {}) {
+    const op = String(operationId || '').trim();
+    const ops = getRows('warehouse_stock_operations');
+    if (op) {
+      const existing = ops.find((row) => String(row.id) === op);
+      if (existing) return { data: { ...existing, duplicate: true }, error: null };
+    }
+    const inv = getRows('warehouse_assembly_inventory');
+    const qtyMap = new Map();
+    const keyOf = (aid, loc) => `${aid}:${loc}`;
+    for (const k of keys) {
+      const aid = String(k.assemblyId || k.assembly_id || '').trim();
+      const loc = String(k.locationId || k.location_id || '').trim();
+      if (!aid || !loc) continue;
+      const row = inv.find((r) => String(r.assembly_id) === aid && String(r.location_id) === loc);
+      qtyMap.set(keyOf(aid, loc), Math.max(0, Number(row?.quantity) || 0));
+    }
+    let planned;
+    try {
+      planned = compute(qtyMap) || { moves: [] };
+    } catch (err) {
+      return { data: null, error: { message: err.message, code: err.code || 'firestore' } };
+    }
+    const inventory = [];
+    for (const move of planned.moves || []) {
+      const aid = String(move.assemblyId || move.assembly_id || '').trim();
+      const loc = String(move.locationId || move.location_id || '').trim();
+      const delta = Number(move.delta) || 0;
+      if (!aid || !loc || !delta) continue;
+      const current = Number(qtyMap.get(keyOf(aid, loc)) || 0);
+      if (move.expected != null && String(move.expected).trim() !== ''
+        && Number(move.expected) !== current) {
+        return { data: null, error: { message: 'Stock changed. Refresh and try again.', code: 'stale' } };
+      }
+      const next = current + delta;
+      if (next < -0.000001) {
+        return { data: null, error: { message: `Insufficient material stock (available ${current})`, code: 'insufficient-stock' } };
+      }
+      qtyMap.set(keyOf(aid, loc), Math.max(0, next));
+      inventory.push({
+        assembly_id: aid,
+        location_id: loc,
+        previous: current,
+        quantity: Math.max(0, next),
+        delta,
+      });
+    }
+    for (const row of inventory) {
+      const existing = inv.find((r) => String(r.assembly_id) === row.assembly_id && String(r.location_id) === row.location_id);
+      if (existing) existing.quantity = row.quantity;
+      else inv.push({ assembly_id: row.assembly_id, location_id: row.location_id, quantity: row.quantity });
+    }
+    const payload = {
+      id: op || null,
+      duplicate: false,
+      inventory,
+      extra: planned.extra || null,
+    };
+    if (op) ops.push(payload);
+    return { data: payload, error: null };
+  }
+
   return {
     from,
     createDocIfAbsent,
     applyOpeningInventoryIfSafe,
+    applyStoreroomStockOpsAtomic,
     tables,
     stats,
     fail,
@@ -317,6 +380,7 @@ function bindDb(db) {
     db,
     createDocIfAbsent: db.createDocIfAbsent,
     applyOpeningInventoryIfSafe: db.applyOpeningInventoryIfSafe,
+    applyStoreroomStockOpsAtomic: db.applyStoreroomStockOpsAtomic,
   };
   setWarehouseCatalogPersistence(hooks);
   setCatalogDb(hooks);
@@ -1392,6 +1456,15 @@ export async function runWarehouseProductGroupSaveIntegrity() {
     assert.equal(JSON.stringify(inventory), live);
     const explicit = storeroomEditPayload(row.id, STORE_ID, { ...original, original, qty: '7' });
     assert.equal('country_of_origin' in explicit, false);
+    let stale = false;
+    try {
+      await updateStoreroomMaterial(db, explicit);
+    } catch (err) {
+      stale = /Stock changed/.test(err.message);
+    }
+    assert.equal(stale, true);
+    assert.equal(JSON.stringify(inventory), live);
+    inventory.quantity = 5;
     await updateStoreroomMaterial(db, explicit);
     assert.equal(snapshot(db).stock, 7);
     assert.equal(readCountryOfOrigin(row), 'ZM');

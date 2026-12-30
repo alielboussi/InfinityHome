@@ -41,6 +41,11 @@ import {
   reservationIsConsumable,
 } from './warehouseSkuReservation.js';
 import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
+import {
+  applyPackagingToStoreroomMetadata,
+  unitsFromPackagingEntry,
+} from './storeroomPackaging.js';
+import { applyStoreroomInventoryPlan, stockKey } from './storeroomInventoryAtomic.js';
 
 const ASSEMBLIES = 'warehouse_assemblies';
 const INVENTORY = 'warehouse_assembly_inventory';
@@ -394,7 +399,13 @@ export async function createStoreroomMaterial(sb, rawBody) {
     create_operation_id: createOperationIdInput,
   } = body;
   const locId = String(locationId || '').trim();
-  const qty = Math.max(0, Number(quantity) || 0);
+  const qty = body.packaging
+    ? unitsFromPackagingEntry(body.packaging, {
+      boxes: body.boxes,
+      packets: body.packets,
+      loose: body.loose ?? quantity,
+    })
+    : Math.max(0, Number(quantity) || 0);
   const minQty = minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
     ? parseStoreroomMinQty(minQtyInput)
     : null;
@@ -503,9 +514,15 @@ export async function createStoreroomMaterial(sb, rawBody) {
           uomAllowed.size ? uomAllowed : undefined,
         );
         if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
-        const variantQty = Math.max(0, Number(variant.quantity ?? variant.qty ?? 0) || 0);
+        const variantQty = variant.packaging
+          ? unitsFromPackagingEntry(variant.packaging, {
+            boxes: variant.boxes,
+            packets: variant.packets,
+            loose: variant.loose ?? variant.quantity ?? variant.qty,
+          })
+          : Math.max(0, Number(variant.quantity ?? variant.qty ?? 0) || 0);
         const variantName = String(variant.variant_name || variant.name || '').trim();
-        const metadata = applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
+        const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
             default_uom: uom,
             is_storeroom_material: true,
@@ -519,7 +536,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
           parentImageUrl: parentImageUrl || '',
           createOperationId: operationId,
           clientKey,
-        }), variant);
+        }), variant), variant.packaging != null ? variant.packaging : body.packaging);
         let assemblyId = String(variant.id || '').trim();
         let sku = String(variant.family_sku || '').trim();
         if (assemblyId) {
@@ -853,13 +870,13 @@ export async function createStoreroomMaterial(sb, rawBody) {
   const uom = uomInput;
   if (!uom) throw new Error('Choose a unit of measure (create UOMs under Materials first)');
 
-  const metadata = applyCountryOfOriginToMetadata({
+  const metadata = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata({
     storeroom: {
       default_uom: uom,
       is_storeroom_material: true,
       ...(minQty != null ? { min_qty: minQty } : {}),
     },
-  }, body);
+  }, body), body.packaging);
 
   const { data: created, error: insErr } = await sb.from(ASSEMBLIES).insert({
     name: materialName,
@@ -962,6 +979,15 @@ export async function updateStoreroomMaterial(sb, body = {}) {
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
 
+  if (body.packaging_only === true) {
+    const metadata = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging);
+    const { error } = await sb.from(ASSEMBLIES).update({
+      metadata, updated_at: new Date().toISOString(),
+    }).eq('id', aid);
+    if (error) throw new Error(error.message || 'Failed to update packaging');
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
+  }
+
   const materialName = String(name ?? row.name ?? '').trim();
   if (!materialName) throw new Error('Material name is required');
 
@@ -1008,10 +1034,14 @@ export async function updateStoreroomMaterial(sb, body = {}) {
         min_qty: minQty,
       },
     }, String(target.id) === aid ? countryPayload : {});
+    const metadataWithPack = applyPackagingToStoreroomMetadata(
+      metadata,
+      String(target.id) === aid && body.packaging != null ? body.packaging : undefined,
+    );
     const { error: updErr } = await sb.from(ASSEMBLIES).update({
       name: materialName,
       family_sku: newSku,
-      metadata,
+      metadata: metadataWithPack,
       updated_at: now,
     }).eq('id', String(target.id));
     if (updErr) throw new Error(updErr.message || 'Failed to update material');
@@ -1024,6 +1054,9 @@ export async function updateStoreroomMaterial(sb, body = {}) {
       assembly_id: aid,
       location_id: locId,
       quantity: qty,
+      expected_quantity: body.expected_quantity,
+      stock_op_id: body.stock_op_id,
+      reason: body.reason,
     });
   }
 
@@ -1043,6 +1076,9 @@ export async function setStoreroomMaterialStockQty(sb, {
   assembly_id: assemblyId,
   location_id: locationId,
   quantity,
+  expected_quantity: expectedQuantity,
+  stock_op_id: stockOpId,
+  reason,
 }) {
   const aid = String(assemblyId || '').trim();
   const locId = String(locationId || '').trim();
@@ -1058,16 +1094,42 @@ export async function setStoreroomMaterialStockQty(sb, {
   if (readErr) throw new Error(readErr.message || 'Failed to read assembly');
   if (!row?.id) throw new Error('Material not found');
 
-  const now = new Date().toISOString();
-  const { error: upsertErr } = await sb.from(INVENTORY).upsert({
+  const op = String(stockOpId || '').trim();
+  const result = await applyStoreroomInventoryPlan({
+    operationId: op,
+    reason,
+    keys: [{ assemblyId: aid, locationId: locId }],
+    compute: (qtyMap) => {
+      const current = Number(qtyMap.get(stockKey(aid, locId)) || 0);
+      const delta = qty - current;
+      if (!delta) return { moves: [] };
+      return {
+        moves: [{
+          assemblyId: aid,
+          locationId: locId,
+          delta,
+          expected: expectedQuantity,
+        }],
+      };
+    },
+  });
+  if (result?.duplicate) {
+    const invRow = result.inventory?.[0];
+    return {
+      assembly_id: aid,
+      location_id: locId,
+      quantity: Number(invRow?.quantity) || qty,
+      duplicate: true,
+    };
+  }
+  const invRow = result?.inventory?.[0];
+  await maybeNotifyStoreroomLowStock(sb, aid);
+  return {
     assembly_id: aid,
     location_id: locId,
-    quantity: qty,
-    updated_at: now,
-  }, { onConflict: 'assembly_id,location_id' });
-  if (upsertErr) throw new Error(upsertErr.message || 'Failed to update storeroom stock');
-  await maybeNotifyStoreroomLowStock(sb, aid);
-  return { assembly_id: aid, location_id: locId, quantity: qty };
+    quantity: Number(invRow?.quantity) ?? qty,
+    previous: Number(invRow?.previous) || 0,
+  };
 }
 
 /** Remove a material’s on-hand row at one storeroom (does not delete the material assembly). */
@@ -1105,7 +1167,16 @@ export async function removeStoreroomMaterialStockAtLocation(sb, {
 export async function receiveStoreroomMaterial(sb, body) {
   const aid = String(body.assembly_id || '').trim();
   const locId = String(body.location_id || '').trim();
-  const delta = Math.max(0, Number(body.quantity) || 0);
+  const { data: asm } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', aid).maybeSingle();
+  const delta = body.packaging || asm
+    ? (body.boxes != null || body.packets != null || body.loose != null
+      ? unitsFromPackagingEntry(body.packaging || asm?.metadata?.storeroom?.packaging, {
+        boxes: body.boxes,
+        packets: body.packets,
+        loose: body.loose ?? 0,
+      })
+      : Math.max(0, Number(body.quantity) || 0))
+    : Math.max(0, Number(body.quantity) || 0);
   if (!aid) throw new Error('assembly_id required');
   if (!locId) throw new Error('location_id required');
   if (delta <= 0) throw new Error('quantity must be greater than zero');
@@ -1122,22 +1193,39 @@ export async function receiveStoreroomMaterial(sb, body) {
     await saveStoreroomMaterialDefaultUom(sb, aid, body.default_uom);
   }
 
-  const { data: existing, error: invReadErr } = await sb
-    .from(INVENTORY)
-    .select('quantity')
-    .eq('assembly_id', aid)
-    .eq('location_id', locId)
-    .maybeSingle();
-  if (invReadErr) throw new Error(invReadErr.message || 'Failed to read storeroom stock');
-  const prev = Math.max(0, Number(existing?.quantity) || 0);
-  const next = prev + delta;
-  const { error: upsertErr } = await sb.from(INVENTORY).upsert({
+  const op = String(body.stock_op_id || body.receive_operation_id || '').trim();
+  const result = await applyStoreroomInventoryPlan({
+    operationId: op,
+    keys: [{ assemblyId: aid, locationId: locId }],
+    compute: (qtyMap) => {
+      const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
+      return {
+        moves: [{
+          assemblyId: aid,
+          locationId: locId,
+          delta,
+          expected: body.expected_quantity,
+        }],
+        extra: { received: delta, previous: prev },
+      };
+    },
+  });
+  if (result?.duplicate) {
+    const invRow = result.inventory?.[0];
+    return {
+      assembly_id: aid,
+      location_id: locId,
+      quantity: Number(invRow?.quantity) || 0,
+      received: 0,
+      duplicate: true,
+    };
+  }
+  const invRow = result?.inventory?.[0];
+  await maybeNotifyStoreroomLowStock(sb, aid);
+  return {
     assembly_id: aid,
     location_id: locId,
-    quantity: next,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'assembly_id,location_id' });
-  if (upsertErr) throw new Error(upsertErr.message || 'Failed to update storeroom stock');
-  await maybeNotifyStoreroomLowStock(sb, aid);
-  return { assembly_id: aid, location_id: locId, quantity: next, received: delta };
+    quantity: Number(invRow?.quantity) || 0,
+    received: delta,
+  };
 }

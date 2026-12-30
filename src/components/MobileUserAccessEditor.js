@@ -6,6 +6,8 @@ import {
   defaultMobileAccessGrant,
   CATALOG_LABEL_PRINT_PAGE_IDS,
   getMobilePermissionMatrixScreens,
+  isCatalogLocationStockCorrectAllowed,
+  isCatalogLocationStockIncreaseAllowed,
   isCatalogPageLabelPrintAllowed,
   isMobileScreenAccessAllowed,
   sanitizeMobileAccessGrantForUser,
@@ -78,6 +80,19 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
         });
       }
       return { ...prev, location_label_print: next };
+    });
+  };
+
+  const setStoreroomStockFlag = (field, allowed) => {
+    setGrant((prev) => {
+      const next = {
+        ...(prev[field] || {}),
+        warehouse_storerooms: allowed ? 'allow' : 'deny',
+      };
+      ['warehouse_storeroom_1', 'warehouse_storeroom_2', 'warehouse_storeroom_3'].forEach((id) => {
+        next[id] = allowed ? 'allow' : 'deny';
+      });
+      return { ...prev, [field]: next };
     });
   };
 
@@ -175,6 +190,8 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                 <th className="mobile-access-matrix__screen-col">Page</th>
                 <th className="mobile-access-matrix__access-col">Access</th>
                 <th className="mobile-access-matrix__access-col">Print Labels</th>
+                <th className="mobile-access-matrix__access-col">Receive stock</th>
+                <th className="mobile-access-matrix__access-col">Correct stock</th>
               </tr>
             </thead>
             <tbody>
@@ -182,6 +199,9 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                 const allowed = isMobileScreenAccessAllowed(grant, screen.id);
                 const canTogglePrint = CATALOG_LABEL_PRINT_PAGE_IDS.includes(screen.id);
                 const printAllowed = isCatalogPageLabelPrintAllowed(grant, screen.id, '');
+                const isStorerooms = screen.id === 'warehouse_storerooms';
+                const receiveAllowed = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', '');
+                const correctAllowed = isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storerooms', '');
                 return (
                   <tr key={screen.id}>
                     <td className="mobile-access-matrix__screen-col" title={screen.description}>
@@ -205,6 +225,36 @@ export default function MobileUserAccessEditor({ userRow, onClose, onSaved }) {
                           value={printAllowed ? 'yes' : 'no'}
                           onChange={(e) => setPageLabelPrint(screen.id, e.target.value === 'yes')}
                           aria-label={`${screen.label} print Zebra labels`}
+                        >
+                          <option value="yes">Yes</option>
+                          <option value="no">No</option>
+                        </select>
+                      ) : (
+                        <span style={{ color: 'var(--br-subtle, #64748b)' }}>—</span>
+                      )}
+                    </td>
+                    <td className="mobile-access-matrix__access-col">
+                      {isStorerooms ? (
+                        <select
+                          className="mobile-access-yesno"
+                          value={receiveAllowed ? 'yes' : 'no'}
+                          onChange={(e) => setStoreroomStockFlag('location_stock_increase', e.target.value === 'yes')}
+                          aria-label={`${screen.label} receive stock`}
+                        >
+                          <option value="yes">Yes</option>
+                          <option value="no">No</option>
+                        </select>
+                      ) : (
+                        <span style={{ color: 'var(--br-subtle, #64748b)' }}>—</span>
+                      )}
+                    </td>
+                    <td className="mobile-access-matrix__access-col">
+                      {isStorerooms ? (
+                        <select
+                          className="mobile-access-yesno"
+                          value={correctAllowed ? 'yes' : 'no'}
+                          onChange={(e) => setStoreroomStockFlag('location_stock_correct', e.target.value === 'yes')}
+                          aria-label={`${screen.label} correct stock`}
                         >
                           <option value="yes">Yes</option>
                           <option value="no">No</option>

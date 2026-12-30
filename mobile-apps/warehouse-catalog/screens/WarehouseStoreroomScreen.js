@@ -17,8 +17,14 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSharedMobileAccessGrant, useSharedMobileAccessUserEmail } from '../shared/MobileAccessGrantContext';
 import {
   isCatalogLocationPhotoUploadAllowed,
+  isCatalogLocationStockIncreaseAllowed,
   isCatalogPageLabelPrintAllowed,
 } from '../shared/mobileAccessManifest';
+import {
+  breakdownFromBaseUnits,
+  formatStoreroomPackagingSummary,
+  packagingFromAssembly,
+} from '../shared/storeroomPackaging';
 import CatalogLabelPrintModal, { CatalogLabelPrintIconButton } from '../shared/CatalogLabelPrintModal';
 import { prepareCatalogPhotoForUpload } from '../shared/prepareCatalogPhotoUpload';
 import { warehouseMobileRequest } from '../shared/warehouseMobileApi';
@@ -150,6 +156,10 @@ export default function WarehouseStoreroomScreen() {
     || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_2', userEmail)
     || isCatalogLocationPhotoUploadAllowed(grant, 'warehouse_storeroom_3', userEmail);
   const canPrintLabel = isCatalogPageLabelPrintAllowed(grant, 'warehouse_storerooms', userEmail);
+  const canReceiveStock = isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_1', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_2', userEmail)
+    || isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storeroom_3', userEmail);
   const [labelPrintItem, setLabelPrintItem] = useState(null);
 
   const [loading, setLoading] = useState(true);
@@ -167,6 +177,8 @@ export default function WarehouseStoreroomScreen() {
   const [locationFilterId, setLocationFilterId] = useState('');
   const [uomByCode, setUomByCode] = useState({});
   const [qtyZeroFilter, setQtyZeroFilter] = useState(false);
+  const [addUnitsById, setAddUnitsById] = useState({});
+  const [receiveBusyId, setReceiveBusyId] = useState('');
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState(() => new Set());
   const allStoreroomsTab = !locationFilterId;
@@ -460,6 +472,31 @@ export default function WarehouseStoreroomScreen() {
     }
   };
 
+  const submitReceiveUnits = async (assemblyId, room) => {
+    if (!canReceiveStock || receiveBusyId) return;
+    const aid = String(assemblyId || '').trim();
+    const units = Number(addUnitsById[aid] || 0);
+    if (!aid || !room?.storeroom_index || !(units > 0)) {
+      Alert.alert('Add stock', 'Enter a quantity greater than zero.');
+      return;
+    }
+    try {
+      setReceiveBusyId(aid);
+      await warehouseMobileRequest('catalog-storeroom-stock-increase', {
+        storeroom_index: room.storeroom_index,
+        assembly_id: aid,
+        quantity: units,
+        stock_op_id: `recv_${Date.now()}_${aid}`,
+      });
+      setAddUnitsById((prev) => ({ ...prev, [aid]: '' }));
+      await loadMaterials();
+    } catch (e) {
+      Alert.alert('Stock receive failed', e?.message || 'Could not add stock.');
+    } finally {
+      setReceiveBusyId('');
+    }
+  };
+
   const renderCardFor = (locId) => ({ item: group }) => {
     const item = group.items?.[0] || group;
     const cardImage = resolveProductImageUrl(group.imageUrl || item?.image_url || item?.parent_image_url);
@@ -538,6 +575,24 @@ export default function WarehouseStoreroomScreen() {
                   {uom ? (
                     <Text style={styles.cardUom} numberOfLines={1}>{uom}</Text>
                   ) : null}
+                  {(() => {
+                    const pkg = packagingFromAssembly(item);
+                    if (!pkg.enabled) return null;
+                    const locQty = locId
+                      ? Number(group.qtyByLocation?.[locId] || 0)
+                      : Number(group.displayQty != null ? group.displayQty : 0);
+                    const br = breakdownFromBaseUnits(locQty || volumeQty, pkg);
+                    return (
+                      <>
+                        <Text style={styles.cardUom} numberOfLines={2}>
+                          {formatStoreroomPackagingSummary(pkg)}
+                        </Text>
+                        <Text style={styles.cardUom} numberOfLines={2}>
+                          {`${br.boxes} boxes · ${br.packets} packets · ${br.loose} loose · ${br.total} units`}
+                        </Text>
+                      </>
+                    );
+                  })()}
                 </>
               )}
             />
@@ -767,6 +822,19 @@ export default function WarehouseStoreroomScreen() {
                       {row.family_sku ? (
                         <Text style={styles.inlaySku}>{row.family_sku}</Text>
                       ) : null}
+                      {(() => {
+                        const pkg = packagingFromAssembly(row);
+                        if (!pkg.enabled) return null;
+                        const br = breakdownFromBaseUnits(itemScopeQty(row, locationFilterId || ''), pkg);
+                        return (
+                          <>
+                            <Text style={styles.routeHint}>{formatStoreroomPackagingSummary(pkg)}</Text>
+                            <Text style={styles.routeHint}>
+                              {`${br.boxes} boxes · ${br.packets} packets · ${br.loose} loose · ${br.total} units`}
+                            </Text>
+                          </>
+                        );
+                      })()}
                       <Text style={styles.routeHint}>
                         {formatAssemblyDimensions(selectedMaterial) || 'Dimensions (cm) —'}
                       </Text>
@@ -777,12 +845,32 @@ export default function WarehouseStoreroomScreen() {
                   </View>
                   {storerooms.map((room) => {
                     const qty = roomQty(row, room);
+                    const showReceive = canReceiveStock && (!locationFilterId || String(room.id) === String(locationFilterId));
                     return (
                       <View key={room.id} style={styles.roomRow}>
                         <View style={styles.roomHead}>
                           <Text style={styles.roomName}>{room.label}</Text>
                           <Text style={[styles.roomQty, qtyLineStyle(qty)]}>{formatQty(qty)}</Text>
                         </View>
+                        {showReceive ? (
+                          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'center' }}>
+                            <TextInput
+                              style={[styles.searchInput, { flex: 1, minHeight: 40 }]}
+                              keyboardType="decimal-pad"
+                              placeholder="Add units"
+                              placeholderTextColor={theme.textMuted}
+                              value={addUnitsById[aid] || ''}
+                              onChangeText={(v) => setAddUnitsById((prev) => ({ ...prev, [aid]: v }))}
+                            />
+                            <Pressable
+                              style={styles.photoBtn}
+                              disabled={Boolean(receiveBusyId)}
+                              onPress={() => submitReceiveUnits(aid, room)}
+                            >
+                              <Text style={styles.photoBtnText}>{receiveBusyId === aid ? 'Saving…' : 'Add stock'}</Text>
+                            </Pressable>
+                          </View>
+                        ) : null}
                       </View>
                     );
                   })}

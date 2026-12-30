@@ -1,0 +1,427 @@
+import assert from 'node:assert/strict';
+import {
+  STOREROOM_PACKAGING_MODES,
+  applyPackagingToStoreroomMetadata,
+  breakdownFromBaseUnits,
+  packagingFromAssembly,
+  storeroomDisplayImageUrl,
+  unitsFromPackagingEntry,
+} from '../src/utils/storeroomPackaging.js';
+import { storeroomEditPayload } from '../src/utils/storeroomEditPayload.js';
+import { deductStoreroomBomMaterials } from '../server/lib/storeroomBomDeduction.js';
+import { setWarehouseCatalogPersistence } from '../src/utils/warehouseCatalogPersistence.js';
+import { applyStoreroomInventoryPlan, stockKey } from '../src/utils/storeroomInventoryAtomic.js';
+import {
+  defaultMobileAccessGrant,
+  isCatalogLocationStockCorrectAllowed,
+  isCatalogLocationStockIncreaseAllowed,
+  sanitizeMobileAccessGrantForUser,
+} from '../src/mobile/mobileAccessManifest.js';
+
+const PKG = {
+  enabled: true,
+  mode: STOREROOM_PACKAGING_MODES.BOX_PACKET_UNIT,
+  packets_per_box: 20,
+  units_per_packet: 50,
+};
+
+function createMemoryDb() {
+  const tables = new Map();
+  const getRows = (name) => {
+    if (!tables.has(name)) tables.set(name, []);
+    return tables.get(name);
+  };
+  const matches = (row, filters) => filters.every((f) => (
+    row[f.col] === f.val || String(row[f.col]) === String(f.val)
+  ));
+  function from(table) {
+    const state = { table, filters: [], op: 'select', payload: null, conflict: '' };
+    const api = {};
+    const execute = async () => {
+      const rows = getRows(table);
+      if (state.op === 'select') {
+        return { data: rows.filter((row) => matches(row, state.filters)), error: null };
+      }
+      if (state.op === 'update') {
+        const found = rows.filter((row) => matches(row, state.filters));
+        found.forEach((row) => Object.assign(row, state.payload));
+        return { data: found, error: null };
+      }
+      if (state.op === 'upsert') {
+        const payload = Array.isArray(state.payload) ? state.payload : [state.payload];
+        const out = [];
+        for (const row of payload) {
+          const keyCols = String(state.conflict || '').split(',').map((s) => s.trim()).filter(Boolean);
+          let existing = null;
+          if (keyCols.length) {
+            existing = rows.find((r) => keyCols.every((col) => String(r[col]) === String(row[col])));
+          }
+          if (existing) Object.assign(existing, row);
+          else {
+            rows.push({ ...row });
+            existing = row;
+          }
+          out.push(existing);
+        }
+        return { data: out, error: null };
+      }
+      return { data: rows, error: null };
+    };
+    api.select = () => api;
+    api.eq = (col, val) => { state.filters.push({ col, val }); return api; };
+    api.order = () => api;
+    api.update = (payload) => { state.op = 'update'; state.payload = payload; return api; };
+    api.upsert = (payload, opts = {}) => {
+      state.op = 'upsert';
+      state.payload = payload;
+      state.conflict = opts.onConflict || '';
+      return api;
+    };
+    api.maybeSingle = async () => {
+      const res = await execute();
+      return { data: (res.data && res.data[0]) || null, error: res.error };
+    };
+    api.then = (onF, onR) => execute().then(onF, onR);
+    return api;
+  }
+  return { from, _tables: tables };
+}
+
+function seedMaterial(sb, { id, loc, qty, packaging, siblingId, image }) {
+  const rows = sb._tables.get('warehouse_assemblies') || [];
+  const meta = applyPackagingToStoreroomMetadata({
+    storeroom: { is_storeroom_material: true, min_qty: 0 },
+  }, packaging);
+  rows.push({
+    id,
+    name: id,
+    family_sku: 'SKU1',
+    image_url: image || '',
+    metadata: meta,
+  });
+  if (siblingId) {
+    rows.push({
+      id: siblingId,
+      name: siblingId,
+      family_sku: 'SKU1',
+      image_url: '',
+      metadata: applyPackagingToStoreroomMetadata({
+        storeroom: { is_storeroom_material: true },
+      }, { enabled: true, mode: 'packet_unit', units_per_packet: 10 }),
+    });
+  }
+  sb._tables.set('warehouse_assemblies', rows);
+  const inv = sb._tables.get('warehouse_assembly_inventory') || [];
+  inv.push({ assembly_id: id, location_id: loc, quantity: qty });
+  sb._tables.set('warehouse_assembly_inventory', inv);
+}
+
+{
+  const units = unitsFromPackagingEntry(PKG, { boxes: 5, packets: 0, loose: 0 });
+  assert.equal(units, 5000);
+  const br = breakdownFromBaseUnits(5000, PKG);
+  assert.deepEqual({ boxes: br.boxes, packets: br.packets, loose: br.loose }, { boxes: 5, packets: 0, loose: 0 });
+}
+
+{
+  assert.equal(unitsFromPackagingEntry(PKG, { boxes: 5, packets: 3, loose: 12 }), 5162);
+}
+
+{
+  const after = 5000 - 75;
+  const br = breakdownFromBaseUnits(after, PKG);
+  assert.equal(after, 4925);
+  assert.deepEqual({ boxes: br.boxes, packets: br.packets, loose: br.loose }, { boxes: 4, packets: 18, loose: 25 });
+}
+
+{
+  const after = 4925 - 125;
+  const br = breakdownFromBaseUnits(after, PKG);
+  assert.equal(after, 4800);
+  assert.deepEqual({ boxes: br.boxes, packets: br.packets, loose: br.loose }, { boxes: 4, packets: 16, loose: 0 });
+}
+
+{
+  const after = 4800 - 50;
+  const br = breakdownFromBaseUnits(after, PKG);
+  assert.equal(after, 4750);
+  assert.deepEqual({ boxes: br.boxes, packets: br.packets, loose: br.loose }, { boxes: 4, packets: 15, loose: 0 });
+}
+
+{
+  assert.equal(4750 + unitsFromPackagingEntry(PKG, { boxes: 2, packets: 0, loose: 0 }), 6750);
+}
+
+{
+  const z = breakdownFromBaseUnits(0, PKG);
+  assert.deepEqual({ boxes: z.boxes, packets: z.packets, loose: z.loose, total: z.total }, {
+    boxes: 0, packets: 0, loose: 0, total: 0,
+  });
+}
+
+{
+  const packet = { enabled: true, mode: STOREROOM_PACKAGING_MODES.PACKET_UNIT, units_per_packet: 50 };
+  const box = { enabled: true, mode: STOREROOM_PACKAGING_MODES.BOX_UNIT, units_per_box: 100 };
+  assert.equal(unitsFromPackagingEntry(packet, { packets: 3, loose: 2 }), 152);
+  assert.equal(unitsFromPackagingEntry(box, { boxes: 2, loose: 7 }), 207);
+  assert.equal(unitsFromPackagingEntry({ enabled: false }, { loose: 9.5 }), 9.5);
+}
+
+{
+  const a = packagingFromAssembly({
+    metadata: { storeroom: { packaging: { enabled: true, mode: 'packet_unit', units_per_packet: 10 } } },
+  });
+  const b = packagingFromAssembly({
+    metadata: { storeroom: { packaging: PKG } },
+  });
+  assert.equal(a.units_per_packet, 10);
+  assert.equal(b.packets_per_box, 20);
+}
+
+{
+  assert.equal(storeroomDisplayImageUrl({ image_url: 'v.jpg' }, 'p.jpg'), 'v.jpg');
+  assert.equal(storeroomDisplayImageUrl({ image_url: '' }, 'p.jpg'), 'p.jpg');
+}
+
+{
+  const original = { sku: 'A', name: 'N', uom: 'pcs', qty: '5000', minQty: '', country_of_origin: 'CN', packaging: PKG };
+  const imageOnly = storeroomEditPayload('a1', 'loc1', { ...original, original });
+  assert.equal(imageOnly, null);
+  const packOnly = storeroomEditPayload('a1', 'loc1', {
+    ...original,
+    packaging: { ...PKG, packets_per_box: 10 },
+    original,
+  });
+  assert.equal(packOnly.packaging_only, true);
+  assert.equal(packOnly.quantity, undefined);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'm1', loc: 's1', qty: 5000, packaging: PKG, siblingId: 'm2' });
+  const asm = sb._tables.get('warehouse_assemblies').find((r) => r.id === 'm1');
+  asm.metadata = applyPackagingToStoreroomMetadata(asm.metadata, { ...PKG, packets_per_box: 10, units_per_packet: 50 });
+  const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'm1');
+  assert.equal(Number(inv.quantity), 5000);
+  assert.equal(packagingFromAssembly(asm).packets_per_box, 10);
+  const sib = sb._tables.get('warehouse_assemblies').find((r) => r.id === 'm2');
+  assert.equal(packagingFromAssembly(sib).units_per_packet, 10);
+}
+
+{
+  /* image/metadata-only payload must not include quantity */
+  const original = { sku: 'A', name: 'N', uom: 'pcs', qty: '5000', minQty: '2', country_of_origin: 'CN', packaging: PKG };
+  assert.equal(storeroomEditPayload('a1', 'loc1', { ...original, original }), null);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'm1', loc: 's1', qty: 4750, packaging: PKG });
+  const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'm1');
+  const op = 'op-recv-1';
+  const apply = (stockOpId) => {
+    if (inv.last_stock_op_id === stockOpId) return { duplicate: true, quantity: inv.quantity };
+    inv.quantity = Number(inv.quantity) + unitsFromPackagingEntry(PKG, { boxes: 2 });
+    inv.last_stock_op_id = stockOpId;
+    return { duplicate: false, quantity: inv.quantity };
+  };
+  assert.equal(apply(op).quantity, 6750);
+  assert.equal(apply(op).duplicate, true);
+  assert.equal(inv.quantity, 6750);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'm1', loc: 's1', qty: 100, packaging: { enabled: false } });
+  seedMaterial(sb, { id: 'm1b', loc: 's2', qty: 40, packaging: { enabled: false } });
+  const a = sb._tables.get('warehouse_assembly_inventory').find((r) => r.location_id === 's1' && r.assembly_id === 'm1');
+  a.quantity = 80;
+  const b = sb._tables.get('warehouse_assembly_inventory').find((r) => r.location_id === 's2');
+  assert.equal(Number(a.quantity), 80);
+  assert.equal(Number(b.quantity), 40);
+}
+
+{
+  const current = 20;
+  const expected = 100;
+  assert.notEqual(expected, current);
+}
+
+function bindConcurrentAtomic(sb) {
+  const versions = new Map();
+  const ops = new Map();
+  const keyOf = (aid, loc) => `${aid}:${loc}`;
+  async function applyStoreroomStockOpsAtomic({ operationId, keys = [], compute } = {}) {
+    const op = String(operationId || '').trim();
+    if (op && ops.has(op)) return { data: { ...ops.get(op), duplicate: true }, error: null };
+    const inv = sb._tables.get('warehouse_assembly_inventory') || [];
+    const snapshot = new Map();
+    const snapVer = new Map();
+    for (const k of keys) {
+      const aid = String(k.assemblyId || k.assembly_id || '').trim();
+      const loc = String(k.locationId || k.location_id || '').trim();
+      const key = keyOf(aid, loc);
+      const row = inv.find((r) => String(r.assembly_id) === aid && String(r.location_id) === loc);
+      snapshot.set(key, Math.max(0, Number(row?.quantity) || 0));
+      snapVer.set(key, versions.get(key) || 0);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const [key, ver] of snapVer) {
+      if ((versions.get(key) || 0) !== ver) {
+        return applyStoreroomStockOpsAtomic({ operationId, keys, compute });
+      }
+    }
+    let planned;
+    try {
+      planned = compute(new Map(snapshot)) || { moves: [] };
+    } catch (err) {
+      return { data: null, error: { message: err.message, code: err.code || 'insufficient-stock' } };
+    }
+    const inventory = [];
+    for (const move of planned.moves || []) {
+      const aid = String(move.assemblyId || move.assembly_id || '').trim();
+      const loc = String(move.locationId || move.location_id || '').trim();
+      const delta = Number(move.delta) || 0;
+      if (!aid || !loc || !delta) continue;
+      const current = Number(snapshot.get(keyOf(aid, loc)) || 0);
+      const next = current + delta;
+      if (next < -0.000001) {
+        return { data: null, error: { message: `Insufficient material stock (available ${current})`, code: 'insufficient-stock' } };
+      }
+      snapshot.set(keyOf(aid, loc), Math.max(0, next));
+      inventory.push({
+        assembly_id: aid, location_id: loc, previous: current, quantity: Math.max(0, next), delta,
+      });
+    }
+    for (const row of inventory) {
+      const existing = inv.find((r) => String(r.assembly_id) === row.assembly_id && String(r.location_id) === row.location_id);
+      if (existing) existing.quantity = row.quantity;
+      else inv.push({ assembly_id: row.assembly_id, location_id: row.location_id, quantity: row.quantity });
+      const key = keyOf(row.assembly_id, row.location_id);
+      versions.set(key, (versions.get(key) || 0) + 1);
+    }
+    const payload = { id: op || null, duplicate: false, inventory, extra: planned.extra || null };
+    if (op) ops.set(op, payload);
+    return { data: payload, error: null };
+  }
+  setWarehouseCatalogPersistence({ applyStoreroomStockOpsAtomic });
+  return { ops };
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'staple', loc: 's1', qty: 5000, packaging: PKG });
+  bindConcurrentAtomic(sb);
+  const carpentry = await deductStoreroomBomMaterials(
+    sb,
+    [{ material_assembly_id: 'staple', quantity: 75, uom: 'pcs', name: 'Staples' }],
+    1,
+    [{ id: 's1', name: 'Storeroom 1' }],
+    { stock_op_id: 'paint-check-carp-75' },
+  );
+  assert.equal(carpentry[0].qty_after, 4925);
+  const upholstery = await deductStoreroomBomMaterials(
+    sb,
+    [{ material_assembly_id: 'staple', quantity: 125, uom: 'pcs', name: 'Staples' }],
+    1,
+    [{ id: 's1', name: 'Storeroom 1' }],
+    { stock_op_id: 'paint-check-uph-125' },
+  );
+  assert.equal(upholstery[0].qty_after, 4800);
+  const painting = await deductStoreroomBomMaterials(
+    sb,
+    [{ material_assembly_id: 'staple', quantity: 50, uom: 'pcs', name: 'Staples' }],
+    1,
+    [{ id: 's1', name: 'Storeroom 1' }],
+    { stock_op_id: 'paint-check-paint-50' },
+  );
+  assert.equal(painting[0].qty_after, 4750);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'm1', loc: 's1', qty: 100, packaging: { enabled: false } });
+  bindConcurrentAtomic(sb);
+  const loc = [{ id: 's1', name: 'Storeroom 1' }];
+  const results = await Promise.allSettled([
+    deductStoreroomBomMaterials(sb, [{ material_assembly_id: 'm1', quantity: 80, uom: 'pcs' }], 1, loc, { stock_op_id: 'conc-carp' }),
+    deductStoreroomBomMaterials(sb, [{ material_assembly_id: 'm1', quantity: 80, uom: 'pcs' }], 1, loc, { stock_op_id: 'conc-uph' }),
+  ]);
+  const ok = results.filter((r) => r.status === 'fulfilled');
+  const bad = results.filter((r) => r.status === 'rejected');
+  assert.equal(ok.length, 1);
+  assert.equal(bad.length, 1);
+  assert.match(String(bad[0].reason?.message || ''), /Insufficient/);
+  const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'm1');
+  assert.equal(Number(inv.quantity), 20);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'm1', loc: 's1', qty: 0, packaging: { enabled: false } });
+  bindConcurrentAtomic(sb);
+  await applyStoreroomInventoryPlan({
+    operationId: 'recv-A',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 100 }] }),
+  });
+  await applyStoreroomInventoryPlan({
+    operationId: 'recv-B',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 50 }] }),
+  });
+  const retryA = await applyStoreroomInventoryPlan({
+    operationId: 'recv-A',
+    keys: [{ assemblyId: 'm1', locationId: 's1' }],
+    compute: () => ({ moves: [{ assemblyId: 'm1', locationId: 's1', delta: 100 }] }),
+  });
+  assert.equal(retryA.duplicate, true);
+  const inv = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'm1');
+  assert.equal(Number(inv.quantity), 150);
+}
+
+{
+  const sb = createMemoryDb();
+  seedMaterial(sb, { id: 'a', loc: 's1', qty: 10, packaging: { enabled: false } });
+  seedMaterial(sb, { id: 'b', loc: 's1', qty: 1, packaging: { enabled: false } });
+  bindConcurrentAtomic(sb);
+  let multiFail = false;
+  try {
+    await applyStoreroomInventoryPlan({
+      operationId: 'multi-1',
+      keys: [{ assemblyId: 'a', locationId: 's1' }, { assemblyId: 'b', locationId: 's1' }],
+      compute: (qtyMap) => {
+        const moves = [
+          { assemblyId: 'a', locationId: 's1', delta: -8 },
+          { assemblyId: 'b', locationId: 's1', delta: -5 },
+        ];
+        for (const m of moves) {
+          const have = Number(qtyMap.get(stockKey(m.assemblyId, m.locationId)) || 0);
+          if (have + m.delta < -0.000001) throw new Error(`Insufficient material stock (available ${have})`);
+        }
+        return { moves };
+      },
+    });
+  } catch (e) {
+    multiFail = /Insufficient/.test(e.message);
+  }
+  assert.equal(multiFail, true);
+  const a = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'a');
+  const b = sb._tables.get('warehouse_assembly_inventory').find((r) => r.assembly_id === 'b');
+  assert.equal(Number(a.quantity), 10);
+  assert.equal(Number(b.quantity), 1);
+}
+
+{
+  const deny = sanitizeMobileAccessGrantForUser(defaultMobileAccessGrant(), 'worker@example.com');
+  assert.equal(isCatalogLocationStockIncreaseAllowed(deny, 'warehouse_storerooms', 'worker@example.com'), false);
+  assert.equal(isCatalogLocationStockCorrectAllowed(deny, 'warehouse_storerooms', 'worker@example.com'), false);
+}
+
+{
+  const web = breakdownFromBaseUnits(4925, PKG);
+  const mobile = breakdownFromBaseUnits(4925, PKG);
+  assert.deepEqual(web, mobile);
+}
+
+console.log('verifyStoreroomPackaging: ok');

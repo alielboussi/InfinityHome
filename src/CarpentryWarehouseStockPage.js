@@ -31,6 +31,21 @@ import { normalizeWarehouseProductSku } from './utils/warehouseScanResolver';
 import { generateProductCreateOperationId, generateVariantClientKey } from './utils/warehouseProductGroups';
 import { storeroomEditPayload } from './utils/storeroomEditPayload';
 import CountryOfOriginSelect from './components/CountryOfOriginSelect';
+import StoreroomPackagingFields from './components/StoreroomPackagingFields';
+import StoreroomPhotoField from './components/StoreroomPhotoField';
+import WarehouseAssemblyThumbnail from './components/WarehouseAssemblyThumbnail';
+import {
+  breakdownFromBaseUnits,
+  emptyStoreroomPackaging,
+  formatStoreroomPackagingSummary,
+  packagingFromAssembly,
+  storeroomDisplayImageUrl,
+  unitsFromPackagingEntry,
+} from './utils/storeroomPackaging';
+import {
+  uploadWarehouseAssemblyImage,
+  uploadWarehouseProductGroupImage,
+} from './services/warehouseCatalog';
 import {
   COUNTRY_OF_ORIGIN_REQUIRED_MESSAGE,
   formatCountryOfOriginDisplay,
@@ -49,6 +64,12 @@ function emptyStoreroomVariantDraft(defaultCountry = '') {
     dim_height: '',
     country_of_origin: defaultCountry || '',
     countryManual: false,
+    packaging: emptyStoreroomPackaging(),
+    boxes: '0',
+    packets: '0',
+    loose: '0',
+    photoFile: null,
+    photoPreview: '',
   };
 }
 
@@ -109,6 +130,12 @@ export default function CarpentryWarehouseStockPage({
   }]));
   const [defaultCountryOfOrigin, setDefaultCountryOfOrigin] = useState('');
   const [countryFieldError, setCountryFieldError] = useState('');
+  const [createPackaging, setCreatePackaging] = useState(() => emptyStoreroomPackaging());
+  const [createBoxes, setCreateBoxes] = useState('0');
+  const [createPackets, setCreatePackets] = useState('0');
+  const [createLoose, setCreateLoose] = useState('0');
+  const [createPhotoFile, setCreatePhotoFile] = useState(null);
+  const [createPhotoPreview, setCreatePhotoPreview] = useState('');
 
   const { options: uomOptions, defaultUom, loading: uomLoading } = useMaterialUomOptions();
 
@@ -167,6 +194,9 @@ export default function CarpentryWarehouseStockPage({
           dim_width: asm.dim_width,
           dim_height: asm.dim_height,
           country_of_origin: readCountryOfOrigin(asm),
+          image_url: storeroomDisplayImageUrl(asm),
+          packaging: packagingFromAssembly(asm),
+          parent_image_url: String(asm.metadata?.parent_image_url || '').trim(),
           qty_by_location: {},
         };
         const lid = String(r.location_id || '');
@@ -259,6 +289,7 @@ export default function CarpentryWarehouseStockPage({
       qty: String(qtyDrafts[id] ?? row.quantity ?? ''),
       minQty: row.min_qty ? String(row.min_qty) : '',
       country_of_origin: row.country_of_origin || '',
+      packaging: row.packaging || emptyStoreroomPackaging(),
     };
     setEditDraft({ ...original, original });
   };
@@ -415,14 +446,31 @@ export default function CarpentryWarehouseStockPage({
           variants: variantRows.map((v) => ({
             client_key: v.key,
             variant_name: String(v.variant_name).trim(),
-            quantity: v.quantity,
             dim_length: v.dim_length,
             dim_width: v.dim_width,
             dim_height: v.dim_height,
             default_uom: createUom,
             country_of_origin: v.country_of_origin || '',
+            packaging: v.packaging,
+            boxes: v.boxes,
+            packets: v.packets,
+            loose: v.loose,
+            quantity: v.packaging?.enabled
+              ? unitsFromPackagingEntry(v.packaging, { boxes: v.boxes, packets: v.packets, loose: v.loose })
+              : v.quantity,
           })),
         });
+        if (createPhotoFile && result?.product_group_id) {
+          try { await uploadWarehouseProductGroupImage(result.product_group_id, createPhotoFile); } catch { /* retry later */ }
+        }
+        const savedVars = result?.variants || [];
+        for (let i = 0; i < variantRows.length; i += 1) {
+          const file = variantRows[i].photoFile;
+          const aid = savedVars[i]?.assembly_id || savedVars.find((s) => s.client_key === variantRows[i].key)?.assembly_id;
+          if (file && aid) {
+            try { await uploadWarehouseAssemblyImage(aid, file); } catch { /* image retry via row thumb */ }
+          }
+        }
         if (result?.linked_existing_storeroom_material) {
           setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
         }
@@ -443,7 +491,14 @@ export default function CarpentryWarehouseStockPage({
           ...(skuTrim ? { family_sku: skuTrim } : { generate_sku: true }),
           country_of_origin: defaultCountryOfOrigin || '',
           require_country_of_origin: true,
+          packaging: createPackaging,
+          boxes: createBoxes,
+          packets: createPackets,
+          loose: createLoose || createQty,
         });
+        if (createPhotoFile && result?.assembly_id) {
+          try { await uploadWarehouseAssemblyImage(result.assembly_id, createPhotoFile); } catch { /* retry via row thumb */ }
+        }
         if (result?.linked_existing_storeroom_material) {
           setNotice(`Linked existing material “${result.name || materialName}” — stock updated at ${pageTitle}.`);
         }
@@ -460,6 +515,12 @@ export default function CarpentryWarehouseStockPage({
       setStoreroomVariantDrafts([emptyStoreroomVariantDraft('')]);
       setCountryFieldError('');
       createOperationIdRef.current = reset.createOperationId;
+      setCreatePackaging(emptyStoreroomPackaging());
+      setCreateBoxes('0');
+      setCreatePackets('0');
+      setCreateLoose('0');
+      setCreatePhotoFile(null);
+      setCreatePhotoPreview('');
       await load();
     } catch (err) {
       setError(err?.message || 'Failed to create material');
@@ -631,6 +692,31 @@ export default function CarpentryWarehouseStockPage({
               }}
             />
           </div>
+          <div style={{ marginBottom: 12 }}>
+            <StoreroomPhotoField
+              previewUrl={createPhotoPreview}
+              onFile={(file, url) => {
+                setCreatePhotoFile(file);
+                setCreatePhotoPreview(url);
+              }}
+              label="Parent / product photo"
+            />
+          </div>
+          {!createWithVariants ? (
+            <StoreroomPackagingFields
+              packaging={createPackaging}
+              onChange={setCreatePackaging}
+              boxes={createBoxes}
+              packets={createPackets}
+              loose={createLoose || createQty}
+              onStockChange={({ boxes, packets, loose }) => {
+                setCreateBoxes(boxes);
+                setCreatePackets(packets);
+                setCreateLoose(loose);
+                setCreateQty(String(unitsFromPackagingEntry({ ...createPackaging, enabled: createPackaging.enabled }, { boxes, packets, loose }) || loose || '0'));
+              }}
+            />
+          ) : null}
           {createWithVariants ? (
             <div style={{ marginBottom: 12 }}>
               {storeroomVariantDrafts.map((row, index) => (
@@ -662,6 +748,25 @@ export default function CarpentryWarehouseStockPage({
                     value={row.country_of_origin}
                     onChange={(code) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
                       i === index ? { ...v, country_of_origin: code, countryManual: true } : v
+                    )))}
+                  />
+                  <StoreroomPhotoField
+                    previewUrl={row.photoPreview}
+                    onFile={(file, url) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, photoFile: file, photoPreview: url } : v
+                    )))}
+                    label="Variant photo"
+                  />
+                  <StoreroomPackagingFields
+                    packaging={row.packaging || emptyStoreroomPackaging()}
+                    onChange={(pkg) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, packaging: pkg } : v
+                    )))}
+                    boxes={row.boxes || '0'}
+                    packets={row.packets || '0'}
+                    loose={row.loose || row.quantity}
+                    onStockChange={({ boxes, packets, loose }) => setStoreroomVariantDrafts((prev) => prev.map((v, i) => (
+                      i === index ? { ...v, boxes, packets, loose, quantity: String(loose) } : v
                     )))}
                   />
                 </div>
@@ -888,13 +993,35 @@ export default function CarpentryWarehouseStockPage({
                           onChange={(code) => setEditDraft((d) => ({ ...d, country_of_origin: code }))}
                         />
                       </div>
+                      <StoreroomPackagingFields
+                        packaging={editDraft.packaging}
+                        onChange={(packaging) => setEditDraft((d) => ({ ...d, packaging }))}
+                        showStock={false}
+                      />
                       </>
                     ) : (
                       <>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                          <WarehouseAssemblyThumbnail
+                            assembly={{
+                              id: row.assembly_id,
+                              image_url: storeroomDisplayImageUrl(row, row.parent_image_url),
+                            }}
+                            canEdit={!isAllRooms}
+                            onUpdated={() => load()}
+                            onError={(msg) => setError(msg || 'Failed to save image')}
+                            thumbSize="48px"
+                          />
+                          <div>
                         <div>{row.name}</div>
                         {formatCountryOfOriginDisplay(row.country_of_origin) ? (
                           <div className="warehouse-field-hint">{formatCountryOfOriginDisplay(row.country_of_origin)}</div>
                         ) : null}
+                        {row.packaging?.enabled ? (
+                          <div className="warehouse-field-hint">{formatStoreroomPackagingSummary(row.packaging)}</div>
+                        ) : null}
+                          </div>
+                        </div>
                         <WarehouseAssemblyInlineSpecs
                           assembly={{ id: row.assembly_id, ...row }}
                           stockQty={row.quantity}
@@ -947,6 +1074,7 @@ export default function CarpentryWarehouseStockPage({
                         onChange={(e) => setEditDraft((d) => ({ ...d, qty: e.target.value }))}
                       />
                     ) : (
+                      <>
                       <input
                         type="number"
                         min={0}
@@ -956,6 +1084,15 @@ export default function CarpentryWarehouseStockPage({
                         onChange={(e) => setQtyDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
                         disabled={Boolean(editingId)}
                       />
+                      {row.packaging?.enabled ? (() => {
+                        const br = breakdownFromBaseUnits(row.quantity, row.packaging);
+                        return (
+                          <div className="warehouse-field-hint">
+                            {br.boxes} boxes · {br.packets} packets · {br.loose} loose
+                          </div>
+                        );
+                      })() : null}
+                      </>
                     )}
                   </td>
                   <td className="col-min-qty">

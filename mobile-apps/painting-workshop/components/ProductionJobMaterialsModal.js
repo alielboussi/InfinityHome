@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -104,6 +104,7 @@ export default function ProductionJobMaterialsModal({
   const [pendingSavePayload, setPendingSavePayload] = useState(null);
   const [pendingAddRow, setPendingAddRow] = useState(null);
   const [pendingStoreroomLineChange, setPendingStoreroomLineChange] = useState(null);
+  const saveOpRef = useRef('');
 
   const storeroomCopy = useMemo(() => storeroomDeductionStrings(tUi, locale), [locale]);
 
@@ -340,6 +341,9 @@ export default function ProductionJobMaterialsModal({
     setSaving(true);
     setError('');
     try {
+      if (!saveOpRef.current) {
+        saveOpRef.current = `paint-mat-${jobKind}-${jobId || returnOrderId}-${Date.now()}`;
+      }
       await saveProductionJobMaterials({
         jobKind,
         jobId,
@@ -347,7 +351,9 @@ export default function ProductionJobMaterialsModal({
         productionRoute,
         materialLines: payload,
         preferredStoreroomLocationId,
+        stockOpId: saveOpRef.current,
       });
+      saveOpRef.current = '';
       onSaved?.(payload);
       onClose?.();
     } catch (e) {

@@ -908,3 +908,117 @@ export async function applyOpeningInventoryIfSafe({
     return fail(err?.message || String(err), err?.code || 'firestore');
   }
 }
+
+function stockKey(assemblyId, locationId) {
+  return `${assemblyId}:${locationId}`;
+}
+
+/**
+ * One Firestore transaction: claim durable operation id, read all inventory
+ * docs, compute deltas, write all or none. Duplicate operation ids return
+ * the first result without applying again.
+ */
+export async function applyStoreroomStockOpsAtomic({
+  operationId,
+  keys = [],
+  compute,
+  reason,
+} = {}) {
+  const op = String(operationId || '').trim();
+  const unique = [];
+  const seen = new Set();
+  for (const k of keys) {
+    const aid = String(k.assemblyId || k.assembly_id || '').trim();
+    const loc = String(k.locationId || k.location_id || '').trim();
+    if (!aid || !loc) continue;
+    const key = stockKey(aid, loc);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ assemblyId: aid, locationId: loc, key });
+  }
+  if (typeof compute !== 'function') {
+    return fail('Stock compute function is required', 'invalid');
+  }
+  try {
+    const result = await runTransaction(firestoreDb, async (tx) => {
+      let opRef = null;
+      if (op) {
+        opRef = doc(firestoreDb, 'warehouse_stock_operations', op);
+        const opSnap = await tx.get(opRef);
+        if (opSnap.exists()) {
+          return { duplicate: true, ...(opSnap.data() || {}) };
+        }
+      }
+      const qtyMap = new Map();
+      const refs = new Map();
+      for (const item of unique) {
+        const rowForId = { assembly_id: item.assemblyId, location_id: item.locationId };
+        const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+        const ref = doc(firestoreDb, 'warehouse_assembly_inventory', docId);
+        const snap = await tx.get(ref);
+        const data = snap.exists() ? snap.data() : null;
+        refs.set(item.key, { ref, docId, data });
+        qtyMap.set(item.key, Math.max(0, Number(data?.quantity) || 0));
+      }
+      const planned = compute(qtyMap) || {};
+      const moves = Array.isArray(planned.moves) ? planned.moves : [];
+      const now = new Date().toISOString();
+      const inventory = [];
+      for (const move of moves) {
+        const aid = String(move.assemblyId || move.assembly_id || '').trim();
+        const loc = String(move.locationId || move.location_id || '').trim();
+        const key = stockKey(aid, loc);
+        const delta = Number(move.delta) || 0;
+        if (!aid || !loc || !delta) continue;
+        const current = Number(qtyMap.get(key) || 0);
+        const next = current + delta;
+        if (next < -0.000001) {
+          const err = new Error(`Insufficient material stock (available ${current})`);
+          err.code = 'insufficient-stock';
+          throw err;
+        }
+        if (move.expected != null && String(move.expected).trim() !== ''
+          && Number(move.expected) !== current) {
+          throw new Error('Stock changed. Refresh and try again.');
+        }
+        let slot = refs.get(key);
+        if (!slot) {
+          const rowForId = { assembly_id: aid, location_id: loc };
+          const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+          slot = { ref: doc(firestoreDb, 'warehouse_assembly_inventory', docId), docId, data: null };
+        }
+        const quantity = Math.max(0, next);
+        tx.set(slot.ref, {
+          id: slot.docId,
+          assembly_id: aid,
+          location_id: loc,
+          quantity,
+          updated_at: now,
+          ...(reason ? { last_stock_reason: String(reason).trim() } : {}),
+        }, { merge: true });
+        qtyMap.set(key, quantity);
+        inventory.push({
+          assembly_id: aid,
+          location_id: loc,
+          previous: current,
+          quantity,
+          delta,
+        });
+      }
+      const payload = {
+        id: op || null,
+        duplicate: false,
+        inventory,
+        extra: planned.extra || null,
+        created_at: now,
+      };
+      if (opRef) {
+        tx.set(opRef, payload);
+      }
+      return payload;
+    });
+    return { data: result, error: null };
+  } catch (err) {
+    return fail(err?.message || String(err), err?.code || 'firestore');
+  }
+}

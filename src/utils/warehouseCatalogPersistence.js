@@ -1,6 +1,7 @@
 let catalogDb = null;
 let createDocIfAbsentImpl = null;
 let applyOpeningInventoryImpl = null;
+let applyStoreroomStockOpsImpl = null;
 
 export function setWarehouseCatalogPersistence(opts = {}) {
   if (Object.prototype.hasOwnProperty.call(opts, 'db')) {
@@ -11,6 +12,9 @@ export function setWarehouseCatalogPersistence(opts = {}) {
   }
   if (Object.prototype.hasOwnProperty.call(opts, 'applyOpeningInventoryIfSafe')) {
     applyOpeningInventoryImpl = opts.applyOpeningInventoryIfSafe || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(opts, 'applyStoreroomStockOpsAtomic')) {
+    applyStoreroomStockOpsImpl = opts.applyStoreroomStockOpsAtomic || null;
   }
 }
 
@@ -24,4 +28,8 @@ export function getCreateDocIfAbsent(fallback) {
 
 export function getApplyOpeningInventoryIfSafe(fallback) {
   return applyOpeningInventoryImpl || fallback;
+}
+
+export function getApplyStoreroomStockOpsAtomic(fallback) {
+  return applyStoreroomStockOpsImpl || fallback;
 }

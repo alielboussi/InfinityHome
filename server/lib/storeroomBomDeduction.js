@@ -1,6 +1,10 @@
 import { CARPENTRY_WAREHOUSE_NAMES } from '../../src/constants/carpentryWarehouses.js';
 import { normalizeCarpentryUom } from '../../src/constants/carpentryUom.js';
 import { loadMaterialUomAllowedSet } from '../../src/utils/materialUomMutations.js';
+import {
+  applyStoreroomInventoryPlan,
+  stockKey,
+} from '../../src/utils/storeroomInventoryAtomic.js';
 
 const ASSEMBLY_INVENTORY = 'warehouse_assembly_inventory';
 const LOCATIONS = 'locations';
@@ -15,20 +19,27 @@ async function loadAssemblyInventoryQty(sb, assemblyId, locationId) {
   return Number(data?.quantity) || 0;
 }
 
-async function adjustAssemblyInventory(sb, assemblyId, locationId, delta) {
+async function adjustAssemblyInventory(sb, assemblyId, locationId, delta, options = {}) {
   const aid = String(assemblyId || '').trim();
   const loc = String(locationId || '').trim();
   const d = Number(delta) || 0;
   if (!aid || !loc || !d) return;
-  const current = await loadAssemblyInventoryQty(sb, aid, loc);
-  const next = Math.max(0, current + d);
-  const now = new Date().toISOString();
-  await sb.from(ASSEMBLY_INVENTORY).upsert({
-    assembly_id: aid,
-    location_id: loc,
-    quantity: next,
-    updated_at: now,
-  }, { onConflict: 'assembly_id,location_id' });
+  const result = await applyStoreroomInventoryPlan({
+    operationId: options.stock_op_id,
+    keys: [{ assemblyId: aid, locationId: loc }],
+    reason: options.reason,
+    compute: (qtyMap) => {
+      const current = Number(qtyMap.get(stockKey(aid, loc)) || 0);
+      if (d < 0 && current + d < -0.000001) {
+        throw new Error(`Insufficient material stock (available ${current})`);
+      }
+      return {
+        moves: [{ assemblyId: aid, locationId: loc, delta: d }],
+      };
+    },
+  });
+  if (result?.duplicate) return result;
+  return result?.inventory?.[0] || result;
 }
 
 export async function resolveCarpentryStoreroomLocations(sb) {
@@ -65,8 +76,7 @@ function allocateAcrossWarehouses(needQty, qtyByLocationId, locationOrder) {
 }
 
 /**
- * Deduct BOM lines from Storerooms 1–3 (carpentry + upholstery manufacture).
- * @returns {Promise<Array<{ material_assembly_id, warehouse_location_id, quantity, uom }>>}
+ * Deduct BOM lines from Storerooms 1–3 in one inventory transaction.
  */
 export async function deductStoreroomBomMaterials(sb, materials, productQty, storeroomLocs, options = {}) {
   const qty = Math.max(1, Number(productQty) || 1);
@@ -77,43 +87,74 @@ export async function deductStoreroomBomMaterials(sb, materials, productQty, sto
   }
 
   const preferredDefault = String(options.preferredStoreroomLocationId || '').trim() || null;
-
   const uomAllowed = await loadMaterialUomAllowedSet(sb);
-
   const materialIds = [...new Set(lines.map((m) => String(m.material_assembly_id)))];
-  const qtyMap = new Map();
-  await Promise.all(
-    storeroomLocs.flatMap((loc) =>
-      materialIds.map(async (mid) => {
-        const q = await loadAssemblyInventoryQty(sb, mid, loc.id);
-        qtyMap.set(`${mid}:${loc.id}`, q);
-      }),
-    ),
-  );
+  const keys = [];
+  for (const mid of materialIds) {
+    for (const loc of storeroomLocs) {
+      keys.push({ assemblyId: mid, locationId: loc.id });
+    }
+  }
 
-  const usageRows = [];
-  for (const line of lines) {
-    const mid = String(line.material_assembly_id);
-    const need = (Number(line.quantity) || 0) * qty;
-    if (need <= 0) continue;
-    const linePref = String(line.warehouse_location_id || '').trim()
-      || preferredDefault
-      || '';
-    const order = warehousePickOrder(storeroomLocs, linePref);
-    const byLoc = new Map(order.map((locId) => [locId, qtyMap.get(`${mid}:${locId}`) ?? 0]));
-    const moves = allocateAcrossWarehouses(need, byLoc, order);
-    for (const move of moves) {
-      await adjustAssemblyInventory(sb, mid, move.warehouse_location_id, -move.quantity);
-      qtyMap.set(
-        `${mid}:${move.warehouse_location_id}`,
-        Math.max(0, (qtyMap.get(`${mid}:${move.warehouse_location_id}`) ?? 0) - move.quantity),
-      );
-      usageRows.push({
-        material_assembly_id: mid,
-        warehouse_location_id: move.warehouse_location_id,
-        quantity: move.quantity,
-        uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : undefined),
-      });
+  const plannedLines = lines.map((line) => ({
+    mid: String(line.material_assembly_id),
+    need: (Number(line.quantity) || 0) * qty,
+    linePref: String(line.warehouse_location_id || '').trim() || preferredDefault || '',
+    uom: normalizeCarpentryUom(line.uom, uomAllowed.size ? uomAllowed : undefined),
+    name: String(line.name || line.material_name || '').trim(),
+    family_sku: String(line.family_sku || line.sku || '').trim(),
+  })).filter((row) => row.need > 0);
+
+  const result = await applyStoreroomInventoryPlan({
+    operationId: options.stock_op_id || options.deduct_operation_id,
+    keys,
+    compute: (qtyMap) => {
+      const moves = [];
+      const usageRows = [];
+      const working = new Map(qtyMap);
+      for (const line of plannedLines) {
+        const order = warehousePickOrder(storeroomLocs, line.linePref);
+        const byLoc = new Map(order.map((locId) => [
+          locId,
+          Number(working.get(stockKey(line.mid, locId)) || 0),
+        ]));
+        const allocated = allocateAcrossWarehouses(line.need, byLoc, order);
+        for (const move of allocated) {
+          const key = stockKey(line.mid, move.warehouse_location_id);
+          const before = Number(working.get(key) || 0);
+          const after = before - move.quantity;
+          working.set(key, after);
+          moves.push({
+            assemblyId: line.mid,
+            locationId: move.warehouse_location_id,
+            delta: -move.quantity,
+          });
+          usageRows.push({
+            material_assembly_id: line.mid,
+            warehouse_location_id: move.warehouse_location_id,
+            quantity: move.quantity,
+            uom: line.uom,
+            name: line.name,
+            family_sku: line.family_sku,
+            qty_before: before,
+            qty_after: after,
+          });
+        }
+      }
+      return { moves, extra: { usageRows } };
+    },
+  });
+
+  const usageRows = result?.duplicate
+    ? (result.extra?.usageRows || [])
+    : (result.extra?.usageRows || []);
+
+  if (options.scanOut && !result?.duplicate) {
+    try {
+      const { recordStoreroomScanOutEvents } = await import('./storeroomScanOutEvents.js');
+      await recordStoreroomScanOutEvents(sb, usageRows, options.scanOut);
+    } catch (err) {
+      console.warn('[storeroom-scan-out] after BOM deduct:', err?.message || err);
     }
   }
   try {
@@ -125,4 +166,4 @@ export async function deductStoreroomBomMaterials(sb, materials, productQty, sto
   return usageRows;
 }
 
-export { adjustAssemblyInventory, loadAssemblyInventoryQty, warehousePickOrder };
+export { adjustAssemblyInventory, loadAssemblyInventoryQty, warehousePickOrder, allocateAcrossWarehouses };

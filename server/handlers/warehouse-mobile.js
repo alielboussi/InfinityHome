@@ -58,6 +58,7 @@ import {
   evaluateWarehouseDeliveryDriverAppAccess,
   evaluateWarehouseProductionAppAccess,
   isCatalogLocationPhotoUploadAllowed,
+  isCatalogLocationStockCorrectAllowed,
   isCatalogLocationStockIncreaseAllowed,
   isMobileScreenAccessAllowed,
   isStoreroomsCatalogPageAllowed,
@@ -698,6 +699,11 @@ async function assertStoreroomsCatalogUser(user) {
 function isStoreroomLocationStockAllowed(grant, screenId, email) {
   return isCatalogLocationStockIncreaseAllowed(grant, 'warehouse_storerooms', email)
     || isCatalogLocationStockIncreaseAllowed(grant, screenId, email);
+}
+
+function isStoreroomLocationStockCorrectAllowed(grant, screenId, email) {
+  return isCatalogLocationStockCorrectAllowed(grant, 'warehouse_storerooms', email)
+    || isCatalogLocationStockCorrectAllowed(grant, screenId, email);
 }
 
 function isStoreroomLocationPhotoAllowed(grant, screenId, email) {
@@ -1925,14 +1931,11 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   }
 
   const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
-  const delta = Number(body.delta ?? body.quantity ?? 0);
   if (!assemblyId) throw new Error('assembly_id is required.');
-  if (!Number.isFinite(delta) || delta === 0) {
-    throw new Error('Enter a non-zero quantity to add or decrease.');
-  }
 
   const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
   const { receiveStoreroomMaterial, setStoreroomMaterialStockQty } = await import('../../src/utils/storeroomStockMutations.js');
+  const { packagingFromAssembly, unitsFromPackagingEntry } = await import('../../src/utils/storeroomPackaging.js');
   const sb = getService();
   const { data: locs, error: locErr } = await sb.from('locations').select('id, name');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -1942,11 +1945,56 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   }
   const locId = String(loc.id);
 
+  const { data: asm } = await sb.from('warehouse_assemblies').select('id, metadata').eq('id', assemblyId).maybeSingle();
+  const pkg = packagingFromAssembly(asm);
+  let delta = Number(body.delta ?? body.quantity ?? 0);
+  if (body.boxes != null || body.packets != null || body.loose != null) {
+    delta = unitsFromPackagingEntry(pkg, {
+      boxes: body.boxes,
+      packets: body.packets,
+      loose: body.loose,
+    });
+  }
+  if (!Number.isFinite(delta) || delta === 0) {
+    throw new Error('Enter a non-zero quantity to add or decrease.');
+  }
+
+  const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
+  const expected = body.expected_quantity;
+
+  if (body.correct === true) {
+    if (
+      !isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email)
+      && !canManageCatalog(user)
+      && !isLoginAccessAdmin(user?.email)
+    ) {
+      const err = new Error('Storeroom stock correction is disabled for your account in User Access.');
+      err.status = 403;
+      throw err;
+    }
+    const reason = String(body.reason || '').trim();
+    if (!reason) throw new Error('A reason is required for stock corrections.');
+    return setStoreroomMaterialStockQty(sb, {
+      assembly_id: assemblyId,
+      location_id: locId,
+      quantity: Math.max(0, delta),
+      expected_quantity: expected,
+      stock_op_id: stockOpId,
+      reason,
+    });
+  }
+
   if (delta > 0) {
     return receiveStoreroomMaterial(sb, {
       assembly_id: assemblyId,
       location_id: locId,
       quantity: delta,
+      packaging: pkg,
+      boxes: body.boxes,
+      packets: body.packets,
+      loose: body.loose,
+      expected_quantity: expected,
+      stock_op_id: stockOpId,
     });
   }
 
@@ -1957,11 +2005,16 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     .eq('location_id', locId)
     .maybeSingle();
   const currentQty = Math.max(0, Number(existing?.quantity) || 0);
-  const nextQty = Math.max(0, currentQty + delta);
+  const nextQty = currentQty + delta;
+  if (nextQty < -0.000001) {
+    throw new Error(`Insufficient material stock (available ${currentQty})`);
+  }
   return setStoreroomMaterialStockQty(sb, {
     assembly_id: assemblyId,
     location_id: locId,
-    quantity: nextQty,
+    quantity: Math.max(0, nextQty),
+    expected_quantity: expected,
+    stock_op_id: stockOpId,
   });
 }
 
@@ -2796,6 +2849,7 @@ async function opProductionJobMaterialsSave(body, user) {
     preferredStoreroomLocationId,
     department: String(body.department || '').trim() || null,
     user,
+    stock_op_id: String(body.stock_op_id || body.material_save_operation_id || '').trim() || null,
   });
 }
 

@@ -236,6 +236,12 @@ export function isCatalogLocationStockIncreaseAllowed(grant, screenId, email) {
   return grant.location_stock_increase?.[screenId] === 'allow';
 }
 
+export function isCatalogLocationStockCorrectAllowed(grant, screenId, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  if (!grant) return false;
+  return grant.location_stock_correct?.[screenId] === 'allow';
+}
+
 export function isCatalogLocationPhotoUploadAllowed(grant, screenId, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   if (!grant) return false;

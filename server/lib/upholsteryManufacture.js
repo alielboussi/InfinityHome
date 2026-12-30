@@ -247,6 +247,15 @@ export async function consumeUpholsteryRawAndMaterials(sb, ctx, productQty, {
       upholsteryMaterials,
       qty,
       storeroomLocsForRecompute,
+      {
+        stock_op_id: undefined,
+        scanOut: {
+          department: 'upholstery',
+          job_kind: 'upholstery',
+          transaction_ref: 'upholstery_manufacture_bom',
+          remarks: 'Upholstery manufacture BOM deduct',
+        },
+      },
     );
   }
 

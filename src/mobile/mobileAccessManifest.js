@@ -247,6 +247,12 @@ export function isCatalogLocationStockIncreaseAllowed(grant, screenId, email) {
   return grant.location_stock_increase?.[screenId] === 'allow';
 }
 
+export function isCatalogLocationStockCorrectAllowed(grant, screenId, email) {
+  if (isProductionLoginAccessAdminEmail(email)) return true;
+  if (!grant) return false;
+  return grant.location_stock_correct?.[screenId] === 'allow';
+}
+
 export function isCatalogLocationPhotoUploadAllowed(grant, screenId, email) {
   if (isProductionLoginAccessAdminEmail(email)) return true;
   if (!grant) return false;
@@ -724,6 +730,7 @@ export function defaultMobileAccessGrant() {
     });
   });
   const locationStockIncrease = {};
+  const locationStockCorrect = {};
   const locationPhotoUpload = {};
   const locationLabelPrint = {
     warehouse_farm_1: 'deny',
@@ -732,6 +739,7 @@ export function defaultMobileAccessGrant() {
   };
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     locationStockIncrease[id] = 'deny';
+    locationStockCorrect[id] = 'deny';
     locationPhotoUpload[id] = 'deny';
   });
   LEGACY_STOREROOM_SCREEN_IDS.forEach((id) => {
@@ -756,6 +764,7 @@ export function defaultMobileAccessGrant() {
     aluminum_workshop_app: 'deny',
     orders_app: 'deny',
     location_stock_increase: locationStockIncrease,
+    location_stock_correct: locationStockCorrect,
     location_photo_upload: locationPhotoUpload,
     location_label_print: locationLabelPrint,
     screens,
@@ -957,6 +966,9 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   const rawStockInc = grant?.location_stock_increase && typeof grant.location_stock_increase === 'object'
     ? grant.location_stock_increase
     : {};
+  const rawStockCorrect = grant?.location_stock_correct && typeof grant.location_stock_correct === 'object'
+    ? grant.location_stock_correct
+    : {};
   const rawPhotoUp = grant?.location_photo_upload && typeof grant.location_photo_upload === 'object'
     ? grant.location_photo_upload
     : {};
@@ -964,6 +976,7 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
     ? grant.location_label_print
     : {};
   merged.location_stock_increase = {};
+  merged.location_stock_correct = {};
   merged.location_photo_upload = {};
   merged.location_label_print = {
     warehouse_farm_1: (rawLabelPrint.warehouse_farm_1 === 'allow' || rawLabelPrint.warehouse_farm_1 === true)
@@ -979,6 +992,11 @@ export function sanitizeMobileAccessGrantForUser(grant, _userEmail) {
   FLOOR2_AND_STOREROOM_SCREEN_IDS.forEach((id) => {
     merged.location_stock_increase[id] = (
       rawStockInc[id] === 'allow' || rawStockInc[id] === true
+    )
+      ? 'allow'
+      : 'deny';
+    merged.location_stock_correct[id] = (
+      rawStockCorrect[id] === 'allow' || rawStockCorrect[id] === true
     )
       ? 'allow'
       : 'deny';

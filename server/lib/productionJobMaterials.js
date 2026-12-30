@@ -5,11 +5,14 @@ import {
   parseStoreroomMaterialMeta,
 } from '../../src/utils/productionPortalCatalog.js';
 import {
-  adjustAssemblyInventory,
   loadAssemblyInventoryQty,
   resolveCarpentryStoreroomLocations,
   warehousePickOrder,
 } from './storeroomBomDeduction.js';
+import {
+  applyStoreroomInventoryPlan,
+  stockKey,
+} from '../../src/utils/storeroomInventoryAtomic.js';
 import { normalizeProductionRoute } from './quoteProductionRouting.js';
 import { newUuid } from './uuid.js';
 import {
@@ -533,6 +536,9 @@ export async function saveProductionJobMaterials(sb, {
   productionRoute = null,
   materialLines = [],
   preferredStoreroomLocationId = null,
+  department = null,
+  user = null,
+  stock_op_id: stockOpId = null,
 }) {
   const kind = String(jobKind || '').trim().toLowerCase();
   const quoteRoute = kind === 'quote' ? normalizeProductionRoute(productionRoute) : '';
@@ -598,6 +604,8 @@ export async function saveProductionJobMaterials(sb, {
 
   const allKeys = [...new Set([...prevMap.keys(), ...nextMap.keys()])];
   const usageRows = [];
+  const plannedMoves = [];
+  const txKeys = [];
 
   for (const key of allKeys) {
     const prev = prevMap.get(key) || 0;
@@ -623,39 +631,43 @@ export async function saveProductionJobMaterials(sb, {
         if (kind !== 'quote') {
           throw new Error('Floor 1 finished products can only be used on Hassan quote orders.');
         }
-        const have = await loadAssemblyInventoryQty(sb, aid, floor1LocationId);
-        if (have + 0.000001 < delta) {
-          throw new Error('Insufficient Floor 1 stock for this product');
-        }
-        await adjustAssemblyInventory(sb, aid, floor1LocationId, -delta);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: floor1LocationId,
-          quantity: delta,
-          uom: lineMeta?.uom || 'ea',
-          name: String(lineMeta?.name || '').trim(),
-          family_sku: String(lineMeta?.family_sku || '').trim(),
-          uom_label: String(lineMeta?.uom_label || '').trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || '').trim() || 'Warehouse Floor 1',
-          source: 'floor1_finished',
+        txKeys.push({ assemblyId: aid, locationId: floor1LocationId });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: floor1LocationId,
+          delta: -delta,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: floor1LocationId,
+            quantity: delta,
+            uom: lineMeta?.uom || 'ea',
+            name: String(lineMeta?.name || '').trim(),
+            family_sku: String(lineMeta?.family_sku || '').trim(),
+            uom_label: String(lineMeta?.uom_label || '').trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || '').trim() || 'Warehouse Floor 1',
+            source: 'floor1_finished',
+            event_id: newUuid(),
+          },
         });
         continue;
       }
       if (isFloor2Line) {
-        const have = await loadAssemblyInventoryQty(sb, aid, floor2LocationId);
-        if (have + 0.000001 < delta) {
-          throw new Error('Insufficient Floor 2 WIP stock for this material');
-        }
-        await adjustAssemblyInventory(sb, aid, floor2LocationId, -delta);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: floor2LocationId,
-          quantity: delta,
-          uom: lineMeta?.uom || 'ea',
-          name: String(lineMeta?.name || '').trim(),
-          family_sku: String(lineMeta?.family_sku || '').trim(),
-          uom_label: String(lineMeta?.uom_label || '').trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || '').trim() || 'Warehouse Floor 2',
+        txKeys.push({ assemblyId: aid, locationId: floor2LocationId });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: floor2LocationId,
+          delta: -delta,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: floor2LocationId,
+            quantity: delta,
+            uom: lineMeta?.uom || 'ea',
+            name: String(lineMeta?.name || '').trim(),
+            family_sku: String(lineMeta?.family_sku || '').trim(),
+            uom_label: String(lineMeta?.uom_label || '').trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || '').trim() || 'Warehouse Floor 2',
+            event_id: newUuid(),
+          },
         });
         continue;
       }
@@ -676,36 +688,82 @@ export async function saveProductionJobMaterials(sb, {
       }
       const moves = allocateAcrossWarehouses(delta, byLoc, order);
       for (const move of moves) {
-        await adjustAssemblyInventory(sb, aid, move.warehouse_location_id, -move.quantity);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: move.warehouse_location_id,
-          quantity: move.quantity,
-          uom: lineMeta?.uom || 'ea',
-          name: String(lineMeta?.name || '').trim(),
-          family_sku: String(lineMeta?.family_sku || '').trim(),
-          uom_label: String(lineMeta?.uom_label || '').trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || '').trim()
-            || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs),
+        txKeys.push({ assemblyId: aid, locationId: move.warehouse_location_id });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: move.warehouse_location_id,
+          delta: -move.quantity,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: move.warehouse_location_id,
+            quantity: move.quantity,
+            uom: lineMeta?.uom || 'ea',
+            name: String(lineMeta?.name || '').trim(),
+            family_sku: String(lineMeta?.family_sku || '').trim(),
+            uom_label: String(lineMeta?.uom_label || '').trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || '').trim()
+              || storeroomDisplayLabelForId(move.warehouse_location_id, storeroomLocs),
+            event_id: newUuid(),
+          },
         });
       }
     } else {
       const addBack = -delta;
       const creditLoc = lineLoc || String(storeroomLocs[0]?.id || '');
       if (creditLoc) {
-        await adjustAssemblyInventory(sb, aid, creditLoc, addBack);
-        usageRows.push({
-          material_assembly_id: aid,
-          warehouse_location_id: creditLoc,
-          quantity: -addBack,
-          uom: lineMeta?.uom || 'ea',
-          name: String(lineMeta?.name || '').trim(),
-          family_sku: String(lineMeta?.family_sku || '').trim(),
-          uom_label: String(lineMeta?.uom_label || '').trim(),
-          storeroom_label: String(lineMeta?.storeroom_label || '').trim()
-            || storeroomDisplayLabelForId(creditLoc, storeroomLocs),
+        txKeys.push({ assemblyId: aid, locationId: creditLoc });
+        plannedMoves.push({
+          assemblyId: aid,
+          locationId: creditLoc,
+          delta: addBack,
+          usage: {
+            material_assembly_id: aid,
+            warehouse_location_id: creditLoc,
+            quantity: -addBack,
+            uom: lineMeta?.uom || 'ea',
+            name: String(lineMeta?.name || '').trim(),
+            family_sku: String(lineMeta?.family_sku || '').trim(),
+            uom_label: String(lineMeta?.uom_label || '').trim(),
+            storeroom_label: String(lineMeta?.storeroom_label || '').trim()
+              || storeroomDisplayLabelForId(creditLoc, storeroomLocs),
+          },
         });
       }
+    }
+  }
+
+  if (plannedMoves.length) {
+    const txResult = await applyStoreroomInventoryPlan({
+      operationId: stockOpId,
+      keys: txKeys,
+      compute: (qtyMap) => {
+        const working = new Map(qtyMap);
+        const usage = [];
+        const moves = [];
+        for (const planned of plannedMoves) {
+          const key = stockKey(planned.assemblyId, planned.locationId);
+          const before = Number(working.get(key) || 0);
+          const after = before + planned.delta;
+          if (after < -0.000001) {
+            throw new Error(`Insufficient material stock (available ${before})`);
+          }
+          working.set(key, after);
+          moves.push({
+            assemblyId: planned.assemblyId,
+            locationId: planned.locationId,
+            delta: planned.delta,
+          });
+          usage.push({
+            ...planned.usage,
+            qty_before: before,
+            qty_after: after,
+          });
+        }
+        return { moves, extra: { usageRows: usage } };
+      },
+    });
+    if (!txResult?.duplicate) {
+      usageRows.push(...(txResult?.extra?.usageRows || []));
     }
   }
 
@@ -750,6 +808,34 @@ export async function saveProductionJobMaterials(sb, {
     await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
   } else {
     await sb.from(table).update({ metadata: nextMeta, updated_at: now }).eq('id', jobId);
+  }
+
+  try {
+    const { recordStoreroomScanOutEvents, normalizeScanOutDepartment } = await import('./storeroomScanOutEvents.js');
+    const dept = normalizeScanOutDepartment(
+      department || (kind === 'quote' ? quoteRoute : kind),
+      kind === 'quote' ? (quoteRoute || 'quote') : kind,
+    );
+    const jobNumber = String(
+      entity?.job_number
+      || entity?.document_number
+      || meta.job_number
+      || meta.production_job_number
+      || jobId
+      || '',
+    ).trim();
+    await recordStoreroomScanOutEvents(sb, usageRows.filter((r) => r.quantity > 0), {
+      department: dept,
+      user,
+      job_id: jobId,
+      job_kind: kind,
+      job_number: jobNumber,
+      work_order: String(meta.work_order || meta.quote_number || '').trim() || null,
+      transaction_ref: `production-job-materials-save:${kind}:${jobId}`,
+      remarks: 'Job materials scan-out',
+    });
+  } catch (err) {
+    console.warn('[storeroom-scan-out] job materials:', err?.message || err);
   }
 
   for (const loc of storeroomLocs) {

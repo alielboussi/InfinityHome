@@ -61,6 +61,17 @@ export async function completeCarpentryCatalogManufacture(sb, {
     }
     materialUsageRows = await deductStoreroomBomMaterials(sb, bomMaterials, qty, storeroomLocs, {
       preferredStoreroomLocationId,
+      stock_op_id: carpentryJobId ? `carpentry-mfg-${carpentryJobId}` : undefined,
+      scanOut: {
+        department: 'carpentry',
+        user_id: userId,
+        user_alias: producedBy,
+        job_id: carpentryJobId || null,
+        job_kind: 'carpentry',
+        job_number: carpentryJobId || null,
+        transaction_ref: 'carpentry_catalog_manufacture',
+        remarks: 'Catalog manufacture BOM deduct',
+      },
     });
   }
 

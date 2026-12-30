@@ -1727,17 +1727,26 @@ export async function saveWarehouseAssembly(rawPayload, { id, excludePacketId, d
     assemblyId = data.id;
   }
 
-  if (Object.prototype.hasOwnProperty.call(payload || {}, 'accessory_subcategory_ids')) {
+  const wantsPallet = Object.prototype.hasOwnProperty.call(payload || {}, 'pallet_location_number');
+  const wantsAccessories = Object.prototype.hasOwnProperty.call(payload || {}, 'accessory_subcategory_ids');
+  if (wantsPallet || wantsAccessories) {
+    const { withPalletLocationMetadata } = await import('../utils/warehousePalletLocation.js');
     const { data: existingMeta } = await db.from(ASSEMBLIES).select('metadata').eq('id', assemblyId).maybeSingle();
-    const ids = [...new Set((payload.accessory_subcategory_ids || []).map((v) => String(v || '').trim()).filter(Boolean))];
-    const { error: accErr } = await db.from(ASSEMBLIES).update({
-      metadata: {
-        ...(existingMeta?.metadata && typeof existingMeta.metadata === 'object' ? existingMeta.metadata : {}),
-        accessory_subcategory_ids: ids,
-      },
+    let nextMeta = existingMeta?.metadata && typeof existingMeta.metadata === 'object'
+      ? { ...existingMeta.metadata }
+      : {};
+    if (wantsAccessories) {
+      const ids = [...new Set((payload.accessory_subcategory_ids || []).map((v) => String(v || '').trim()).filter(Boolean))];
+      nextMeta.accessory_subcategory_ids = ids;
+    }
+    if (wantsPallet) {
+      nextMeta = withPalletLocationMetadata(nextMeta, payload.pallet_location_number);
+    }
+    const { error: metaErr } = await db.from(ASSEMBLIES).update({
+      metadata: nextMeta,
       updated_at: new Date().toISOString(),
     }).eq('id', assemblyId);
-    if (accErr) throw new Error(accErr.message || 'Failed to save product accessory subcategories');
+    if (metaErr) throw new Error(metaErr.message || 'Failed to save product location details');
   }
 
   await syncAssemblyLocations(assemblyId, locationIds);
@@ -2295,14 +2304,17 @@ function warehouseAssemblyImageFolder(assemblyId) {
   return warehouseVariantImageFolder(assemblyId);
 }
 
-async function purgeWarehouseAssemblyImages(assemblyId) {
+async function purgeWarehouseAssemblyImages(assemblyId, keepPath = '') {
   const folderPath = warehouseAssemblyImageFolder(assemblyId);
   try {
     const bucket = db.storage.from(WAREHOUSE_IMAGE_BUCKET);
     const { data: entries, error } = await bucket.list(folderPath, { limit: 100 });
     if (error || !Array.isArray(entries) || !entries.length) return;
-    const targets = entries.map((entry) => `${folderPath}/${entry.name}`);
-    await bucket.remove(targets);
+    const keep = String(keepPath || '').trim();
+    const targets = entries
+      .map((entry) => `${folderPath}/${entry.name}`)
+      .filter((path) => path !== keep);
+    if (targets.length) await bucket.remove(targets);
   } catch (err) {
     console.warn('Failed to purge warehouse assembly images', err);
   }
@@ -2351,7 +2363,6 @@ export async function uploadWarehouseAssemblyImage(assemblyId, file) {
   if (!id) throw new Error('Product id is required');
   if (!file) throw new Error('No image file selected');
 
-  await purgeWarehouseAssemblyImages(id);
   const fallbackExt = 'jpg';
   const rawExt = (file.name || '').split('.').pop();
   const ext = (rawExt || fallbackExt).replace(/[^0-9a-z]/gi, '').toLowerCase() || fallbackExt;
@@ -2366,11 +2377,23 @@ export async function uploadWarehouseAssemblyImage(assemblyId, file) {
   if (!publicUrl) throw new Error('Failed to get public URL for image.');
 
   const now = new Date().toISOString();
+  const { data: existingMetaRow } = await db.from(ASSEMBLIES).select('metadata').eq('id', id).maybeSingle();
+  const existingMeta = existingMetaRow?.metadata && typeof existingMetaRow.metadata === 'object'
+    ? existingMetaRow.metadata
+    : {};
+  const store = existingMeta.storeroom && typeof existingMeta.storeroom === 'object'
+    ? { ...existingMeta.storeroom }
+    : {};
+  if (store.is_storeroom_material === true) {
+    store.image_url = publicUrl;
+  }
   const { error: updErr } = await db.from(ASSEMBLIES).update({
     image_url: publicUrl,
+    ...(store.is_storeroom_material === true ? { metadata: { ...existingMeta, storeroom: store } } : {}),
     updated_at: now,
   }).eq('id', id);
   if (updErr) throw new Error(updErr.message || 'Failed to save image on product');
+  await purgeWarehouseAssemblyImages(id, filePath);
 
   try {
     const { syncWarehouseSkuFamilyFloor1CatalogImage } = await import('../utils/warehouseFloor1CatalogImage.js');

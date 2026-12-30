@@ -269,6 +269,7 @@ export async function saveProductionJobMaterials({
   productionRoute,
   materialLines,
   preferredStoreroomLocationId,
+  stockOpId,
 } = {}) {
   return warehouseMobileRequest('production-job-materials-save', {
     job_kind: jobKind,
@@ -277,5 +278,6 @@ export async function saveProductionJobMaterials({
     production_route: productionRoute,
     material_lines: materialLines,
     preferred_storeroom_location_id: preferredStoreroomLocationId || undefined,
+    stock_op_id: stockOpId || undefined,
   });
 }
