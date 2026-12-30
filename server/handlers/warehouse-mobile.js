@@ -1783,17 +1783,21 @@ async function opCatalogStoreroomsCombinedList(user) {
   const locIds = storerooms.map((s) => s.id);
   const { data: invRows, error: invErr } = await sb
     .from('warehouse_assembly_inventory')
-    .select('assembly_id, quantity, location_id')
+    .select('assembly_id, quantity, location_id, inventory_revision, physical_occupancy')
     .in('location_id', locIds);
   if (invErr) throw new Error(invErr.message || 'Failed to load storeroom stock');
 
   const qtyByAssemblyLoc = new Map();
+  const occupancyByAssemblyLoc = new Map();
+  const revisionByAssemblyLoc = new Map();
   (invRows || []).forEach((row) => {
     const aid = String(row.assembly_id || '');
     const lid = String(row.location_id || '');
     if (!aid || !lid) return;
     const key = `${aid}::${lid}`;
     qtyByAssemblyLoc.set(key, (qtyByAssemblyLoc.get(key) || 0) + Math.max(0, Number(row.quantity) || 0));
+    if (row.physical_occupancy) occupancyByAssemblyLoc.set(key, row.physical_occupancy);
+    if (row.inventory_revision != null) revisionByAssemblyLoc.set(key, row.inventory_revision);
   });
 
   const groups = new Map();
@@ -1801,10 +1805,15 @@ async function opCatalogStoreroomsCombinedList(user) {
     if (!asm?.id) continue;
     const isMaterial = asm?.metadata?.storeroom?.is_storeroom_material === true;
     const qtyByLocation = {};
+    const occupancyByLocation = {};
+    const revisionByLocation = {};
     let grand = 0;
     for (const room of storerooms) {
-      const qty = qtyByAssemblyLoc.get(`${String(asm.id)}::${room.id}`) || 0;
+      const key = `${String(asm.id)}::${room.id}`;
+      const qty = qtyByAssemblyLoc.get(key) || 0;
       qtyByLocation[room.id] = qty;
+      if (occupancyByAssemblyLoc.has(key)) occupancyByLocation[room.id] = occupancyByAssemblyLoc.get(key);
+      if (revisionByAssemblyLoc.has(key)) revisionByLocation[room.id] = revisionByAssemblyLoc.get(key);
       grand += qty;
     }
     if (!isMaterial && grand <= 0) continue;
@@ -1844,7 +1853,10 @@ async function opCatalogStoreroomsCombinedList(user) {
       dim_length: asm.dim_length,
       dim_width: asm.dim_width,
       dim_height: asm.dim_height,
+      dim_unit: asm.dim_unit,
       qty_by_location: qtyByLocation,
+      occupancy_by_location: occupancyByLocation,
+      revision_by_location: revisionByLocation,
       grand_qty: grand,
       metadata: meta,
       product_group_id: groupId,
@@ -1951,7 +1963,12 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 
   const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
   const { receiveStoreroomMaterial, setStoreroomMaterialStockQty } = await import('../../src/utils/storeroomStockMutations.js');
-  const { packagingFromAssembly, openingBaseQuantityFromBody, packagingQuantityFieldsFromBody } = await import('../../src/utils/storeroomPackaging.js');
+  const {
+    packagingFromAssembly,
+    openingBaseQuantityFromBody,
+    packagingQuantityFieldsFromBody,
+    normalizeStoreroomQuantityBody,
+  } = await import('../../src/utils/storeroomPackaging.js');
   const sb = getService();
   const { data: locs, error: locErr } = await sb.from('locations').select('id, name');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -1971,11 +1988,16 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     || canManageCatalog(user)
     || isLoginAccessAdmin(user?.email);
 
-  const qtyFields = packagingQuantityFieldsFromBody(body);
+  const qtyFields = packagingQuantityFieldsFromBody(
+    normalizeStoreroomQuantityBody({
+      ...body,
+      quantity: body.delta ?? body.quantity,
+    }, pkg),
+  );
   const delta = openingBaseQuantityFromBody({
     packaging: pkg,
     ...qtyFields,
-    quantity: body.delta ?? body.quantity ?? qtyFields.quantity,
+    quantity: qtyFields.quantity,
   });
 
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();

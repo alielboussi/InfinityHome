@@ -84,19 +84,29 @@ export const PACKAGING_TYPE_LABELS = Object.freeze({
 });
 
 export const PACKAGING_PRESET_OPTIONS = Object.freeze([
-  { id: PACKAGING_PRESETS.PACKETS_UNITS, label: 'Packets', types: ['packet'] },
-  { id: PACKAGING_PRESETS.BOXES_UNITS, label: 'Boxes', types: ['box'] },
-  { id: PACKAGING_PRESETS.BOXES_PACKETS_UNITS, label: 'Boxes + Packets', types: ['box', 'packet'] },
-  { id: PACKAGING_PRESETS.BAGS_UNITS, label: 'Bags', types: ['bag'] },
-  { id: PACKAGING_PRESETS.BAGS_PACKETS_UNITS, label: 'Bags + Packets', types: ['bag', 'packet'] },
-  { id: PACKAGING_PRESETS.CARRIER_BAGS_UNITS, label: 'Carrier bags', types: ['carrier_bag'] },
-  { id: PACKAGING_PRESETS.SACKS_UNITS, label: 'Sacks', types: ['sack'] },
-  { id: PACKAGING_PRESETS.BUNDLES_UNITS, label: 'Bundles', types: ['bundle'] },
-  { id: PACKAGING_PRESETS.ROLLS_BASE, label: 'Rolls', types: ['roll'] },
-  { id: PACKAGING_PRESETS.CARTONS_BOXES_UNITS, label: 'Cartons + Boxes', types: ['carton', 'box'] },
-  { id: PACKAGING_PRESETS.CARTONS_BOXES_PACKETS_UNITS, label: 'Cartons + Boxes + Packets', types: ['carton', 'box', 'packet'] },
-  { id: PACKAGING_PRESETS.PALLETS_BOXES_UNITS, label: 'Pallets + Boxes', types: ['pallet', 'box'] },
-  { id: PACKAGING_PRESETS.CUSTOM, label: 'Custom', types: [] },
+  { id: PACKAGING_PRESETS.PACKETS_UNITS, label: 'Packets', types: ['packet'], description: 'Each packet contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.BOXES_UNITS, label: 'Boxes', types: ['box'], description: 'Each box contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.BOXES_PACKETS_UNITS, label: 'Boxes + Packets', types: ['box', 'packet'], description: '1 Box contains multiple packets.' },
+  { id: PACKAGING_PRESETS.BAGS_UNITS, label: 'Bags', types: ['bag'], description: 'Each bag contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.BAGS_PACKETS_UNITS, label: 'Bags + Packets', types: ['bag', 'packet'], description: '1 Bag contains multiple packets.' },
+  { id: PACKAGING_PRESETS.CARRIER_BAGS_UNITS, label: 'Carrier Bags', types: ['carrier_bag'], description: 'Each carrier bag contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.SACKS_UNITS, label: 'Sacks', types: ['sack'], description: 'Each sack contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.BUNDLES_UNITS, label: 'Bundles', types: ['bundle'], description: 'Each bundle contains loose individual pieces.' },
+  { id: PACKAGING_PRESETS.ROLLS_BASE, label: 'Rolls', types: ['roll'], description: 'Each roll is counted in base units of length or quantity.' },
+  { id: PACKAGING_PRESETS.CARTONS_BOXES_UNITS, label: 'Cartons + Boxes', types: ['carton', 'box'], description: '1 Carton contains multiple boxes.' },
+  { id: PACKAGING_PRESETS.CARTONS_BOXES_PACKETS_UNITS, label: 'Cartons + Boxes + Packets', types: ['carton', 'box', 'packet'], description: 'Cartons contain boxes, and boxes contain packets.' },
+  { id: PACKAGING_PRESETS.PALLETS_BOXES_UNITS, label: 'Pallets + Boxes', types: ['pallet', 'box'], description: '1 Pallet contains multiple boxes.' },
+  { id: PACKAGING_PRESETS.CUSTOM, label: 'Custom Packaging', types: [], description: 'Create your own packaging hierarchy.' },
+]);
+
+export const PACKAGING_SUPPLY_OPTIONS = Object.freeze([
+  {
+    id: PACKAGING_PRESETS.INDIVIDUAL_UNITS,
+    label: 'Individual Units',
+    description: 'Each item is stored as a loose piece.',
+    types: [],
+  },
+  ...PACKAGING_PRESET_OPTIONS,
 ]);
 
 function positiveInt(value, fallback = 0) {
@@ -521,20 +531,400 @@ function overlayLegacyRatiosOnLevels(prevPkg, incoming) {
   return next;
 }
 
-function appendPackagingHistory(store, prev, nextPkg, context = {}) {
-  const same = JSON.stringify(prev || {}) === JSON.stringify(nextPkg || {});
-  if (same) return;
-  const hist = Array.isArray(store.packaging_history) ? store.packaging_history.slice(-24) : [];
-  hist.push({
+export const PACKAGING_HISTORY_COLLECTION = 'warehouse_packaging_history';
+export const PACKAGING_HISTORY_CACHE_LIMIT = 25;
+export const PACKAGING_HISTORY_INDEX_LIMIT = 400;
+
+function fnv1aHex(text) {
+  let h = 2166136261;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+export function stablePackagingOperationId(context, prev, nextPkg) {
+  const given = String(context?.operation_id || context?.stock_op_id || '').trim();
+  if (given) return given;
+  return `pkg_${fnv1aHex(JSON.stringify({
+    assembly_id: context?.assembly_id || '',
+    variation_id: context?.variation_id || '',
+    sku: context?.sku || '',
+    previous: prev || null,
+    next: nextPkg || null,
+  }))}`;
+}
+
+export function buildPackagingHistoryRecord(store, prev, nextPkg, context = {}) {
+  const at = context.at || new Date().toISOString();
+  const operationId = stablePackagingOperationId({ ...context, sku: context.sku || store.sku }, prev, nextPkg);
+  return {
+    operation_id: operationId,
+    assembly_id: String(context.assembly_id || store.assembly_id || '').trim(),
+    variation_id: String(context.variation_id || store.variation_id || '').trim(),
+    sku: String(context.sku || store.sku || '').trim(),
     previous: prev && Object.keys(prev).length ? prev : null,
     next: nextPkg,
-    sku: context.sku || store.sku || '',
     actor: context.actor || '',
-    at: new Date().toISOString(),
+    at,
     version: nextPkg?.version || STOREROOM_PACKAGING_SCHEMA_VERSION,
-  });
-  store.packaging_history = hist;
+  };
+}
+
+function historyHasOperation(store, operationId) {
+  const op = String(operationId || '');
+  if (!op) return false;
+  const ids = Array.isArray(store.packaging_history_ids) ? store.packaging_history_ids.map(String) : [];
+  const hist = Array.isArray(store.packaging_history) ? store.packaging_history : [];
+  return ids.includes(op) || hist.some((row) => String(row?.operation_id) === op);
+}
+
+function appendPackagingHistory(store, prev, nextPkg, context = {}) {
+  const same = JSON.stringify(prev || {}) === JSON.stringify(nextPkg || {});
+  if (same) return null;
+  const record = buildPackagingHistoryRecord(store, prev, nextPkg, context);
+  if (historyHasOperation(store, record.operation_id)) {
+    return { duplicate: true };
+  }
+  const ids = Array.isArray(store.packaging_history_ids) ? store.packaging_history_ids.map(String) : [];
+  const hist = Array.isArray(store.packaging_history) ? [...store.packaging_history] : [];
+  hist.push(record);
+  ids.push(record.operation_id);
+  store.packaging_history = hist.slice(-PACKAGING_HISTORY_CACHE_LIMIT);
+  store.packaging_history_ids = ids.slice(-PACKAGING_HISTORY_INDEX_LIMIT);
   store.packaging_previous = prev && Object.keys(prev).length ? prev : store.packaging_previous;
+  store.packaging_history_pending = record;
+  return record;
+}
+
+export function takePendingPackagingHistory(meta) {
+  const store = meta?.storeroom;
+  if (!store || typeof store !== 'object') return { metadata: meta, historyRecord: null };
+  const historyRecord = store.packaging_history_pending || null;
+  if (!historyRecord) return { metadata: meta, historyRecord: null };
+  const nextStore = { ...store };
+  delete nextStore.packaging_history_pending;
+  return { metadata: { ...meta, storeroom: nextStore }, historyRecord };
+}
+
+export function packagingHistoryContentKey(record) {
+  return JSON.stringify({
+    assembly_id: record?.assembly_id || '',
+    variation_id: record?.variation_id || '',
+    sku: record?.sku || '',
+    previous: record?.previous || null,
+    next: record?.next || null,
+    version: record?.version || null,
+  });
+}
+
+export async function persistPackagingHistoryRecord(sb, historyRecord) {
+  if (!historyRecord?.operation_id) {
+    return { ok: false, error: 'Packaging history operation id is required.' };
+  }
+  if (!sb) {
+    return { ok: false, error: 'Database adapter is required to save packaging history.' };
+  }
+  const id = String(historyRecord.operation_id);
+  const existingRes = await sb.from(PACKAGING_HISTORY_COLLECTION).select('*').eq('id', id).maybeSingle();
+  const existing = existingRes?.data || null;
+  if (existingRes?.error && !/not found|missing|no document/i.test(String(existingRes.error.message || ''))) {
+    return { ok: false, error: existingRes.error.message || String(existingRes.error) };
+  }
+  if (existing) {
+    if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
+      return {
+        ok: false,
+        error: 'Packaging history operation id already used for a different configuration change.',
+      };
+    }
+    return { ok: true, duplicate: true };
+  }
+  const { error } = await sb.from(PACKAGING_HISTORY_COLLECTION).insert({
+    ...historyRecord,
+    id,
+  });
+  if (error) {
+    if (/already|exists/i.test(String(error.message || ''))) {
+      const retry = await sb.from(PACKAGING_HISTORY_COLLECTION).select('*').eq('id', id).maybeSingle();
+      if (retry?.data && packagingHistoryContentKey(retry.data) === packagingHistoryContentKey(historyRecord)) {
+        return { ok: true, duplicate: true };
+      }
+      return {
+        ok: false,
+        error: 'Packaging history operation id already used for a different configuration change.',
+      };
+    }
+    return { ok: false, error: error.message || String(error) };
+  }
+  return { ok: true };
+}
+
+export async function persistPackagingChangeOrThrow(sb, {
+  assemblyId,
+  metadata,
+  historyRecord,
+  updatedAt,
+  createRow,
+  assemblyPatch,
+  expectedPackagingFingerprint,
+} = {}) {
+  if (historyRecord) {
+    if (typeof sb?.commitPackagingAssemblyAndHistory !== 'function') {
+      throw new Error(
+        'Packaging history requires an atomic Firestore transaction. Configuration was not saved.',
+      );
+    }
+    return sb.commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint: expectedPackagingFingerprint
+        || packagingFingerprint(historyRecord.previous),
+    });
+  }
+  const { error } = await sb.from('warehouse_assemblies').update({
+    metadata,
+    updated_at: updatedAt || new Date().toISOString(),
+  }).eq('id', assemblyId);
+  if (error) throw new Error(error.message || 'Failed to update packaging');
+}
+
+export function mergeAssemblyMetadataPreservingStoreroomPackaging(existingMeta, nextMeta) {
+  const existing = existingMeta && typeof existingMeta === 'object' ? existingMeta : {};
+  const next = nextMeta && typeof nextMeta === 'object' ? { ...nextMeta } : {};
+  const exStore = existing.storeroom && typeof existing.storeroom === 'object' ? existing.storeroom : {};
+  const nxStore = next.storeroom && typeof next.storeroom === 'object' ? { ...next.storeroom } : {};
+  const incomingPkg = nxStore.packaging && typeof nxStore.packaging === 'object' ? nxStore.packaging : null;
+  const incomingHasV2 = Boolean(
+    incomingPkg
+    && (
+      Number(incomingPkg.version) >= 2
+      || (Array.isArray(incomingPkg.levels) && incomingPkg.levels.length)
+    ),
+  );
+  if (!incomingHasV2 && exStore.packaging) nxStore.packaging = exStore.packaging;
+  if (!Array.isArray(nxStore.packaging_history) && Array.isArray(exStore.packaging_history)) {
+    nxStore.packaging_history = exStore.packaging_history;
+  }
+  if (!Array.isArray(nxStore.packaging_history_ids) && Array.isArray(exStore.packaging_history_ids)) {
+    nxStore.packaging_history_ids = exStore.packaging_history_ids;
+  }
+  if (nxStore.packaging_previous == null && exStore.packaging_previous != null) {
+    nxStore.packaging_previous = exStore.packaging_previous;
+  }
+  if (nxStore.physical_occupancy == null && exStore.physical_occupancy != null) {
+    nxStore.physical_occupancy = exStore.physical_occupancy;
+  }
+  if (existing.storeroom || next.storeroom) next.storeroom = nxStore;
+  return next;
+}
+
+export function normalizeUnitDims(unitDims = null) {
+  if (!unitDims || typeof unitDims !== 'object') return null;
+  const length = unitDims.length ?? unitDims.dim_length ?? null;
+  const width = unitDims.width ?? unitDims.dim_width ?? null;
+  const height = unitDims.height ?? unitDims.dim_height ?? null;
+  if (length === '' && width === '' && height === '') return null;
+  if (length == null && width == null && height == null) return null;
+  return {
+    length: length ?? null,
+    width: width ?? null,
+    height: height ?? null,
+    dim_unit: unitDims.dim_unit || unitDims.unit || 'mm',
+  };
+}
+
+export function packagingFingerprint(pkg, unitDims = null) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const unit = normalizeUnitDims(unitDims);
+  return JSON.stringify({
+    enabled: Boolean(conf.enabled),
+    preset: conf.preset || '',
+    levels: (conf.levels || []).map((lvl) => ({
+      id: lvl.id,
+      type: lvl.type,
+      custom_name: lvl.custom_name || '',
+      child_count: lvl.child_count,
+      length: lvl.length ?? null,
+      width: lvl.width ?? null,
+      height: lvl.height ?? null,
+      dim_unit: lvl.dim_unit || 'cm',
+    })),
+    unit,
+  });
+}
+
+export function occupancyIsValid(occ, {
+  qty,
+  pkg,
+  unitDims,
+  inventoryRevision,
+} = {}) {
+  if (!occ || typeof occ !== 'object') return false;
+  if (!Number.isFinite(Number(occ.base_qty)) || Number(occ.base_qty) !== Number(qty)) return false;
+  if (occ.invalidated === true) return false;
+  if (occ.inventory_revision == null || Number(occ.inventory_revision) !== Number(inventoryRevision)) {
+    return false;
+  }
+  if (occ.packaging_fingerprint !== packagingFingerprint(pkg, unitDims)) return false;
+  return true;
+}
+
+export function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
+  const fp = extras.packaging_fingerprint
+    || (extras.pkg || extras.packaging
+      ? packagingFingerprint(extras.pkg || extras.packaging, extras.unitDims)
+      : '');
+  return {
+    base_qty: Number(baseQty),
+    boxes: entry.boxes ?? null,
+    packets: entry.packets ?? null,
+    loose: entry.loose ?? null,
+    qty_by_level: entry.qty_by_level || null,
+    variable_containers: entry.variable_containers || null,
+    recorded_at: extras.recorded_at || new Date().toISOString(),
+    stock_op_id: extras.stock_op_id || extras.operation_id || '',
+    inventory_revision: extras.inventory_revision ?? null,
+    packaging_fingerprint: fp,
+  };
+}
+
+export function combinePhysicalOccupancy(previous, addition, {
+  pkg,
+  unitDims,
+  nextQty,
+  inventoryRevision,
+} = {}) {
+  const add = addition && typeof addition === 'object' ? addition : {};
+  const hasAdd = Boolean(
+    add.qty_by_level
+    || add.variable_containers?.length
+    || add.boxes != null
+    || add.packets != null
+    || add.loose != null,
+  );
+  if (!hasAdd) return null;
+  const prevValid = occupancyIsValid(previous, {
+    qty: previous?.base_qty,
+    pkg,
+    unitDims,
+    inventoryRevision: previous?.inventory_revision,
+  });
+  if (!prevValid) return null;
+  const qtyByLevel = { ...(previous.qty_by_level || {}) };
+  Object.entries(add.qty_by_level || {}).forEach(([id, raw]) => {
+    qtyByLevel[id] = (Number(qtyByLevel[id]) || 0) + (Number(raw) || 0);
+  });
+  const variables = [
+    ...(Array.isArray(previous.variable_containers) ? previous.variable_containers : []),
+    ...(Array.isArray(add.variable_containers) ? add.variable_containers : []),
+  ];
+  return buildPhysicalOccupancyRecord({
+    boxes: (Number(previous.boxes) || 0) + (Number(add.boxes) || 0),
+    packets: (Number(previous.packets) || 0) + (Number(add.packets) || 0),
+    loose: (Number(previous.loose) || 0) + (Number(add.loose) || 0),
+    qty_by_level: qtyByLevel,
+    variable_containers: variables.length ? variables : null,
+  }, nextQty, {
+    pkg,
+    unitDims,
+    inventory_revision: inventoryRevision,
+    stock_op_id: add.stock_op_id,
+  });
+}
+
+function packPluralLabel(label) {
+  const raw = String(label || '').trim();
+  const lower = raw.toLowerCase();
+  if (lower === 'box') return 'boxes';
+  if (lower === 'packet') return 'packets';
+  if (lower.endsWith('s')) return raw;
+  return `${raw}s`;
+}
+
+export function formatOccupancyBreakdown(pkg, occ, qty, uomLabel = 'units') {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const total = Number(qty);
+  const word = String(uomLabel || 'units');
+  const totalText = `${Number.isFinite(total) ? total.toLocaleString() : '0'} ${word}`;
+  if (!conf.enabled) return totalText;
+  const recorded = occ && typeof occ === 'object' && occ.invalidated !== true;
+  const parts = [];
+  if (recorded && Array.isArray(occ.variable_containers) && occ.variable_containers.length) {
+    occ.variable_containers.forEach((row, i) => {
+      const n = Number(row.base_qty ?? row.qty ?? 0);
+      if (!n) return;
+      parts.push(`${n.toLocaleString()} ${word} in pack ${i + 1}`);
+    });
+  } else {
+    const broken = breakdownFromBaseUnits(Number.isFinite(total) ? total : 0, conf);
+    (conf.levels || []).forEach((lvl) => {
+      const n = recorded && occ.qty_by_level
+        ? Number(occ.qty_by_level[lvl.id] || 0)
+        : Number(broken.counts?.[lvl.id] || 0);
+      if (!n) return;
+      const label = packagingTypeLabel(lvl.type, lvl.custom_name);
+      parts.push(`${n.toLocaleString()} ${n === 1 ? label : packPluralLabel(label)}`);
+    });
+    const loose = recorded ? Number(occ.loose || 0) : Number(broken.loose || 0);
+    if (loose) parts.push(`${loose.toLocaleString()} Loose ${word}`);
+  }
+  if (!parts.length) return totalText;
+  return `${parts.join(' + ')} · ${totalText} total`;
+}
+
+export function baseUomAllowsFraction(uom) {
+  const u = String(uom || '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (!u) return false;
+  if (/(piece|pcs|pc|unit|each|ea)s?$/.test(u)) return false;
+  if (/(metre|meter|kg|kilo|gram|litre|liter|^m$|^l$|^g$|mm|cm|m2)/.test(u)) return true;
+  return false;
+}
+
+export function hasPackagingQuantityFields(body = {}) {
+  const filled = (v) => v != null && String(v).trim() !== '';
+  return filled(body.boxes)
+    || filled(body.packets)
+    || filled(body.loose)
+    || (body.qty_by_level && typeof body.qty_by_level === 'object' && Object.keys(body.qty_by_level).length > 0)
+    || (Array.isArray(body.variable_containers) && body.variable_containers.length > 0);
+}
+
+export function normalizeStoreroomQuantityBody(body = {}, pkg) {
+  const quantity = body.quantity ?? body.delta ?? body.qty;
+  const entry = body.quantity_entry || body.entry_mode;
+  const hasPack = hasPackagingQuantityFields(body);
+  const hasDirect = quantity !== '' && quantity != null && String(quantity).trim() !== '';
+  if (packagingIsEnabled(pkg) && !entry && hasDirect && hasPack) {
+    throw new Error('Quantity is ambiguous. Refresh the app and enter packaging or a single total.');
+  }
+  if (packagingIsEnabled(pkg) && !entry && hasDirect && !hasPack) {
+    return {
+      ...body,
+      quantity_entry: 'direct',
+      quantity,
+    };
+  }
+  return { ...body, quantity };
+}
+
+export function occupancyEntryFromAssembly(row) {
+  const locId = row?.location_id;
+  const byLoc = row?.occupancy_by_location && locId
+    ? row.occupancy_by_location[String(locId)]
+    : null;
+  const occ = row?.physical_occupancy
+    || byLoc
+    || row?.metadata?.storeroom?.physical_occupancy
+    || row?.storeroom?.physical_occupancy;
+  if (!occ || typeof occ !== 'object') return null;
+  return occ;
 }
 
 export function applyPackagingToStoreroomMetadata(meta, packagingInput, context = {}) {
@@ -550,8 +940,8 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
     || (packagingInput.enabled === false && packagingInput.mode === 'unit' && !Array.isArray(packagingInput.levels));
   if (intentionalClear && packagingInput.enabled === false) {
     const cleared = emptyStoreroomPackaging();
-    appendPackagingHistory(store, prev, cleared, context);
-    store.packaging = cleared;
+    const histResult = appendPackagingHistory(store, prev, cleared, context);
+    if (!histResult?.duplicate) store.packaging = cleared;
     next.storeroom = store;
     return next;
   }
@@ -572,8 +962,8 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
     nextPkg.levels = prev.levels;
     nextPkg.preset = prev.preset || nextPkg.preset;
   }
-  appendPackagingHistory(store, prev, nextPkg, context);
-  store.packaging = nextPkg;
+  const histResult = appendPackagingHistory(store, prev, nextPkg, context);
+  if (!histResult?.duplicate) store.packaging = nextPkg;
   next.storeroom = store;
   return next;
 }
@@ -581,6 +971,24 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
 export function hasQtyByLevel(entry) {
   const map = entry?.qty_by_level;
   return Boolean(map && typeof map === 'object' && !Array.isArray(map) && Object.keys(map).length);
+}
+
+export function legacyFieldsFromQtyByLevel(pkg, qtyByLevel = {}, loose) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const levels = conf.levels || [];
+  const outer = levels[0];
+  const inner = levels[1];
+  const outerQty = outer ? (qtyByLevel[outer.id] ?? '') : '';
+  const innerQty = inner ? (qtyByLevel[inner.id] ?? '') : '';
+  const outerIsInnerKind = outer && (
+    outer.type === 'packet' || outer.type === 'bag' || outer.type === 'carrier_bag'
+    || outer.type === 'sack' || outer.type === 'bundle'
+  );
+  return {
+    boxes: outer && !outerIsInnerKind ? outerQty : (inner ? outerQty : '0'),
+    packets: inner ? innerQty : (outerIsInnerKind ? outerQty : '0'),
+    loose: loose ?? '',
+  };
 }
 
 function countForLegacyLevel(conf, entry, lvl, index) {
@@ -601,6 +1009,18 @@ function countForLegacyLevel(conf, entry, lvl, index) {
   return 0;
 }
 
+export function packagingQuantityFieldsFromBody(body = {}) {
+  return {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers,
+    quantity_entry: body.quantity_entry || body.entry_mode,
+    quantity: body.quantity,
+  };
+}
+
 export function unitsFromPackagingEntry(pkg, entry = {}) {
   const conf = assertStoreroomPackaging(pkg);
   const loose = parseNonNegNumber(entry.loose ?? 0, 'Loose units', { allowZero: true, allowFraction: true });
@@ -618,9 +1038,11 @@ export function unitsFromPackagingEntry(pkg, entry = {}) {
       allowFraction: true,
     });
   });
+  const useVariableOnly = fromVariable > 0 || variable.some((row) => String(row?.base_qty ?? '').trim() !== '');
 
   if (conf.levels.length) {
     let total = loose + fromVariable;
+    if (useVariableOnly) return total;
     conf.levels.forEach((lvl, index) => {
       const raw = countForLegacyLevel(conf, entry, lvl, index);
       const allowFraction = lvl.type === PACKAGING_CONTAINER_TYPES.ROLL;
@@ -703,24 +1125,25 @@ export function stockEntryHasExplicitQuantity({
 
 export function openingBaseQuantityFromBody(body = {}) {
   const pkg = body.packaging;
+  const normalized = normalizeStoreroomQuantityBody(body, pkg);
   if (!packagingIsEnabled(pkg)) {
-    const raw = body.quantity ?? body.qty ?? 0;
+    const raw = normalized.quantity ?? 0;
     if (raw === '' || raw == null) return 0;
     const n = Number(raw);
     if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
     return n;
   }
-  if (String(body.quantity_entry || body.entry_mode || '') === 'direct') {
-    const n = Number(body.quantity);
+  if (String(normalized.quantity_entry || '') === 'direct') {
+    const n = Number(normalized.quantity);
     if (!Number.isFinite(n) || n < 0) throw new Error('Opening quantity is invalid.');
     return n;
   }
   return unitsFromPackagingEntry(pkg, {
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose,
-    qty_by_level: body.qty_by_level,
-    variable_containers: body.variable_containers,
+    boxes: normalized.boxes,
+    packets: normalized.packets,
+    loose: normalized.loose,
+    qty_by_level: normalized.qty_by_level,
+    variable_containers: normalized.variable_containers,
   });
 }
 

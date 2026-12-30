@@ -849,7 +849,16 @@ export function createFirestoreClient(getAuthApi) {
         const snapMeta = existingAsm?.metadata && typeof existingAsm.metadata === 'object'
           ? existingAsm.metadata
           : (createRow?.metadata || metadata || {});
-        const mergedRaw = applyPackagingToStoreroomMetadata(snapMeta, historyRecord.next, {
+        const submitted = metadata && typeof metadata === 'object' ? metadata : {};
+        const mergedIntent = {
+          ...snapMeta,
+          ...submitted,
+          storeroom: {
+            ...(snapMeta.storeroom && typeof snapMeta.storeroom === 'object' ? snapMeta.storeroom : {}),
+            ...(submitted.storeroom && typeof submitted.storeroom === 'object' ? submitted.storeroom : {}),
+          },
+        };
+        const mergedRaw = applyPackagingToStoreroomMetadata(mergedIntent, historyRecord.next, {
           assembly_id: aid,
           sku: historyRecord.sku,
           actor: historyRecord.actor,

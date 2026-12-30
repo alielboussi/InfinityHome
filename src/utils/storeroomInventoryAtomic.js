@@ -75,7 +75,9 @@ export async function executeStockOpTransaction(io, args = {}) {
   }
   const qtyMap = await io.getQtyMap(args.keys || []);
   const related = args.relatedGets?.length ? await io.getRelated(args.relatedGets) : {};
-  const planned = (typeof args.compute === 'function' ? args.compute(qtyMap, related) : null) || {};
+  const planned = (typeof args.compute === 'function'
+    ? args.compute(qtyMap, { ...related, inventoryMeta: io.inventoryMeta || new Map() })
+    : null) || {};
   const moves = Array.isArray(planned.moves) ? planned.moves : [];
   const fp = requestFp || stockOpFingerprint(action, moves);
   const working = new Map(qtyMap);

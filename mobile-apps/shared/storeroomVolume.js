@@ -3,6 +3,7 @@
 import {
   breakdownFromBaseUnits,
   normalizeStoreroomPackaging,
+  occupancyIsValid,
   packagingFromAssembly,
   packagingIsEnabled,
   unitsPerContainer,
@@ -244,30 +245,15 @@ export function occupiedVolumeForAssembly(row, qty) {
   const occ = row?.physical_occupancy
     || (locId && row?.occupancy_by_location ? row.occupancy_by_location[String(locId)] : null)
     || row?.metadata?.storeroom?.physical_occupancy;
-  const q = Number(qty);
-  const revOk = occ
-    && Number(occ.inventory_revision) === Number(row?.metadata?.storeroom?.inventory_revision);
-  const fpOk = !occ?.packaging_fingerprint
-    || occ.packaging_fingerprint === JSON.stringify({
-      levels: (pkg.levels || []).map((lvl) => ({
-        id: lvl.id,
-        type: lvl.type,
-        child_count: lvl.child_count,
-        length: lvl.length ?? null,
-        width: lvl.width ?? null,
-        height: lvl.height ?? null,
-        dim_unit: lvl.dim_unit || 'cm',
-      })),
-      unit: unitDims,
-    });
-  if (
-    occ
-    && typeof occ === 'object'
-    && Number.isFinite(Number(occ.base_qty))
-    && Number(occ.base_qty) === q
-    && revOk
-    && fpOk
-  ) {
+  const inventoryRevision = row?.inventory_revision
+    ?? (locId && row?.revision_by_location ? row.revision_by_location[String(locId)] : null)
+    ?? row?.metadata?.storeroom?.inventory_revision;
+  if (occupancyIsValid(occ, {
+    qty,
+    pkg,
+    unitDims,
+    inventoryRevision,
+  })) {
     const measured = occupiedVolumeFromEntry(pkg, occ, unitDims);
     return {
       ...measured,

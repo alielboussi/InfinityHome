@@ -1142,7 +1142,7 @@ export default function CarpentryWarehouseStockPage({
           <div className="storeroom-segment" role="group" aria-label="Product type">
             <button
               type="button"
-              className={!createWithVariants ? 'is-on' : ''}
+              className={`storeroom-segment-btn${!createWithVariants ? ' is-on' : ''}`}
               aria-pressed={!createWithVariants}
               onClick={() => setCreateWithVariants(false)}
             >
@@ -1151,7 +1151,7 @@ export default function CarpentryWarehouseStockPage({
             </button>
             <button
               type="button"
-              className={createWithVariants ? 'is-on' : ''}
+              className={`storeroom-segment-btn${createWithVariants ? ' is-on' : ''}`}
               aria-pressed={createWithVariants}
               onClick={() => setCreateWithVariants(true)}
             >

@@ -66,7 +66,7 @@ function PackagingSupplyDropdown({ value, onSelect, disabled }) {
                   type="button"
                   role="option"
                   aria-selected={opt.id === selected.id}
-                  className={opt.id === selected.id ? 'is-on' : ''}
+                  className={`storeroom-supply-dropdown__option${opt.id === selected.id ? ' is-on' : ''}`}
                   onClick={() => {
                     onSelect(opt.id);
                     setOpen(false);

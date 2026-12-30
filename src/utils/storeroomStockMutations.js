@@ -43,7 +43,9 @@ import {
 import { CARPENTRY_WAREHOUSE_NAMES } from '../constants/carpentryWarehouses.js';
 import {
   applyPackagingToStoreroomMetadata,
+  baseUomAllowsFraction,
   buildPhysicalOccupancyRecord,
+  combinePhysicalOccupancy,
   openingBaseQuantityFromBody,
   packagingFromAssembly,
   packagingIsEnabled,
@@ -410,13 +412,23 @@ function occupancyFromOpeningBody(body, qty) {
     && !body.qty_by_level && !body.variable_containers) {
     return null;
   }
+  const unitDims = {
+    length: body.dim_length,
+    width: body.dim_width,
+    height: body.dim_height,
+    dim_unit: body.dim_unit || 'mm',
+  };
   return buildPhysicalOccupancyRecord({
     boxes: body.boxes,
     packets: body.packets,
     loose: body.loose,
     qty_by_level: body.qty_by_level,
     variable_containers: body.variable_containers,
-  }, qty);
+  }, qty, {
+    pkg: body.packaging,
+    unitDims,
+    stock_op_id: body.stock_op_id || body.create_operation_id,
+  });
 }
 
 async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now, operationId = '', occupancy = null) {
@@ -1334,7 +1346,7 @@ export async function setStoreroomMaterialStockQty(sb, {
 
   const { data: row, error: readErr } = await sb
     .from(ASSEMBLIES)
-    .select('id, metadata')
+    .select('id, metadata, dim_length, dim_width, dim_height, dim_unit')
     .eq('id', aid)
     .maybeSingle();
   if (readErr) throw new Error(readErr.message || 'Failed to read assembly');
@@ -1343,8 +1355,9 @@ export async function setStoreroomMaterialStockQty(sb, {
     throw new Error('expected_quantity is required for stock corrections.');
   }
   const pkg = packagingFromAssembly(row);
-  if (packagingIsEnabled(pkg) && pkg.mode !== 'unit' && qty !== Math.trunc(qty)) {
-    throw new Error('Packaged materials require a whole-number quantity.');
+  const uom = parseStoreroomMaterialMeta(row).default_uom;
+  if (!baseUomAllowsFraction(uom) && qty !== Math.trunc(qty)) {
+    throw new Error('This unit of measure requires a whole-number quantity.');
   }
 
   const op = String(stockOpId || '').trim();
@@ -1358,21 +1371,27 @@ export async function setStoreroomMaterialStockQty(sb, {
       const current = Number(qtyMap.get(stockKey(aid, locId)) || 0);
       const delta = qty - current;
       if (!delta) return { moves: [] };
+      const unitDims = {
+        length: row.dim_length,
+        width: row.dim_width,
+        height: row.dim_height,
+        dim_unit: row.dim_unit || 'mm',
+      };
+      const hasPack = qty_by_level || variable_containers || boxes != null;
       return {
         moves: [{
           assemblyId: aid,
           locationId: locId,
           delta,
           expected: expectedQuantity,
-          occupancy: packagingIsEnabled(pkg)
-            && (qty_by_level || variable_containers || boxes != null)
+          occupancy: packagingIsEnabled(pkg) && hasPack
             ? buildPhysicalOccupancyRecord({
               boxes,
               packets,
               loose,
               qty_by_level,
               variable_containers,
-            }, qty, { stock_op_id: op })
+            }, qty, { pkg, unitDims, stock_op_id: op })
             : undefined,
         }],
       };
@@ -1433,7 +1452,7 @@ export async function removeStoreroomMaterialStockAtLocation(sb, {
 export async function receiveStoreroomMaterial(sb, body) {
   const aid = String(body.assembly_id || '').trim();
   const locId = String(body.location_id || '').trim();
-  const { data: asm } = await sb.from(ASSEMBLIES).select('id, metadata').eq('id', aid).maybeSingle();
+  const { data: asm } = await sb.from(ASSEMBLIES).select('id, metadata, dim_length, dim_width, dim_height, dim_unit').eq('id', aid).maybeSingle();
   const pkg = body.packaging != null ? body.packaging : asm?.metadata?.storeroom?.packaging;
   const delta = packagingIsEnabled(pkg)
     && String(body.quantity_entry || body.entry_mode || '') !== 'direct'
@@ -1469,8 +1488,42 @@ export async function receiveStoreroomMaterial(sb, body) {
     action: 'receive',
     fingerprint: op ? `receive:${aid}:${locId}:${delta}` : '',
     keys: [{ assemblyId: aid, locationId: locId }],
-    compute: (qtyMap) => {
+    compute: (qtyMap, related) => {
       const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
+      const unitDims = {
+        length: asm?.dim_length,
+        width: asm?.dim_width,
+        height: asm?.dim_height,
+        dim_unit: asm?.dim_unit || 'mm',
+      };
+      const addEntry = {
+        boxes: body.boxes,
+        packets: body.packets,
+        loose: body.loose,
+        qty_by_level: body.qty_by_level,
+        variable_containers: body.variable_containers,
+        stock_op_id: op,
+      };
+      const hasPack = body.boxes != null || body.packets != null || body.loose != null
+        || body.qty_by_level || body.variable_containers;
+      const prevMeta = related?.inventoryMeta?.get(stockKey(aid, locId)) || {};
+      let occupancy;
+      if (hasPack) {
+        const combined = combinePhysicalOccupancy(prevMeta.physical_occupancy, addEntry, {
+          pkg,
+          unitDims,
+          nextQty: prev + delta,
+          inventoryRevision: prevMeta.inventory_revision,
+        });
+        if (combined) occupancy = combined;
+        else if (prev <= 0) {
+          occupancy = buildPhysicalOccupancyRecord(addEntry, prev + delta, {
+            pkg,
+            unitDims,
+            stock_op_id: op,
+          });
+        } else occupancy = undefined;
+      }
       return {
         extra: {
           received: delta,
@@ -1489,16 +1542,7 @@ export async function receiveStoreroomMaterial(sb, body) {
           locationId: locId,
           delta,
           expected: body.expected_quantity,
-          occupancy: (body.boxes != null || body.packets != null || body.loose != null
-            || body.qty_by_level || body.variable_containers)
-            ? buildPhysicalOccupancyRecord({
-              boxes: body.boxes,
-              packets: body.packets,
-              loose: body.loose,
-              qty_by_level: body.qty_by_level,
-              variable_containers: body.variable_containers,
-            }, prev + delta, { stock_op_id: op })
-            : undefined,
+          occupancy,
         }],
       };
     },

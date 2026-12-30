@@ -23,7 +23,7 @@ import {
   isCatalogPageLabelPrintAllowed,
 } from '../shared/mobileAccessManifest';
 import {
-  breakdownFromBaseUnits,
+  formatOccupancyBreakdown,
   formatStoreroomPackagingSummary,
   packagingFromAssembly,
   packagingHierarchyLines,
@@ -31,7 +31,7 @@ import {
   packagingTypeLabel,
   unitsFromPackagingEntry,
 } from '../shared/storeroomPackaging';
-import { estimatedOccupiedVolumeFromBaseQty, formatVolumeM3 } from '../shared/storeroomVolume';
+import { formatVolumeM3, occupiedVolumeForAssembly } from '../shared/storeroomVolume';
 import {
   clearPendingStockOp,
   fingerprintStockOpPayload,
@@ -121,6 +121,8 @@ const STOCK_I18N = {
     occupied: 'Occupied space',
     enterTotal: 'Enter total units instead',
     enterPacks: 'Enter packaging instead',
+    unequal: 'Each pack contains a different quantity',
+    addPack: 'Add pack',
   },
   ar: {
     boxes: 'كراتين كاملة',
@@ -138,6 +140,8 @@ const STOCK_I18N = {
     occupied: 'المساحة المشغولة',
     enterTotal: 'أدخل الإجمالي مباشرة',
     enterPacks: 'أدخل العبوات',
+    unequal: 'كل عبوة تحتوي كمية مختلفة',
+    addPack: 'إضافة عبوة',
   },
 };
 
@@ -559,17 +563,21 @@ export default function WarehouseStoreroomScreen() {
       const packets = receivePacketsById[locKey];
       const loose = receiveLooseById[locKey];
       const direct = addUnitsById[locKey];
-      if (receiveDirectModeById[locKey] || String(direct || '').trim()) {
+      if (receiveDirectModeById[locKey] === true) {
         units = Number(direct);
         payload.quantity = units;
         payload.quantity_entry = 'direct';
       } else {
+        payload.quantity_entry = 'packaging';
         payload.boxes = boxes;
         payload.packets = packets;
         payload.loose = loose;
-        payload.qty_by_level = receiveLevelQtyById[locKey] || undefined;
-        const variable = (receiveVariableById[locKey] || []).filter((row) => Number(row.base_qty) > 0);
-        if (variable.length) payload.variable_containers = variable;
+        const variable = (receiveVariableById[locKey] || []).filter((row) => String(row.base_qty || '').trim() !== '');
+        if (variable.length) {
+          payload.variable_containers = variable;
+        } else {
+          payload.qty_by_level = receiveLevelQtyById[locKey] || undefined;
+        }
         try {
           units = unitsFromPackagingEntry(pkg, payload);
         } catch (err) {
@@ -604,6 +612,9 @@ export default function WarehouseStoreroomScreen() {
               setReceiveBoxesById((prev) => ({ ...prev, [locKey]: '' }));
               setReceivePacketsById((prev) => ({ ...prev, [locKey]: '' }));
               setReceiveLooseById((prev) => ({ ...prev, [locKey]: '' }));
+              setReceiveLevelQtyById((prev) => ({ ...prev, [locKey]: {} }));
+              setReceiveVariableById((prev) => ({ ...prev, [locKey]: [] }));
+              setReceiveDirectModeById((prev) => ({ ...prev, [locKey]: false }));
               await loadMaterials();
             } catch (e) {
               Alert.alert('Stock receive failed', e?.message || 'Could not add stock.');
@@ -994,27 +1005,29 @@ export default function WarehouseStoreroomScreen() {
                       {(() => {
                         const pkg = packagingFromAssembly(row);
                         if (!pkg.enabled) return null;
-                        const br = breakdownFromBaseUnits(itemScopeQty(row, locationFilterId || ''), pkg);
+                        const locId = locationFilterId || '';
+                        const qty = itemScopeQty(row, locId);
+                        const occ = locId
+                          ? row.occupancy_by_location?.[locId]
+                          : null;
+                        const vol = occupiedVolumeForAssembly({
+                          ...row,
+                          quantity: qty,
+                          location_id: locId,
+                          physical_occupancy: occ,
+                          inventory_revision: locId ? row.revision_by_location?.[locId] : null,
+                        }, qty);
+                        const uom = storeroomUomLabel(row, uomByCode) || 'units';
                         return (
                           <>
-                            <Text style={styles.routeHint}>{formatStoreroomPackagingSummary(pkg)}</Text>
+                            <Text style={styles.routeHint}>{formatStoreroomPackagingSummary(pkg, uom)}</Text>
                             <Text style={styles.routeHint}>
-                              {`${br.boxes} boxes · ${br.packets} packets · ${br.loose} loose · ${br.total} units`}
+                              {formatOccupancyBreakdown(pkg, occ, qty, uom)}
                             </Text>
-                            {(() => {
-                              const vol = estimatedOccupiedVolumeFromBaseQty(pkg, br.total, {
-                                length: row.dim_length,
-                                width: row.dim_width,
-                                height: row.dim_height,
-                                dim_unit: row.dim_unit || 'cm',
-                              });
-                              return (
-                                <Text style={styles.routeHint}>
-                                  Occupied space: {vol.complete ? `${formatVolumeM3(vol.occupiedM3)} m³` : 'estimate incomplete'}
-                                  {vol.estimated ? ' (estimate)' : ''}
-                                </Text>
-                              );
-                            })()}
+                            <Text style={styles.routeHint}>
+                              Occupied space: {vol.complete ? `${formatVolumeM3(vol.occupiedM3)} m³` : 'estimate incomplete'}
+                              {vol.estimated ? ' (estimate)' : ''}
+                            </Text>
                           </>
                         );
                       })()}
@@ -1044,11 +1057,57 @@ export default function WarehouseStoreroomScreen() {
                               const directMode = Boolean(receiveDirectModeById[locKey]) || !packaged;
                               const levels = pkg.levels || [];
                               if (packaged && !directMode) {
+                                const outer = levels[0];
+                                const flexible = outer && ['packet', 'bag', 'carrier_bag', 'sack', 'bundle'].includes(outer.type);
+                                const variableRows = receiveVariableById[locKey] || [];
+                                const variableOn = variableRows.length > 0;
+                                const outerName = packagingTypeLabel(outer?.type, outer?.custom_name).toLowerCase() || 'pack';
                                 return (
                               <>
                                 {packagingHierarchyLines(pkg).map((line) => (
                                   <Text key={line} style={styles.routeHint}>{line}</Text>
                                 ))}
+                                {flexible ? (
+                                  <Pressable
+                                    onPress={() => setReceiveVariableById((p) => ({
+                                      ...p,
+                                      [locKey]: variableOn ? [] : [{ base_qty: '' }],
+                                    }))}
+                                  >
+                                    <Text style={styles.routeHint}>
+                                      {I18nManager.isRTL
+                                        ? `${stockLabel('unequal').split(' / ')[0]} / Each ${outerName} contains a different quantity`
+                                        : `Each ${outerName} contains a different quantity / ${STOCK_I18N.ar.unequal}`}
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                                {variableOn ? (
+                                  <>
+                                    {variableRows.map((rowVar, i) => (
+                                      <TextInput
+                                        key={`var-${i}`}
+                                        style={[styles.searchInput, { minHeight: 40 }]}
+                                        keyboardType="decimal-pad"
+                                        placeholder={`${packagingTypeLabel(outer?.type, outer?.custom_name)} ${i + 1}`}
+                                        placeholderTextColor={theme.textMuted}
+                                        value={rowVar.base_qty || ''}
+                                        onChangeText={(v) => setReceiveVariableById((prev) => {
+                                          const next = [...(prev[locKey] || [])];
+                                          next[i] = { ...next[i], base_qty: v };
+                                          return { ...prev, [locKey]: next };
+                                        })}
+                                      />
+                                    ))}
+                                    <Pressable onPress={() => setReceiveVariableById((p) => ({
+                                      ...p,
+                                      [locKey]: [...(p[locKey] || []), { base_qty: '' }],
+                                    }))}
+                                    >
+                                      <Text style={styles.routeHint}>{stockLabel('addPack')}</Text>
+                                    </Pressable>
+                                  </>
+                                ) : (
+                                  <>
                                 {levels.length ? levels.map((lvl, index) => (
                                   <TextInput
                                     key={lvl.id}
@@ -1090,6 +1149,8 @@ export default function WarehouseStoreroomScreen() {
                                   value={receiveLooseById[locKey] || ''}
                                   onChangeText={(v) => setReceiveLooseById((prev) => ({ ...prev, [locKey]: v }))}
                                 />
+                                  </>
+                                )}
                                 <Pressable onPress={() => setReceiveDirectModeById((p) => ({ ...p, [locKey]: true }))}>
                                   <Text style={styles.routeHint}>{stockLabel('enterTotal')}</Text>
                                 </Pressable>

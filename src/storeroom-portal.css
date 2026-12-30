@@ -1,19 +1,28 @@
 /* Storeroom web portal — Phase 2.7.2 UI. Scoped to .storeroom-portal */
 
 .storeroom-portal {
+  --sr-page: #F4F6F9;
+  --sr-card: #FFFFFF;
   --sr-navy: #17365D;
   --sr-navy-deep: #0f2744;
-  --sr-border: #DCE3EB;
+  --sr-heading: #102A43;
+  --sr-text: #1E293B;
+  --sr-secondary: #475569;
   --sr-muted: #64748B;
-  --sr-text: #172B4D;
-  --sr-bg: #F5F7FA;
-  --sr-ok: #15803d;
-  --sr-low: #c2410c;
-  --sr-out: #b91c1c;
+  --sr-border: #8495AA;
+  --sr-border-soft: #DCE3EB;
+  --sr-hover: #E8F1FC;
+  --sr-selected: #17365D;
+  --sr-on-selected: #FFFFFF;
+  --sr-ok: #166534;
+  --sr-low: #92400E;
+  --sr-out: #B91C1C;
+  --sr-summary-muted: #E2E8F0;
+  --sr-bg: var(--sr-page);
   max-width: 1400px;
   margin: 0 auto;
   padding: 20px 20px 48px;
-  background: var(--sr-bg);
+  background: var(--sr-page);
   color: var(--sr-text);
   box-sizing: border-box;
 }
@@ -26,10 +35,11 @@
 
 .storeroom-portal__title {
   margin: 0 0 6px;
-  font-size: 1.65rem;
+  font-size: 24px;
   font-weight: 800;
-  color: var(--sr-navy);
+  color: var(--sr-heading);
   letter-spacing: -0.02em;
+  line-height: 1.3;
 }
 
 .storeroom-portal__lede {
@@ -147,8 +157,8 @@
 }
 
 .storeroom-card {
-  background: #fff;
-  border: 1px solid var(--sr-border);
+  background: var(--sr-card);
+  border: 1px solid var(--sr-border-soft);
   border-radius: 14px;
   padding: 20px;
   margin-bottom: 16px;
@@ -156,9 +166,9 @@
 
 .storeroom-card__title {
   margin: 0 0 14px;
-  font-size: 1.15rem;
+  font-size: 18px;
   font-weight: 800;
-  color: var(--sr-navy);
+  color: var(--sr-heading);
 }
 
 .storeroom-card__hint {
@@ -176,9 +186,10 @@
 
 .storeroom-field > span,
 .storeroom-field > label {
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: #334155;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--sr-heading);
+  line-height: 1.4;
 }
 
 .storeroom-field .req {
@@ -195,9 +206,11 @@
 .storeroom-portal .kitwe-search-input,
 .storeroom-portal input[type="text"],
 .storeroom-portal input[type="number"],
+.storeroom-portal input[type="search"],
 .storeroom-portal select {
   min-height: 42px;
-  font-size: 14px;
+  font-size: 16px;
+  color: var(--sr-text);
 }
 
 .storeroom-create-grid {
@@ -821,61 +834,70 @@
   background: #FFFFFF !important;
 }
 
-.storeroom-supply-dropdown {
+.storeroom-portal .storeroom-supply-dropdown {
   position: relative;
   width: 100%;
   min-width: 0;
 }
 
-.storeroom-supply-dropdown__toggle {
+.storeroom-portal .storeroom-supply-dropdown__toggle {
   display: flex !important;
   align-items: center;
-  justify-content: space-between;
+  justify-content: space-between !important;
   gap: 12px;
   width: 100% !important;
-  min-height: 44px !important;
+  min-height: 48px !important;
+  padding: 10px 14px !important;
   text-align: left;
-  background: #FFFFFF !important;
-  color: #172B4D !important;
-  border: 1px solid #DCE3EB !important;
+  background: var(--sr-card) !important;
+  color: var(--sr-text) !important;
+  border: 1px solid var(--sr-border) !important;
   border-radius: 8px !important;
   box-shadow: none !important;
 }
 
-.storeroom-supply-dropdown__chevron {
+.storeroom-portal .storeroom-supply-dropdown__chevron,
+.storeroom-portal .storeroom-supply-dropdown__toggle svg {
   flex-shrink: 0;
-  color: #17365D;
+  color: var(--sr-navy) !important;
+  fill: var(--sr-navy) !important;
+  width: 14px !important;
+  height: 14px !important;
 }
 
-.storeroom-supply-dropdown__toggle strong,
-.storeroom-supply-dropdown__panel strong {
+.storeroom-portal .storeroom-supply-dropdown__toggle strong,
+.storeroom-portal .storeroom-supply-dropdown__panel strong {
   display: block;
-  color: #17365D;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--sr-navy) !important;
 }
 
-.storeroom-supply-dropdown__toggle em,
-.storeroom-supply-dropdown__panel em {
+.storeroom-portal .storeroom-supply-dropdown__toggle em,
+.storeroom-portal .storeroom-supply-dropdown__panel em {
   display: block;
   font-style: normal;
-  color: #64748B;
+  color: var(--sr-secondary) !important;
   font-weight: 500;
-  font-size: 0.85rem;
+  font-size: 14px;
+  line-height: 1.4;
 }
 
-.storeroom-supply-dropdown__panel {
+.storeroom-portal .storeroom-supply-dropdown__panel {
   position: absolute;
   z-index: 30;
   left: 0;
   right: 0;
   margin-top: 4px;
-  background: #FFFFFF;
-  border: 1px solid #DCE3EB;
+  background: var(--sr-card) !important;
+  border: 1px solid var(--sr-border) !important;
   border-radius: 8px;
   padding: 8px;
   box-shadow: 0 8px 24px rgba(23, 54, 93, 0.12);
 }
 
-.storeroom-supply-dropdown__panel ul {
+.storeroom-portal .storeroom-supply-dropdown__panel ul {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
@@ -883,26 +905,54 @@
   overflow-y: auto;
 }
 
-.storeroom-supply-dropdown__panel li button {
+.storeroom-portal .storeroom-supply-dropdown__panel li {
+  border-bottom: 1px solid #E2E8F0;
+}
+
+.storeroom-portal .storeroom-supply-dropdown__panel li:last-child {
+  border-bottom: 0;
+}
+
+.storeroom-portal .storeroom-supply-dropdown__panel li button {
   display: flex !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
   gap: 8px;
   width: 100% !important;
   text-align: left;
-  min-height: 44px !important;
-  background: #FFFFFF !important;
-  color: #172B4D !important;
-  border: 1px solid transparent !important;
+  min-height: 48px !important;
+  padding: 10px 12px !important;
+  background: var(--sr-card) !important;
+  color: var(--sr-text) !important;
+  border: 0 !important;
+  outline: none !important;
   box-shadow: none !important;
+  border-radius: 6px !important;
 }
 
-.storeroom-supply-dropdown__panel li button.is-on {
-  background: #17365D !important;
-  color: #FFFFFF !important;
+.storeroom-portal .storeroom-supply-dropdown__panel li button:hover:not(.is-on) {
+  background: var(--sr-hover) !important;
 }
 
-.storeroom-supply-dropdown__panel li button.is-on strong,
-.storeroom-supply-dropdown__panel li button.is-on em {
-  color: #FFFFFF;
+.storeroom-portal .storeroom-supply-dropdown__panel li button:hover:not(.is-on) strong {
+  color: var(--sr-navy) !important;
+}
+
+.storeroom-portal .storeroom-supply-dropdown__panel li button:hover:not(.is-on) em {
+  color: var(--sr-secondary) !important;
+}
+
+.storeroom-portal .storeroom-supply-dropdown__panel li button.is-on {
+  background: var(--sr-selected) !important;
+  color: var(--sr-on-selected) !important;
+}
+
+.storeroom-portal .storeroom-supply-dropdown__panel li button.is-on strong,
+.storeroom-portal .storeroom-supply-dropdown__panel li button.is-on em,
+.storeroom-portal .storeroom-supply-dropdown__panel li button.is-on span,
+.storeroom-portal .storeroom-supply-dropdown__panel li button.is-on svg {
+  color: var(--sr-on-selected) !important;
+  fill: var(--sr-on-selected) !important;
 }
 
 .storeroom-create-grid,
@@ -927,8 +977,10 @@
   align-items: center;
   gap: 10px;
   margin: 0 0 10px;
-  font-size: 1rem;
-  color: #17365D;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--sr-heading);
+  line-height: 1.35;
 }
 
 .storeroom-step__title span {
@@ -960,35 +1012,45 @@
 }
 
 .storeroom-live-total {
-  background: #17365D !important;
+  background: var(--sr-navy) !important;
   color: #FFFFFF !important;
   border: 0 !important;
   border-radius: 8px;
   padding: 12px 14px;
 }
 
+.storeroom-live-total,
+.storeroom-live-total * {
+  opacity: 1 !important;
+}
+
 .storeroom-live-total em {
   display: block;
   font-style: normal;
-  color: #E8EEF5 !important;
-  opacity: 0.9;
-  font-size: 0.8rem;
+  color: #FFFFFF !important;
+  font-weight: 500;
+  font-size: 0.85rem;
 }
 
 .storeroom-live-total strong {
-  font-size: 1.35rem;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.2;
   color: #FFFFFF !important;
 }
 
-.storeroom-live-total .storeroom-help {
-  color: #E8EEF5 !important;
+.storeroom-live-total .storeroom-help,
+.storeroom-live-total p,
+.storeroom-live-total span {
+  color: #FFFFFF !important;
 }
 
-.storeroom-live-total__math {
+.storeroom-live-total__math,
+.storeroom-live-total__math li {
   list-style: none;
   margin: 8px 0 10px;
   padding: 0;
-  color: #FFFFFF;
+  color: var(--sr-summary-muted) !important;
   font-size: 0.92rem;
   line-height: 1.45;
 }
@@ -1043,4 +1105,128 @@
   .storeroom-dim-row {
     grid-template-columns: 1fr;
   }
+}
+
+/*
+  Conflict: portal-global-theme.css
+  body.enterprise-theme button:not(…16 classes) { background: var(--brand-primary) !important; color: var(--brand-on-primary) !important; }
+  Specificity ~0,17,2 beats .storeroom-supply-dropdown__toggle (0,1,0) even with !important.
+  Also: global-theme.css `button { background/color !important }` and 12px kitwe-catalog-page button typography.
+  This selector copies the same :not() list plus .storeroom-portal so it wins (~0,18,3) without restyling other ERP pages.
+*/
+html body.enterprise-theme .storeroom-portal button:not(.is-on):not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+  background: var(--sr-card, #FFFFFF) !important;
+  background-image: none !important;
+  color: var(--sr-navy, #17365D) !important;
+  border: 1px solid var(--sr-border, #8495AA) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__toggle:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit),
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option:not(.is-on):not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+  background: #FFFFFF !important;
+  color: #1E293B !important;
+  border: 0 !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__toggle:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+  justify-content: space-between !important;
+  border: 1px solid #8495AA !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__toggle strong,
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option:not(.is-on) strong {
+  color: #17365D !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__toggle em,
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option:not(.is-on) em {
+  color: #475569 !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option:hover:not(.is-on):not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+  background: #E8F1FC !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option.is-on:not(.pos-product-btn):not(.pos-cart-action-btn):not(.farm-delivery-route-chip):not(.kitwe-catalog-header-filter):not(.warehouse-assembly-thumb):not(.warehouse-assembly-thumb__remove):not(.warehouse-assembly-card__expand):not(.warehouse-assembly-card__title-link):not(.warehouse-assembly-card__category-link):not(.warehouse-inline-spec__sku-link):not(.kitwe-catalog-product-row__thumb):not(.kitwe-catalog-product-row__category-link):not(.kitwe-expand-btn):not(.kitwe-set-edit-btn):not(.kitwe-set-component-link):not(.floor2-manufacture-tile__photo-hit) {
+  background: #17365D !important;
+  color: #FFFFFF !important;
+  border-color: #17365D !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option.is-on strong,
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option.is-on em,
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option.is-on span,
+html body.enterprise-theme .storeroom-portal button.storeroom-supply-dropdown__option.is-on svg {
+  color: #FFFFFF !important;
+  fill: #FFFFFF !important;
+}
+
+html body.enterprise-theme .storeroom-portal .storeroom-supply-dropdown__toggle svg,
+html body.enterprise-theme .storeroom-portal .storeroom-supply-dropdown__chevron {
+  color: #17365D !important;
+  fill: #17365D !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-btn-primary,
+html body.enterprise-theme .storeroom-portal button.storeroom-portal-tabs__btn.is-on,
+html body.enterprise-theme .storeroom-portal button.storeroom-segment-btn.is-on,
+html body.enterprise-theme .storeroom-portal .storeroom-segment button.is-on {
+  background: #17365D !important;
+  color: #FFFFFF !important;
+  border-color: #17365D !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-btn-correct {
+  background: #FFFFFF !important;
+  color: #B91C1C !important;
+  border: 1px solid #fecaca !important;
+}
+
+html body.enterprise-theme .storeroom-portal button.storeroom-link-btn {
+  background: transparent !important;
+  border: 0 !important;
+  color: #17365D !important;
+  box-shadow: none !important;
+}
+
+html body.enterprise-theme .storeroom-portal input,
+html body.enterprise-theme .storeroom-portal select,
+html body.enterprise-theme .storeroom-portal textarea {
+  background: #FFFFFF !important;
+  color: #1E293B !important;
+  border: 1px solid #8495AA !important;
+  font-size: 16px !important;
+}
+
+html body.enterprise-theme .storeroom-portal input::placeholder,
+html body.enterprise-theme .storeroom-portal textarea::placeholder {
+  color: #64748B !important;
+  opacity: 1 !important;
+}
+
+html body.enterprise-theme .storeroom-portal .storeroom-live-total,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total *,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total strong,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total em,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total span,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total p,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total li {
+  color: #FFFFFF !important;
+}
+
+html body.enterprise-theme .storeroom-portal .storeroom-live-total__math,
+html body.enterprise-theme .storeroom-portal .storeroom-live-total__math li {
+  color: #E2E8F0 !important;
+}
+
+[dir="rtl"] .storeroom-portal .storeroom-supply-dropdown__toggle,
+[dir="rtl"] .storeroom-portal .storeroom-supply-dropdown__panel li button {
+  text-align: right;
+  flex-direction: row-reverse;
 }
