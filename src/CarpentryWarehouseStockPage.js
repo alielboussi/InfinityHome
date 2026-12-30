@@ -22,6 +22,7 @@ import { generateRandomWarehouseSku16 } from './utils/warehouseRandomSku';
 import { useMaterialUomOptions } from './hooks/useMaterialUomOptions';
 import { labelFromMaterialUomCode } from './constants/carpentryUom';
 import {
+  postCarpentryCatalog,
   postStoreroomCreate,
   postStoreroomDeleteStock,
   postStoreroomLookupSku,
@@ -220,6 +221,12 @@ export default function CarpentryWarehouseStockPage({
   const [receivePickId, setReceivePickId] = useState('');
   const [receiveSearch, setReceiveSearch] = useState('');
   const [labelSelected, setLabelSelected] = useState(() => new Set());
+  const [groupEdit, setGroupEdit] = useState(null);
+  const [savingParent, setSavingParent] = useState(false);
+  const groupPreview = groupEdit?.preview;
+  useEffect(() => () => {
+    if (groupPreview) URL.revokeObjectURL(groupPreview);
+  }, [groupPreview]);
   const [expandedProducts, setExpandedProducts] = useState(() => new Set());
   const [labelPage, setLabelPage] = useState(0);
   const [labelDialogItems, setLabelDialogItems] = useState(null);
@@ -287,6 +294,7 @@ export default function CarpentryWarehouseStockPage({
           sku: asm.family_sku || '—',
           name: asm.name || aid,
           product_group_id: readProductGroupId(asm),
+          group_image: groups.get(readProductGroupId(asm))?.image_url || '',
           parent_name: readParentProductName(asm, groups.get(readProductGroupId(asm))),
           dim_unit: asm.metadata?.storeroom?.dim_unit || 'mm',
           variant_name: readVariantName(asm),
@@ -338,6 +346,7 @@ export default function CarpentryWarehouseStockPage({
     setLabelSelected(new Set());
     setLabelPage(0);
     setExpandedProducts(new Set());
+    setGroupEdit(null);
     setLabelDialogItems(null);
     setVariantPicker(null);
   }, [locationId, room]);
@@ -900,6 +909,33 @@ export default function CarpentryWarehouseStockPage({
     });
   };
 
+  const saveParent = async (event) => {
+    event.preventDefault();
+    if (!groupEdit || savingParent || !groupEdit.name.trim()) return;
+    setSavingParent(true);
+    setError('');
+    setNotice('');
+    try {
+      const image = groupEdit.file ? await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+        reader.readAsDataURL(groupEdit.file);
+      }) : undefined;
+      await postCarpentryCatalog({
+        op: 'edit-storeroom-group', group_id: groupEdit.id, name: groupEdit.name.trim(),
+        previous_name: groupEdit.original, previous_image: groupEdit.image, image_base64: image,
+      });
+      setGroupEdit(null);
+      await load();
+      setNotice('Main product saved.');
+    } catch (err) {
+      setError(err?.message || 'Could not save the main product.');
+    } finally {
+      setSavingParent(false);
+    }
+  };
+
   const renderProductHeader = ({ key, groupId, children }) => {
     const first = children.find((item) => item.parent_name) || children[0];
     const expanded = expandedProducts.has(groupId);
@@ -929,7 +965,7 @@ export default function CarpentryWarehouseStockPage({
         <td className="col-sku">—</td>
         <td className="col-product col-material">
           <div className="sr-material-content">
-            <WarehouseAssemblyThumbnail protectedPhoto
+            <WarehouseAssemblyThumbnail protectedPhoto groupPhoto
               assembly={{ id: groupId, image_url: first.parent_image_url }} canEdit={false} thumbSize="80px" />
             <div>
               <strong>{first.parent_name || 'Unnamed product'}</strong>
@@ -946,13 +982,24 @@ export default function CarpentryWarehouseStockPage({
             </strong>
           ))}
         </td>
-        <td className="col-min-qty">—</td>
+        <td className="col-min-qty" aria-label="Not applicable to product groups" />
         <td className="col-actions">
           <div className="kitwe-row-actions">
             {!isAllRooms && first.parent_name && canManageCatalog(getCurrentUser()) && (
+              <>
               <button type="button" className="kitwe-btn-secondary kitwe-btn-compact"
-                disabled={Boolean(append || stockBusyId || createBusy || editingId)}
+                disabled={Boolean(groupEdit || append || stockBusyId || createBusy || editingId)}
+                aria-label={`Edit main product ${first.parent_name}`}
+                onClick={() => {
+                  setError('');
+                  setNotice('');
+                  setGroupEdit({ id: groupId, name: first.parent_name, original: first.parent_name,
+                    image: first.group_image, file: null, preview: '' });
+                }}>Edit</button>
+              <button type="button" className="kitwe-btn-secondary kitwe-btn-compact"
+                disabled={Boolean(groupEdit || append || stockBusyId || createBusy || editingId)}
                 onClick={() => beginAppend(first)}>Add variation</button>
+              </>
             )}
           </div>
         </td>
@@ -1745,6 +1792,30 @@ export default function CarpentryWarehouseStockPage({
       <h2 className="storeroom-card__title">Inventory</h2>
       {loading ? <p>Loading…</p> : null}
       {error && (!append || isAllRooms) ? <p role="alert" className="storeroom-alert is-error">{error}</p> : null}
+      {groupEdit && !isAllRooms && (
+        <form className="storeroom-card sr-append" onSubmit={saveParent}>
+          <h3>Edit main product</h3>
+          <fieldset disabled={savingParent}>
+            <label className="storeroom-field">Product name
+              <input autoFocus required maxLength={250} value={groupEdit.name}
+                onChange={(e) => setGroupEdit({ ...groupEdit, name: e.target.value })} />
+            </label>
+            <p>Current product photo</p>
+            <WarehouseAssemblyThumbnail protectedPhoto groupPhoto canEdit={false}
+              assembly={{ id: groupEdit.id, image_url: groupEdit.image }} thumbSize="80px" />
+            <StoreroomPhotoField label="New product photo" disabled={savingParent}
+              previewUrl={groupEdit.preview}
+              onFile={(file, preview) => setGroupEdit((current) =>
+                current?.id === groupEdit.id ? { ...current, file, preview } : current)} />
+            <p>Leave the photo unchanged to keep the current one. Variation photos, SKUs and quantities stay unchanged.</p>
+            <button type="submit" className="storeroom-btn-primary"
+              disabled={!groupEdit.name.trim() || savingParent || (groupEdit.name.trim() === groupEdit.original && !groupEdit.file)}>
+              {savingParent ? 'Saving…' : 'Save product'}
+            </button>
+            <button type="button" className="kitwe-btn-secondary" onClick={() => setGroupEdit(null)}>Cancel</button>
+          </fieldset>
+        </form>
+      )}
       {append && !isAllRooms && (
         <form className="storeroom-card sr-append" ref={appendPanel} onSubmit={(ev) => submitCreate(ev, append)}>
           <h3>Add variations to {append.name}</h3>
@@ -2062,7 +2133,7 @@ export default function CarpentryWarehouseStockPage({
                           <button
                             type="button"
                             className="kitwe-btn-secondary kitwe-btn-compact"
-                            disabled={rowLocked || Boolean(editingId) || Boolean(append)}
+                            disabled={rowLocked || Boolean(editingId) || Boolean(append) || Boolean(groupEdit)}
                             onClick={() => startEditRow(row)}
                           >
                             Edit
@@ -2070,7 +2141,7 @@ export default function CarpentryWarehouseStockPage({
                           <button
                             type="button"
                             className="kitwe-btn-secondary kitwe-btn-compact kitwe-btn-danger"
-                            disabled={stockBusyId === `del-${id}` || rowLocked || Boolean(editingId)}
+                            disabled={stockBusyId === `del-${id}` || rowLocked || Boolean(editingId) || Boolean(groupEdit)}
                             onClick={() => deleteRow(row)}
                           >
                             {stockBusyId === `del-${id}` ? '…' : 'Delete'}

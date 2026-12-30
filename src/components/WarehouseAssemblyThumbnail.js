@@ -36,6 +36,7 @@ export default function WarehouseAssemblyThumbnail({
   /** CSS length for square thumb, e.g. `40mm` */
   thumbSize,
   protectedPhoto = false,
+  groupPhoto = false,
 }) {
   const inputRef = useRef(null);
   const wrapRef = useRef(null);
@@ -50,6 +51,9 @@ export default function WarehouseAssemblyThumbnail({
   const [failed, setFailed] = useState('');
   const objectPath = protectedPhoto && source && !/^(blob:|data:)/i.test(source)
     ? extractStorageObjectPath(source, 'productimages') : '';
+  const photoId = String(assembly?.id || '');
+  const unavailable = Boolean(protectedPhoto && source && failed === source);
+  const [retry, setRetry] = useState(0);
   const displayUrl = objectPath ? (photo?.source === source ? photo.url : '') : source;
 
   useEffect(() => {
@@ -59,29 +63,73 @@ export default function WarehouseAssemblyThumbnail({
     if (!objectPath) return undefined;
     let disposed = false;
     let localUrl;
-    const read = async () => {
+    let fallback;
+    let finished = false;
+    const deadline = setTimeout(() => {
+      finished = true;
+      if (!disposed) setFailed(source);
+    }, 15000);
+    const finish = (url) => {
+      if (disposed || finished) return;
+      finished = true;
+      clearTimeout(deadline);
+      clearTimeout(fallback);
+      if (url) setPhoto({ source, url });
+      else setFailed(source);
+    };
+    let remaining = photoId ? 2 : 1;
+    const miss = () => {
+      remaining -= 1;
+      if (!remaining) finish('');
+    };
+    const storageRead = async () => {
       const [{ getBlob, getDownloadURL, ref }, { firebaseStorage }] = await Promise.all([
         import('firebase/storage'), import('../firebase.js'),
       ]);
+      if (disposed || finished) return;
       const object = ref(firebaseStorage, 'productimages/' + objectPath);
       try {
         const blob = await getBlob(object);
-        if (disposed) return;
+        if (disposed || finished) return;
         localUrl = URL.createObjectURL(blob);
-        setPhoto({ source, url: localUrl });
+        finish(localUrl);
       } catch {
-        // Some existing objects already have a Firebase download token.
-        if (disposed) return;
-        const url = await getDownloadURL(object);
-        if (!disposed) setPhoto({ source, url });
+        if (disposed || finished) return;
+        finish(await getDownloadURL(object));
       }
     };
-    read().catch(() => { if (!disposed) setFailed(source); });
+    let started = false;
+    const tryStorage = () => {
+      if (started || finished || disposed) return;
+      started = true;
+      storageRead().catch(miss);
+    };
+    if (photoId) {
+      // Let a slow portal request and the original signed-in Storage read compete.
+      fallback = setTimeout(tryStorage, 1500);
+      import('../services/carpentryCatalogApi').then(({ postCarpentryCatalog }) => {
+        if (disposed || finished) return null;
+        return postCarpentryCatalog({
+          op: 'read-storeroom-photo',
+          ...(groupPhoto ? { group_id: photoId } : { assembly_id: photoId }),
+        });
+      }).then((result) => {
+        if (!result?.image_base64) throw new Error('No preview available');
+        finish('data:image/jpeg;base64,' + result.image_base64);
+      }).catch(() => {
+        miss();
+        tryStorage();
+      });
+    } else {
+      tryStorage();
+    }
     return () => {
       disposed = true;
+      clearTimeout(fallback);
+      clearTimeout(deadline);
       if (localUrl) URL.revokeObjectURL(localUrl);
     };
-  }, [objectPath, source]);
+  }, [objectPath, source, photoId, groupPhoto, retry]);
 
   const openPicker = () => {
     if (!canEdit || busy) return;
@@ -156,13 +204,14 @@ export default function WarehouseAssemblyThumbnail({
         <button
           type="button"
           className={`warehouse-assembly-thumb${displayUrl ? ' has-image' : ''}${busy ? ' is-busy' : ''}`}
-          onClick={openPicker}
-          disabled={!canEdit || busy}
-          aria-label={label}
-          title={canEdit ? label : undefined}
+          onClick={unavailable
+            ? () => setRetry((value) => value + 1) : openPicker}
+          disabled={(!canEdit && !unavailable) || busy}
+          aria-label={unavailable ? 'Retry photo' : label}
+          title={unavailable ? 'Retry photo' : canEdit ? label : undefined}
         >
-          {protectedPhoto && source && failed === source ? (
-            <span className="sr-image-failed">Photo unavailable</span>
+          {unavailable ? (
+            <span className="sr-image-failed">Retry photo</span>
           ) : displayUrl ? (
             <img
               src={displayUrl}
@@ -190,6 +239,10 @@ export default function WarehouseAssemblyThumbnail({
         )}
           {busy ? <span className="warehouse-assembly-thumb__busy" aria-hidden>…</span> : null}
         </button>
+        {canEdit && unavailable && (
+          <button type="button" className="warehouse-assembly-thumb__remove" disabled={busy}
+            onClick={openPicker}>Replace</button>
+        )}
         {canEdit && displayUrl && !protectedPhoto ? (
           <button
             type="button"

@@ -48,6 +48,8 @@ const PROTECTED_STOREROOM_OPS = new Set([
   'delete-storeroom-stock',
   'update-storeroom-material',
   'upload-storeroom-photo',
+  'read-storeroom-photo',
+  'edit-storeroom-group',
 ]);
 
 function emulatorApiBase() {
@@ -179,7 +181,7 @@ async function postCarpentryCatalogDirect(body) {
 
 export async function postCarpentryCatalog(body) {
   const op = String(body?.op || '').trim().toLowerCase();
-  if (op !== 'list-floor-runs' && op !== 'list') {
+  if (op !== 'list-floor-runs' && op !== 'list' && op !== 'read-storeroom-photo') {
     invalidateProductionPortalSnapshotCache();
     cacheClear(FLOOR_RUNS_CACHE_KEY);
   }

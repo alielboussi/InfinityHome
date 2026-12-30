@@ -211,6 +211,19 @@ export default async function handler(req, res) {
       return;
     }
 
+    if (op === 'read-storeroom-photo' || op === 'edit-storeroom-group') {
+      if (req.method !== 'POST') {
+        res.status(405).json({ ok: false, error: 'POST required' });
+        return;
+      }
+      const { readStoreroomPhoto, editStoreroomGroup } = await import('../lib/storeroomGroupPortal.js');
+      res.setHeader('Cache-Control', 'private, no-store');
+      const data = op === 'read-storeroom-photo'
+        ? await readStoreroomPhoto(body) : await editStoreroomGroup(body);
+      res.status(200).json({ ok: true, ...data });
+      return;
+    }
+
     if (op === 'upload-storeroom-photo') {
       const assemblyId = String(body.assembly_id || body.assemblyId || '').trim();
       const imageBase64 = String(body.image_base64 || body.imageBase64 || '').trim();

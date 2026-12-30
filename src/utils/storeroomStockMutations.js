@@ -531,11 +531,11 @@ export async function createStoreroomMaterial(sb, rawBody) {
     defaultUom,
     { allowZero: true, label: 'Opening quantity' },
   );
-  const minQty = minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
-    ? parseStoreroomMinQty(minQtyInput)
-    : null;
   if (!locId) throw new Error('location_id is required');
   const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || '').trim()) : [];
+  const minQty = !variants.length && minQtyInput !== undefined && minQtyInput !== null && String(minQtyInput).trim() !== ''
+    ? parseStoreroomMinQty(minQtyInput)
+    : null;
   if (variants.length) {
     assertNewCreationCountriesRequired({ ...body, variants });
     const append = body.append_variants === true;
@@ -722,7 +722,7 @@ export async function createStoreroomMaterial(sb, rawBody) {
               ...existingStoreroom,
               is_storeroom_material: true,
               ...(uom ? { default_uom: uom } : {}),
-              ...(minQty != null ? { min_qty: minQty } : {}),
+              ...(variantMin != null ? { min_qty: variantMin } : {}),
               ...(variant.image_url ? { image_url: variant.image_url } : {}),
             },
           }, variant);
