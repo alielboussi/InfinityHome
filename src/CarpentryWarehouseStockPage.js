@@ -49,6 +49,7 @@ import {
   formatStoreroomPackagingSummary,
   packagingFromAssembly,
   packagingIsEnabled,
+  stockEntryHasExplicitQuantity,
   storeroomDisplayImageUrl,
   unitsFromPackagingEntry,
 } from './utils/storeroomPackaging';
@@ -98,7 +99,7 @@ function emptyStoreroomVariantDraft(defaultCountry = '') {
   return {
     key: generateVariantClientKey(),
     variant_name: '',
-    quantity: '0',
+    quantity: '',
     dim_length: '',
     dim_width: '',
     dim_height: '',
@@ -110,17 +111,19 @@ function emptyStoreroomVariantDraft(defaultCountry = '') {
     countryManual: false,
     packaging: emptyStoreroomPackaging(),
     quantityEntry: 'direct',
-    boxes: '0',
-    packets: '0',
-    loose: '0',
+    boxes: '',
+    packets: '',
+    loose: '',
+    qty_by_level: {},
+    variable_containers: [],
     photoFile: null,
     photoPreview: '',
   };
 }
 
-function StoreroomDimRow({ length, width, height, unit, onChange, disabled }) {
+function StoreroomDimRow({ length, width, height, unit, onChange, disabled, id = 'storeroom-unit-dims' }) {
   return (
-    <div className="storeroom-dim-row">
+    <div className="storeroom-dim-row" id={id}>
       <div className="storeroom-field">
         <span>Length</span>
         <input className="kitwe-form-control" value={length} disabled={disabled} onChange={(e) => onChange({ dim_length: e.target.value })} />
@@ -170,7 +173,7 @@ export default function CarpentryWarehouseStockPage({
   const [rows, setRows] = useState([]);
   const [materialName, setMaterialName] = useState('');
   const [materialSku, setMaterialSku] = useState(() => generateRandomWarehouseSku16());
-  const [createQty, setCreateQty] = useState('1');
+  const [createQty, setCreateQty] = useState('');
   const [createMinQty, setCreateMinQty] = useState('');
   const [createUom, setCreateUom] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
@@ -193,22 +196,15 @@ export default function CarpentryWarehouseStockPage({
   const correctOpIdRef = useRef({});
   const [createQtyEntry, setCreateQtyEntry] = useState('direct');
   const [imageUploadNotice, setImageUploadNotice] = useState('');
-  const [storeroomVariantDrafts, setStoreroomVariantDrafts] = useState(() => ([{
-    key: generateVariantClientKey(),
-    variant_name: '',
-    quantity: '0',
-    dim_length: '',
-    dim_width: '',
-    dim_height: '',
-    country_of_origin: '',
-    countryManual: false,
-  }]));
+  const [storeroomVariantDrafts, setStoreroomVariantDrafts] = useState(() => ([emptyStoreroomVariantDraft('')]));
   const [defaultCountryOfOrigin, setDefaultCountryOfOrigin] = useState('');
   const [countryFieldError, setCountryFieldError] = useState('');
   const [createPackaging, setCreatePackaging] = useState(() => emptyStoreroomPackaging());
-  const [createBoxes, setCreateBoxes] = useState('0');
-  const [createPackets, setCreatePackets] = useState('0');
-  const [createLoose, setCreateLoose] = useState('0');
+  const [createBoxes, setCreateBoxes] = useState('');
+  const [createPackets, setCreatePackets] = useState('');
+  const [createLoose, setCreateLoose] = useState('');
+  const [createQtyByLevel, setCreateQtyByLevel] = useState({});
+  const [createVariable, setCreateVariable] = useState([]);
   const [createPhotoFile, setCreatePhotoFile] = useState(null);
   const [createPhotoPreview, setCreatePhotoPreview] = useState('');
   const [createDimLength, setCreateDimLength] = useState('');
@@ -255,7 +251,7 @@ export default function CarpentryWarehouseStockPage({
       const locIds = isAllRooms ? rooms.map((r) => r.id) : [activeRoom.id];
       const { data: inv, error: invErr } = await db
         .from('warehouse_assembly_inventory')
-        .select('assembly_id, quantity, location_id')
+        .select('assembly_id, quantity, location_id, inventory_revision, physical_occupancy')
         .in('location_id', locIds);
       if (invErr) throw new Error(invErr.message || 'Failed to load stock');
       const invRows = inv || [];
@@ -290,16 +286,26 @@ export default function CarpentryWarehouseStockPage({
           packaging: packagingFromAssembly(asm),
           parent_image_url: String(asm.metadata?.parent_image_url || '').trim(),
           qty_by_location: {},
+          occupancy_by_location: {},
+          revision_by_location: {},
         };
         const lid = String(r.location_id || '');
         prev.qty_by_location[lid] = (prev.qty_by_location[lid] || 0) + (Number(r.quantity) || 0);
+        prev.occupancy_by_location[lid] = r.physical_occupancy || null;
+        prev.revision_by_location[lid] = r.inventory_revision || 0;
         grouped.set(aid, prev);
       });
       const tableRows = [...grouped.values()].map((row) => {
         const quantity = isAllRooms
           ? Object.values(row.qty_by_location).reduce((sum, n) => sum + (Number(n) || 0), 0)
           : (Number(row.qty_by_location[activeRoom.id]) || 0);
-        return { ...row, quantity };
+        return {
+          ...row,
+          quantity,
+          location_id: isAllRooms ? undefined : String(activeRoom.id),
+          physical_occupancy: isAllRooms ? null : (row.occupancy_by_location[String(activeRoom.id)] || null),
+          inventory_revision: isAllRooms ? undefined : (row.revision_by_location[String(activeRoom.id)] || 0),
+        };
       }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
       setRows(tableRows);
       const drafts = {};
@@ -412,7 +418,16 @@ export default function CarpentryWarehouseStockPage({
     const draft = receiveDrafts[id] || {};
     const pkg = row.packaging;
     const recvPayload = packagingIsEnabled(pkg)
-      ? { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 }
+      ? (String(draft.quantity_entry || '') === 'direct'
+        ? { quantity_entry: 'direct', quantity: draft.quantity }
+        : {
+          quantity_entry: 'packaging',
+          boxes: draft.boxes,
+          packets: draft.packets,
+          loose: draft.loose,
+          qty_by_level: draft.qty_by_level,
+          variable_containers: draft.variable_containers,
+        })
       : { quantity: draft.quantity };
     const draftKey = storeroomStockDraftKey('recv', id, locationId);
     const payloadFp = fingerprintStockOpPayload({
@@ -422,7 +437,7 @@ export default function CarpentryWarehouseStockPage({
     const stockOpId = takePendingStockOp(receiveOpIdRef.current, draftKey, payloadFp);
     let addQty = 0;
     try {
-      addQty = packagingIsEnabled(pkg)
+      addQty = packagingIsEnabled(pkg) && String(draft.quantity_entry || '') !== 'direct'
         ? unitsFromPackagingEntry(pkg, recvPayload)
         : Number(draft.quantity);
     } catch (err) {
@@ -651,6 +666,21 @@ export default function CarpentryWarehouseStockPage({
           setCreateBusy(false);
           return;
         }
+        const missingQty = variantRows.some((v) => !stockEntryHasExplicitQuantity({
+          packaging: v.packaging,
+          quantityEntry: packagingIsEnabled(v.packaging) ? (v.quantityEntry || 'packaging') : 'direct',
+          quantity: v.quantity,
+          boxes: v.boxes,
+          packets: v.packets,
+          loose: v.loose,
+          qty_by_level: v.qty_by_level,
+          variable_containers: v.variable_containers,
+        }));
+        if (missingQty) {
+          setError('Enter an opening quantity for each variation. Zero is allowed if you type 0.');
+          setCreateBusy(false);
+          return;
+        }
         setCountryFieldError('');
         if (!createOperationIdRef.current) {
           createOperationIdRef.current = generateProductCreateOperationId();
@@ -677,6 +707,8 @@ export default function CarpentryWarehouseStockPage({
               boxes: v.boxes,
               packets: v.packets,
               loose: v.loose,
+              qty_by_level: v.qty_by_level,
+              variable_containers: v.variable_containers,
               quantityEntry: packagingIsEnabled(v.packaging)
                 ? (v.quantityEntry || 'packaging')
                 : 'direct',
@@ -719,6 +751,20 @@ export default function CarpentryWarehouseStockPage({
           setCreateBusy(false);
           return;
         }
+        if (!stockEntryHasExplicitQuantity({
+          packaging: createPackaging,
+          quantityEntry: packagingIsEnabled(createPackaging) ? createQtyEntry : 'direct',
+          quantity: createQty,
+          boxes: createBoxes,
+          packets: createPackets,
+          loose: createLoose,
+          qty_by_level: createQtyByLevel,
+          variable_containers: createVariable,
+        })) {
+          setError('Enter an opening quantity. Zero is allowed if you type 0.');
+          setCreateBusy(false);
+          return;
+        }
         setCountryFieldError('');
         if (!createOperationIdRef.current) {
           createOperationIdRef.current = generateProductCreateOperationId();
@@ -742,6 +788,8 @@ export default function CarpentryWarehouseStockPage({
             boxes: createBoxes,
             packets: createPackets,
             loose: createLoose,
+            qty_by_level: createQtyByLevel,
+            variable_containers: createVariable,
             quantityEntry: packagingIsEnabled(createPackaging) ? createQtyEntry : 'direct',
           }),
         });
@@ -759,7 +807,7 @@ export default function CarpentryWarehouseStockPage({
       const reset = interactiveCreateDraftReset();
       setMaterialName('');
       setMaterialSku(generateRandomWarehouseSku16());
-      setCreateQty('1');
+      setCreateQty('');
       setCreateMinQty('');
       setCreateUom(defaultUom || '');
       setSkuLinkHint('');
@@ -769,9 +817,11 @@ export default function CarpentryWarehouseStockPage({
       setCountryFieldError('');
       createOperationIdRef.current = reset.createOperationId;
       setCreatePackaging(emptyStoreroomPackaging());
-      setCreateBoxes('0');
-      setCreatePackets('0');
-      setCreateLoose('0');
+      setCreateBoxes('');
+      setCreatePackets('');
+      setCreateLoose('');
+      setCreateQtyByLevel({});
+      setCreateVariable([]);
       setCreatePhotoFile(null);
       setCreatePhotoPreview('');
       setCreateDimLength('');
@@ -937,11 +987,13 @@ export default function CarpentryWarehouseStockPage({
     dim_height: row.dim_height,
     dim_unit: row.dim_unit || 'mm',
     min_qty: row.min_qty || '',
-    boxes: '0',
-    packets: '0',
-    loose: '0',
-    quantity: '0',
-    quantityEntry: 'direct',
+    boxes: row.boxes || '',
+    packets: row.packets || '',
+    loose: row.loose || '',
+    quantity: row.quantity || '',
+    qty_by_level: { ...(row.qty_by_level || {}) },
+    variable_containers: [...(row.variable_containers || [])],
+    quantityEntry: row.quantityEntry || 'direct',
   });
 
   if (!indexValid) {
@@ -1107,6 +1159,8 @@ export default function CarpentryWarehouseStockPage({
               With Variations
             </button>
           </div>
+          <section className="storeroom-step">
+            <h3 className="storeroom-step__title"><span>01</span> Product information</h3>
           <div className="storeroom-create-grid">
             <div>
               <StoreroomPhotoField
@@ -1159,10 +1213,6 @@ export default function CarpentryWarehouseStockPage({
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </select>
-            <p className="storeroom-help">
-              Production departments deduct stock using the individual base unit.
-              Packaging (boxes/packets) is only for counting.
-            </p>
           </div>
             <div className="storeroom-field">
               <span>SKU <span className="opt">(optional — auto-generated)</span></span>
@@ -1184,6 +1234,7 @@ export default function CarpentryWarehouseStockPage({
               </div>
             </div>
             <StoreroomDimRow
+              id="storeroom-unit-dims"
               length={createDimLength}
               width={createDimWidth}
               height={createDimHeight}
@@ -1206,11 +1257,20 @@ export default function CarpentryWarehouseStockPage({
                 onChange={(e) => setCreateMinQty(e.target.value)}
               />
             </div>
+            </>
+          ) : null}
+          </div>
+          </div>
+          </section>
+          {!createWithVariants ? (
             <StoreroomPackagingFields
               packaging={createPackaging}
               uomLabel={uomWord}
+              remainingCapacityM3={capacitySummary.remainingM3}
+              unitDims={{ length: createDimLength, width: createDimWidth, height: createDimHeight, dim_unit: createDimUnit }}
               quantityEntry={createQtyEntry}
               onQuantityEntryChange={(mode) => setCreateQtyEntry(mode)}
+              directQuantity={createQty}
               onChange={(pkg) => {
                 setCreatePackaging(pkg);
                 if (packagingIsEnabled(pkg)) setCreateQtyEntry('packaging');
@@ -1219,17 +1279,20 @@ export default function CarpentryWarehouseStockPage({
               boxes={createBoxes}
               packets={createPackets}
               loose={createLoose}
-              showStock={packagingIsEnabled(createPackaging) && createQtyEntry === 'packaging'}
-              onStockChange={({ boxes, packets, loose }) => {
-                setCreateBoxes(boxes);
-                setCreatePackets(packets);
-                setCreateLoose(loose);
+              qtyByLevel={createQtyByLevel}
+              variableContainers={createVariable}
+              showStock
+              onStockChange={(next) => {
+                setCreateBoxes(next.boxes);
+                setCreatePackets(next.packets);
+                setCreateLoose(next.loose);
+                setCreateQtyByLevel(next.qty_by_level || {});
+                setCreateVariable(next.variable_containers || []);
+                if (next.quantity != null) setCreateQty(next.quantity);
+                else if (!packagingIsEnabled(createPackaging)) setCreateQty(next.loose);
               }}
             />
-            </>
           ) : null}
-          </div>
-          </div>
           {createWithVariants ? (
             <div style={{ marginTop: 16 }}>
               {storeroomVariantDrafts.map((row, index) => {
@@ -1322,6 +1385,7 @@ export default function CarpentryWarehouseStockPage({
                   </div>
                     </div>
                     <StoreroomDimRow
+                      id={`storeroom-unit-dims-${row.key}`}
                       length={row.dim_length}
                       width={row.dim_width}
                       height={row.dim_height}
@@ -1329,37 +1393,33 @@ export default function CarpentryWarehouseStockPage({
                       onChange={patchVar}
                     />
                   <StoreroomPackagingFields
+                    unitDimsAnchorId={`storeroom-unit-dims-${row.key}`}
                     packaging={row.packaging || emptyStoreroomPackaging()}
                     uomLabel={vUomWord}
+                    remainingCapacityM3={capacitySummary.remainingM3}
+                    unitDims={{ length: row.dim_length, width: row.dim_width, height: row.dim_height, dim_unit: row.dim_unit }}
                     quantityEntry={row.quantityEntry || (packagingIsEnabled(row.packaging) ? 'packaging' : 'direct')}
                     onQuantityEntryChange={(mode) => patchVar({ quantityEntry: mode })}
+                    directQuantity={row.quantity}
                     onChange={(pkg) => patchVar({
                       packaging: pkg,
                       quantityEntry: packagingIsEnabled(pkg) ? 'packaging' : 'direct',
                     })}
-                    boxes={row.boxes || '0'}
-                    packets={row.packets || '0'}
-                    loose={row.loose || '0'}
-                    showStock={packagingIsEnabled(row.packaging)}
-                    onStockChange={({ boxes, packets, loose }) => patchVar({ boxes, packets, loose })}
+                    boxes={row.boxes || ''}
+                    packets={row.packets || ''}
+                    loose={row.loose || ''}
+                    qtyByLevel={row.qty_by_level}
+                    variableContainers={row.variable_containers}
+                    showStock
+                    onStockChange={(next) => patchVar({
+                      boxes: next.boxes,
+                      packets: next.packets,
+                      loose: next.loose,
+                      qty_by_level: next.qty_by_level,
+                      variable_containers: next.variable_containers,
+                      quantity: next.quantity != null ? next.quantity : next.loose,
+                    })}
                   />
-                  {!packagingIsEnabled(row.packaging) ? (
-                  <div className="storeroom-field">
-                    <span>Opening quantity</span>
-                    <input
-                      className="kitwe-form-control kitwe-form-control--qty"
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={row.quantity}
-                      onChange={(e) => patchVar({ quantity: e.target.value })}
-                    />
-                  </div>
-                  ) : null}
-                  <div className="storeroom-live-total">
-                    <em>Live total (this storeroom)</em>
-                    <strong>{vTotal.toLocaleString()} {vUomWord}</strong>
-                  </div>
                   <div className="storeroom-field">
                     <span>Minimum stock alert</span>
                     <input
@@ -1386,20 +1446,6 @@ export default function CarpentryWarehouseStockPage({
                 Add variation
               </button>
               <p className="storeroom-help">Each variation gets its own SKU and photo. Opening quantity is for this storeroom only.</p>
-            </div>
-          ) : null}
-          {!createWithVariants && (!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct') ? (
-            <div className="storeroom-field">
-              <span>Opening quantity <span className="opt">(this storeroom)</span></span>
-              <input
-                type="number"
-                min={0}
-                step="any"
-                className="kitwe-form-control kitwe-form-control--qty"
-                value={createQty}
-                onChange={(e) => setCreateQty(e.target.value)}
-                required={!packagingIsEnabled(createPackaging) || createQtyEntry === 'direct'}
-              />
             </div>
           ) : null}
           {skuLookupBusy ? (
@@ -1513,8 +1559,14 @@ export default function CarpentryWarehouseStockPage({
             const pkg = receiveTarget.packaging;
             let addQty = 0;
             try {
-              addQty = packagingIsEnabled(pkg)
-                ? unitsFromPackagingEntry(pkg, { boxes: draft.boxes || 0, packets: draft.packets || 0, loose: draft.loose || 0 })
+              addQty = packagingIsEnabled(pkg) && String(draft.quantity_entry || '') !== 'direct'
+                ? unitsFromPackagingEntry(pkg, {
+                  boxes: draft.boxes || 0,
+                  packets: draft.packets || 0,
+                  loose: draft.loose || 0,
+                  qty_by_level: draft.qty_by_level,
+                  variable_containers: draft.variable_containers,
+                })
                 : Number(draft.quantity) || 0;
             } catch { addQty = 0; }
             const current = Number(receiveTarget.quantity) || 0;
@@ -1529,6 +1581,8 @@ export default function CarpentryWarehouseStockPage({
               boxes: draft.boxes || 0,
               packets: draft.packets || 0,
               loose: packagingIsEnabled(pkg) ? (draft.loose || 0) : addQty,
+              qty_by_level: draft.qty_by_level,
+              variable_containers: draft.variable_containers,
             }, unitDims);
             return (
               <div>
@@ -1546,32 +1600,25 @@ export default function CarpentryWarehouseStockPage({
                     ) : null}
                   </div>
                 </div>
-                {packagingIsEnabled(pkg) ? (
-                  <StoreroomPackagingFields
-                    packaging={pkg}
-                    uomLabel={formatUomLabel(receiveTarget.default_uom)}
-                    stockMode="receive"
-                    configLocked
-                    showStock
-                    boxes={draft.boxes || '0'}
-                    packets={draft.packets || '0'}
-                    loose={draft.loose || '0'}
-                    onChange={() => {}}
-                    onStockChange={({ boxes, packets, loose }) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], boxes, packets, loose } }))}
-                  />
-                ) : (
-                  <div className="storeroom-field">
-                    <span>Units to receive</span>
-                    <input
-                      className="kitwe-form-control kitwe-form-control--qty"
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={draft.quantity || ''}
-                      onChange={(e) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], quantity: e.target.value } }))}
-                    />
-                  </div>
-                )}
+                <StoreroomPackagingFields
+                  packaging={pkg || emptyStoreroomPackaging()}
+                  uomLabel={formatUomLabel(receiveTarget.default_uom)}
+                  stockMode="receive"
+                  configLocked
+                  showSections={false}
+                  showStock
+                  remainingCapacityM3={capacitySummary.remainingM3}
+                  quantityEntry={draft.quantity_entry || (packagingIsEnabled(pkg) ? 'packaging' : 'direct')}
+                  onQuantityEntryChange={(mode) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], quantity_entry: mode } }))}
+                  directQuantity={draft.quantity || ''}
+                  boxes={draft.boxes || ''}
+                  packets={draft.packets || ''}
+                  loose={draft.loose || ''}
+                  qtyByLevel={draft.qty_by_level}
+                  variableContainers={draft.variable_containers}
+                  onChange={() => {}}
+                  onStockChange={(next) => setReceiveDrafts((p) => ({ ...p, [id]: { ...p[id], ...next } }))}
+                />
                 <div className="storeroom-receive-math">
                   <div><span>Current stock</span><strong>{current.toLocaleString()}</strong></div>
                   <div><span>Receiving</span><strong>+{addQty.toLocaleString()}</strong></div>
@@ -1746,6 +1793,7 @@ export default function CarpentryWarehouseStockPage({
                         packaging={editDraft.packaging}
                         onChange={(packaging) => setEditDraft((d) => ({ ...d, packaging }))}
                         showStock={false}
+                        showSections={false}
                       />
                       </>
                     ) : (

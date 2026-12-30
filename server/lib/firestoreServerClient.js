@@ -3,6 +3,7 @@ import { attachRelationEmbeds } from './firestoreRelationEmbeds.js';
 import { docIdFromOnConflict } from '../../src/db/docIds.js';
 import { pickColumns, parseSelectSpec } from '../../src/db/selectSpec.js';
 import { newUuid } from './uuid.js';
+import { attachQtyWriteOccupancy } from '../../src/utils/storeroomInventoryAtomic.js';
 
 const NUMERIC_ID_TABLES = new Set([
   'combos',
@@ -724,10 +725,11 @@ class FirestoreUpsertQuery {
       };
 
       for (const row of this.rows) {
-        const id = docIdFromOnConflict(row, this.onConflict);
+        const payload = attachQtyWriteOccupancy(this.table, row);
+        const id = docIdFromOnConflict(payload, this.onConflict);
         const ref = this.db.collection(this.table).doc(id);
-        batch.set(ref, row, { merge: true });
-        written.push({ ...row, id: row.id ?? id });
+        batch.set(ref, payload, { merge: true });
+        written.push({ ...payload, id: payload.id ?? id });
         batchCount += 1;
         if (batchCount >= 400) await flush();
       }

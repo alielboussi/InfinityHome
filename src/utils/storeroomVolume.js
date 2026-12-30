@@ -241,13 +241,18 @@ export function estimatedOccupiedVolumeFromBaseQty(pkg, baseQty, unitDims = null
 export function occupiedVolumeForAssembly(row, qty) {
   const pkg = packagingFromAssembly(row);
   const unitDims = productUnitDims(row);
-  const store = row?.metadata?.storeroom;
-  const occ = store?.physical_occupancy;
+  const locId = row?.location_id;
+  const occ = row?.physical_occupancy
+    || (locId && row?.occupancy_by_location ? row.occupancy_by_location[String(locId)] : null)
+    || row?.metadata?.storeroom?.physical_occupancy;
+  const inventoryRevision = row?.inventory_revision
+    ?? (locId && row?.revision_by_location ? row.revision_by_location[String(locId)] : null)
+    ?? row?.metadata?.storeroom?.inventory_revision;
   if (occupancyIsValid(occ, {
     qty,
     pkg,
     unitDims,
-    inventoryRevision: store?.inventory_revision,
+    inventoryRevision,
   })) {
     const measured = occupiedVolumeFromEntry(pkg, occ, unitDims);
     return {

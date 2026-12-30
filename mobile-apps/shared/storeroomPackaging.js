@@ -578,9 +578,17 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
   return next;
 }
 
+export function hasQtyByLevel(entry) {
+  const map = entry?.qty_by_level;
+  return Boolean(map && typeof map === 'object' && !Array.isArray(map) && Object.keys(map).length);
+}
+
 function countForLegacyLevel(conf, entry, lvl, index) {
-  const byId = entry.qty_by_level && entry.qty_by_level[lvl.id];
-  if (byId != null && byId !== '') return byId;
+  if (hasQtyByLevel(entry)) {
+    const byId = entry.qty_by_level[lvl.id];
+    if (byId != null && byId !== '') return byId;
+    return 0;
+  }
   if (index === 0) {
     if (lvl.type === 'packet' || lvl.type === 'bag' || lvl.type === 'carrier_bag' || lvl.type === 'sack' || lvl.type === 'bundle') {
       return entry.packets ?? entry.bags ?? entry.boxes ?? 0;
@@ -668,6 +676,29 @@ export function buildStoreroomOpeningPayload({
     qty_by_level,
     variable_containers,
   };
+}
+
+export function stockEntryHasExplicitQuantity({
+  packaging,
+  quantityEntry,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  qty_by_level,
+  variable_containers,
+} = {}) {
+  if (!packagingIsEnabled(packaging) || String(quantityEntry || '') === 'direct') {
+    return quantity !== '' && quantity != null && String(quantity).trim() !== '';
+  }
+  const vals = [
+    boxes,
+    packets,
+    loose,
+    ...Object.values(qty_by_level || {}),
+    ...(Array.isArray(variable_containers) ? variable_containers.map((row) => row?.base_qty) : []),
+  ];
+  return vals.some((v) => v !== '' && v != null && String(v).trim() !== '');
 }
 
 export function openingBaseQuantityFromBody(body = {}) {

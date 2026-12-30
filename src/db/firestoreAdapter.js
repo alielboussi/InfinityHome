@@ -26,6 +26,7 @@ import {
 } from '../utils/storeroomPackaging.js';
 import { decideOpeningInventoryWrite } from '../utils/warehouseProductGroups.js';
 import {
+  attachQtyWriteOccupancy,
   executeStockOpTransaction,
   stockKey,
 } from '../utils/storeroomInventoryAtomic.js';
@@ -642,9 +643,10 @@ class FirestoreUpsertQuery {
     try {
       const written = [];
       for (const row of this.rows) {
-        const id = docIdFromOnConflict(row, this.onConflict);
-        await setDoc(doc(firestoreDb, this.table, id), row, { merge: true });
-        written.push({ ...row, id: row.id ?? id });
+        const payload = attachQtyWriteOccupancy(this.table, row);
+        const id = docIdFromOnConflict(payload, this.onConflict);
+        await setDoc(doc(firestoreDb, this.table, id), payload, { merge: true });
+        written.push({ ...payload, id: payload.id ?? id });
       }
 
       let rows = written;
@@ -795,37 +797,89 @@ export function createFirestoreClient(getAuthApi) {
         upsert: (rows, opts) => new FirestoreUpsertQuery(table, rows, opts),
       };
     },
-    async commitPackagingAssemblyAndHistory({ assemblyId, metadata, historyRecord, updatedAt } = {}) {
+    async commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint,
+    } = {}) {
       const aid = String(assemblyId || '').trim();
       if (!aid) throw new Error('assembly_id is required');
       if (!historyRecord?.operation_id) {
         const { error } = await client.from('warehouse_assemblies').update({
           metadata,
           updated_at: updatedAt || new Date().toISOString(),
+          ...(assemblyPatch || {}),
         }).eq('id', aid);
         if (error) throw new Error(error.message || 'Failed to update packaging');
         return { ok: true };
       }
-      await runTransaction(firestoreDb, async (tx) => {
+      const {
+        applyPackagingToStoreroomMetadata,
+        packagingFingerprint,
+        takePendingPackagingHistory,
+      } = await import('../utils/storeroomPackaging.js');
+      return runTransaction(firestoreDb, async (tx) => {
         const histRef = doc(firestoreDb, PACKAGING_HISTORY_COLLECTION, String(historyRecord.operation_id));
+        const asmRef = doc(firestoreDb, 'warehouse_assemblies', aid);
         const histSnap = await tx.get(histRef);
-        if (histSnap.exists()) {
-          const existing = { id: histSnap.id, ...histSnap.data() };
-          if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
-            throw new Error('Packaging history operation id already used for a different configuration change.');
+        const asmSnap = await tx.get(asmRef);
+        const existingHist = histSnap.exists() ? { id: histSnap.id, ...histSnap.data() } : null;
+        const existingAsm = asmSnap.exists() ? { id: asmSnap.id, ...asmSnap.data() } : null;
+
+        if (existingHist
+          && packagingHistoryContentKey(existingHist) !== packagingHistoryContentKey(historyRecord)) {
+          throw new Error('Packaging history operation id already used for a different configuration change.');
+        }
+        if (existingHist && existingAsm) {
+          return { ok: true, duplicate: true, metadata: existingAsm.metadata };
+        }
+
+        const currentPkg = existingAsm?.metadata?.storeroom?.packaging;
+        if (existingAsm && expectedPackagingFingerprint && currentPkg) {
+          const liveFp = packagingFingerprint(currentPkg);
+          if (liveFp && liveFp !== expectedPackagingFingerprint) {
+            throw new Error('Packaging was changed by another user. Refresh and try again.');
           }
-        } else {
+        }
+
+        const snapMeta = existingAsm?.metadata && typeof existingAsm.metadata === 'object'
+          ? existingAsm.metadata
+          : (createRow?.metadata || metadata || {});
+        const mergedRaw = applyPackagingToStoreroomMetadata(snapMeta, historyRecord.next, {
+          assembly_id: aid,
+          sku: historyRecord.sku,
+          actor: historyRecord.actor,
+          operation_id: historyRecord.operation_id,
+          variation_id: historyRecord.variation_id,
+        });
+        const taken = takePendingPackagingHistory(mergedRaw);
+        const now = updatedAt || new Date().toISOString();
+
+        if (!existingHist) {
           tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
         }
-        const asmRef = doc(firestoreDb, 'warehouse_assemblies', aid);
-        const asmSnap = await tx.get(asmRef);
-        if (!asmSnap.exists()) throw new Error('Material not found');
-        tx.update(asmRef, {
-          metadata,
-          updated_at: updatedAt || new Date().toISOString(),
-        });
+        if (createRow && !existingAsm) {
+          tx.set(asmRef, {
+            id: aid,
+            ...createRow,
+            metadata: taken.metadata,
+            updated_at: now,
+          });
+        } else if (existingAsm) {
+          tx.update(asmRef, {
+            ...(assemblyPatch || {}),
+            metadata: taken.metadata,
+            updated_at: now,
+          });
+        } else {
+          throw new Error('Material not found');
+        }
+        return { ok: true, duplicate: Boolean(existingHist) };
       });
-      return { ok: true };
     },
     storage: {
       from: (bucket) => createStorageBucket(bucket),
@@ -916,6 +970,7 @@ export async function applyOpeningInventoryIfSafe({
   locationId,
   quantity,
   operationId,
+  occupancy,
 } = {}) {
   const aid = String(assemblyId || '').trim();
   const loc = String(locationId || '').trim();
@@ -932,6 +987,7 @@ export async function applyOpeningInventoryIfSafe({
         locationId: loc,
         quantity,
         operationId,
+        occupancy,
       });
       if (decision.action === 'skip') return { skipped: true };
       if (decision.action === 'conflict') {
@@ -974,6 +1030,11 @@ export async function applyStoreroomStockOpsAtomic(args = {}) {
             const snap = await tx.get(doc(firestoreDb, 'warehouse_assembly_inventory', docId));
             const data = snap.exists() ? snap.data() : null;
             qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+            if (!io.inventoryMeta) io.inventoryMeta = new Map();
+            io.inventoryMeta.set(stockKey(aid, loc), {
+              inventory_revision: Number(data?.inventory_revision) || 0,
+              physical_occupancy: data?.physical_occupancy || null,
+            });
           }
           return qtyMap;
         },
@@ -982,11 +1043,16 @@ export async function applyStoreroomStockOpsAtomic(args = {}) {
           for (const w of writes || []) {
             const rowForId = { assembly_id: w.assemblyId, location_id: w.locationId };
             const docId = docIdForTable('warehouse_assembly_inventory', rowForId);
+            const occupancy = w.physical_occupancy && typeof w.physical_occupancy === 'object'
+              ? w.physical_occupancy
+              : { invalidated: true, inventory_revision: w.inventory_revision || 0, base_qty: w.quantity };
             tx.set(doc(firestoreDb, 'warehouse_assembly_inventory', docId), {
               id: docId,
               assembly_id: w.assemblyId,
               location_id: w.locationId,
               quantity: w.quantity,
+              inventory_revision: w.inventory_revision || 0,
+              physical_occupancy: occupancy,
               updated_at: now,
               ...(w.reason ? { last_stock_reason: String(w.reason).trim() } : {}),
             }, { merge: true });

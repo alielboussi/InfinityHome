@@ -541,706 +541,6 @@ var init_uuid = __esm({
   }
 });
 
-// server/lib/firestoreServerClient.js
-function ok(data) {
-  return { data, error: null };
-}
-function normalizeFailMessage(message, fallback = "Firestore request failed") {
-  if (message == null || message === "") return fallback;
-  if (typeof message === "string") {
-    const trimmed = message.trim();
-    return trimmed || fallback;
-  }
-  if (typeof message === "number" || typeof message === "boolean") return String(message);
-  if (typeof message === "object") {
-    const nested = message.message;
-    if (typeof nested === "string" && nested.trim()) return nested.trim();
-    if (typeof nested === "number" || typeof nested === "boolean") return String(nested);
-    try {
-      const json = JSON.stringify(message);
-      if (json && json !== "{}") return json;
-    } catch {
-    }
-  }
-  return fallback;
-}
-function fail(message, code) {
-  return { data: null, error: { message: normalizeFailMessage(message), code: code || "firestore" } };
-}
-function withoutUndefined(value) {
-  if (Array.isArray(value)) {
-    return value.filter((item) => item !== void 0).map(withoutUndefined);
-  }
-  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out = {};
-    Object.entries(value).forEach(([key, val]) => {
-      if (val === void 0) return;
-      out[key] = withoutUndefined(val);
-    });
-    return out;
-  }
-  return value;
-}
-function compareValues(a, b) {
-  if (a === b) return 0;
-  if (a == null) return -1;
-  if (b == null) return 1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
-}
-function matchOrExpression(expr, row) {
-  return String(expr || "").split(",").map((part) => part.trim()).filter(Boolean).some((part) => {
-    if (part.endsWith(".not.is.null")) {
-      const col = part.replace(/\.not\.is\.null$/, "");
-      return row[col] != null && row[col] !== "";
-    }
-    if (part.endsWith(".is.null")) {
-      const col = part.replace(/\.is\.null$/, "");
-      return row[col] == null || row[col] === "";
-    }
-    const ilikeMatch = part.match(/^(.+)\.ilike\.(.+)$/);
-    if (ilikeMatch) {
-      const [, col, pattern] = ilikeMatch;
-      const needle = String(pattern).replace(/^%+|%+$/g, "").toLowerCase();
-      if (!needle) return true;
-      return String(row[col] ?? "").toLowerCase().includes(needle);
-    }
-    const eqMatch = part.match(/^(.+)\.eq\.(.+)$/);
-    if (eqMatch) {
-      const [, col, val] = eqMatch;
-      return row[col] === val || String(row[col]) === String(val);
-    }
-    return false;
-  });
-}
-function applyClientFilters(rows, filters, orExpr) {
-  let out = rows;
-  for (const filter of filters) {
-    if (filter.op === "eq") {
-      out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
-    } else if (filter.op === "ilike") {
-      const pattern = String(filter.val || "");
-      const needle = pattern.replace(/^%+|%+$/g, "").toLowerCase();
-      const startsWith = pattern.startsWith("%") || pattern.endsWith("%");
-      out = out.filter((row) => {
-        const hay = String(row[filter.col] ?? "").toLowerCase();
-        if (!needle) return true;
-        if (startsWith) return hay.includes(needle);
-        return hay === needle;
-      });
-    } else if (filter.op === "in") {
-      out = out.filter((row) => (filter.vals || []).some(
-        (val) => val === row[filter.col] || String(val) === String(row[filter.col])
-      ));
-    } else if (filter.op === "gte") {
-      out = out.filter((row) => compareValues(row[filter.col], filter.val) >= 0);
-    } else if (filter.op === "lte") {
-      out = out.filter((row) => compareValues(row[filter.col], filter.val) <= 0);
-    } else if (filter.op === "gt") {
-      out = out.filter((row) => compareValues(row[filter.col], filter.val) > 0);
-    } else if (filter.op === "lt") {
-      out = out.filter((row) => compareValues(row[filter.col], filter.val) < 0);
-    } else if (filter.op === "neq") {
-      out = out.filter((row) => row[filter.col] !== filter.val && String(row[filter.col]) !== String(filter.val));
-    } else if (filter.op === "is") {
-      if (filter.val === null) {
-        out = out.filter((row) => row[filter.col] == null || row[filter.col] === "");
-      } else {
-        out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
-      }
-    } else if (filter.op === "not") {
-      if (filter.mode === "is" && filter.val === null) {
-        out = out.filter((row) => row[filter.col] != null && row[filter.col] !== "");
-      } else if (filter.mode === "eq") {
-        out = out.filter((row) => row[filter.col] !== filter.val);
-      }
-    }
-  }
-  if (orExpr) {
-    out = out.filter((row) => matchOrExpression(orExpr, row));
-  }
-  return out;
-}
-function sortRows(rows, orderSpec) {
-  if (!orderSpec) return rows;
-  const { col, ascending } = orderSpec;
-  return [...rows].sort((a, b) => {
-    const cmp = compareValues(a[col], b[col]);
-    return ascending === false ? -cmp : cmp;
-  });
-}
-async function fetchAllDocs(db2, table) {
-  const snap = await db2.collection(table).get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-function buildServerQuery(db2, table, filters, orderSpec, limitN) {
-  let q = db2.collection(table);
-  for (const filter of filters) {
-    if (filter.op === "eq") {
-      q = q.where(filter.col, "==", filter.val);
-    } else if (filter.op === "in" && filter.vals?.length) {
-      q = q.where(filter.col, "in", filter.vals.slice(0, IN_CHUNK));
-    } else if (filter.op === "gte") {
-      q = q.where(filter.col, ">=", filter.val);
-    } else if (filter.op === "lte") {
-      q = q.where(filter.col, "<=", filter.val);
-    } else if (filter.op === "gt") {
-      q = q.where(filter.col, ">", filter.val);
-    } else if (filter.op === "lt") {
-      q = q.where(filter.col, "<", filter.val);
-    } else if (filter.op === "neq" || filter.op === "not" && filter.mode === "eq") {
-      q = q.where(filter.col, "!=", filter.val);
-    }
-  }
-  if (orderSpec) {
-    q = q.orderBy(orderSpec.col, orderSpec.ascending === false ? "desc" : "asc");
-  }
-  if (limitN != null) {
-    q = q.limit(limitN);
-  }
-  return q;
-}
-function findIdEqualityFilter(filters) {
-  return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
-}
-async function fetchRowsByDocumentId(db2, table, id, extraFilters = [], orExpr = null) {
-  const docId = String(id ?? "").trim();
-  if (!docId) return [];
-  const snap = await db2.collection(table).doc(docId).get();
-  if (!snap.exists) return [];
-  const rows = [{ id: snap.id, ...snap.data() }];
-  if (!extraFilters.length && !orExpr) return rows;
-  return applyClientFilters(rows, extraFilters, orExpr);
-}
-function needsClientFiltering(filters, orExpr) {
-  if (orExpr) return true;
-  if (filters.some((f) => f.op === "ilike")) return true;
-  if (filters.some((f) => f.op === "eq" && f.col === "id")) return true;
-  const inequality = filters.filter((f) => ["gte", "lte", "gt", "lt", "neq"].includes(f.op) || f.op === "not" && f.mode === "eq");
-  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
-}
-function createFirestoreServerClient() {
-  const db2 = getFirestore();
-  if (!db2) return null;
-  const client2 = {
-    schema() {
-      return client2;
-    },
-    from(table) {
-      return {
-        select: (columns, opts) => new FirestoreSelectQuery(db2, table).select(columns, opts),
-        insert: (rows, opts) => new FirestoreInsertQuery(db2, table, rows, opts),
-        update: (patch) => new FirestoreUpdateQuery(db2, table, patch),
-        delete: () => new FirestoreDeleteQuery(db2, table),
-        upsert: (rows, opts) => new FirestoreUpsertQuery(db2, table, rows, opts)
-      };
-    }
-  };
-  return client2;
-}
-var NUMERIC_ID_TABLES, UUID_ID_TABLES, IN_CHUNK, FirestoreSelectQuery, FirestoreInsertQuery, FirestoreUpdateQuery, FirestoreDeleteQuery, FirestoreUpsertQuery;
-var init_firestoreServerClient = __esm({
-  "server/lib/firestoreServerClient.js"() {
-    init_firestoreDb();
-    init_firestoreRelationEmbeds();
-    init_docIds();
-    init_selectSpec();
-    init_uuid();
-    NUMERIC_ID_TABLES = /* @__PURE__ */ new Set([
-      "combos",
-      "combo_items",
-      "inventory",
-      "sales",
-      "sales_items",
-      "stock_periods",
-      "quotation_units"
-    ]);
-    UUID_ID_TABLES = /* @__PURE__ */ new Set([
-      "products",
-      "customers",
-      "quotations",
-      "quotation_items",
-      "quote_customers",
-      "quotation_products",
-      "inventory_adjustments",
-      "laybys",
-      "sales_payments",
-      "layby_payments",
-      "label_print_jobs",
-      "user_activity_log",
-      "stock_transfer_sessions",
-      "stocktake_events",
-      "stocktake_counts",
-      "stocktake_count_log",
-      "stocktake_gate_audit",
-      "stocktake_set_scans",
-      "warehouse_assemblies",
-      "warehouse_packets",
-      "warehouse_packet_inventory",
-      "warehouse_colors",
-      "warehouse_production_presets",
-      "warehouse_material_uoms"
-    ]);
-    IN_CHUNK = 30;
-    FirestoreSelectQuery = class _FirestoreSelectQuery {
-      constructor(db2, table) {
-        this.db = db2;
-        this.table = table;
-        this.filters = [];
-        this.orExpr = null;
-        this.orderSpec = null;
-        this.limitN = null;
-        this.offset = 0;
-        this.selectSpec = "*";
-        this.headOnly = false;
-        this.countExact = false;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns, opts = {}) {
-        this.selectSpec = columns || "*";
-        if (opts.head) this.headOnly = true;
-        if (opts.count === "exact") this.countExact = true;
-        return this;
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      not(col, mode, val) {
-        this.filters.push({ op: "not", col, mode, val });
-        return this;
-      }
-      is(col, val) {
-        this.filters.push({ op: "is", col, val });
-        return this;
-      }
-      neq(col, val) {
-        this.filters.push({ op: "neq", col, val });
-        return this;
-      }
-      ilike(col, val) {
-        this.filters.push({ op: "ilike", col, val });
-        return this;
-      }
-      gte(col, val) {
-        this.filters.push({ op: "gte", col, val });
-        return this;
-      }
-      lte(col, val) {
-        this.filters.push({ op: "lte", col, val });
-        return this;
-      }
-      gt(col, val) {
-        this.filters.push({ op: "gt", col, val });
-        return this;
-      }
-      lt(col, val) {
-        this.filters.push({ op: "lt", col, val });
-        return this;
-      }
-      or(expr) {
-        this.orExpr = expr;
-        return this;
-      }
-      order(col, opts = {}) {
-        this.orderSpec = { col, ascending: opts.ascending !== false };
-        return this;
-      }
-      limit(n) {
-        this.limitN = n;
-        return this;
-      }
-      range(from, to) {
-        this.offset = from;
-        this.limitN = to - from + 1;
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          if (this.headOnly && this.countExact) {
-            const idEqFilter2 = findIdEqualityFilter(this.filters);
-            if (idEqFilter2 && !this.orExpr) {
-              const extraFilters = this.filters.filter((f) => f !== idEqFilter2);
-              const rows3 = await fetchRowsByDocumentId(this.db, this.table, idEqFilter2.val, extraFilters);
-              return { data: null, error: null, count: rows3.length };
-            }
-            const select = new _FirestoreSelectQuery(this.db, this.table);
-            select.filters = [...this.filters];
-            select.orExpr = this.orExpr;
-            const { data: rows2, error } = await select.execute();
-            if (error) return { data: null, error, count: null };
-            return { data: null, error: null, count: (rows2 || []).length };
-          }
-          let rows;
-          const idEqFilter = findIdEqualityFilter(this.filters);
-          if (idEqFilter && !this.orExpr) {
-            const extraFilters = this.filters.filter((f) => f !== idEqFilter);
-            rows = await fetchRowsByDocumentId(this.db, this.table, idEqFilter.val, extraFilters);
-            rows = sortRows(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (needsClientFiltering(this.filters, this.orExpr)) {
-            rows = applyClientFilters(await fetchAllDocs(this.db, this.table), this.filters, this.orExpr);
-            rows = sortRows(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK)) {
-            const filter = this.filters.find((f) => f.op === "in");
-            const merged = [];
-            const vals = filter.vals || [];
-            for (let i = 0; i < vals.length; i += IN_CHUNK) {
-              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK) } : f);
-              const q = buildServerQuery(this.db, this.table, chunkFilters, this.orderSpec, null);
-              const snap = await q.get();
-              merged.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-            }
-            const seen = /* @__PURE__ */ new Set();
-            rows = merged.filter((row) => {
-              const id = row.id;
-              if (seen.has(id)) return false;
-              seen.add(id);
-              return true;
-            });
-            if (this.orExpr) {
-              rows = rows.filter((row) => matchOrExpression(this.orExpr, row));
-            }
-            rows = sortRows(rows, this.orderSpec);
-            if (this.offset) rows = rows.slice(this.offset);
-            if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else {
-            try {
-              const q = buildServerQuery(this.db, this.table, this.filters, this.orderSpec, this.limitN);
-              const snap = await q.get();
-              rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              if (this.orExpr) {
-                rows = rows.filter((row) => matchOrExpression(this.orExpr, row));
-              }
-              if (this.offset) rows = rows.slice(this.offset);
-            } catch {
-              rows = applyClientFilters(await fetchAllDocs(this.db, this.table), this.filters, this.orExpr);
-              rows = sortRows(rows, this.orderSpec);
-              if (this.offset) rows = rows.slice(this.offset);
-              if (this.limitN != null) rows = rows.slice(0, this.limitN);
-            }
-          }
-          const parsedSelect = parseSelectSpec(this.selectSpec);
-          if (parsedSelect.embeds.length) {
-            rows = await attachRelationEmbeds(this.table, rows, parsedSelect.embeds);
-          }
-          rows = rows.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          if (this.wantSingle) {
-            if (rows.length !== 1) return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            return ok(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) return fail("JSON object requested, multiple rows returned", "PGRST116");
-            return ok(rows[0] || null);
-          }
-          return ok(rows);
-        } catch (err) {
-          return fail(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreInsertQuery = class {
-      constructor(db2, table, rows, opts = {}) {
-        this.db = db2;
-        this.table = table;
-        this.rows = rows;
-        this.opts = opts;
-        this.selectSpec = "*";
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async resolveRowId(row) {
-        if (row.id != null && row.id !== "") return row;
-        if (UUID_ID_TABLES.has(this.table)) {
-          return { ...row, id: newUuid() };
-        }
-        if (NUMERIC_ID_TABLES.has(this.table)) {
-          await ensureSequenceInitialized(this.db, this.table);
-          const nextId = await this.db.runTransaction(async (tx) => allocateNumericId(this.db, this.table, tx));
-          return { ...row, id: nextId };
-        }
-        try {
-          docIdForRow(this.table, row);
-          return row;
-        } catch {
-          return { ...row, id: newUuid() };
-        }
-      }
-      async execute() {
-        try {
-          const list = Array.isArray(this.rows) ? this.rows : [this.rows];
-          const written = [];
-          let batch = this.db.batch();
-          let batchCount = 0;
-          const flush = async () => {
-            if (!batchCount) return;
-            await batch.commit();
-            batch = this.db.batch();
-            batchCount = 0;
-          };
-          for (const rawRow of list) {
-            const row = withoutUndefined(await this.resolveRowId(rawRow));
-            const id = docIdForRow(this.table, row);
-            const ref2 = this.db.collection(this.table).doc(id);
-            batch.set(ref2, row, { merge: Boolean(this.opts.onConflict) });
-            written.push({ ...row, id: row.id ?? id });
-            batchCount += 1;
-            if (batchCount >= 400) await flush();
-          }
-          await flush();
-          const parsedSelect = parseSelectSpec(this.selectSpec);
-          let rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          if (this.wantSingle) {
-            if (rows.length !== 1) return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            return ok(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) return fail("JSON object requested, multiple rows returned", "PGRST116");
-            return ok(rows[0] || null);
-          }
-          return ok(this.opts.returning === "minimal" ? null : rows);
-        } catch (err) {
-          return fail(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreUpdateQuery = class {
-      constructor(db2, table, patch) {
-        this.db = db2;
-        this.table = table;
-        this.patch = patch;
-        this.filters = [];
-        this.selectSpec = "*";
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
-            const docId = String(this.filters[0].val);
-            const cleanPatch = withoutUndefined(this.patch);
-            await this.db.collection(this.table).doc(docId).set(cleanPatch, { merge: true });
-            const parsedSelect2 = parseSelectSpec(this.selectSpec);
-            let rows2 = [{ id: docId, ...cleanPatch }].map((row) => pickColumns(row, this.selectSpec, parsedSelect2));
-            if (this.wantSingle) {
-              if (rows2.length !== 1) return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
-              return ok(rows2[0]);
-            }
-            if (this.wantMaybeSingle) {
-              if (rows2.length > 1) return fail("JSON object requested, multiple rows returned", "PGRST116");
-              return ok(rows2[0] || null);
-            }
-            return ok(rows2);
-          }
-          const select = new FirestoreSelectQuery(this.db, this.table);
-          select.filters = [...this.filters];
-          const { data: rows, error } = await select.execute();
-          if (error) return { data: null, error };
-          const targets = Array.isArray(rows) ? rows : [];
-          const updated = [];
-          for (const row of targets) {
-            const id = docIdForRow(this.table, row);
-            const next = { ...row, ...withoutUndefined(this.patch) };
-            await this.db.collection(this.table).doc(id).set(next, { merge: true });
-            updated.push(next);
-          }
-          const parsedSelect = parseSelectSpec(this.selectSpec);
-          let resultRows = updated.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          if (this.wantSingle) {
-            if (resultRows.length !== 1) return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            return ok(resultRows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (resultRows.length > 1) return fail("JSON object requested, multiple rows returned", "PGRST116");
-            return ok(resultRows[0] || null);
-          }
-          return ok(resultRows);
-        } catch (err) {
-          return fail(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreDeleteQuery = class {
-      constructor(db2, table) {
-        this.db = db2;
-        this.table = table;
-        this.filters = [];
-        this.selectSpec = null;
-      }
-      eq(col, val) {
-        this.filters.push({ op: "eq", col, val });
-        return this;
-      }
-      in(col, vals) {
-        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
-        return this;
-      }
-      neq(col, val) {
-        this.filters.push({ op: "neq", col, val });
-        return this;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      async execute() {
-        try {
-          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
-            const docId = String(this.filters[0].val);
-            await this.db.collection(this.table).doc(docId).delete();
-            return ok(null);
-          }
-          const select = new FirestoreSelectQuery(this.db, this.table);
-          select.filters = [...this.filters];
-          const { data: rows, error } = await select.execute();
-          if (error) return { data: null, error };
-          const targets = rows || [];
-          for (const row of targets) {
-            const id = docIdForRow(this.table, row);
-            await this.db.collection(this.table).doc(id).delete();
-          }
-          if (this.selectSpec) {
-            const parsedSelect = parseSelectSpec(this.selectSpec);
-            const picked = targets.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-            return ok(picked);
-          }
-          return ok(null);
-        } catch (err) {
-          return fail(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-    FirestoreUpsertQuery = class {
-      constructor(db2, table, rows, opts = {}) {
-        this.db = db2;
-        this.table = table;
-        this.rows = Array.isArray(rows) ? rows : [rows];
-        this.onConflict = opts.onConflict || "id";
-        this.selectSpec = null;
-        this.wantSingle = false;
-        this.wantMaybeSingle = false;
-      }
-      select(columns) {
-        this.selectSpec = columns || "*";
-        return this;
-      }
-      single() {
-        this.wantSingle = true;
-        return this;
-      }
-      maybeSingle() {
-        this.wantMaybeSingle = true;
-        return this;
-      }
-      async execute() {
-        try {
-          const written = [];
-          let batch = this.db.batch();
-          let batchCount = 0;
-          const flush = async () => {
-            if (!batchCount) return;
-            await batch.commit();
-            batch = this.db.batch();
-            batchCount = 0;
-          };
-          for (const row of this.rows) {
-            const id = docIdFromOnConflict(row, this.onConflict);
-            const ref2 = this.db.collection(this.table).doc(id);
-            batch.set(ref2, row, { merge: true });
-            written.push({ ...row, id: row.id ?? id });
-            batchCount += 1;
-            if (batchCount >= 400) await flush();
-          }
-          await flush();
-          let rows = written;
-          if (this.selectSpec) {
-            const parsedSelect = parseSelectSpec(this.selectSpec);
-            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
-          }
-          if (this.wantSingle) {
-            if (rows.length !== 1) {
-              return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            }
-            return ok(rows[0]);
-          }
-          if (this.wantMaybeSingle) {
-            if (rows.length > 1) {
-              return fail("JSON object requested, multiple rows returned", "PGRST116");
-            }
-            return ok(rows[0] || null);
-          }
-          return ok(rows);
-        } catch (err) {
-          return fail(err?.message || String(err));
-        }
-      }
-      then(resolve, reject) {
-        return this.execute().then(resolve, reject);
-      }
-    };
-  }
-});
-
 // src/utils/warehouseCatalogPersistence.js
 function setWarehouseCatalogPersistence(opts = {}) {
   if (Object.prototype.hasOwnProperty.call(opts, "db")) {
@@ -1310,15 +610,15 @@ async function fetchByFieldIn(table, field, values) {
   const unique = [...new Set((values || []).filter((v) => v != null && v !== "").map(String))];
   if (!unique.length) return [];
   const results = [];
-  for (let i = 0; i < unique.length; i += IN_CHUNK2) {
-    const chunk = unique.slice(i, i + IN_CHUNK2);
+  for (let i = 0; i < unique.length; i += IN_CHUNK) {
+    const chunk = unique.slice(i, i + IN_CHUNK);
     const q = (0, import_firestore2.query)((0, import_firestore2.collection)(firestoreDb, table), (0, import_firestore2.where)(field, "in", chunk));
     const snap = await (0, import_firestore2.getDocs)(q);
     results.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
   }
   return results;
 }
-async function fetchAllDocs2(table) {
+async function fetchAllDocs(table) {
   const snap = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(firestoreDb, table));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
@@ -1357,11 +657,11 @@ async function attachRelationEmbeds2(parentTable, rows, embeds) {
     if (!childFk) continue;
     const parentIds = enriched.map((row) => row.id).filter((v) => v != null && v !== "");
     let children = [];
-    if (parentIds.length <= IN_CHUNK2 * 3) {
+    if (parentIds.length <= IN_CHUNK * 3) {
       children = await fetchByFieldIn(embed.table, childFk, parentIds);
     } else {
       const parentIdSet = new Set(parentIds.map(String));
-      const allChildren = await fetchAllDocs2(embed.table);
+      const allChildren = await fetchAllDocs(embed.table);
       children = allChildren.filter((row) => parentIdSet.has(String(row[childFk])));
     }
     const byParent = groupByField2(children, childFk);
@@ -1373,14 +673,14 @@ async function attachRelationEmbeds2(parentTable, rows, embeds) {
   }
   return enriched;
 }
-var import_firestore2, IN_CHUNK2, CHILD_FK3, BELONGS_TO_FK3;
+var import_firestore2, IN_CHUNK, CHILD_FK3, BELONGS_TO_FK3;
 var init_relationEmbeds = __esm({
   "src/db/relationEmbeds.js"() {
     import_firestore2 = require("firebase/firestore");
     init_firebase();
     init_selectSpec();
     init_selectSpec();
-    IN_CHUNK2 = 30;
+    IN_CHUNK = 30;
     CHILD_FK3 = {
       product_locations: "product_id",
       product_images: "product_id",
@@ -1444,6 +744,8 @@ __export(storeroomPackaging_exports, {
   buildStoreroomOpeningPayload: () => buildStoreroomOpeningPayload,
   emptyStoreroomPackaging: () => emptyStoreroomPackaging,
   formatStoreroomPackagingSummary: () => formatStoreroomPackagingSummary,
+  hasQtyByLevel: () => hasQtyByLevel,
+  legacyFieldsFromQtyByLevel: () => legacyFieldsFromQtyByLevel,
   levelsFromPreset: () => levelsFromPreset,
   mergeAssemblyMetadataPreservingStoreroomPackaging: () => mergeAssemblyMetadataPreservingStoreroomPackaging,
   normalizeStoreroomPackaging: () => normalizeStoreroomPackaging,
@@ -1457,10 +759,12 @@ __export(storeroomPackaging_exports, {
   packagingHistoryContentKey: () => packagingHistoryContentKey,
   packagingIsEnabled: () => packagingIsEnabled,
   packagingLevels: () => packagingLevels,
+  packagingQuantityFieldsFromBody: () => packagingQuantityFieldsFromBody,
   packagingTypeLabel: () => packagingTypeLabel,
   persistPackagingChangeOrThrow: () => persistPackagingChangeOrThrow,
   persistPackagingHistoryRecord: () => persistPackagingHistoryRecord,
   stablePackagingOperationId: () => stablePackagingOperationId,
+  stockEntryHasExplicitQuantity: () => stockEntryHasExplicitQuantity,
   storeroomDisplayImageUrl: () => storeroomDisplayImageUrl,
   takePendingPackagingHistory: () => takePendingPackagingHistory,
   unitsFromPackagingEntry: () => unitsFromPackagingEntry,
@@ -1954,21 +1258,30 @@ async function persistPackagingHistoryRecord(sb, historyRecord) {
   }
   return { ok: true };
 }
-async function persistPackagingChangeOrThrow(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+async function persistPackagingChangeOrThrow(sb, {
+  assemblyId,
+  metadata,
+  historyRecord,
+  updatedAt,
+  createRow,
+  assemblyPatch,
+  expectedPackagingFingerprint
+} = {}) {
   if (historyRecord) {
-    if (typeof sb?.commitPackagingAssemblyAndHistory === "function") {
-      await sb.commitPackagingAssemblyAndHistory({
-        assemblyId,
-        metadata,
-        historyRecord,
-        updatedAt
-      });
-      return;
+    if (typeof sb?.commitPackagingAssemblyAndHistory !== "function") {
+      throw new Error(
+        "Packaging history requires an atomic Firestore transaction. Configuration was not saved."
+      );
     }
-    const hist = await persistPackagingHistoryRecord(sb, historyRecord);
-    if (!hist.ok) {
-      throw new Error(hist.error || "Failed to save packaging history.");
-    }
+    return sb.commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint: expectedPackagingFingerprint || packagingFingerprint(historyRecord.previous)
+    });
   }
   const { error } = await sb.from("warehouse_assemblies").update({
     metadata,
@@ -2024,6 +1337,7 @@ function occupancyIsValid(occ, {
 } = {}) {
   if (!occ || typeof occ !== "object") return false;
   if (!Number.isFinite(Number(occ.base_qty)) || Number(occ.base_qty) !== Number(qty)) return false;
+  if (occ.invalidated === true) return false;
   if (occ.inventory_revision == null || Number(occ.inventory_revision) !== Number(inventoryRevision)) {
     return false;
   }
@@ -2045,7 +1359,9 @@ function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
   };
 }
 function occupancyEntryFromAssembly(row) {
-  const occ = row?.metadata?.storeroom?.physical_occupancy || row?.storeroom?.physical_occupancy;
+  const locId = row?.location_id;
+  const byLoc = row?.occupancy_by_location && locId ? row.occupancy_by_location[String(locId)] : null;
+  const occ = row?.physical_occupancy || byLoc || row?.metadata?.storeroom?.physical_occupancy || row?.storeroom?.physical_occupancy;
   if (!occ || typeof occ !== "object") return null;
   return occ;
 }
@@ -2087,9 +1403,30 @@ function applyPackagingToStoreroomMetadata(meta, packagingInput, context = {}) {
   next.storeroom = store;
   return next;
 }
+function hasQtyByLevel(entry) {
+  const map = entry?.qty_by_level;
+  return Boolean(map && typeof map === "object" && !Array.isArray(map) && Object.keys(map).length);
+}
+function legacyFieldsFromQtyByLevel(pkg, qtyByLevel = {}, loose) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const levels = conf.levels || [];
+  const outer = levels[0];
+  const inner = levels[1];
+  const outerQty = outer ? qtyByLevel[outer.id] ?? "" : "";
+  const innerQty = inner ? qtyByLevel[inner.id] ?? "" : "";
+  const outerIsInnerKind = outer && (outer.type === "packet" || outer.type === "bag" || outer.type === "carrier_bag" || outer.type === "sack" || outer.type === "bundle");
+  return {
+    boxes: outer && !outerIsInnerKind ? outerQty : inner ? outerQty : "0",
+    packets: inner ? innerQty : outerIsInnerKind ? outerQty : "0",
+    loose: loose ?? ""
+  };
+}
 function countForLegacyLevel(conf, entry, lvl, index) {
-  const byId = entry.qty_by_level && entry.qty_by_level[lvl.id];
-  if (byId != null && byId !== "") return byId;
+  if (hasQtyByLevel(entry)) {
+    const byId = entry.qty_by_level[lvl.id];
+    if (byId != null && byId !== "") return byId;
+    return 0;
+  }
   if (index === 0) {
     if (lvl.type === "packet" || lvl.type === "bag" || lvl.type === "carrier_bag" || lvl.type === "sack" || lvl.type === "bundle") {
       return entry.packets ?? entry.bags ?? entry.boxes ?? 0;
@@ -2100,6 +1437,17 @@ function countForLegacyLevel(conf, entry, lvl, index) {
     return entry.packets ?? entry.bags ?? 0;
   }
   return 0;
+}
+function packagingQuantityFieldsFromBody(body = {}) {
+  return {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers,
+    quantity_entry: body.quantity_entry || body.entry_mode,
+    quantity: body.quantity
+  };
 }
 function unitsFromPackagingEntry(pkg, entry = {}) {
   const conf = assertStoreroomPackaging(pkg);
@@ -2172,6 +1520,28 @@ function buildStoreroomOpeningPayload({
     qty_by_level,
     variable_containers
   };
+}
+function stockEntryHasExplicitQuantity({
+  packaging,
+  quantityEntry,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  qty_by_level,
+  variable_containers
+} = {}) {
+  if (!packagingIsEnabled(packaging) || String(quantityEntry || "") === "direct") {
+    return quantity !== "" && quantity != null && String(quantity).trim() !== "";
+  }
+  const vals = [
+    boxes,
+    packets,
+    loose,
+    ...Object.values(qty_by_level || {}),
+    ...Array.isArray(variable_containers) ? variable_containers.map((row) => row?.base_qty) : []
+  ];
+  return vals.some((v) => v !== "" && v != null && String(v).trim() !== "");
 }
 function openingBaseQuantityFromBody(body = {}) {
   const pkg = body.packaging;
@@ -2874,7 +2244,8 @@ function decideOpeningInventoryWrite(existing, {
   assemblyId,
   locationId,
   quantity,
-  operationId
+  operationId,
+  occupancy
 } = {}) {
   const op = String(operationId || "").trim();
   const qty = Math.max(0, Number(quantity) || 0);
@@ -2886,7 +2257,9 @@ function decideOpeningInventoryWrite(existing, {
     quantity: qty,
     updated_at: (/* @__PURE__ */ new Date()).toISOString(),
     opening_create_operation_id: op,
-    opening_placeholder: false
+    opening_placeholder: false,
+    inventory_revision: occupancy ? 1 : Number(existing?.inventory_revision) || 0,
+    ...occupancy ? { physical_occupancy: { ...occupancy, inventory_revision: 1, base_qty: qty } } : {}
   };
   if (!op) {
     return { action: "write", row: { assembly_id: aid, location_id: loc, quantity: qty } };
@@ -3080,20 +2453,20 @@ __export(firestoreAdapter_exports, {
   createFirestoreClient: () => createFirestoreClient,
   getDocById: () => getDocById
 });
-function ok2(data) {
+function ok(data) {
   return { data, error: null };
 }
-function fail2(message, code) {
+function fail(message, code) {
   return { data: null, error: { message, code: code || "firestore" } };
 }
-function compareValues2(a, b) {
+function compareValues(a, b) {
   if (a === b) return 0;
   if (a == null) return -1;
   if (b == null) return 1;
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b));
 }
-function applyClientFilters2(rows, filters, orExpr) {
+function applyClientFilters(rows, filters, orExpr) {
   let out = rows;
   for (const filter of filters) {
     if (filter.op === "eq") {
@@ -3103,13 +2476,13 @@ function applyClientFilters2(rows, filters, orExpr) {
         (val) => val === row[filter.col] || String(val) === String(row[filter.col])
       ));
     } else if (filter.op === "gte") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) >= 0);
+      out = out.filter((row) => compareValues(row[filter.col], filter.val) >= 0);
     } else if (filter.op === "lte") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) <= 0);
+      out = out.filter((row) => compareValues(row[filter.col], filter.val) <= 0);
     } else if (filter.op === "gt") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) > 0);
+      out = out.filter((row) => compareValues(row[filter.col], filter.val) > 0);
     } else if (filter.op === "lt") {
-      out = out.filter((row) => compareValues2(row[filter.col], filter.val) < 0);
+      out = out.filter((row) => compareValues(row[filter.col], filter.val) < 0);
     } else if (filter.op === "neq") {
       out = out.filter((row) => row[filter.col] !== filter.val && String(row[filter.col]) !== String(filter.val));
     } else if (filter.op === "is") {
@@ -3127,11 +2500,11 @@ function applyClientFilters2(rows, filters, orExpr) {
     }
   }
   if (orExpr) {
-    out = out.filter((row) => matchOrExpression2(orExpr, row));
+    out = out.filter((row) => matchOrExpression(orExpr, row));
   }
   return out;
 }
-function matchOrExpression2(expr, row) {
+function matchOrExpression(expr, row) {
   return String(expr || "").split(",").map((part) => part.trim()).filter(Boolean).some((part) => {
     if (part.endsWith(".not.is.null")) {
       const col = part.replace(/\.not\.is\.null$/, "");
@@ -3156,26 +2529,26 @@ function matchOrExpression2(expr, row) {
     return false;
   });
 }
-function sortRows2(rows, orderSpec) {
+function sortRows(rows, orderSpec) {
   if (!orderSpec) return rows;
   const { col, ascending } = orderSpec;
   return [...rows].sort((a, b) => {
-    const cmp = compareValues2(a[col], b[col]);
+    const cmp = compareValues(a[col], b[col]);
     return ascending === false ? -cmp : cmp;
   });
 }
-async function fetchAllDocs3(table) {
+async function fetchAllDocs2(table) {
   const snap = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(firestoreDb, table));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
-function buildServerQuery2(table, filters, orderSpec, limitN) {
+function buildServerQuery(table, filters, orderSpec, limitN) {
   const colRef = (0, import_firestore3.collection)(firestoreDb, table);
   const constraints = [];
   for (const filter of filters) {
     if (filter.op === "eq") {
       constraints.push((0, import_firestore3.where)(filter.col, "==", filter.val));
     } else if (filter.op === "in" && filter.vals?.length) {
-      constraints.push((0, import_firestore3.where)(filter.col, "in", filter.vals.slice(0, IN_CHUNK3)));
+      constraints.push((0, import_firestore3.where)(filter.col, "in", filter.vals.slice(0, IN_CHUNK2)));
     } else if (filter.op === "gte") {
       constraints.push((0, import_firestore3.where)(filter.col, ">=", filter.val));
     } else if (filter.op === "lte") {
@@ -3196,23 +2569,23 @@ function buildServerQuery2(table, filters, orderSpec, limitN) {
   }
   return (0, import_firestore3.query)(colRef, ...constraints);
 }
-function findIdEqualityFilter2(filters) {
+function findIdEqualityFilter(filters) {
   return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
 }
-async function fetchRowsByDocumentId2(table, id, extraFilters = [], orExpr = null) {
+async function fetchRowsByDocumentId(table, id, extraFilters = [], orExpr = null) {
   const docId = String(id ?? "").trim();
   if (!docId) return [];
   const snap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(firestoreDb, table, docId));
   if (!snap.exists()) return [];
   const rows = [{ id: snap.id, ...snap.data() }];
   if (!extraFilters.length && !orExpr) return rows;
-  return applyClientFilters2(rows, extraFilters, orExpr);
+  return applyClientFilters(rows, extraFilters, orExpr);
 }
-function needsClientFiltering2(filters, orExpr) {
+function needsClientFiltering(filters, orExpr) {
   if (orExpr) return true;
   if (filters.some((f) => f.op === "eq" && f.col === "id")) return true;
   const inequality = filters.filter((f) => ["gte", "lte", "gt", "lt", "neq"].includes(f.op) || f.op === "not" && f.mode === "eq");
-  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
+  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK2) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
 }
 function storagePublicUrl(bucket, objectPath) {
   const bucketName = String(process.env.REACT_APP_FIREBASE_STORAGE_BUCKET || bucket).trim();
@@ -3322,44 +2695,89 @@ function createFirestoreClient(getAuthApi) {
     },
     from(table) {
       return {
-        select: (columns, opts) => new FirestoreSelectQuery2(table).select(columns, opts),
-        insert: (rows, opts) => new FirestoreInsertQuery2(table, rows, opts),
-        update: (patch) => new FirestoreUpdateQuery2(table, patch),
-        delete: () => new FirestoreDeleteQuery2(table),
-        upsert: (rows, opts) => new FirestoreUpsertQuery2(table, rows, opts)
+        select: (columns, opts) => new FirestoreSelectQuery(table).select(columns, opts),
+        insert: (rows, opts) => new FirestoreInsertQuery(table, rows, opts),
+        update: (patch) => new FirestoreUpdateQuery(table, patch),
+        delete: () => new FirestoreDeleteQuery(table),
+        upsert: (rows, opts) => new FirestoreUpsertQuery(table, rows, opts)
       };
     },
-    async commitPackagingAssemblyAndHistory({ assemblyId, metadata, historyRecord, updatedAt } = {}) {
+    async commitPackagingAssemblyAndHistory({
+      assemblyId,
+      metadata,
+      historyRecord,
+      updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint
+    } = {}) {
       const aid = String(assemblyId || "").trim();
       if (!aid) throw new Error("assembly_id is required");
       if (!historyRecord?.operation_id) {
         const { error } = await client2.from("warehouse_assemblies").update({
           metadata,
-          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString()
+          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
+          ...assemblyPatch || {}
         }).eq("id", aid);
         if (error) throw new Error(error.message || "Failed to update packaging");
         return { ok: true };
       }
-      await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
+      const {
+        applyPackagingToStoreroomMetadata: applyPackagingToStoreroomMetadata2,
+        packagingFingerprint: packagingFingerprint2,
+        takePendingPackagingHistory: takePendingPackagingHistory2
+      } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
+      return (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
         const histRef = (0, import_firestore3.doc)(firestoreDb, PACKAGING_HISTORY_COLLECTION, String(historyRecord.operation_id));
+        const asmRef = (0, import_firestore3.doc)(firestoreDb, "warehouse_assemblies", aid);
         const histSnap = await tx.get(histRef);
-        if (histSnap.exists()) {
-          const existing = { id: histSnap.id, ...histSnap.data() };
-          if (packagingHistoryContentKey(existing) !== packagingHistoryContentKey(historyRecord)) {
-            throw new Error("Packaging history operation id already used for a different configuration change.");
+        const asmSnap = await tx.get(asmRef);
+        const existingHist = histSnap.exists() ? { id: histSnap.id, ...histSnap.data() } : null;
+        const existingAsm = asmSnap.exists() ? { id: asmSnap.id, ...asmSnap.data() } : null;
+        if (existingHist && packagingHistoryContentKey(existingHist) !== packagingHistoryContentKey(historyRecord)) {
+          throw new Error("Packaging history operation id already used for a different configuration change.");
+        }
+        if (existingHist && existingAsm) {
+          return { ok: true, duplicate: true, metadata: existingAsm.metadata };
+        }
+        const currentPkg = existingAsm?.metadata?.storeroom?.packaging;
+        if (existingAsm && expectedPackagingFingerprint && currentPkg) {
+          const liveFp = packagingFingerprint2(currentPkg);
+          if (liveFp && liveFp !== expectedPackagingFingerprint) {
+            throw new Error("Packaging was changed by another user. Refresh and try again.");
           }
-        } else {
+        }
+        const snapMeta = existingAsm?.metadata && typeof existingAsm.metadata === "object" ? existingAsm.metadata : createRow?.metadata || metadata || {};
+        const mergedRaw = applyPackagingToStoreroomMetadata2(snapMeta, historyRecord.next, {
+          assembly_id: aid,
+          sku: historyRecord.sku,
+          actor: historyRecord.actor,
+          operation_id: historyRecord.operation_id,
+          variation_id: historyRecord.variation_id
+        });
+        const taken = takePendingPackagingHistory2(mergedRaw);
+        const now2 = updatedAt || (/* @__PURE__ */ new Date()).toISOString();
+        if (!existingHist) {
           tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
         }
-        const asmRef = (0, import_firestore3.doc)(firestoreDb, "warehouse_assemblies", aid);
-        const asmSnap = await tx.get(asmRef);
-        if (!asmSnap.exists()) throw new Error("Material not found");
-        tx.update(asmRef, {
-          metadata,
-          updated_at: updatedAt || (/* @__PURE__ */ new Date()).toISOString()
-        });
+        if (createRow && !existingAsm) {
+          tx.set(asmRef, {
+            id: aid,
+            ...createRow,
+            metadata: taken.metadata,
+            updated_at: now2
+          });
+        } else if (existingAsm) {
+          tx.update(asmRef, {
+            ...assemblyPatch || {},
+            metadata: taken.metadata,
+            updated_at: now2
+          });
+        } else {
+          throw new Error("Material not found");
+        }
+        return { ok: true, duplicate: Boolean(existingHist) };
       });
-      return { ok: true };
     },
     storage: {
       from: (bucket) => createStorageBucket(bucket),
@@ -3371,7 +2789,7 @@ function createFirestoreClient(getAuthApi) {
       }
     },
     rpc(name) {
-      return Promise.resolve(fail2(`Firestore backend does not support RPC "${name}" yet`));
+      return Promise.resolve(fail(`Firestore backend does not support RPC "${name}" yet`));
     },
     channel() {
       const listeners = [];
@@ -3443,18 +2861,19 @@ async function createDocIfAbsent(table, id, data) {
     });
     return { data: { id: docId, ...data }, error: null };
   } catch (err) {
-    return fail2(err?.message || String(err), err?.code || "firestore");
+    return fail(err?.message || String(err), err?.code || "firestore");
   }
 }
 async function applyOpeningInventoryIfSafe({
   assemblyId,
   locationId,
   quantity,
-  operationId
+  operationId,
+  occupancy
 } = {}) {
   const aid = String(assemblyId || "").trim();
   const loc = String(locationId || "").trim();
-  if (!aid || !loc) return fail2("Product and location are required", "invalid");
+  if (!aid || !loc) return fail("Product and location are required", "invalid");
   const rowForId = { assembly_id: aid, location_id: loc };
   const docId = docIdForTable("warehouse_assembly_inventory", rowForId);
   const ref2 = (0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId);
@@ -3466,7 +2885,8 @@ async function applyOpeningInventoryIfSafe({
         assemblyId: aid,
         locationId: loc,
         quantity,
-        operationId
+        operationId,
+        occupancy
       });
       if (decision.action === "skip") return { skipped: true };
       if (decision.action === "conflict") {
@@ -3480,12 +2900,12 @@ async function applyOpeningInventoryIfSafe({
     });
     return { data: result, error: null };
   } catch (err) {
-    return fail2(err?.message || String(err), err?.code || "firestore");
+    return fail(err?.message || String(err), err?.code || "firestore");
   }
 }
 async function applyStoreroomStockOpsAtomic(args = {}) {
   if (typeof args.compute !== "function") {
-    return fail2("Stock compute function is required", "invalid");
+    return fail("Stock compute function is required", "invalid");
   }
   try {
     const result = await (0, import_firestore3.runTransaction)(firestoreDb, async (tx) => {
@@ -3508,6 +2928,11 @@ async function applyStoreroomStockOpsAtomic(args = {}) {
             const snap = await tx.get((0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId));
             const data = snap.exists() ? snap.data() : null;
             qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+            if (!io.inventoryMeta) io.inventoryMeta = /* @__PURE__ */ new Map();
+            io.inventoryMeta.set(stockKey(aid, loc), {
+              inventory_revision: Number(data?.inventory_revision) || 0,
+              physical_occupancy: data?.physical_occupancy || null
+            });
           }
           return qtyMap;
         },
@@ -3516,11 +2941,14 @@ async function applyStoreroomStockOpsAtomic(args = {}) {
           for (const w of writes || []) {
             const rowForId = { assembly_id: w.assemblyId, location_id: w.locationId };
             const docId = docIdForTable("warehouse_assembly_inventory", rowForId);
+            const occupancy = w.physical_occupancy && typeof w.physical_occupancy === "object" ? w.physical_occupancy : { invalidated: true, inventory_revision: w.inventory_revision || 0, base_qty: w.quantity };
             tx.set((0, import_firestore3.doc)(firestoreDb, "warehouse_assembly_inventory", docId), {
               id: docId,
               assembly_id: w.assemblyId,
               location_id: w.locationId,
               quantity: w.quantity,
+              inventory_revision: w.inventory_revision || 0,
+              physical_occupancy: occupancy,
               updated_at: now2,
               ...w.reason ? { last_stock_reason: String(w.reason).trim() } : {}
             }, { merge: true });
@@ -3552,10 +2980,10 @@ async function applyStoreroomStockOpsAtomic(args = {}) {
     });
     return { data: result, error: null };
   } catch (err) {
-    return fail2(err?.message || String(err), err?.code || "firestore");
+    return fail(err?.message || String(err), err?.code || "firestore");
   }
 }
-var import_firestore3, import_storage2, IN_CHUNK3, FirestoreSelectQuery2, FirestoreInsertQuery2, FirestoreUpdateQuery2, FirestoreDeleteQuery2, FirestoreUpsertQuery2;
+var import_firestore3, import_storage2, IN_CHUNK2, FirestoreSelectQuery, FirestoreInsertQuery, FirestoreUpdateQuery, FirestoreDeleteQuery, FirestoreUpsertQuery;
 var init_firestoreAdapter = __esm({
   "src/db/firestoreAdapter.js"() {
     import_firestore3 = require("firebase/firestore");
@@ -3567,8 +2995,8 @@ var init_firestoreAdapter = __esm({
     init_storeroomPackaging();
     init_warehouseProductGroups();
     init_storeroomInventoryAtomic();
-    IN_CHUNK3 = 30;
-    FirestoreSelectQuery2 = class {
+    IN_CHUNK2 = 30;
+    FirestoreSelectQuery = class {
       constructor(table) {
         this.table = table;
         this.filters = [];
@@ -3652,40 +3080,40 @@ var init_firestoreAdapter = __esm({
       async execute() {
         try {
           if (this.headOnly && this.countExact) {
-            const idEqFilter2 = findIdEqualityFilter2(this.filters);
+            const idEqFilter2 = findIdEqualityFilter(this.filters);
             if (idEqFilter2 && !this.orExpr) {
               const extraFilters = this.filters.filter((f) => f !== idEqFilter2);
-              const rows2 = await fetchRowsByDocumentId2(this.table, idEqFilter2.val, extraFilters);
+              const rows2 = await fetchRowsByDocumentId(this.table, idEqFilter2.val, extraFilters);
               return { data: null, error: null, count: rows2.length };
             }
-            if (needsClientFiltering2(this.filters, this.orExpr) || this.filters.some((f) => f.op === "in")) {
-              const rows2 = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
+            if (needsClientFiltering(this.filters, this.orExpr) || this.filters.some((f) => f.op === "in")) {
+              const rows2 = applyClientFilters(await fetchAllDocs2(this.table), this.filters, this.orExpr);
               return { data: null, error: null, count: rows2.length };
             }
-            const q = buildServerQuery2(this.table, this.filters, null, null);
+            const q = buildServerQuery(this.table, this.filters, null, null);
             const aggregate = await (0, import_firestore3.getCountFromServer)(q);
             return { data: null, error: null, count: aggregate.data().count };
           }
           let rows;
-          const idEqFilter = findIdEqualityFilter2(this.filters);
+          const idEqFilter = findIdEqualityFilter(this.filters);
           if (idEqFilter && !this.orExpr) {
             const extraFilters = this.filters.filter((f) => f !== idEqFilter);
-            rows = await fetchRowsByDocumentId2(this.table, idEqFilter.val, extraFilters);
-            rows = sortRows2(rows, this.orderSpec);
+            rows = await fetchRowsByDocumentId(this.table, idEqFilter.val, extraFilters);
+            rows = sortRows(rows, this.orderSpec);
             if (this.offset) rows = rows.slice(this.offset);
             if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (needsClientFiltering2(this.filters, this.orExpr)) {
-            rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
-            rows = sortRows2(rows, this.orderSpec);
+          } else if (needsClientFiltering(this.filters, this.orExpr)) {
+            rows = applyClientFilters(await fetchAllDocs2(this.table), this.filters, this.orExpr);
+            rows = sortRows(rows, this.orderSpec);
             if (this.offset) rows = rows.slice(this.offset);
             if (this.limitN != null) rows = rows.slice(0, this.limitN);
-          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3)) {
+          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK2)) {
             const filter = this.filters.find((f) => f.op === "in");
             const merged = [];
             const vals = filter.vals || [];
-            for (let i = 0; i < vals.length; i += IN_CHUNK3) {
-              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK3) } : f);
-              const q = buildServerQuery2(this.table, chunkFilters, this.orderSpec, null);
+            for (let i = 0; i < vals.length; i += IN_CHUNK2) {
+              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK2) } : f);
+              const q = buildServerQuery(this.table, chunkFilters, this.orderSpec, null);
               const snap = await (0, import_firestore3.getDocs)(q);
               merged.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
             }
@@ -3697,27 +3125,27 @@ var init_firestoreAdapter = __esm({
               return true;
             });
             if (this.orExpr) {
-              rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+              rows = rows.filter((row) => matchOrExpression(this.orExpr, row));
             }
-            rows = sortRows2(rows, this.orderSpec);
+            rows = sortRows(rows, this.orderSpec);
             if (this.offset) rows = rows.slice(this.offset);
             if (this.limitN != null) rows = rows.slice(0, this.limitN);
           } else {
             try {
-              const q = buildServerQuery2(this.table, this.filters, this.orderSpec ? null : this.orderSpec, null);
+              const q = buildServerQuery(this.table, this.filters, this.orderSpec ? null : this.orderSpec, null);
               const snap = await (0, import_firestore3.getDocs)(q);
               rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               if (this.orExpr) {
-                rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+                rows = rows.filter((row) => matchOrExpression(this.orExpr, row));
               }
               if (this.orderSpec) {
-                rows = sortRows2(rows, this.orderSpec);
+                rows = sortRows(rows, this.orderSpec);
               }
               if (this.offset) rows = rows.slice(this.offset);
               if (this.limitN != null) rows = rows.slice(0, this.limitN);
             } catch {
-              rows = applyClientFilters2(await fetchAllDocs3(this.table), this.filters, this.orExpr);
-              rows = sortRows2(rows, this.orderSpec);
+              rows = applyClientFilters(await fetchAllDocs2(this.table), this.filters, this.orExpr);
+              rows = sortRows(rows, this.orderSpec);
               if (this.offset) rows = rows.slice(this.offset);
               if (this.limitN != null) rows = rows.slice(0, this.limitN);
             }
@@ -3728,23 +3156,23 @@ var init_firestoreAdapter = __esm({
           }
           rows = rows.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
           if (this.wantSingle) {
-            if (rows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
-            return ok2(rows[0]);
+            if (rows.length !== 1) return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return ok(rows[0]);
           }
           if (this.wantMaybeSingle) {
-            if (rows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
-            return ok2(rows[0] || null);
+            if (rows.length > 1) return fail("JSON object requested, multiple rows returned", "PGRST116");
+            return ok(rows[0] || null);
           }
-          return ok2(rows);
+          return ok(rows);
         } catch (err) {
-          return fail2(err?.message || String(err));
+          return fail(err?.message || String(err));
         }
       }
       then(resolve, reject) {
         return this.execute().then(resolve, reject);
       }
     };
-    FirestoreInsertQuery2 = class {
+    FirestoreInsertQuery = class {
       constructor(table, rows, opts = {}) {
         this.table = table;
         this.rows = rows;
@@ -3798,7 +3226,7 @@ var init_firestoreAdapter = __esm({
           }
           await flush();
           if (this.opts.returning === "minimal") {
-            return ok2(null);
+            return ok(null);
           }
           let rows = written;
           if (this.selectSpec) {
@@ -3807,26 +3235,26 @@ var init_firestoreAdapter = __esm({
           }
           if (this.wantSingle) {
             if (rows.length !== 1) {
-              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+              return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
             }
-            return ok2(rows[0]);
+            return ok(rows[0]);
           }
           if (this.wantMaybeSingle) {
             if (rows.length > 1) {
-              return fail2("JSON object requested, multiple rows returned", "PGRST116");
+              return fail("JSON object requested, multiple rows returned", "PGRST116");
             }
-            return ok2(rows[0] || null);
+            return ok(rows[0] || null);
           }
-          return ok2(rows);
+          return ok(rows);
         } catch (err) {
-          return fail2(err?.message || String(err));
+          return fail(err?.message || String(err));
         }
       }
       then(resolve, reject) {
         return this.execute().then(resolve, reject);
       }
     };
-    FirestoreUpdateQuery2 = class {
+    FirestoreUpdateQuery = class {
       constructor(table, patch) {
         this.table = table;
         this.patch = patch;
@@ -3863,17 +3291,17 @@ var init_firestoreAdapter = __esm({
         }
         if (this.wantSingle) {
           if (result.length !== 1) {
-            return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
           }
-          return ok2(result[0]);
+          return ok(result[0]);
         }
         if (this.wantMaybeSingle) {
           if (result.length > 1) {
-            return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            return fail("JSON object requested, multiple rows returned", "PGRST116");
           }
-          return ok2(result[0] || null);
+          return ok(result[0] || null);
         }
-        return ok2(result);
+        return ok(result);
       }
       async execute() {
         try {
@@ -3885,7 +3313,7 @@ var init_firestoreAdapter = __esm({
             await (0, import_firestore3.updateDoc)(ref2, this.patch);
             return this.finalizeRows([{ ...existing, ...this.patch }]);
           }
-          const select = new FirestoreSelectQuery2(this.table);
+          const select = new FirestoreSelectQuery(this.table);
           select.filters = [...this.filters];
           const { data: rows, error } = await select.execute();
           if (error) return { data: null, error };
@@ -3898,14 +3326,14 @@ var init_firestoreAdapter = __esm({
           }
           return this.finalizeRows(updated);
         } catch (err) {
-          return fail2(err?.message || String(err));
+          return fail(err?.message || String(err));
         }
       }
       then(resolve, reject) {
         return this.execute().then(resolve, reject);
       }
     };
-    FirestoreDeleteQuery2 = class {
+    FirestoreDeleteQuery = class {
       constructor(table) {
         this.table = table;
         this.filters = [];
@@ -3923,9 +3351,9 @@ var init_firestoreAdapter = __esm({
           if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
             const docId = String(this.filters[0].val);
             await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, docId));
-            return ok2(null);
+            return ok(null);
           }
-          const select = new FirestoreSelectQuery2(this.table);
+          const select = new FirestoreSelectQuery(this.table);
           select.filters = [...this.filters];
           const { data: rows, error } = await select.execute();
           if (error) return { data: null, error };
@@ -3933,16 +3361,16 @@ var init_firestoreAdapter = __esm({
             const id = docIdForTable(this.table, row);
             await (0, import_firestore3.deleteDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id));
           }
-          return ok2(null);
+          return ok(null);
         } catch (err) {
-          return fail2(err?.message || String(err));
+          return fail(err?.message || String(err));
         }
       }
       then(resolve, reject) {
         return this.execute().then(resolve, reject);
       }
     };
-    FirestoreUpsertQuery2 = class {
+    FirestoreUpsertQuery = class {
       constructor(table, rows, opts = {}) {
         this.table = table;
         this.rows = Array.isArray(rows) ? rows : [rows];
@@ -3967,9 +3395,10 @@ var init_firestoreAdapter = __esm({
         try {
           const written = [];
           for (const row of this.rows) {
-            const id = docIdFromOnConflict(row, this.onConflict);
-            await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), row, { merge: true });
-            written.push({ ...row, id: row.id ?? id });
+            const payload = attachQtyWriteOccupancy(this.table, row);
+            const id = docIdFromOnConflict(payload, this.onConflict);
+            await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(firestoreDb, this.table, id), payload, { merge: true });
+            written.push({ ...payload, id: payload.id ?? id });
           }
           let rows = written;
           if (this.selectSpec) {
@@ -3978,19 +3407,19 @@ var init_firestoreAdapter = __esm({
           }
           if (this.wantSingle) {
             if (rows.length !== 1) {
-              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+              return fail("JSON object requested, multiple (or no) rows returned", "PGRST116");
             }
-            return ok2(rows[0]);
+            return ok(rows[0]);
           }
           if (this.wantMaybeSingle) {
             if (rows.length > 1) {
-              return fail2("JSON object requested, multiple rows returned", "PGRST116");
+              return fail("JSON object requested, multiple rows returned", "PGRST116");
             }
-            return ok2(rows[0] || null);
+            return ok(rows[0] || null);
           }
-          return ok2(rows);
+          return ok(rows);
         } catch (err) {
-          return fail2(err?.message || String(err));
+          return fail(err?.message || String(err));
         }
       }
       then(resolve, reject) {
@@ -4001,6 +3430,25 @@ var init_firestoreAdapter = __esm({
 });
 
 // src/utils/storeroomInventoryAtomic.js
+function attachQtyWriteOccupancy(table, row) {
+  if (String(table || "") !== "warehouse_assembly_inventory" || !row || typeof row !== "object") {
+    return row;
+  }
+  if (row.physical_occupancy && typeof row.physical_occupancy === "object") return row;
+  if (row.quantity == null || row.quantity === "") return row;
+  const qty = Number(row.quantity);
+  if (!Number.isFinite(qty)) return row;
+  const nextRev = (Number(row.inventory_revision) || 0) + 1;
+  return {
+    ...row,
+    inventory_revision: nextRev,
+    physical_occupancy: {
+      invalidated: true,
+      inventory_revision: nextRev,
+      base_qty: qty
+    }
+  };
+}
 function stockKey(assemblyId, locationId) {
   return `${String(assemblyId)}:${String(locationId)}`;
 }
@@ -4067,11 +3515,16 @@ async function executeStockOpTransaction(io, args = {}) {
     }
     const quantity = Math.max(0, next);
     working.set(key, quantity);
+    const prevMeta = io.inventoryMeta instanceof Map ? io.inventoryMeta.get(key) || {} : {};
+    const nextRev = (Number(prevMeta.inventory_revision) || 0) + 1;
+    const occupancy = move.occupancy && typeof move.occupancy === "object" ? { ...move.occupancy, inventory_revision: nextRev, base_qty: quantity } : { invalidated: true, inventory_revision: nextRev, base_qty: quantity };
     writes.push({
       assemblyId: aid,
       locationId: loc,
       quantity,
-      reason: args.reason
+      reason: args.reason,
+      inventory_revision: nextRev,
+      physical_occupancy: occupancy
     });
     inventory.push({
       assembly_id: aid,
@@ -4133,6 +3586,708 @@ var init_storeroomInventoryAtomic = __esm({
   }
 });
 
+// server/lib/firestoreServerClient.js
+function ok2(data) {
+  return { data, error: null };
+}
+function normalizeFailMessage(message, fallback = "Firestore request failed") {
+  if (message == null || message === "") return fallback;
+  if (typeof message === "string") {
+    const trimmed = message.trim();
+    return trimmed || fallback;
+  }
+  if (typeof message === "number" || typeof message === "boolean") return String(message);
+  if (typeof message === "object") {
+    const nested = message.message;
+    if (typeof nested === "string" && nested.trim()) return nested.trim();
+    if (typeof nested === "number" || typeof nested === "boolean") return String(nested);
+    try {
+      const json = JSON.stringify(message);
+      if (json && json !== "{}") return json;
+    } catch {
+    }
+  }
+  return fallback;
+}
+function fail2(message, code) {
+  return { data: null, error: { message: normalizeFailMessage(message), code: code || "firestore" } };
+}
+function withoutUndefined(value) {
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== void 0).map(withoutUndefined);
+  }
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const out = {};
+    Object.entries(value).forEach(([key, val]) => {
+      if (val === void 0) return;
+      out[key] = withoutUndefined(val);
+    });
+    return out;
+  }
+  return value;
+}
+function compareValues2(a, b) {
+  if (a === b) return 0;
+  if (a == null) return -1;
+  if (b == null) return 1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b));
+}
+function matchOrExpression2(expr, row) {
+  return String(expr || "").split(",").map((part) => part.trim()).filter(Boolean).some((part) => {
+    if (part.endsWith(".not.is.null")) {
+      const col = part.replace(/\.not\.is\.null$/, "");
+      return row[col] != null && row[col] !== "";
+    }
+    if (part.endsWith(".is.null")) {
+      const col = part.replace(/\.is\.null$/, "");
+      return row[col] == null || row[col] === "";
+    }
+    const ilikeMatch = part.match(/^(.+)\.ilike\.(.+)$/);
+    if (ilikeMatch) {
+      const [, col, pattern] = ilikeMatch;
+      const needle = String(pattern).replace(/^%+|%+$/g, "").toLowerCase();
+      if (!needle) return true;
+      return String(row[col] ?? "").toLowerCase().includes(needle);
+    }
+    const eqMatch = part.match(/^(.+)\.eq\.(.+)$/);
+    if (eqMatch) {
+      const [, col, val] = eqMatch;
+      return row[col] === val || String(row[col]) === String(val);
+    }
+    return false;
+  });
+}
+function applyClientFilters2(rows, filters, orExpr) {
+  let out = rows;
+  for (const filter of filters) {
+    if (filter.op === "eq") {
+      out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
+    } else if (filter.op === "ilike") {
+      const pattern = String(filter.val || "");
+      const needle = pattern.replace(/^%+|%+$/g, "").toLowerCase();
+      const startsWith = pattern.startsWith("%") || pattern.endsWith("%");
+      out = out.filter((row) => {
+        const hay = String(row[filter.col] ?? "").toLowerCase();
+        if (!needle) return true;
+        if (startsWith) return hay.includes(needle);
+        return hay === needle;
+      });
+    } else if (filter.op === "in") {
+      out = out.filter((row) => (filter.vals || []).some(
+        (val) => val === row[filter.col] || String(val) === String(row[filter.col])
+      ));
+    } else if (filter.op === "gte") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) >= 0);
+    } else if (filter.op === "lte") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) <= 0);
+    } else if (filter.op === "gt") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) > 0);
+    } else if (filter.op === "lt") {
+      out = out.filter((row) => compareValues2(row[filter.col], filter.val) < 0);
+    } else if (filter.op === "neq") {
+      out = out.filter((row) => row[filter.col] !== filter.val && String(row[filter.col]) !== String(filter.val));
+    } else if (filter.op === "is") {
+      if (filter.val === null) {
+        out = out.filter((row) => row[filter.col] == null || row[filter.col] === "");
+      } else {
+        out = out.filter((row) => row[filter.col] === filter.val || String(row[filter.col]) === String(filter.val));
+      }
+    } else if (filter.op === "not") {
+      if (filter.mode === "is" && filter.val === null) {
+        out = out.filter((row) => row[filter.col] != null && row[filter.col] !== "");
+      } else if (filter.mode === "eq") {
+        out = out.filter((row) => row[filter.col] !== filter.val);
+      }
+    }
+  }
+  if (orExpr) {
+    out = out.filter((row) => matchOrExpression2(orExpr, row));
+  }
+  return out;
+}
+function sortRows2(rows, orderSpec) {
+  if (!orderSpec) return rows;
+  const { col, ascending } = orderSpec;
+  return [...rows].sort((a, b) => {
+    const cmp = compareValues2(a[col], b[col]);
+    return ascending === false ? -cmp : cmp;
+  });
+}
+async function fetchAllDocs3(db2, table) {
+  const snap = await db2.collection(table).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+function buildServerQuery2(db2, table, filters, orderSpec, limitN) {
+  let q = db2.collection(table);
+  for (const filter of filters) {
+    if (filter.op === "eq") {
+      q = q.where(filter.col, "==", filter.val);
+    } else if (filter.op === "in" && filter.vals?.length) {
+      q = q.where(filter.col, "in", filter.vals.slice(0, IN_CHUNK3));
+    } else if (filter.op === "gte") {
+      q = q.where(filter.col, ">=", filter.val);
+    } else if (filter.op === "lte") {
+      q = q.where(filter.col, "<=", filter.val);
+    } else if (filter.op === "gt") {
+      q = q.where(filter.col, ">", filter.val);
+    } else if (filter.op === "lt") {
+      q = q.where(filter.col, "<", filter.val);
+    } else if (filter.op === "neq" || filter.op === "not" && filter.mode === "eq") {
+      q = q.where(filter.col, "!=", filter.val);
+    }
+  }
+  if (orderSpec) {
+    q = q.orderBy(orderSpec.col, orderSpec.ascending === false ? "desc" : "asc");
+  }
+  if (limitN != null) {
+    q = q.limit(limitN);
+  }
+  return q;
+}
+function findIdEqualityFilter2(filters) {
+  return (filters || []).find((f) => f.op === "eq" && f.col === "id") || null;
+}
+async function fetchRowsByDocumentId2(db2, table, id, extraFilters = [], orExpr = null) {
+  const docId = String(id ?? "").trim();
+  if (!docId) return [];
+  const snap = await db2.collection(table).doc(docId).get();
+  if (!snap.exists) return [];
+  const rows = [{ id: snap.id, ...snap.data() }];
+  if (!extraFilters.length && !orExpr) return rows;
+  return applyClientFilters2(rows, extraFilters, orExpr);
+}
+function needsClientFiltering2(filters, orExpr) {
+  if (orExpr) return true;
+  if (filters.some((f) => f.op === "ilike")) return true;
+  if (filters.some((f) => f.op === "eq" && f.col === "id")) return true;
+  const inequality = filters.filter((f) => ["gte", "lte", "gt", "lt", "neq"].includes(f.op) || f.op === "not" && f.mode === "eq");
+  return filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3) || filters.some((f) => f.op === "is") || filters.some((f) => f.op === "not" && f.mode === "is" && f.val === null) || inequality.length > 1;
+}
+function createFirestoreServerClient() {
+  const db2 = getFirestore();
+  if (!db2) return null;
+  const client2 = {
+    schema() {
+      return client2;
+    },
+    from(table) {
+      return {
+        select: (columns, opts) => new FirestoreSelectQuery2(db2, table).select(columns, opts),
+        insert: (rows, opts) => new FirestoreInsertQuery2(db2, table, rows, opts),
+        update: (patch) => new FirestoreUpdateQuery2(db2, table, patch),
+        delete: () => new FirestoreDeleteQuery2(db2, table),
+        upsert: (rows, opts) => new FirestoreUpsertQuery2(db2, table, rows, opts)
+      };
+    }
+  };
+  return client2;
+}
+var NUMERIC_ID_TABLES, UUID_ID_TABLES, IN_CHUNK3, FirestoreSelectQuery2, FirestoreInsertQuery2, FirestoreUpdateQuery2, FirestoreDeleteQuery2, FirestoreUpsertQuery2;
+var init_firestoreServerClient = __esm({
+  "server/lib/firestoreServerClient.js"() {
+    init_firestoreDb();
+    init_firestoreRelationEmbeds();
+    init_docIds();
+    init_selectSpec();
+    init_uuid();
+    init_storeroomInventoryAtomic();
+    NUMERIC_ID_TABLES = /* @__PURE__ */ new Set([
+      "combos",
+      "combo_items",
+      "inventory",
+      "sales",
+      "sales_items",
+      "stock_periods",
+      "quotation_units"
+    ]);
+    UUID_ID_TABLES = /* @__PURE__ */ new Set([
+      "products",
+      "customers",
+      "quotations",
+      "quotation_items",
+      "quote_customers",
+      "quotation_products",
+      "inventory_adjustments",
+      "laybys",
+      "sales_payments",
+      "layby_payments",
+      "label_print_jobs",
+      "user_activity_log",
+      "stock_transfer_sessions",
+      "stocktake_events",
+      "stocktake_counts",
+      "stocktake_count_log",
+      "stocktake_gate_audit",
+      "stocktake_set_scans",
+      "warehouse_assemblies",
+      "warehouse_packets",
+      "warehouse_packet_inventory",
+      "warehouse_colors",
+      "warehouse_production_presets",
+      "warehouse_material_uoms"
+    ]);
+    IN_CHUNK3 = 30;
+    FirestoreSelectQuery2 = class _FirestoreSelectQuery {
+      constructor(db2, table) {
+        this.db = db2;
+        this.table = table;
+        this.filters = [];
+        this.orExpr = null;
+        this.orderSpec = null;
+        this.limitN = null;
+        this.offset = 0;
+        this.selectSpec = "*";
+        this.headOnly = false;
+        this.countExact = false;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns, opts = {}) {
+        this.selectSpec = columns || "*";
+        if (opts.head) this.headOnly = true;
+        if (opts.count === "exact") this.countExact = true;
+        return this;
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      not(col, mode, val) {
+        this.filters.push({ op: "not", col, mode, val });
+        return this;
+      }
+      is(col, val) {
+        this.filters.push({ op: "is", col, val });
+        return this;
+      }
+      neq(col, val) {
+        this.filters.push({ op: "neq", col, val });
+        return this;
+      }
+      ilike(col, val) {
+        this.filters.push({ op: "ilike", col, val });
+        return this;
+      }
+      gte(col, val) {
+        this.filters.push({ op: "gte", col, val });
+        return this;
+      }
+      lte(col, val) {
+        this.filters.push({ op: "lte", col, val });
+        return this;
+      }
+      gt(col, val) {
+        this.filters.push({ op: "gt", col, val });
+        return this;
+      }
+      lt(col, val) {
+        this.filters.push({ op: "lt", col, val });
+        return this;
+      }
+      or(expr) {
+        this.orExpr = expr;
+        return this;
+      }
+      order(col, opts = {}) {
+        this.orderSpec = { col, ascending: opts.ascending !== false };
+        return this;
+      }
+      limit(n) {
+        this.limitN = n;
+        return this;
+      }
+      range(from, to) {
+        this.offset = from;
+        this.limitN = to - from + 1;
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          if (this.headOnly && this.countExact) {
+            const idEqFilter2 = findIdEqualityFilter2(this.filters);
+            if (idEqFilter2 && !this.orExpr) {
+              const extraFilters = this.filters.filter((f) => f !== idEqFilter2);
+              const rows3 = await fetchRowsByDocumentId2(this.db, this.table, idEqFilter2.val, extraFilters);
+              return { data: null, error: null, count: rows3.length };
+            }
+            const select = new _FirestoreSelectQuery(this.db, this.table);
+            select.filters = [...this.filters];
+            select.orExpr = this.orExpr;
+            const { data: rows2, error } = await select.execute();
+            if (error) return { data: null, error, count: null };
+            return { data: null, error: null, count: (rows2 || []).length };
+          }
+          let rows;
+          const idEqFilter = findIdEqualityFilter2(this.filters);
+          if (idEqFilter && !this.orExpr) {
+            const extraFilters = this.filters.filter((f) => f !== idEqFilter);
+            rows = await fetchRowsByDocumentId2(this.db, this.table, idEqFilter.val, extraFilters);
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else if (needsClientFiltering2(this.filters, this.orExpr)) {
+            rows = applyClientFilters2(await fetchAllDocs3(this.db, this.table), this.filters, this.orExpr);
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else if (this.filters.some((f) => f.op === "in" && (f.vals?.length || 0) > IN_CHUNK3)) {
+            const filter = this.filters.find((f) => f.op === "in");
+            const merged = [];
+            const vals = filter.vals || [];
+            for (let i = 0; i < vals.length; i += IN_CHUNK3) {
+              const chunkFilters = this.filters.map((f) => f.op === "in" ? { ...f, vals: vals.slice(i, i + IN_CHUNK3) } : f);
+              const q = buildServerQuery2(this.db, this.table, chunkFilters, this.orderSpec, null);
+              const snap = await q.get();
+              merged.push(...snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+            }
+            const seen = /* @__PURE__ */ new Set();
+            rows = merged.filter((row) => {
+              const id = row.id;
+              if (seen.has(id)) return false;
+              seen.add(id);
+              return true;
+            });
+            if (this.orExpr) {
+              rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+            }
+            rows = sortRows2(rows, this.orderSpec);
+            if (this.offset) rows = rows.slice(this.offset);
+            if (this.limitN != null) rows = rows.slice(0, this.limitN);
+          } else {
+            try {
+              const q = buildServerQuery2(this.db, this.table, this.filters, this.orderSpec, this.limitN);
+              const snap = await q.get();
+              rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              if (this.orExpr) {
+                rows = rows.filter((row) => matchOrExpression2(this.orExpr, row));
+              }
+              if (this.offset) rows = rows.slice(this.offset);
+            } catch {
+              rows = applyClientFilters2(await fetchAllDocs3(this.db, this.table), this.filters, this.orExpr);
+              rows = sortRows2(rows, this.orderSpec);
+              if (this.offset) rows = rows.slice(this.offset);
+              if (this.limitN != null) rows = rows.slice(0, this.limitN);
+            }
+          }
+          const parsedSelect = parseSelectSpec(this.selectSpec);
+          if (parsedSelect.embeds.length) {
+            rows = await attachRelationEmbeds(this.table, rows, parsedSelect.embeds);
+          }
+          rows = rows.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          if (this.wantSingle) {
+            if (rows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            return ok2(rows[0] || null);
+          }
+          return ok2(rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreInsertQuery2 = class {
+      constructor(db2, table, rows, opts = {}) {
+        this.db = db2;
+        this.table = table;
+        this.rows = rows;
+        this.opts = opts;
+        this.selectSpec = "*";
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async resolveRowId(row) {
+        if (row.id != null && row.id !== "") return row;
+        if (UUID_ID_TABLES.has(this.table)) {
+          return { ...row, id: newUuid() };
+        }
+        if (NUMERIC_ID_TABLES.has(this.table)) {
+          await ensureSequenceInitialized(this.db, this.table);
+          const nextId = await this.db.runTransaction(async (tx) => allocateNumericId(this.db, this.table, tx));
+          return { ...row, id: nextId };
+        }
+        try {
+          docIdForRow(this.table, row);
+          return row;
+        } catch {
+          return { ...row, id: newUuid() };
+        }
+      }
+      async execute() {
+        try {
+          const list = Array.isArray(this.rows) ? this.rows : [this.rows];
+          const written = [];
+          let batch = this.db.batch();
+          let batchCount = 0;
+          const flush = async () => {
+            if (!batchCount) return;
+            await batch.commit();
+            batch = this.db.batch();
+            batchCount = 0;
+          };
+          for (const rawRow of list) {
+            const row = withoutUndefined(await this.resolveRowId(rawRow));
+            const id = docIdForRow(this.table, row);
+            const ref2 = this.db.collection(this.table).doc(id);
+            batch.set(ref2, row, { merge: Boolean(this.opts.onConflict) });
+            written.push({ ...row, id: row.id ?? id });
+            batchCount += 1;
+            if (batchCount >= 400) await flush();
+          }
+          await flush();
+          const parsedSelect = parseSelectSpec(this.selectSpec);
+          let rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          if (this.wantSingle) {
+            if (rows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            return ok2(rows[0] || null);
+          }
+          return ok2(this.opts.returning === "minimal" ? null : rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreUpdateQuery2 = class {
+      constructor(db2, table, patch) {
+        this.db = db2;
+        this.table = table;
+        this.patch = patch;
+        this.filters = [];
+        this.selectSpec = "*";
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
+            const docId = String(this.filters[0].val);
+            const cleanPatch = withoutUndefined(this.patch);
+            await this.db.collection(this.table).doc(docId).set(cleanPatch, { merge: true });
+            const parsedSelect2 = parseSelectSpec(this.selectSpec);
+            let rows2 = [{ id: docId, ...cleanPatch }].map((row) => pickColumns(row, this.selectSpec, parsedSelect2));
+            if (this.wantSingle) {
+              if (rows2.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+              return ok2(rows2[0]);
+            }
+            if (this.wantMaybeSingle) {
+              if (rows2.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
+              return ok2(rows2[0] || null);
+            }
+            return ok2(rows2);
+          }
+          const select = new FirestoreSelectQuery2(this.db, this.table);
+          select.filters = [...this.filters];
+          const { data: rows, error } = await select.execute();
+          if (error) return { data: null, error };
+          const targets = Array.isArray(rows) ? rows : [];
+          const updated = [];
+          for (const row of targets) {
+            const id = docIdForRow(this.table, row);
+            const next = { ...row, ...withoutUndefined(this.patch) };
+            await this.db.collection(this.table).doc(id).set(next, { merge: true });
+            updated.push(next);
+          }
+          const parsedSelect = parseSelectSpec(this.selectSpec);
+          let resultRows = updated.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          if (this.wantSingle) {
+            if (resultRows.length !== 1) return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            return ok2(resultRows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (resultRows.length > 1) return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            return ok2(resultRows[0] || null);
+          }
+          return ok2(resultRows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreDeleteQuery2 = class {
+      constructor(db2, table) {
+        this.db = db2;
+        this.table = table;
+        this.filters = [];
+        this.selectSpec = null;
+      }
+      eq(col, val) {
+        this.filters.push({ op: "eq", col, val });
+        return this;
+      }
+      in(col, vals) {
+        this.filters.push({ op: "in", col, vals: Array.isArray(vals) ? vals : [] });
+        return this;
+      }
+      neq(col, val) {
+        this.filters.push({ op: "neq", col, val });
+        return this;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      async execute() {
+        try {
+          if (this.filters.length === 1 && this.filters[0].op === "eq" && this.filters[0].col === "id") {
+            const docId = String(this.filters[0].val);
+            await this.db.collection(this.table).doc(docId).delete();
+            return ok2(null);
+          }
+          const select = new FirestoreSelectQuery2(this.db, this.table);
+          select.filters = [...this.filters];
+          const { data: rows, error } = await select.execute();
+          if (error) return { data: null, error };
+          const targets = rows || [];
+          for (const row of targets) {
+            const id = docIdForRow(this.table, row);
+            await this.db.collection(this.table).doc(id).delete();
+          }
+          if (this.selectSpec) {
+            const parsedSelect = parseSelectSpec(this.selectSpec);
+            const picked = targets.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+            return ok2(picked);
+          }
+          return ok2(null);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+    FirestoreUpsertQuery2 = class {
+      constructor(db2, table, rows, opts = {}) {
+        this.db = db2;
+        this.table = table;
+        this.rows = Array.isArray(rows) ? rows : [rows];
+        this.onConflict = opts.onConflict || "id";
+        this.selectSpec = null;
+        this.wantSingle = false;
+        this.wantMaybeSingle = false;
+      }
+      select(columns) {
+        this.selectSpec = columns || "*";
+        return this;
+      }
+      single() {
+        this.wantSingle = true;
+        return this;
+      }
+      maybeSingle() {
+        this.wantMaybeSingle = true;
+        return this;
+      }
+      async execute() {
+        try {
+          const written = [];
+          let batch = this.db.batch();
+          let batchCount = 0;
+          const flush = async () => {
+            if (!batchCount) return;
+            await batch.commit();
+            batch = this.db.batch();
+            batchCount = 0;
+          };
+          for (const row of this.rows) {
+            const payload = attachQtyWriteOccupancy(this.table, row);
+            const id = docIdFromOnConflict(payload, this.onConflict);
+            const ref2 = this.db.collection(this.table).doc(id);
+            batch.set(ref2, payload, { merge: true });
+            written.push({ ...payload, id: payload.id ?? id });
+            batchCount += 1;
+            if (batchCount >= 400) await flush();
+          }
+          await flush();
+          let rows = written;
+          if (this.selectSpec) {
+            const parsedSelect = parseSelectSpec(this.selectSpec);
+            rows = written.map((row) => pickColumns(row, this.selectSpec, parsedSelect));
+          }
+          if (this.wantSingle) {
+            if (rows.length !== 1) {
+              return fail2("JSON object requested, multiple (or no) rows returned", "PGRST116");
+            }
+            return ok2(rows[0]);
+          }
+          if (this.wantMaybeSingle) {
+            if (rows.length > 1) {
+              return fail2("JSON object requested, multiple rows returned", "PGRST116");
+            }
+            return ok2(rows[0] || null);
+          }
+          return ok2(rows);
+        } catch (err) {
+          return fail2(err?.message || String(err));
+        }
+      }
+      then(resolve, reject) {
+        return this.execute().then(resolve, reject);
+      }
+    };
+  }
+});
+
 // server/lib/storeroomStockOpsAdmin.js
 async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
   const db2 = getFirestore();
@@ -4162,6 +4317,11 @@ async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
             const snap = await tx.get(db2.collection("warehouse_assembly_inventory").doc(docId));
             const data = snap.exists ? snap.data() : null;
             qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+            if (!io.inventoryMeta) io.inventoryMeta = /* @__PURE__ */ new Map();
+            io.inventoryMeta.set(stockKey(aid, loc), {
+              inventory_revision: Number(data?.inventory_revision) || 0,
+              physical_occupancy: data?.physical_occupancy || null
+            });
           }
           return qtyMap;
         },
@@ -4172,11 +4332,14 @@ async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
               assembly_id: w.assemblyId,
               location_id: w.locationId
             });
+            const occupancy = w.physical_occupancy && typeof w.physical_occupancy === "object" ? w.physical_occupancy : { invalidated: true, inventory_revision: w.inventory_revision || 0, base_qty: w.quantity };
             tx.set(db2.collection("warehouse_assembly_inventory").doc(docId), {
               id: docId,
               assembly_id: w.assemblyId,
               location_id: w.locationId,
               quantity: w.quantity,
+              inventory_revision: w.inventory_revision || 0,
+              physical_occupancy: occupancy,
               updated_at: now2,
               ...w.reason ? { last_stock_reason: String(w.reason).trim() } : {}
             }, { merge: true });
@@ -4807,13 +4970,14 @@ function estimatedOccupiedVolumeFromBaseQty(pkg, baseQty, unitDims = null) {
 function occupiedVolumeForAssembly(row, qty) {
   const pkg = packagingFromAssembly(row);
   const unitDims = productUnitDims(row);
-  const store = row?.metadata?.storeroom;
-  const occ = store?.physical_occupancy;
+  const locId = row?.location_id;
+  const occ = row?.physical_occupancy || (locId && row?.occupancy_by_location ? row.occupancy_by_location[String(locId)] : null) || row?.metadata?.storeroom?.physical_occupancy;
+  const inventoryRevision = row?.inventory_revision ?? (locId && row?.revision_by_location ? row.revision_by_location[String(locId)] : null) ?? row?.metadata?.storeroom?.inventory_revision;
   if (occupancyIsValid(occ, {
     qty,
     pkg,
     unitDims,
-    inventoryRevision: store?.inventory_revision
+    inventoryRevision
   })) {
     const measured = occupiedVolumeFromEntry(pkg, occ, unitDims);
     return {
@@ -6283,6 +6447,8 @@ function firebasePublicUrlForObject(bucketFolder, objectPath, bucketName) {
 function rewriteLegacyStorageUrl(rawUrl, options = {}) {
   const raw = String(rawUrl || "").trim();
   if (!raw) return raw;
+  if (/^(data:|blob:)/i.test(raw)) return raw;
+  if (/^(\.\/|\.\.\/)/.test(raw)) return raw;
   if (/firebasestorage\.googleapis\.com/i.test(raw)) return raw;
   if (/\.firebasestorage\.app/i.test(raw) && /\/o\//i.test(raw)) return raw;
   const bucket = String(options.bucket || "").trim();
@@ -12279,42 +12445,37 @@ function commitPackagingMetadata(metadata, { assemblyId, sku, actor } = {}) {
   } : null;
   return { metadata: taken.metadata, historyRecord };
 }
-async function persistHistoryOnly(sb, historyRecord) {
+async function persistHistoryOnly(sb, historyRecord, extras = {}) {
   if (!historyRecord) return;
-  const hist = await persistPackagingHistoryRecord(sb, historyRecord);
-  if (!hist.ok) throw new Error(hist.error || "Failed to save packaging history.");
+  if (extras.assemblyId) {
+    await persistPackagingChangeOrThrow(sb, {
+      assemblyId: extras.assemblyId,
+      metadata: extras.metadata,
+      historyRecord,
+      updatedAt: extras.updatedAt,
+      createRow: extras.createRow,
+      assemblyPatch: extras.assemblyPatch
+    });
+    return;
+  }
+  throw new Error("Packaging history requires an atomic product write. Configuration was not saved.");
 }
-async function persistCommittedPackaging(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+async function persistCommittedPackaging(sb, {
+  assemblyId,
+  metadata,
+  historyRecord,
+  updatedAt,
+  assemblyPatch,
+  createRow
+}) {
   await persistPackagingChangeOrThrow(sb, {
     assemblyId,
     metadata,
     historyRecord,
-    updatedAt
+    updatedAt,
+    assemblyPatch,
+    createRow
   });
-}
-async function bumpStoreroomInventoryRevision(sb, assemblyId, { occupancy = void 0, pkg = null, unitDims = null, stockOpId = "" } = {}) {
-  const aid = String(assemblyId || "").trim();
-  if (!aid) return;
-  const { data: row, error } = await sb.from(ASSEMBLIES6).select("metadata").eq("id", aid).maybeSingle();
-  if (error) throw new Error(error.message || "Failed to read occupancy metadata");
-  const prev = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
-  const store = prev.storeroom && typeof prev.storeroom === "object" ? { ...prev.storeroom } : {};
-  const nextRev = (Number(store.inventory_revision) || 0) + 1;
-  store.inventory_revision = nextRev;
-  if (occupancy) {
-    store.physical_occupancy = {
-      ...occupancy,
-      inventory_revision: nextRev,
-      stock_op_id: occupancy.stock_op_id || stockOpId,
-      packaging_fingerprint: occupancy.packaging_fingerprint || packagingFingerprint(pkg || store.packaging, unitDims)
-    };
-  }
-  const metadata = mergeAssemblyMetadataPreservingStoreroomPackaging(prev, { ...prev, storeroom: store });
-  const { error: updErr } = await sb.from(ASSEMBLIES6).update({
-    metadata,
-    updated_at: (/* @__PURE__ */ new Date()).toISOString()
-  }).eq("id", aid);
-  if (updErr) throw new Error(updErr.message || "Failed to update occupancy");
 }
 async function assertUniqueWarehouseSkuOnSb(sb, sku, { excludeAssemblyId, excludeAssemblyIds, reservationOwner } = {}) {
   const key = normalizeWarehouseSkuKey(sku);
@@ -12551,7 +12712,21 @@ async function recoverStandaloneStoreroomCreate(sb, {
     }
   };
 }
-async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId = "") {
+function occupancyFromOpeningBody(body, qty) {
+  if (!body || !packagingIsEnabled(body.packaging)) return null;
+  if (String(body.quantity_entry || body.entry_mode || "") === "direct") return null;
+  if (body.boxes == null && body.packets == null && body.loose == null && !body.qty_by_level && !body.variable_containers) {
+    return null;
+  }
+  return buildPhysicalOccupancyRecord({
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers
+  }, qty);
+}
+async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId = "", occupancy = null) {
   const op = String(operationId || "").trim();
   if (!op) {
     const { data: existing, error: readErr } = await sb.from(INVENTORY4).select("assembly_id, quantity").eq("assembly_id", assemblyId).eq("location_id", locId).maybeSingle();
@@ -12571,7 +12746,8 @@ async function seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, 
     assemblyId,
     locationId: locId,
     quantity: qty,
-    operationId: op
+    operationId: op,
+    occupancy
   });
   if (result?.error) {
     const err = new Error(result.error.message || "Failed to apply opening stock");
@@ -12704,7 +12880,7 @@ async function createStoreroomMaterial(sb, rawBody) {
         if (!variant.id && peer?.id) {
           persistedChildren.push({ id: peer.id, sku: peer.family_sku });
           if (!isVariantCreationComplete(peer)) {
-            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now3, operationId2);
+            await seedStoreroomInventoryIfAbsent(sb, peer.id, locId, openingBaseQuantityFromBody(variant), now3, operationId2, occupancyFromOpeningBody(variant, openingBaseQuantityFromBody(variant)));
             await sb.from(WAREHOUSE_SKU_RESERVATIONS_TABLE).update({
               committed_assembly_id: peer.id,
               committed_at: now3
@@ -12755,7 +12931,6 @@ async function createStoreroomMaterial(sb, rawBody) {
         const committedVariant = commitPackagingMetadata(metadata2, {
           sku: variant.family_sku
         });
-        await persistHistoryOnly(sb, committedVariant.historyRecord);
         let assemblyId2 = String(variant.id || "").trim();
         let sku = String(variant.family_sku || "").trim();
         if (assemblyId2) {
@@ -12788,7 +12963,7 @@ async function createStoreroomMaterial(sb, rawBody) {
           }).eq("id", assemblyId2);
           if (existingUpdErr) throw new Error(existingUpdErr.message || "Failed to update material");
           if (!isVariantCreationComplete(existing || { metadata: existingMeta })) {
-            await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2);
+            await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2, occupancyFromOpeningBody(variant, variantQty));
             const { error: flagErr } = await sb.from(ASSEMBLIES6).update({
               metadata: mergeProductGroupMetadata(nextExistingMeta, {
                 openingStockApplied: true,
@@ -12895,7 +13070,15 @@ async function createStoreroomMaterial(sb, rawBody) {
                 groupId,
                 canonicalId: claimedAssemblyId2
               };
-              const claimedAsm = await createAbsent(ASSEMBLIES6, claimedAssemblyId2, {
+              if (committedVariant.historyRecord) {
+                await persistHistoryOnly(sb, committedVariant.historyRecord, {
+                  assemblyId: claimedAssemblyId2,
+                  metadata: committedVariant.metadata,
+                  createRow: { ...insertRow2, id: claimedAssemblyId2 },
+                  updatedAt: now3
+                });
+              }
+              const claimedAsm = committedVariant.historyRecord ? { error: null, data: { id: claimedAssemblyId2, ...insertRow2 } } : await createAbsent(ASSEMBLIES6, claimedAssemblyId2, {
                 ...insertRow2,
                 id: claimedAssemblyId2
               });
@@ -12936,7 +13119,7 @@ async function createStoreroomMaterial(sb, rawBody) {
             }
           }
         }
-        await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2);
+        await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, variantQty, now3, operationId2, occupancyFromOpeningBody(variant, variantQty));
         await sb.from(ASSEMBLIES6).update({
           metadata: mergeProductGroupMetadata(metadata2, {
             openingStockApplied: true,
@@ -13026,7 +13209,7 @@ async function createStoreroomMaterial(sb, rawBody) {
         throw err;
       }
       const openOp = String(createOperationIdInput || "").trim();
-      const seeded2 = await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, qty, now2, openOp);
+      const seeded2 = await seedStoreroomInventoryIfAbsent(sb, assemblyId2, locId, qty, now2, openOp, occupancyFromOpeningBody(body, qty));
       await maybeNotifyStoreroomLowStock(sb, assemblyId2);
       return {
         assembly_id: assemblyId2,
@@ -13071,7 +13254,6 @@ async function createStoreroomMaterial(sb, rawBody) {
     operation_id: operationId
   });
   const committedCreate = commitPackagingMetadata(metadata, { sku: familySku });
-  await persistHistoryOnly(sb, committedCreate.historyRecord);
   const insertRow = {
     name: materialName,
     family_sku: familySku,
@@ -13103,7 +13285,15 @@ async function createStoreroomMaterial(sb, rawBody) {
       if (existingClaim?.sku) familySku = String(existingClaim.sku).trim() || familySku;
       insertRow.family_sku = familySku;
     }
-    const claimedAsm = await createAbsent(ASSEMBLIES6, claimedAssemblyId, {
+    if (committedCreate.historyRecord) {
+      await persistHistoryOnly(sb, committedCreate.historyRecord, {
+        assemblyId: claimedAssemblyId,
+        metadata: committedCreate.metadata,
+        createRow: { ...insertRow, id: claimedAssemblyId },
+        updatedAt: now2
+      });
+    }
+    const claimedAsm = committedCreate.historyRecord ? { error: null, data: { id: claimedAssemblyId, ...insertRow } } : await createAbsent(ASSEMBLIES6, claimedAssemblyId, {
       ...insertRow,
       id: claimedAssemblyId
     });
@@ -13127,7 +13317,7 @@ async function createStoreroomMaterial(sb, rawBody) {
     created = inserted.data;
   }
   const assemblyId = String(created.id);
-  const seeded = await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId);
+  const seeded = await seedStoreroomInventoryIfAbsent(sb, assemblyId, locId, qty, now2, operationId, occupancyFromOpeningBody(body, qty));
   await maybeNotifyStoreroomLowStock(sb, assemblyId);
   return {
     assembly_id: assemblyId,
@@ -13253,16 +13443,25 @@ async function updateStoreroomMaterial(sb, body = {}) {
       sku: newSku
     });
     if (committed.historyRecord) {
-      const hist = await persistPackagingHistoryRecord(sb, committed.historyRecord);
-      if (!hist.ok) throw new Error(hist.error || "Failed to save packaging history.");
+      await persistCommittedPackaging(sb, {
+        assemblyId: String(target.id),
+        metadata: committed.metadata,
+        historyRecord: committed.historyRecord,
+        updatedAt: now2,
+        assemblyPatch: {
+          name: materialName,
+          family_sku: newSku
+        }
+      });
+    } else {
+      const { error: updErr } = await sb.from(ASSEMBLIES6).update({
+        name: materialName,
+        family_sku: newSku,
+        metadata: committed.metadata,
+        updated_at: now2
+      }).eq("id", String(target.id));
+      if (updErr) throw new Error(updErr.message || "Failed to update material");
     }
-    const { error: updErr } = await sb.from(ASSEMBLIES6).update({
-      name: materialName,
-      family_sku: newSku,
-      metadata: committed.metadata,
-      updated_at: now2
-    }).eq("id", String(target.id));
-    if (updErr) throw new Error(updErr.message || "Failed to update material");
   }
   let stockResult = {};
   if (quantity !== void 0 && quantity !== null && String(quantity).trim() !== "") {
@@ -13291,7 +13490,12 @@ async function setStoreroomMaterialStockQty(sb, {
   quantity,
   expected_quantity: expectedQuantity,
   stock_op_id: stockOpId,
-  reason
+  reason,
+  boxes,
+  packets,
+  loose,
+  qty_by_level,
+  variable_containers
 }) {
   const aid = String(assemblyId || "").trim();
   const locId = String(locationId || "").trim();
@@ -13332,7 +13536,14 @@ async function setStoreroomMaterialStockQty(sb, {
           assemblyId: aid,
           locationId: locId,
           delta,
-          expected: expectedQuantity
+          expected: expectedQuantity,
+          occupancy: packagingIsEnabled(pkg) && (qty_by_level || variable_containers || boxes != null) ? buildPhysicalOccupancyRecord({
+            boxes,
+            packets,
+            loose,
+            qty_by_level,
+            variable_containers
+          }, qty, { stock_op_id: op }) : void 0
         }]
       };
     }
@@ -13348,7 +13559,6 @@ async function setStoreroomMaterialStockQty(sb, {
   }
   const invRow = result?.inventory?.[0];
   const nextQty = Number(invRow?.quantity) ?? qty;
-  await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,
@@ -13406,12 +13616,6 @@ async function receiveStoreroomMaterial(sb, body) {
     compute: (qtyMap) => {
       const prev = Number(qtyMap.get(stockKey(aid, locId)) || 0);
       return {
-        moves: [{
-          assemblyId: aid,
-          locationId: locId,
-          delta,
-          expected: body.expected_quantity
-        }],
         extra: {
           received: delta,
           previous: prev,
@@ -13423,7 +13627,20 @@ async function receiveStoreroomMaterial(sb, body) {
             variable_containers: body.variable_containers || null,
             packaging: pkg || null
           }
-        }
+        },
+        moves: [{
+          assemblyId: aid,
+          locationId: locId,
+          delta,
+          expected: body.expected_quantity,
+          occupancy: body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level || body.variable_containers ? buildPhysicalOccupancyRecord({
+            boxes: body.boxes,
+            packets: body.packets,
+            loose: body.loose,
+            qty_by_level: body.qty_by_level,
+            variable_containers: body.variable_containers
+          }, prev + delta, { stock_op_id: op }) : void 0
+        }]
       };
     }
   });
@@ -13438,20 +13655,6 @@ async function receiveStoreroomMaterial(sb, body) {
     };
   }
   const invRow = result?.inventory?.[0];
-  const extra = result?.extra || {};
-  const receipt = extra.packaging_receipt;
-  const mixed = receipt && (receipt.boxes != null || receipt.packets != null || receipt.loose != null || receipt.qty_by_level || receipt.variable_containers);
-  const prevQty = Number(extra.previous) || 0;
-  const nextQty = Number(invRow?.quantity) || 0;
-  if (mixed && prevQty === 0 && nextQty > 0 && !result?.duplicate) {
-    await bumpStoreroomInventoryRevision(sb, aid, {
-      occupancy: buildPhysicalOccupancyRecord(receipt, nextQty, { stock_op_id: op }),
-      pkg: pkg || receipt.packaging,
-      stockOpId: op
-    });
-  } else if (!result?.duplicate) {
-    await bumpStoreroomInventoryRevision(sb, aid, { stockOpId: op });
-  }
   await maybeNotifyStoreroomLowStock(sb, aid);
   return {
     assembly_id: aid,
@@ -51328,7 +51531,7 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   if (!assemblyId) throw new Error("assembly_id is required.");
   const { listStoreroomLocations: listStoreroomLocations2, storeroomLabelForWarehouseIndex: storeroomLabelForWarehouseIndex2 } = await Promise.resolve().then(() => (init_carpentryWarehouses(), carpentryWarehouses_exports));
   const { receiveStoreroomMaterial: receiveStoreroomMaterial2, setStoreroomMaterialStockQty: setStoreroomMaterialStockQty2 } = await Promise.resolve().then(() => (init_storeroomStockMutations(), storeroomStockMutations_exports));
-  const { packagingFromAssembly: packagingFromAssembly2, unitsFromPackagingEntry: unitsFromPackagingEntry2 } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
+  const { packagingFromAssembly: packagingFromAssembly2, openingBaseQuantityFromBody: openingBaseQuantityFromBody2, packagingQuantityFieldsFromBody: packagingQuantityFieldsFromBody2 } = await Promise.resolve().then(() => (init_storeroomPackaging(), storeroomPackaging_exports));
   const sb = getService2();
   const { data: locs, error: locErr } = await sb.from("locations").select("id, name");
   if (locErr) throw new Error(locErr.message || "Failed to load locations");
@@ -51342,16 +51545,12 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   const { assertStoreroomReceiveOrCorrectAccess: assertStoreroomReceiveOrCorrectAccess2 } = await Promise.resolve().then(() => (init_storeroomStockPermissions(), storeroomStockPermissions_exports));
   const canReceive = isStoreroomLocationStockAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
   const canCorrect = isStoreroomLocationStockCorrectAllowed(grant, screenId, user?.email) || canManageCatalog(user) || isLoginAccessAdmin(user?.email);
-  let delta = Number(body.delta ?? body.quantity ?? 0);
-  if (body.boxes != null || body.packets != null || body.loose != null || body.qty_by_level != null || body.variable_containers != null) {
-    delta = unitsFromPackagingEntry2(pkg, {
-      boxes: body.boxes,
-      packets: body.packets,
-      loose: body.loose,
-      qty_by_level: body.qty_by_level,
-      variable_containers: body.variable_containers
-    });
-  }
+  const qtyFields = packagingQuantityFieldsFromBody2(body);
+  const delta = openingBaseQuantityFromBody2({
+    packaging: pkg,
+    ...qtyFields,
+    quantity: body.delta ?? body.quantity ?? qtyFields.quantity
+  });
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || "").trim();
   const expected = body.expected_quantity;
   if (body.correct === true) {
@@ -51368,7 +51567,9 @@ async function opCatalogStoreroomStockIncrease(body, user) {
       quantity: Math.max(0, Number(delta) || 0),
       expected_quantity: expected,
       stock_op_id: stockOpId,
-      reason: String(body.reason || "").trim()
+      reason: String(body.reason || "").trim(),
+      packaging: pkg,
+      ...qtyFields
     });
   }
   assertStoreroomReceiveOrCorrectAccess2({
@@ -51380,11 +51581,8 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   return receiveStoreroomMaterial2(sb, {
     assembly_id: assemblyId,
     location_id: locId,
-    quantity: delta,
     packaging: pkg,
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose,
+    ...qtyFields,
     expected_quantity: expected,
     stock_op_id: stockOpId
   });

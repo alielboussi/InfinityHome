@@ -829,6 +829,9 @@
 
 .storeroom-supply-dropdown__toggle {
   display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   width: 100% !important;
   min-height: 44px !important;
   text-align: left;
@@ -837,6 +840,11 @@
   border: 1px solid #DCE3EB !important;
   border-radius: 8px !important;
   box-shadow: none !important;
+}
+
+.storeroom-supply-dropdown__chevron {
+  flex-shrink: 0;
+  color: #17365D;
 }
 
 .storeroom-supply-dropdown__toggle strong,
@@ -903,11 +911,136 @@
   min-width: 0;
 }
 
+.storeroom-step {
+  margin: 0 0 16px;
+  padding: 12px 0 0;
+  border-top: 1px solid #DCE3EB;
+}
+
+.storeroom-step:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.storeroom-step__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 1rem;
+  color: #17365D;
+}
+
+.storeroom-step__title span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #17365D;
+  color: #FFFFFF;
+  font-size: 0.8rem;
+}
+
+.storeroom-qty-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.storeroom-link-btn {
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #17365D !important;
+  text-decoration: underline;
+  padding: 0 0 8px !important;
+  min-height: auto !important;
+}
+
+.storeroom-live-total {
+  background: #17365D !important;
+  color: #FFFFFF !important;
+  border: 0 !important;
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.storeroom-live-total em {
+  display: block;
+  font-style: normal;
+  color: #E8EEF5 !important;
+  opacity: 0.9;
+  font-size: 0.8rem;
+}
+
+.storeroom-live-total strong {
+  font-size: 1.35rem;
+  color: #FFFFFF !important;
+}
+
+.storeroom-live-total .storeroom-help {
+  color: #E8EEF5 !important;
+}
+
+.storeroom-live-total__math {
+  list-style: none;
+  margin: 8px 0 10px;
+  padding: 0;
+  color: #FFFFFF;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.storeroom-dim-summary {
+  display: grid;
+  gap: 8px;
+}
+
+.storeroom-dim-summary__row {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #DCE3EB;
+}
+
+.storeroom-dim-summary__row strong {
+  color: #17365D;
+}
+
+.storeroom-dim-summary__row em {
+  display: block;
+  font-style: normal;
+  color: #64748B;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 900px) {
+  .storeroom-dim-summary__row {
+    grid-template-columns: 1fr auto;
+  }
+  .storeroom-dim-summary__row strong {
+    grid-column: 1 / -1;
+  }
+}
+
+.storeroom-field--storage {
+  margin-bottom: 12px;
+}
+
 @media (max-width: 900px) {
   .storeroom-portal .storeroom-photo-field--hero .storeroom-photo-field__thumb,
   .storeroom-portal button.storeroom-photo-field--hero .storeroom-photo-field__thumb {
     width: 100% !important;
     height: auto !important;
     max-width: 240px !important;
+  }
+
+  .storeroom-qty-grid,
+  .storeroom-dim-row {
+    grid-template-columns: 1fr;
   }
 }

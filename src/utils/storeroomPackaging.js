@@ -662,20 +662,31 @@ export async function persistPackagingHistoryRecord(sb, historyRecord) {
   return { ok: true };
 }
 
-export async function persistPackagingChangeOrThrow(sb, { assemblyId, metadata, historyRecord, updatedAt }) {
+export async function persistPackagingChangeOrThrow(sb, {
+  assemblyId,
+  metadata,
+  historyRecord,
+  updatedAt,
+  createRow,
+  assemblyPatch,
+  expectedPackagingFingerprint,
+} = {}) {
   if (historyRecord) {
     if (typeof sb?.commitPackagingAssemblyAndHistory !== 'function') {
       throw new Error(
         'Packaging history requires an atomic Firestore transaction. Configuration was not saved.',
       );
     }
-    await sb.commitPackagingAssemblyAndHistory({
+    return sb.commitPackagingAssemblyAndHistory({
       assemblyId,
       metadata,
       historyRecord,
       updatedAt,
+      createRow,
+      assemblyPatch,
+      expectedPackagingFingerprint: expectedPackagingFingerprint
+        || packagingFingerprint(historyRecord.previous),
     });
-    return;
   }
   const { error } = await sb.from('warehouse_assemblies').update({
     metadata,
@@ -738,6 +749,7 @@ export function occupancyIsValid(occ, {
 } = {}) {
   if (!occ || typeof occ !== 'object') return false;
   if (!Number.isFinite(Number(occ.base_qty)) || Number(occ.base_qty) !== Number(qty)) return false;
+  if (occ.invalidated === true) return false;
   if (occ.inventory_revision == null || Number(occ.inventory_revision) !== Number(inventoryRevision)) {
     return false;
   }
@@ -761,7 +773,13 @@ export function buildPhysicalOccupancyRecord(entry = {}, baseQty, extras = {}) {
 }
 
 export function occupancyEntryFromAssembly(row) {
-  const occ = row?.metadata?.storeroom?.physical_occupancy
+  const locId = row?.location_id;
+  const byLoc = row?.occupancy_by_location && locId
+    ? row.occupancy_by_location[String(locId)]
+    : null;
+  const occ = row?.physical_occupancy
+    || byLoc
+    || row?.metadata?.storeroom?.physical_occupancy
     || row?.storeroom?.physical_occupancy;
   if (!occ || typeof occ !== 'object') return null;
   return occ;
@@ -808,9 +826,35 @@ export function applyPackagingToStoreroomMetadata(meta, packagingInput, context 
   return next;
 }
 
+export function hasQtyByLevel(entry) {
+  const map = entry?.qty_by_level;
+  return Boolean(map && typeof map === 'object' && !Array.isArray(map) && Object.keys(map).length);
+}
+
+export function legacyFieldsFromQtyByLevel(pkg, qtyByLevel = {}, loose) {
+  const conf = normalizeStoreroomPackaging(pkg);
+  const levels = conf.levels || [];
+  const outer = levels[0];
+  const inner = levels[1];
+  const outerQty = outer ? (qtyByLevel[outer.id] ?? '') : '';
+  const innerQty = inner ? (qtyByLevel[inner.id] ?? '') : '';
+  const outerIsInnerKind = outer && (
+    outer.type === 'packet' || outer.type === 'bag' || outer.type === 'carrier_bag'
+    || outer.type === 'sack' || outer.type === 'bundle'
+  );
+  return {
+    boxes: outer && !outerIsInnerKind ? outerQty : (inner ? outerQty : '0'),
+    packets: inner ? innerQty : (outerIsInnerKind ? outerQty : '0'),
+    loose: loose ?? '',
+  };
+}
+
 function countForLegacyLevel(conf, entry, lvl, index) {
-  const byId = entry.qty_by_level && entry.qty_by_level[lvl.id];
-  if (byId != null && byId !== '') return byId;
+  if (hasQtyByLevel(entry)) {
+    const byId = entry.qty_by_level[lvl.id];
+    if (byId != null && byId !== '') return byId;
+    return 0;
+  }
   if (index === 0) {
     if (lvl.type === 'packet' || lvl.type === 'bag' || lvl.type === 'carrier_bag' || lvl.type === 'sack' || lvl.type === 'bundle') {
       return entry.packets ?? entry.bags ?? entry.boxes ?? 0;
@@ -821,6 +865,18 @@ function countForLegacyLevel(conf, entry, lvl, index) {
     return entry.packets ?? entry.bags ?? 0;
   }
   return 0;
+}
+
+export function packagingQuantityFieldsFromBody(body = {}) {
+  return {
+    boxes: body.boxes,
+    packets: body.packets,
+    loose: body.loose,
+    qty_by_level: body.qty_by_level,
+    variable_containers: body.variable_containers,
+    quantity_entry: body.quantity_entry || body.entry_mode,
+    quantity: body.quantity,
+  };
 }
 
 export function unitsFromPackagingEntry(pkg, entry = {}) {
@@ -898,6 +954,29 @@ export function buildStoreroomOpeningPayload({
     qty_by_level,
     variable_containers,
   };
+}
+
+export function stockEntryHasExplicitQuantity({
+  packaging,
+  quantityEntry,
+  quantity,
+  boxes,
+  packets,
+  loose,
+  qty_by_level,
+  variable_containers,
+} = {}) {
+  if (!packagingIsEnabled(packaging) || String(quantityEntry || '') === 'direct') {
+    return quantity !== '' && quantity != null && String(quantity).trim() !== '';
+  }
+  const vals = [
+    boxes,
+    packets,
+    loose,
+    ...Object.values(qty_by_level || {}),
+    ...(Array.isArray(variable_containers) ? variable_containers.map((row) => row?.base_qty) : []),
+  ];
+  return vals.some((v) => v !== '' && v != null && String(v).trim() !== '');
 }
 
 export function openingBaseQuantityFromBody(body = {}) {

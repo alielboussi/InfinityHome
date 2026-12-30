@@ -1951,7 +1951,7 @@ async function opCatalogStoreroomStockIncrease(body, user) {
 
   const { listStoreroomLocations, storeroomLabelForWarehouseIndex } = await import('../../src/constants/carpentryWarehouses.js');
   const { receiveStoreroomMaterial, setStoreroomMaterialStockQty } = await import('../../src/utils/storeroomStockMutations.js');
-  const { packagingFromAssembly, unitsFromPackagingEntry } = await import('../../src/utils/storeroomPackaging.js');
+  const { packagingFromAssembly, openingBaseQuantityFromBody, packagingQuantityFieldsFromBody } = await import('../../src/utils/storeroomPackaging.js');
   const sb = getService();
   const { data: locs, error: locErr } = await sb.from('locations').select('id, name');
   if (locErr) throw new Error(locErr.message || 'Failed to load locations');
@@ -1971,17 +1971,12 @@ async function opCatalogStoreroomStockIncrease(body, user) {
     || canManageCatalog(user)
     || isLoginAccessAdmin(user?.email);
 
-  let delta = Number(body.delta ?? body.quantity ?? 0);
-  if (body.boxes != null || body.packets != null || body.loose != null
-    || body.qty_by_level != null || body.variable_containers != null) {
-    delta = unitsFromPackagingEntry(pkg, {
-      boxes: body.boxes,
-      packets: body.packets,
-      loose: body.loose,
-      qty_by_level: body.qty_by_level,
-      variable_containers: body.variable_containers,
-    });
-  }
+  const qtyFields = packagingQuantityFieldsFromBody(body);
+  const delta = openingBaseQuantityFromBody({
+    packaging: pkg,
+    ...qtyFields,
+    quantity: body.delta ?? body.quantity ?? qtyFields.quantity,
+  });
 
   const stockOpId = String(body.stock_op_id || body.receive_operation_id || '').trim();
   const expected = body.expected_quantity;
@@ -2001,6 +1996,8 @@ async function opCatalogStoreroomStockIncrease(body, user) {
       expected_quantity: expected,
       stock_op_id: stockOpId,
       reason: String(body.reason || '').trim(),
+      packaging: pkg,
+      ...qtyFields,
     });
   }
 
@@ -2013,11 +2010,8 @@ async function opCatalogStoreroomStockIncrease(body, user) {
   return receiveStoreroomMaterial(sb, {
     assembly_id: assemblyId,
     location_id: locId,
-    quantity: delta,
     packaging: pkg,
-    boxes: body.boxes,
-    packets: body.packets,
-    loose: body.loose,
+    ...qtyFields,
     expected_quantity: expected,
     stock_op_id: stockOpId,
   });

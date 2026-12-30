@@ -119,6 +119,8 @@ const STOCK_I18N = {
     reason: 'Correction reason',
     addUnits: 'Add units',
     occupied: 'Occupied space',
+    enterTotal: 'Enter total units instead',
+    enterPacks: 'Enter packaging instead',
   },
   ar: {
     boxes: 'كراتين كاملة',
@@ -134,6 +136,8 @@ const STOCK_I18N = {
     reason: 'سبب التصحيح',
     addUnits: 'إضافة وحدات',
     occupied: 'المساحة المشغولة',
+    enterTotal: 'أدخل الإجمالي مباشرة',
+    enterPacks: 'أدخل العبوات',
   },
 };
 
@@ -241,6 +245,7 @@ export default function WarehouseStoreroomScreen() {
   const [receiveLooseById, setReceiveLooseById] = useState({});
   const [receiveLevelQtyById, setReceiveLevelQtyById] = useState({});
   const [receiveVariableById, setReceiveVariableById] = useState({});
+  const [receiveDirectModeById, setReceiveDirectModeById] = useState({});
   const [correctQtyById, setCorrectQtyById] = useState({});
   const [correctReasonById, setCorrectReasonById] = useState({});
   const [categoryFilterOpen, setCategoryFilterOpen] = useState(false);
@@ -554,13 +559,14 @@ export default function WarehouseStoreroomScreen() {
       const packets = receivePacketsById[locKey];
       const loose = receiveLooseById[locKey];
       const direct = addUnitsById[locKey];
-      if (String(direct || '').trim()) {
+      if (receiveDirectModeById[locKey] || String(direct || '').trim()) {
         units = Number(direct);
         payload.quantity = units;
+        payload.quantity_entry = 'direct';
       } else {
-        payload.boxes = boxes || 0;
-        payload.packets = packets || 0;
-        payload.loose = loose || 0;
+        payload.boxes = boxes;
+        payload.packets = packets;
+        payload.loose = loose;
         payload.qty_by_level = receiveLevelQtyById[locKey] || undefined;
         const variable = (receiveVariableById[locKey] || []).filter((row) => Number(row.base_qty) > 0);
         if (variable.length) payload.variable_containers = variable;
@@ -1034,15 +1040,16 @@ export default function WarehouseStoreroomScreen() {
                           <View style={{ gap: 8, marginTop: 8 }}>
                             {(() => {
                               const pkg = packagingFromAssembly(row);
-                              if (!packagingIsEnabled(pkg) || (pkg.mode === 'unit' && !(pkg.levels || []).length)) return null;
+                              const packaged = packagingIsEnabled(pkg);
+                              const directMode = Boolean(receiveDirectModeById[locKey]) || !packaged;
                               const levels = pkg.levels || [];
-                              if (levels.length) {
+                              if (packaged && !directMode) {
                                 return (
                               <>
                                 {packagingHierarchyLines(pkg).map((line) => (
                                   <Text key={line} style={styles.routeHint}>{line}</Text>
                                 ))}
-                                {levels.map((lvl, index) => (
+                                {levels.length ? levels.map((lvl, index) => (
                                   <TextInput
                                     key={lvl.id}
                                     style={[styles.searchInput, { minHeight: 40 }]}
@@ -1055,34 +1062,26 @@ export default function WarehouseStoreroomScreen() {
                                       [locKey]: { ...(prev[locKey] || {}), [lvl.id]: v },
                                     }))}
                                   />
-                                ))}
-                              </>
-                                );
-                              }
-                              const showOuter = pkg.mode === 'box_unit' || pkg.mode === 'box_packet_unit';
-                              const showInner = pkg.mode === 'packet_unit' || pkg.mode === 'box_packet_unit';
-                              return (
-                              <>
-                                {showOuter ? (
-                                <TextInput
-                                  style={[styles.searchInput, { minHeight: 40 }]}
-                                  keyboardType="number-pad"
-                                  placeholder={stockLabel('boxes')}
-                                  placeholderTextColor={theme.textMuted}
-                                  value={receiveBoxesById[locKey] || ''}
-                                  onChangeText={(v) => setReceiveBoxesById((prev) => ({ ...prev, [locKey]: v }))}
-                                />
-                                ) : null}
-                                {showInner ? (
-                                <TextInput
-                                  style={[styles.searchInput, { minHeight: 40 }]}
-                                  keyboardType="number-pad"
-                                  placeholder={stockLabel('packets')}
-                                  placeholderTextColor={theme.textMuted}
-                                  value={receivePacketsById[locKey] || ''}
-                                  onChangeText={(v) => setReceivePacketsById((prev) => ({ ...prev, [locKey]: v }))}
-                                />
-                                ) : null}
+                                )) : (
+                                  <>
+                                    <TextInput
+                                      style={[styles.searchInput, { minHeight: 40 }]}
+                                      keyboardType="number-pad"
+                                      placeholder={stockLabel('boxes')}
+                                      placeholderTextColor={theme.textMuted}
+                                      value={receiveBoxesById[locKey] || ''}
+                                      onChangeText={(v) => setReceiveBoxesById((prev) => ({ ...prev, [locKey]: v }))}
+                                    />
+                                    <TextInput
+                                      style={[styles.searchInput, { minHeight: 40 }]}
+                                      keyboardType="number-pad"
+                                      placeholder={stockLabel('packets')}
+                                      placeholderTextColor={theme.textMuted}
+                                      value={receivePacketsById[locKey] || ''}
+                                      onChangeText={(v) => setReceivePacketsById((prev) => ({ ...prev, [locKey]: v }))}
+                                    />
+                                  </>
+                                )}
                                 <TextInput
                                   style={[styles.searchInput, { minHeight: 40 }]}
                                   keyboardType="number-pad"
@@ -1091,17 +1090,30 @@ export default function WarehouseStoreroomScreen() {
                                   value={receiveLooseById[locKey] || ''}
                                   onChangeText={(v) => setReceiveLooseById((prev) => ({ ...prev, [locKey]: v }))}
                                 />
+                                <Pressable onPress={() => setReceiveDirectModeById((p) => ({ ...p, [locKey]: true }))}>
+                                  <Text style={styles.routeHint}>{stockLabel('enterTotal')}</Text>
+                                </Pressable>
+                              </>
+                                );
+                              }
+                              return (
+                              <>
+                                <TextInput
+                                  style={[styles.searchInput, { minHeight: 40 }]}
+                                  keyboardType="decimal-pad"
+                                  placeholder={stockLabel(packaged ? 'direct' : 'addUnits')}
+                                  placeholderTextColor={theme.textMuted}
+                                  value={addUnitsById[locKey] || ''}
+                                  onChangeText={(v) => setAddUnitsById((prev) => ({ ...prev, [locKey]: v }))}
+                                />
+                                {packaged ? (
+                                  <Pressable onPress={() => setReceiveDirectModeById((p) => ({ ...p, [locKey]: false }))}>
+                                    <Text style={styles.routeHint}>{stockLabel('enterPacks')}</Text>
+                                  </Pressable>
+                                ) : null}
                               </>
                               );
                             })()}
-                            <TextInput
-                              style={[styles.searchInput, { minHeight: 40 }]}
-                              keyboardType="decimal-pad"
-                              placeholder={stockLabel('direct')}
-                              placeholderTextColor={theme.textMuted}
-                              value={addUnitsById[locKey] || ''}
-                              onChangeText={(v) => setAddUnitsById((prev) => ({ ...prev, [locKey]: v }))}
-                            />
                             <Text style={styles.routeHint}>
                               {`${stockLabel('current')}: ${formatQty(qty)}`}
                             </Text>

@@ -240,7 +240,10 @@ export function estimatedOccupiedVolumeFromBaseQty(pkg, baseQty, unitDims = null
 export function occupiedVolumeForAssembly(row, qty) {
   const pkg = packagingFromAssembly(row);
   const unitDims = productUnitDims(row);
-  const occ = row?.metadata?.storeroom?.physical_occupancy;
+  const locId = row?.location_id;
+  const occ = row?.physical_occupancy
+    || (locId && row?.occupancy_by_location ? row.occupancy_by_location[String(locId)] : null)
+    || row?.metadata?.storeroom?.physical_occupancy;
   const q = Number(qty);
   const revOk = occ
     && Number(occ.inventory_revision) === Number(row?.metadata?.storeroom?.inventory_revision);

@@ -2,6 +2,27 @@ import {
   getApplyStoreroomStockOpsAtomic,
 } from './warehouseCatalogPersistence.js';
 
+/** Mark recorded occupancy stale when a qty write does not supply a new occupancy snapshot. */
+export function attachQtyWriteOccupancy(table, row) {
+  if (String(table || '') !== 'warehouse_assembly_inventory' || !row || typeof row !== 'object') {
+    return row;
+  }
+  if (row.physical_occupancy && typeof row.physical_occupancy === 'object') return row;
+  if (row.quantity == null || row.quantity === '') return row;
+  const qty = Number(row.quantity);
+  if (!Number.isFinite(qty)) return row;
+  const nextRev = (Number(row.inventory_revision) || 0) + 1;
+  return {
+    ...row,
+    inventory_revision: nextRev,
+    physical_occupancy: {
+      invalidated: true,
+      inventory_revision: nextRev,
+      base_qty: qty,
+    },
+  };
+}
+
 export function stockKey(assemblyId, locationId) {
   return `${String(assemblyId)}:${String(locationId)}`;
 }
@@ -79,11 +100,18 @@ export async function executeStockOpTransaction(io, args = {}) {
     }
     const quantity = Math.max(0, next);
     working.set(key, quantity);
+    const prevMeta = io.inventoryMeta instanceof Map ? (io.inventoryMeta.get(key) || {}) : {};
+    const nextRev = (Number(prevMeta.inventory_revision) || 0) + 1;
+    const occupancy = move.occupancy && typeof move.occupancy === 'object'
+      ? { ...move.occupancy, inventory_revision: nextRev, base_qty: quantity }
+      : { invalidated: true, inventory_revision: nextRev, base_qty: quantity };
     writes.push({
       assemblyId: aid,
       locationId: loc,
       quantity,
       reason: args.reason,
+      inventory_revision: nextRev,
+      physical_occupancy: occupancy,
     });
     inventory.push({
       assembly_id: aid,

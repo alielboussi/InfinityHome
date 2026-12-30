@@ -40,6 +40,11 @@ export async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
             const snap = await tx.get(db.collection('warehouse_assembly_inventory').doc(docId));
             const data = snap.exists ? snap.data() : null;
             qtyMap.set(stockKey(aid, loc), Math.max(0, Number(data?.quantity) || 0));
+            if (!io.inventoryMeta) io.inventoryMeta = new Map();
+            io.inventoryMeta.set(stockKey(aid, loc), {
+              inventory_revision: Number(data?.inventory_revision) || 0,
+              physical_occupancy: data?.physical_occupancy || null,
+            });
           }
           return qtyMap;
         },
@@ -50,11 +55,16 @@ export async function applyStoreroomStockOpsAtomicAdmin(args = {}) {
               assembly_id: w.assemblyId,
               location_id: w.locationId,
             });
+            const occupancy = w.physical_occupancy && typeof w.physical_occupancy === 'object'
+              ? w.physical_occupancy
+              : { invalidated: true, inventory_revision: w.inventory_revision || 0, base_qty: w.quantity };
             tx.set(db.collection('warehouse_assembly_inventory').doc(docId), {
               id: docId,
               assembly_id: w.assemblyId,
               location_id: w.locationId,
               quantity: w.quantity,
+              inventory_revision: w.inventory_revision || 0,
+              physical_occupancy: occupancy,
               updated_at: now,
               ...(w.reason ? { last_stock_reason: String(w.reason).trim() } : {}),
             }, { merge: true });

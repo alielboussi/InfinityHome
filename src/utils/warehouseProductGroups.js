@@ -52,6 +52,7 @@ export function decideOpeningInventoryWrite(existing, {
   locationId,
   quantity,
   operationId,
+  occupancy,
 } = {}) {
   const op = String(operationId || '').trim();
   const qty = Math.max(0, Number(quantity) || 0);
@@ -64,6 +65,8 @@ export function decideOpeningInventoryWrite(existing, {
     updated_at: new Date().toISOString(),
     opening_create_operation_id: op,
     opening_placeholder: false,
+    inventory_revision: occupancy ? 1 : (Number(existing?.inventory_revision) || 0),
+    ...(occupancy ? { physical_occupancy: { ...occupancy, inventory_revision: 1, base_qty: qty } } : {}),
   };
   if (!op) {
     return { action: 'write', row: { assembly_id: aid, location_id: loc, quantity: qty } };
