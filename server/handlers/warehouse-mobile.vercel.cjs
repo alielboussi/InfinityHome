@@ -578,7 +578,84 @@ var init_warehouseCatalogPersistence = __esm({
   }
 });
 
+// src/utils/firebaseEmulatorMode.js
+function envFlag(name) {
+  if (typeof process === "undefined" || !process.env) return "";
+  return String(process.env[name] || "").trim();
+}
+function isFirebaseEmulatorMode() {
+  return String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1";
+}
+function browserHost() {
+  try {
+    if (typeof window === "undefined") return "";
+    return String(window.location.hostname || "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+function isLocalBrowserHost() {
+  const host = browserHost();
+  return !host || /^(localhost|127\.0\.0\.1)$/i.test(host);
+}
+function assertEmulatorIsolation() {
+  if (!isFirebaseEmulatorMode()) return;
+  if (envFlag("NODE_ENV") === "production" && envFlag("VERCEL") === "1") {
+    throw new Error("Firebase emulator mode is forbidden on Vercel/production builds.");
+  }
+  if (envFlag("VERCEL_ENV") === "production") {
+    throw new Error("Firebase emulator mode is forbidden in production.");
+  }
+  if (typeof window !== "undefined" && !isLocalBrowserHost()) {
+    throw new Error("Firebase emulator mode is only allowed on localhost.");
+  }
+  const host = String(process.env.REACT_APP_FIRESTORE_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST || "").trim() || `${FIRESTORE_EMULATOR_HOST}:${FIRESTORE_EMULATOR_PORT}`;
+  const okHost = host === `${FIRESTORE_EMULATOR_HOST}:${FIRESTORE_EMULATOR_PORT}` || host === `localhost:${FIRESTORE_EMULATOR_PORT}`;
+  if (!okHost) {
+    throw new Error(`Firestore emulator host must be ${FIRESTORE_EMULATOR_HOST}:${FIRESTORE_EMULATOR_PORT}. Got: ${host}`);
+  }
+  const project = String(process.env.REACT_APP_FIREBASE_PROJECT_ID || "").trim() || DEMO_FIREBASE_PROJECT_ID;
+  if (project !== DEMO_FIREBASE_PROJECT_ID && !String(project).startsWith("demo-")) {
+    throw new Error("Emulator mode refuses non-demo Firebase project ids.");
+  }
+}
+var FIRESTORE_EMULATOR_HOST, FIRESTORE_EMULATOR_PORT, AUTH_EMULATOR_PORT, STORAGE_EMULATOR_PORT, DEMO_FIREBASE_PROJECT_ID, DEMO_FIREBASE_CONFIG;
+var init_firebaseEmulatorMode = __esm({
+  "src/utils/firebaseEmulatorMode.js"() {
+    FIRESTORE_EMULATOR_HOST = "127.0.0.1";
+    FIRESTORE_EMULATOR_PORT = 18088;
+    AUTH_EMULATOR_PORT = 19099;
+    STORAGE_EMULATOR_PORT = 19199;
+    DEMO_FIREBASE_PROJECT_ID = "demo-ih-273-release";
+    DEMO_FIREBASE_CONFIG = {
+      apiKey: "demo-local-emulator-not-a-secret",
+      authDomain: "localhost",
+      projectId: DEMO_FIREBASE_PROJECT_ID,
+      storageBucket: "demo-ih-273-release.appspot.com",
+      messagingSenderId: "0",
+      appId: "demo-ih-273-release"
+    };
+  }
+});
+
 // src/firebase.js
+function productionFirebaseConfig() {
+  return {
+    apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
+    authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
+    projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
+    storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
+    appId: process.env.REACT_APP_FIREBASE_APP_ID
+  };
+}
+function resolveFirebaseConfig() {
+  if (isFirebaseEmulatorMode()) {
+    assertEmulatorIsolation();
+    return DEMO_FIREBASE_CONFIG;
+  }
+  return productionFirebaseConfig();
+}
 function getFirebaseApp() {
   if ((0, import_app.getApps)().length) return (0, import_app.getApps)()[0];
   return (0, import_app.initializeApp)(firebaseConfig);
@@ -590,18 +667,20 @@ var init_firebase = __esm({
     import_auth = require("firebase/auth");
     import_firestore = require("firebase/firestore");
     import_storage = require("firebase/storage");
-    firebaseConfig = {
-      apiKey: process.env.REACT_APP_FIREBASE_API_KEY,
-      authDomain: process.env.REACT_APP_FIREBASE_AUTH_DOMAIN,
-      projectId: process.env.REACT_APP_FIREBASE_PROJECT_ID,
-      storageBucket: process.env.REACT_APP_FIREBASE_STORAGE_BUCKET,
-      messagingSenderId: process.env.REACT_APP_FIREBASE_MESSAGING_SENDER_ID,
-      appId: process.env.REACT_APP_FIREBASE_APP_ID
-    };
+    init_firebaseEmulatorMode();
+    firebaseConfig = resolveFirebaseConfig();
     app = getFirebaseApp();
     firebaseAuth = (0, import_auth.getAuth)(app);
     firestoreDb = (0, import_firestore.getFirestore)(app);
     firebaseStorage = (0, import_storage.getStorage)(app);
+    if (isFirebaseEmulatorMode()) {
+      assertEmulatorIsolation();
+      (0, import_firestore.connectFirestoreEmulator)(firestoreDb, FIRESTORE_EMULATOR_HOST, FIRESTORE_EMULATOR_PORT);
+      (0, import_auth.connectAuthEmulator)(firebaseAuth, `http://${FIRESTORE_EMULATOR_HOST}:${AUTH_EMULATOR_PORT}`, {
+        disableWarnings: true
+      });
+      (0, import_storage.connectStorageEmulator)(firebaseStorage, FIRESTORE_EMULATOR_HOST, STORAGE_EMULATOR_PORT);
+    }
   }
 });
 
@@ -1118,7 +1197,18 @@ function assertStoreroomPackaging(raw) {
 function packagingFromAssembly(row) {
   const meta = row?.metadata && typeof row.metadata === "object" ? row.metadata : {};
   const store = meta.storeroom && typeof meta.storeroom === "object" ? meta.storeroom : {};
-  return normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+  const fromMeta = normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+  const canonicalRaw = String(row?.packaging_canonical || "").trim();
+  if (!canonicalRaw) return fromMeta;
+  try {
+    const fromLock = normalizeStoreroomPackaging(JSON.parse(canonicalRaw));
+    const lockFp = String(row?.packaging_lock || packagingFingerprint(fromLock));
+    const metaFp = packagingFingerprint(fromMeta);
+    if (fromMeta?.version >= 2 && metaFp === lockFp) return fromMeta;
+    return fromLock;
+  } catch {
+    return fromMeta;
+  }
 }
 function packagingPayloadPresent(input) {
   if (input == null || typeof input !== "object") return false;
@@ -3010,6 +3100,9 @@ function createFirestoreClient(getAuthApi) {
         });
         const taken = takePendingPackagingHistory2(mergedRaw);
         const now2 = updatedAt || (/* @__PURE__ */ new Date()).toISOString();
+        const nextPkg = historyRecord.next || taken.metadata?.storeroom?.packaging;
+        const packagingLock = packagingFingerprint2(nextPkg);
+        const packagingCanonical = JSON.stringify(nextPkg || {});
         if (!existingHist) {
           tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
         }
@@ -3018,12 +3111,16 @@ function createFirestoreClient(getAuthApi) {
             id: aid,
             ...createRow,
             metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
             updated_at: now2
           });
         } else if (existingAsm) {
           tx.update(asmRef, {
             ...assemblyPatch || {},
             metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
             updated_at: now2
           });
         } else {
@@ -3786,6 +3883,13 @@ async function executeStockOpTransaction(io, args = {}) {
       quantity,
       delta
     });
+  }
+  if (Array.isArray(planned.relatedSets) && planned.relatedSets.length && typeof io.getRelated === "function") {
+    await io.getRelated(planned.relatedSets.map((s) => ({
+      table: s.table,
+      id: s.id,
+      key: String(s.id || "")
+    })));
   }
   await io.setInventory(writes);
   if (Array.isArray(planned.relatedSets) && planned.relatedSets.length) {
@@ -11294,6 +11398,7 @@ __export(apiUrl_exports, {
   withApiHeaders: () => withApiHeaders
 });
 function getApiBase() {
+  if (isFirebaseEmulatorMode()) return "";
   return String(process.env.REACT_APP_API_BASE || "").trim().replace(/\/+$/, "");
 }
 function isLocalDev() {
@@ -11305,6 +11410,9 @@ function isLocalDev() {
   }
 }
 function apiUrl(path3) {
+  if (isFirebaseEmulatorMode()) {
+    throw new Error("TEST ENVIRONMENT \u2014 production API requests are disabled.");
+  }
   const p = path3.startsWith("/") ? path3 : `/${path3}`;
   if (/^https?:\/\//i.test(path3)) return path3;
   if (!isLocalDev()) return p;
@@ -11327,6 +11435,7 @@ function withApiHeaders(headers = {}) {
   return out;
 }
 function shouldUseRemoteApi() {
+  if (isFirebaseEmulatorMode()) return false;
   const forceApi = String(process.env.REACT_APP_FORCE_API || "").trim() === "1";
   if (forceApi) return true;
   if (isLocalDev()) return Boolean(getApiBase());
@@ -11335,6 +11444,7 @@ function shouldUseRemoteApi() {
 var warnedMissingBase;
 var init_apiUrl = __esm({
   "src/utils/apiUrl.js"() {
+    init_firebaseEmulatorMode();
     warnedMissingBase = false;
   }
 });
@@ -12361,6 +12471,9 @@ function userFromFirebaseAuth(firebaseUser) {
 }
 async function verifyLoginAccessFromToken(token) {
   if (!token) return { ok: true };
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
+    return { ok: true };
+  }
   try {
     const response = await fetch(apiUrl("/api/auth-profile"), {
       method: "GET",
@@ -12568,6 +12681,9 @@ __export(storeroomLowStockAlert_exports, {
   maybeNotifyStoreroomLowStock: () => maybeNotifyStoreroomLowStock
 });
 async function postStoreroomLowStockWhatsApp(message) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
+    return { ok: false, skipped: true, reason: "emulator" };
+  }
   const path3 = "/api/notify?action=whatsapp-storeroom-low-stock";
   let url = apiUrl(path3);
   if (typeof window === "undefined" && url.startsWith("/")) {
@@ -24229,6 +24345,9 @@ async function deliverStoreroomLowStockMessage(body) {
   return handleWhatsAppStoreroomLowStock(body);
 }
 async function handleWhatsAppStoreroomLowStock(body) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
+    return { ok: false, skipped: true, reason: "emulator" };
+  }
   const rawMessage = String(body?.message || "").trim();
   if (!rawMessage) {
     const err = new Error("Missing message");
@@ -26620,6 +26739,9 @@ function zebraPrintConfig() {
   return { apiKey, tenant, serial };
 }
 async function sendZplToZebraPrinter({ zpl, serialNumbers } = {}) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
+    throw new Error("TEST ENVIRONMENT \u2014 printing is disabled.");
+  }
   const cfg = zebraPrintConfig();
   if (!cfg) {
     throw new Error("Zebra cloud print is not configured (ZEBRA_PRINT_API_KEY, ZEBRA_PRINT_TENANT, ZEBRA_PRINTER_SERIAL).");
@@ -48923,6 +49045,11 @@ async function sendEmail({
   pdfBuffer,
   pdfFilename
 } = {}) {
+  if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
+    const err = new Error("TEST ENVIRONMENT \u2014 SMTP is disabled.");
+    err.status = 503;
+    throw err;
+  }
   const cfg = getSmtpConfig();
   if (!cfg) {
     const err = new Error("SMTP not configured (SMTP_HOST, SMTP_USER, SMTP_PASS)");

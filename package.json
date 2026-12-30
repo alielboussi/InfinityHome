@@ -36,7 +36,9 @@
   "scripts": {
     "start": "react-scripts start",
     "start:emulator": "node scripts/startLocalEmulator.js",
+    "seed:emulator": "node --import ./scripts/registerEsmJsOnly.mjs scripts/seedEmulator.mjs",
     "test:emulator-adapters": "node --import ./scripts/registerEsmJsOnly.mjs scripts/verifyStoreroomEmulatorAdapters.mjs",
+    "test:emulator-adapters-five": "node scripts/runEmulatorAdapterFive.mjs",
     "test:product-group-save": "node --import ./scripts/registerEsmJsHook.mjs scripts/verifyWarehouseProductGroupSaveIntegrity.js",
     "build": "react-scripts build",
     "prebuild": "node scripts/checkEnv.js",

@@ -867,6 +867,9 @@ export function createFirestoreClient(getAuthApi) {
         });
         const taken = takePendingPackagingHistory(mergedRaw);
         const now = updatedAt || new Date().toISOString();
+        const nextPkg = historyRecord.next || taken.metadata?.storeroom?.packaging;
+        const packagingLock = packagingFingerprint(nextPkg);
+        const packagingCanonical = JSON.stringify(nextPkg || {});
 
         if (!existingHist) {
           tx.set(histRef, { id: historyRecord.operation_id, ...historyRecord });
@@ -876,12 +879,16 @@ export function createFirestoreClient(getAuthApi) {
             id: aid,
             ...createRow,
             metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
             updated_at: now,
           });
         } else if (existingAsm) {
           tx.update(asmRef, {
             ...(assemblyPatch || {}),
             metadata: taken.metadata,
+            packaging_lock: packagingLock,
+            packaging_canonical: packagingCanonical,
             updated_at: now,
           });
         } else {

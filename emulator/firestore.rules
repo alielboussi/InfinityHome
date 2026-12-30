@@ -1,23 +1,32 @@
 rules_version = '2';
 // LOCAL EMULATOR ONLY — not for firebase deploy.
-// Catch-all must not match protected storeroom collections (any true allow wins).
+// Any matching allow that is true grants access. Protected collections
+// are excluded from the catch-all.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
       return request.auth != null;
     }
+    function role() {
+      return request.auth.token.get('ihRole', '');
+    }
+    function isOwner() { return signedIn() && role() == 'owner'; }
+    function canReceive() { return isOwner() || role() == 'receiver'; }
+    function canCorrect() { return isOwner() || role() == 'corrector'; }
+    function canProduce() { return isOwner() || role() == 'production'; }
+    function canMutateStock() {
+      return canReceive() || canCorrect() || canProduce();
+    }
+    function isCatalogRead() {
+      return signedIn() && (role() == 'catalog_readonly' || canMutateStock() || role() == 'employee');
+    }
 
     function packagingMap(data) {
       return data.get('metadata', {}).get('storeroom', {}).get('packaging', {});
     }
-
     function packagingVersion(data) {
       return packagingMap(data).get('version', 0);
     }
-
-    // Do not compare nested packaging maps (lists cause rules evaluation errors).
-    // Require that v2 packaging remain present (version >= 2). Exact level
-    // payloads are enforced in API merge helpers, not in rules.
     function packagingPreserved() {
       return packagingVersion(resource.data) < 2
         || packagingVersion(request.resource.data) >= 2;
@@ -27,26 +36,61 @@ service cloud.firestore {
       return col != 'warehouse_assemblies'
         && col != 'warehouse_assembly_inventory'
         && col != 'warehouse_stock_operations'
-        && col != 'warehouse_packaging_history';
+        && col != 'warehouse_packaging_history'
+        && col != 'emulator_tx_denied'
+        && col != 'locations'
+        && col != 'categories'
+        && col != 'warehouse_packets'
+        && col != 'warehouse_assembly_packets';
     }
 
     match /warehouse_assemblies/{id} {
-      allow read: if signedIn();
-      allow create, delete: if signedIn();
-      allow update: if signedIn() && packagingPreserved();
+      allow read: if true;
+      allow create: if canMutateStock();
+      allow delete: if isOwner();
+      allow update: if canMutateStock() && packagingPreserved();
     }
 
     match /warehouse_assembly_inventory/{id} {
-      allow read, write: if signedIn();
-    }
-    match /warehouse_stock_operations/{id} {
-      allow read, write: if signedIn();
-    }
-    match /warehouse_packaging_history/{id} {
-      allow read, write: if signedIn();
+      allow read: if true;
+      allow create, update: if canMutateStock();
+      allow delete: if isOwner();
     }
 
-    // POS, stocktake, transfers, manufacturing — signed-in only, not storeroom locks.
+    match /locations/{id} {
+      allow read: if true;
+      allow write: if signedIn();
+    }
+    match /categories/{id} {
+      allow read: if true;
+      allow write: if signedIn();
+    }
+    match /warehouse_packets/{id} {
+      allow read: if true;
+      allow write: if signedIn();
+    }
+    match /warehouse_assembly_packets/{id} {
+      allow read: if true;
+      allow write: if signedIn();
+    }
+
+    match /warehouse_stock_operations/{id} {
+      allow read: if canMutateStock();
+      allow create: if canMutateStock();
+      allow update, delete: if false;
+    }
+
+    match /warehouse_packaging_history/{id} {
+      allow read: if canMutateStock();
+      allow create: if canMutateStock();
+      allow update, delete: if false;
+    }
+
+    match /emulator_tx_denied/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
     match /{col}/{docId} {
       allow read, write: if signedIn() && otherAppCollection(col);
     }

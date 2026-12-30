@@ -491,7 +491,18 @@ export function assertStoreroomPackaging(raw) {
 export function packagingFromAssembly(row) {
   const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
   const store = meta.storeroom && typeof meta.storeroom === 'object' ? meta.storeroom : {};
-  return normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+  const fromMeta = normalizeStoreroomPackaging(store.packaging || meta.packaging || row?.packaging);
+  const canonicalRaw = String(row?.packaging_canonical || '').trim();
+  if (!canonicalRaw) return fromMeta;
+  try {
+    const fromLock = normalizeStoreroomPackaging(JSON.parse(canonicalRaw));
+    const lockFp = String(row?.packaging_lock || packagingFingerprint(fromLock));
+    const metaFp = packagingFingerprint(fromMeta);
+    if (fromMeta?.version >= 2 && metaFp === lockFp) return fromMeta;
+    return fromLock;
+  } catch {
+    return fromMeta;
+  }
 }
 
 function packagingPayloadPresent(input) {
