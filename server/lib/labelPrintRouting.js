@@ -265,8 +265,7 @@ export async function dispatchLabelSettingsTestPrint(sb, body = {}) {
 
   const lib = await store.listLabelLibrary(sb);
   const rollId = String(body.roll_id || '').trim();
-  const rollRow = (lib.rolls || []).find((r) => r.id === rollId)
-    || (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id);
+  const rollRow = (lib.rolls || []).find((r) => r.id === rollId);
   if (!rollRow) {
     const err = new Error('Choose a label size before printing a test label.');
     err.status = 400;
@@ -278,6 +277,17 @@ export async function dispatchLabelSettingsTestPrint(sb, body = {}) {
     heightMm: rollRow.heightMm,
     gapMm: rollRow.gapMm,
   });
+
+  const compat = templateCompatibleWithRoll(template, roll);
+  if (!compat.ok) {
+    throw Object.assign(new Error(compat.reason), { status: 409, code: 'label-incompatible' });
+  }
+  const isMock = String(process.env.LABEL_PRINT_MOCK || '').trim() === '1';
+  if (!isMock && rollRow.id !== lib.printer?.roll_id) {
+    throw Object.assign(new Error('Select the currently loaded roll to print a test label. Other sizes can still be previewed.'), {
+      status: 409, code: 'label-roll-not-loaded',
+    });
+  }
 
   const sample = body.sample || {
     sku: '0000000000001037',
@@ -302,7 +312,7 @@ export async function dispatchLabelSettingsTestPrint(sb, body = {}) {
   }
 
   let channel = '';
-  if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+  if (isMock) {
     channel = 'mock-printer';
   } else if (isZebraWeblinkPrintConfigured()) {
     await sendZplToZebraPrinter({ zpl });
