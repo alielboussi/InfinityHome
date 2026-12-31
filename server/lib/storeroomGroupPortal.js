@@ -24,7 +24,7 @@ function groupData(snapshot) {
 }
 
 // Only resolve an object's recorded path under its owning document. Never fetch a client URL.
-export async function readStoreroomPhoto(body) {
+export async function readStoreroomPhoto(body, labelSku = null) {
   const app = getFirebaseAdminApp();
   const db = admin.firestore(app);
   const group = Boolean(body.group_id);
@@ -33,9 +33,14 @@ export async function readStoreroomPhoto(body) {
   if (!group) {
     const item = (await db.collection('warehouse_assemblies').doc(id).get()).data();
     requireValue(item?.metadata?.storeroom?.is_storeroom_material === true, 'Material not found.', 404);
+    if (labelSku !== null) requireValue(item.family_sku === labelSku, 'Material not found.', 404);
     path = extractStorageObjectPath(item.image_url || item.metadata.storeroom.image_url);
-    if (!path && item.metadata.product_group_id) {
+    if (item.metadata.product_group_id && (!path ||
+        (labelSku !== null && path.startsWith('warehouse-product-groups/' + item.metadata.product_group_id + '/')))) {
       return readStoreroomPhoto({ group_id: item.metadata.product_group_id });
+    }
+    if (labelSku !== null) {
+      requireValue(path?.startsWith('warehouse-assemblies/' + id + '/storeroom/'), 'No material photo.', 404);
     }
     requireValue(path?.startsWith('warehouse-assemblies/' + id + '/'), 'No material photo.', 404);
   } else {

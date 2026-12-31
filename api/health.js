@@ -99,6 +99,39 @@ async function handleProductPhoto(req, res) {
   const { getDataClient } = await import('../server/lib/getDataClient.js');
   const { resolveProductImageUrlForSku } = await import('../server/lib/productPhotoBySku.js');
   const db = getDataClient();
+  // Existing labels contain this URL. Only exact storeroom SKUs may use
+  // the server-side photo reader. Never accept a path or object ID here.
+  if (photoFloor === 'floor1' && sku.length <= 128) {
+    try {
+      const { data, error } = await db.from('warehouse_assemblies')
+        .select('id, family_sku, metadata')
+        .eq('family_sku', sku)
+        .limit(2);
+      if (error) throw new Error('Photo lookup failed');
+      const matches = (data || []).filter(row =>
+        row.family_sku === sku && row.metadata?.storeroom?.is_storeroom_material === true);
+      if (matches.length) {
+        if (data.length !== 1) throw Object.assign(new Error('Ambiguous SKU'), { status: 404 });
+        const { readStoreroomPhoto } = await import('../server/lib/storeroomGroupPortal.js');
+        const photo = await readStoreroomPhoto({ assembly_id: matches[0].id }, sku);
+        const bytes = Buffer.from(photo.image_base64, 'base64');
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('Cache-Control', 'private, max-age=60');
+        res.end(bytes);
+        return;
+      }
+    } catch (err) {
+      const missing = err?.status === 404 || Number(err?.code) === 404;
+      res.statusCode = missing ? 404 : 503;
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end(missing ? 'No photo for this label.' : 'Photo temporarily unavailable. Please retry.');
+      return;
+    }
+  }
   const imageUrl = await resolveProductImageUrlForSku(db, sku, { photoFloor });
   if (!imageUrl) {
     res.statusCode = 404;
