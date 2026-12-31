@@ -19,7 +19,8 @@
       "maxDuration": 300
     },
     "api/admin.js": {
-      "maxDuration": 300
+      "maxDuration": 300,
+      "includeFiles": "server/lib/fonts/**"
     }
   },
   "redirects": [
