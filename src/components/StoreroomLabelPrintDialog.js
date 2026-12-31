@@ -96,7 +96,6 @@ export default function StoreroomLabelPrintDialog({
 
   async function runPreview() {
     setError('');
-    setResults(null);
     if (requireRoom && !String(roomId || '').trim()) {
       setError('Choose a source storeroom before printing.');
       return;
@@ -125,7 +124,7 @@ export default function StoreroomLabelPrintDialog({
   }
 
   async function confirmPrint({ reprintFailed = false } = {}) {
-    if (submittingRef.current || !ready || !preview) return;
+    if (submittingRef.current || busy || !ready || (results && !reprintFailed)) return;
     if (requireRoom && !String(roomId || '').trim()) {
       setError('Choose a source storeroom before printing.');
       return;
@@ -139,19 +138,8 @@ export default function StoreroomLabelPrintDialog({
     setError('');
     try {
       const stamp = printedAt || new Date().toISOString();
-      if (printedAt && stamp !== printedAt) {
-        setPrintedAt(stamp);
-        const fresh = await fetchStoreroomLabelPreview({
-          location_id: activeLocation,
-          printed_at: stamp,
-          items: toSend,
-        });
-        setPreview(fresh);
-        setError('Timestamp changed. Review the updated proof, then print again.');
-        submittingRef.current = false;
-        setBusy(false);
-        return;
-      }
+      toSend.forEach((row) => validateStoreroomLabelCopies(row.copies));
+      setPrintedAt(stamp);
       const payload = await printStoreroomLabels({
         location_id: activeLocation,
         printed_at: stamp,
@@ -178,7 +166,7 @@ export default function StoreroomLabelPrintDialog({
       aria-modal="true"
       aria-labelledby="storeroom-label-print-title"
       onClick={(e) => {
-        if (e.target.classList.contains('products-adjust-modal-overlay')) onClose();
+        if (!busy && e.target.classList.contains('products-adjust-modal-overlay')) onClose();
       }}
     >
       <div className="products-adjust-modal warehouse-label-print-modal sr-label-sheet">
@@ -312,7 +300,7 @@ export default function StoreroomLabelPrintDialog({
           <button
             type="button"
             className="kitwe-btn-primary"
-            disabled={busy || !ready || !preview || Boolean(results)}
+            disabled={busy || !ready || Boolean(results)}
             onClick={() => confirmPrint()}
           >
             Print {totalLabels} label{totalLabels === 1 ? '' : 's'}
