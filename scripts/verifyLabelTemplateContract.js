@@ -197,4 +197,25 @@ fs.writeFileSync(path.join(outDir, 'TEST-ONLY-Offset-80x68.json'), exportTemplat
 
 pass('handoff JSON written');
 
+{
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/WarehouseLabelSettingsPage.js'), 'utf8');
+  assert.ok(/printLabelSettingsTest\(/.test(src), 'Print test label must call printLabelSettingsTest');
+  const fn = src.match(/async function onTestPrint\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
+  assert.ok(fn.includes('printLabelSettingsTest'), 'onTestPrint must dispatch a test job');
+  assert.ok(!/await refreshPreview\(\)/.test(fn), 'onTestPrint must not treat preview as a print');
+  assert.ok(!/activateLabelSettings/.test(fn), 'onTestPrint must not activate the draft');
+  const routing = await import('../server/lib/labelPrintRouting.js');
+  const result = await routing.dispatchLabelSettingsTestPrint({}, {
+    template_id: CLASSIC_TEMPLATE_ID,
+    roll_id: 'roll-classic-80x68',
+  });
+  assert.strictEqual(result.status, 'sent');
+  assert.strictEqual(result.job_id, 'mock-printer');
+  assert.strictEqual(result.channel, 'mock-printer');
+  assert.strictEqual(result.copies, 1);
+  assert.strictEqual(result.activated, false);
+  assert.strictEqual(result.mock, true);
+  pass('label-settings test print mock dispatch (no activate)');
+}
+
 console.log('label template contract: OK');

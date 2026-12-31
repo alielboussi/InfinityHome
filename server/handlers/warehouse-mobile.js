@@ -3822,6 +3822,12 @@ async function opLabelSettingsPreview(body, user) {
   };
 }
 
+async function opLabelSettingsTestPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.dispatchLabelSettingsTestPrint(getService(), body || {});
+}
+
 async function opLabelSettingsDestinations(body, user) {
   await assertStoreroomLabelPrintUser(user);
   const routing = await import('../lib/labelPrintRouting.js');
@@ -6940,6 +6946,9 @@ export default async function handler(req, res) {
         break;
       case 'label-settings-preview':
         result = await opLabelSettingsPreview(body, user);
+        break;
+      case 'label-settings-test-print':
+        result = await opLabelSettingsTestPrint(body, user);
         break;
       case 'label-settings-destinations':
         result = await opLabelSettingsDestinations(body, user);

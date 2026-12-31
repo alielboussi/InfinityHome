@@ -25,7 +25,7 @@ for (const id of required) {
 
 const handlerSrc = fs.readFileSync(path.join(ROOT, 'server/handlers/warehouse-mobile.js'), 'utf8');
 const vercelSrc = fs.readFileSync(path.join(ROOT, 'server/handlers/warehouse-mobile.vercel.cjs'), 'utf8');
-for (const token of ['storeroom-label-print', 'production-label-print', 'label-settings-destinations', 'price-label-print']) {
+for (const token of ['storeroom-label-print', 'production-label-print', 'label-settings-destinations', 'label-settings-test-print', 'price-label-print']) {
   if (!handlerSrc.includes(`case '${token}'`)) {
     console.error(`[label-print-registry:fail] handler missing ${token}`);
     process.exit(1);

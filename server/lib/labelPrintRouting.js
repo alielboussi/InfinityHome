@@ -236,4 +236,94 @@ export async function renderAssignedLabel(sb, {
   return { resolved, rendered, builtin: false };
 }
 
+export async function dispatchLabelSettingsTestPrint(sb, body = {}) {
+  const {
+    classicStoreroomTemplate,
+    validateLabelTemplate,
+    validateRollProfile,
+  } = await import('../../src/utils/labelTemplateContract.js');
+  const { renderResolvedLabel } = await import('./labelTemplateRender.js');
+  const { isZebraWeblinkPrintConfigured, sendZplToZebraPrinter } = await import('./zebraSendFileToPrinter.js');
+  const store = await import('./labelSettingsStore.js');
+
+  const templateId = String(body.template_id || '').trim();
+  if (!templateId) {
+    const err = new Error('Choose a template before printing a test label.');
+    err.status = 400;
+    throw err;
+  }
+
+  await store.ensureLabelDefaults(sb);
+  let template;
+  try {
+    const row = await store.getTemplate(sb, templateId);
+    template = validateLabelTemplate(row.template);
+  } catch (err) {
+    if (templateId === CLASSIC_TEMPLATE_ID) template = classicStoreroomTemplate();
+    else throw err;
+  }
+
+  const lib = await store.listLabelLibrary(sb);
+  const rollId = String(body.roll_id || '').trim();
+  const rollRow = (lib.rolls || []).find((r) => r.id === rollId)
+    || (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id);
+  if (!rollRow) {
+    const err = new Error('Choose a label size before printing a test label.');
+    err.status = 400;
+    throw err;
+  }
+  const roll = validateRollProfile({
+    name: rollRow.name,
+    widthMm: rollRow.widthMm,
+    heightMm: rollRow.heightMm,
+    gapMm: rollRow.gapMm,
+  });
+
+  const sample = body.sample || {
+    sku: '0000000000001037',
+    product_name: 'Gate hinge pin',
+    variation_name: '250 mm',
+    room_name: 'Storeroom 1',
+    defaultUom: 'pcs',
+    printed_at: body.printed_at || new Date().toISOString(),
+    skip_qr: body.skip_qr === true,
+  };
+  const rendered = await renderResolvedLabel({
+    template,
+    roll,
+    input: { ...sample, copies: 1 },
+  });
+  const zpl = String(rendered?.zpl || '').trim();
+  if (!zpl) {
+    const empty = new Error('Test print produced empty ZPL. The draft was not activated.');
+    empty.status = 500;
+    empty.code = 'label-test-zpl-missing';
+    throw empty;
+  }
+
+  let channel = '';
+  if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+    channel = 'mock-printer';
+  } else if (isZebraWeblinkPrintConfigured()) {
+    await sendZplToZebraPrinter({ zpl });
+    channel = 'zebra-weblink';
+  } else {
+    const err = new Error('Test print requires a mock printer locally or a configured Zebra Weblink printer. The draft was not activated.');
+    err.status = 503;
+    throw err;
+  }
+
+  return {
+    status: 'sent',
+    channel,
+    job_id: channel,
+    copies: 1,
+    decoded_sku: rendered.decoded_sku || sample.sku || '',
+    template_id: templateId,
+    roll_id: rollRow.id,
+    activated: false,
+    mock: channel === 'mock-printer',
+  };
+}
+
 export { ASSIGNMENTS, HISTORY, siteScope };

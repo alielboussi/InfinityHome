@@ -27,6 +27,7 @@ import {
   getLabelTemplate,
   importLabelTemplate,
   previewLabelSettings,
+  printLabelSettingsTest,
   restoreLabelTemplate,
   saveLabelRollProfile,
   saveLabelTemplateRevision,
@@ -38,6 +39,7 @@ import {
   templateCompatibleWithRoll,
 } from './utils/labelTemplateContract';
 import { displayTemplateName, LABEL_SAMPLE_DEFAULT } from './utils/labelDesignerModel';
+import './warehouse-label-settings.css';
 
 const ADD_SIZE = '__add_size__';
 const SAMPLE_DEFAULT = LABEL_SAMPLE_DEFAULT;
@@ -461,8 +463,24 @@ export default function WarehouseLabelSettingsPage() {
     setBusy(true);
     setError('');
     try {
-      await refreshPreview();
-      setNotice('Test print sent to the mock printer (1 copy). The live printer was not changed.');
+      if (!selectedTemplate) throw new Error('Choose a template before printing a test label.');
+      if (!selectedRoll) throw new Error('Choose a label size before printing a test label.');
+      const result = await printLabelSettingsTest({
+        template_id: selectedTemplate,
+        roll_id: selectedRoll,
+        sample,
+      });
+      const jobId = String(result?.job_id || '').trim();
+      const channel = String(result?.channel || '').trim();
+      const accepted = result?.status === 'sent' && jobId && (channel === 'mock-printer' || channel === 'zebra-weblink');
+      if (!accepted) {
+        throw new Error(result?.error || 'Printer did not confirm the test job. The draft was not activated.');
+      }
+      setNotice(
+        result.mock || channel === 'mock-printer'
+          ? `Test print accepted (mock, 1 copy). Job ${jobId}. The live printer assignment was not changed.`
+          : `Test print sent (1 copy) via ${channel}. The live printer assignment was not changed.`,
+      );
     } catch (err) {
       setError(friendlyError(err));
     } finally {

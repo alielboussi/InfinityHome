@@ -359,6 +359,10 @@ export async function previewLabelSettings(body) {
   return productionOp('label-settings-preview', body);
 }
 
+export async function printLabelSettingsTest(body) {
+  return productionOp('label-settings-test-print', body);
+}
+
 export async function fetchLabelPrintDestinations() {
   return productionOp('label-settings-destinations');
 }

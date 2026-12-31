@@ -27426,6 +27426,12 @@ var init_zebraProductionLabelZpl = __esm({
 });
 
 // server/lib/zebraSendFileToPrinter.js
+var zebraSendFileToPrinter_exports = {};
+__export(zebraSendFileToPrinter_exports, {
+  isZebraWeblinkPrintConfigured: () => isZebraWeblinkPrintConfigured,
+  sendWarehouseProductionLabelToZebra: () => sendWarehouseProductionLabelToZebra,
+  sendZplToZebraPrinter: () => sendZplToZebraPrinter
+});
 function zebraPrintConfig() {
   const apiKey = String(process.env.ZEBRA_PRINT_API_KEY || process.env.ZEBRA_PRINT_APIKEY || "").trim();
   const tenant = String(process.env.ZEBRA_PRINT_TENANT || "").trim();
@@ -28916,21 +28922,8 @@ var init_labelSettingsStore = __esm({
 });
 
 // server/lib/dejavuSansFontPath.js
-function bundledFontFromImportMeta() {
-  try {
-    const meta = typeof import_meta?.url === "string" ? import_meta.url.trim() : "";
-    if (!meta) return "";
-    if (/^[a-z][a-z0-9+.-]*:/i.test(meta)) {
-      return (0, import_url.fileURLToPath)(new URL("./fonts/DejaVuSans.ttf", meta));
-    }
-    return import_path3.default.join(import_path3.default.dirname(meta), "fonts", "DejaVuSans.ttf");
-  } catch {
-    return "";
-  }
-}
 function dejavuSansFontPath() {
   const candidates = [
-    bundledFontFromImportMeta(),
     typeof __dirname === "string" ? import_path3.default.join(__dirname, "fonts", "DejaVuSans.ttf") : "",
     import_path3.default.join(process.cwd(), "server", "lib", "fonts", "DejaVuSans.ttf"),
     import_path3.default.join(process.cwd(), "node_modules", "dejavu-fonts-ttf", "ttf", "DejaVuSans.ttf")
@@ -28941,15 +28934,13 @@ function dejavuSansFontPath() {
     } catch {
     }
   }
-  return candidates[0] || "";
+  return "";
 }
-var import_fs3, import_path3, import_url, import_meta;
+var import_fs3, import_path3;
 var init_dejavuSansFontPath = __esm({
   "server/lib/dejavuSansFontPath.js"() {
     import_fs3 = __toESM(require("fs"));
     import_path3 = __toESM(require("path"));
-    import_url = require("url");
-    import_meta = {};
   }
 });
 
@@ -31180,6 +31171,7 @@ var labelPrintRouting_exports = {};
 __export(labelPrintRouting_exports, {
   ASSIGNMENTS: () => ASSIGNMENTS,
   HISTORY: () => HISTORY,
+  dispatchLabelSettingsTestPrint: () => dispatchLabelSettingsTestPrint,
   getAssignmentMap: () => getAssignmentMap,
   listPrintDestinations: () => listPrintDestinations,
   renderAssignedLabel: () => renderAssignedLabel,
@@ -31398,6 +31390,88 @@ async function renderAssignedLabel(sb, {
     throw empty;
   }
   return { resolved, rendered, builtin: false };
+}
+async function dispatchLabelSettingsTestPrint(sb, body = {}) {
+  const {
+    classicStoreroomTemplate: classicStoreroomTemplate2,
+    validateLabelTemplate: validateLabelTemplate2,
+    validateRollProfile: validateRollProfile2
+  } = await Promise.resolve().then(() => (init_labelTemplateContract(), labelTemplateContract_exports));
+  const { renderResolvedLabel: renderResolvedLabel2 } = await Promise.resolve().then(() => (init_labelTemplateRender(), labelTemplateRender_exports));
+  const { isZebraWeblinkPrintConfigured: isZebraWeblinkPrintConfigured2, sendZplToZebraPrinter: sendZplToZebraPrinter2 } = await Promise.resolve().then(() => (init_zebraSendFileToPrinter(), zebraSendFileToPrinter_exports));
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  const templateId = String(body.template_id || "").trim();
+  if (!templateId) {
+    const err = new Error("Choose a template before printing a test label.");
+    err.status = 400;
+    throw err;
+  }
+  await store.ensureLabelDefaults(sb);
+  let template;
+  try {
+    const row = await store.getTemplate(sb, templateId);
+    template = validateLabelTemplate2(row.template);
+  } catch (err) {
+    if (templateId === CLASSIC_TEMPLATE_ID) template = classicStoreroomTemplate2();
+    else throw err;
+  }
+  const lib = await store.listLabelLibrary(sb);
+  const rollId = String(body.roll_id || "").trim();
+  const rollRow = (lib.rolls || []).find((r) => r.id === rollId) || (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id);
+  if (!rollRow) {
+    const err = new Error("Choose a label size before printing a test label.");
+    err.status = 400;
+    throw err;
+  }
+  const roll = validateRollProfile2({
+    name: rollRow.name,
+    widthMm: rollRow.widthMm,
+    heightMm: rollRow.heightMm,
+    gapMm: rollRow.gapMm
+  });
+  const sample = body.sample || {
+    sku: "0000000000001037",
+    product_name: "Gate hinge pin",
+    variation_name: "250 mm",
+    room_name: "Storeroom 1",
+    defaultUom: "pcs",
+    printed_at: body.printed_at || (/* @__PURE__ */ new Date()).toISOString(),
+    skip_qr: body.skip_qr === true
+  };
+  const rendered = await renderResolvedLabel2({
+    template,
+    roll,
+    input: { ...sample, copies: 1 }
+  });
+  const zpl = String(rendered?.zpl || "").trim();
+  if (!zpl) {
+    const empty = new Error("Test print produced empty ZPL. The draft was not activated.");
+    empty.status = 500;
+    empty.code = "label-test-zpl-missing";
+    throw empty;
+  }
+  let channel = "";
+  if (String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") {
+    channel = "mock-printer";
+  } else if (isZebraWeblinkPrintConfigured2()) {
+    await sendZplToZebraPrinter2({ zpl });
+    channel = "zebra-weblink";
+  } else {
+    const err = new Error("Test print requires a mock printer locally or a configured Zebra Weblink printer. The draft was not activated.");
+    err.status = 503;
+    throw err;
+  }
+  return {
+    status: "sent",
+    channel,
+    job_id: channel,
+    copies: 1,
+    decoded_sku: rendered.decoded_sku || sample.sku || "",
+    template_id: templateId,
+    roll_id: rollRow.id,
+    activated: false,
+    mock: channel === "mock-printer"
+  };
 }
 var ASSIGNMENTS, HISTORY;
 var init_labelPrintRouting = __esm({
@@ -56663,6 +56737,11 @@ async function opLabelSettingsPreview(body, user) {
     mock: String(process.env.LABEL_PRINT_MOCK || "") === "1"
   };
 }
+async function opLabelSettingsTestPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+  return routing.dispatchLabelSettingsTestPrint(getService2(), body || {});
+}
 async function opLabelSettingsDestinations(body, user) {
   await assertStoreroomLabelPrintUser(user);
   const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
@@ -59426,6 +59505,9 @@ async function handler2(req, res) {
         break;
       case "label-settings-preview":
         result = await opLabelSettingsPreview(body, user);
+        break;
+      case "label-settings-test-print":
+        result = await opLabelSettingsTestPrint(body, user);
         break;
       case "label-settings-destinations":
         result = await opLabelSettingsDestinations(body, user);
