@@ -43,6 +43,7 @@ import StoreroomPackagingFields from './components/StoreroomPackagingFields';
 import StoreroomPhotoField from './components/StoreroomPhotoField';
 import WarehouseAssemblyThumbnail from './components/WarehouseAssemblyThumbnail';
 import {
+  assertStoreroomPackaging,
   formatOccupancyBreakdown,
   buildStoreroomOpeningPayload,
   emptyStoreroomPackaging,
@@ -223,7 +224,11 @@ export default function CarpentryWarehouseStockPage({
   const [labelSelected, setLabelSelected] = useState(() => new Set());
   const [groupEdit, setGroupEdit] = useState(null);
   const [savingParent, setSavingParent] = useState(false);
-  const groupPreview = groupEdit?.preview;
+  const editorPanel = useRef(null);
+  useEffect(() => {
+    editorPanel.current?.scrollIntoView?.({ block: 'start' });
+  }, [editingId, groupEdit?.id]);
+  const groupPreview = groupEdit?.preview || editDraft?.preview;
   useEffect(() => () => {
     if (groupPreview) URL.revokeObjectURL(groupPreview);
   }, [groupPreview]);
@@ -272,7 +277,7 @@ export default function CarpentryWarehouseStockPage({
       if (ids.length) {
         const { data: assemblies, error: aErr } = await db
           .from('warehouse_assemblies')
-          .select('id, name, family_sku, image_url, metadata, dim_length, dim_width, dim_height')
+          .select('id, name, family_sku, image_url, metadata, dim_length, dim_width, dim_height, dim_unit')
           .in('id', ids);
         if (aErr) throw new Error(aErr.message || 'Failed to load products');
         assemblyById = new Map((assemblies || []).map((a) => [String(a.id), a]));
@@ -296,7 +301,7 @@ export default function CarpentryWarehouseStockPage({
           product_group_id: readProductGroupId(asm),
           group_image: groups.get(readProductGroupId(asm))?.image_url || '',
           parent_name: readParentProductName(asm, groups.get(readProductGroupId(asm))),
-          dim_unit: asm.metadata?.storeroom?.dim_unit || 'mm',
+          dim_unit: asm.metadata?.storeroom?.dim_unit || asm.dim_unit || 'mm',
           variant_name: readVariantName(asm),
           default_uom: parseStoreroomMaterialMeta(asm).default_uom,
           min_qty: parseStoreroomMaterialMeta(asm).min_qty || 0,
@@ -347,6 +352,8 @@ export default function CarpentryWarehouseStockPage({
     setLabelPage(0);
     setExpandedProducts(new Set());
     setGroupEdit(null);
+    setEditingId('');
+    setEditDraft(null);
     setLabelDialogItems(null);
     setVariantPicker(null);
   }, [locationId, room]);
@@ -450,17 +457,24 @@ export default function CarpentryWarehouseStockPage({
   const startEditRow = (row) => {
     const id = String(row.assembly_id);
     setNotice('');
+    setError('');
+    setGroupEdit(null);
     setEditingId(id);
     const original = {
       sku: row.sku === '—' ? '' : String(row.sku || ''),
-      name: String(row.name || ''),
+      name: String((row.product_group_id && row.variant_name) || row.name || ''),
+      dim_length: String(row.dim_length ?? ''),
+      dim_width: String(row.dim_width ?? ''),
+      dim_height: String(row.dim_height ?? ''),
+      dim_unit: row.dim_unit || 'mm',
       uom: String(row.default_uom || defaultUom || ''),
       qty: String(row.quantity ?? ''),
       minQty: row.min_qty ? String(row.min_qty) : '',
       country_of_origin: row.country_of_origin || '',
       packaging: row.packaging || emptyStoreroomPackaging(),
     };
-    setEditDraft({ ...original, original });
+    setEditDraft({ ...original, original, row, id, image: row.image_url, file: null, preview: '',
+      reason: '', quantityEntry: 'direct', boxes: '', packets: '', loose: '' });
   };
 
   const cancelEditRow = () => {
@@ -469,26 +483,34 @@ export default function CarpentryWarehouseStockPage({
   };
 
   const saveEditRow = async (row) => {
-    if (!locationId || !editDraft) return;
+    if (!locationId || !editDraft || editDraft.processing || stockBusyId) return;
     const id = String(row.assembly_id);
     setStockBusyId(`edit-${id}`);
     setError('');
     setNotice('');
     try {
-      const payload = storeroomEditPayload(id, locationId, editDraft);
-      if (!payload) {
-        cancelEditRow();
-        return;
+      if (!editDraft.sku.trim()) throw new Error('Enter a SKU.');
+      if (!stockEntryHasExplicitQuantity({ ...editDraft, quantity: editDraft.qty })) {
+        throw new Error('Enter the current quantity, including zero.');
+      }
+
+      const packed = editDraft.quantityEntry === 'packaging';
+      const qty = packed
+        ? String(unitsFromPackagingEntry(editDraft.packaging, editDraft, { uom: editDraft.uom }))
+        : editDraft.qty;
+      const payload = storeroomEditPayload(id, locationId, { ...editDraft, qty });
+      if (payload?.packaging) {
+        assertStoreroomPackaging(payload.packaging);
+        payload.packaging_op_id = editDraft.packagingOp;
       }
       let editCorrectDraftKey = '';
-      if (payload.quantity !== undefined) {
-        const reason = window.prompt('Reason for this stock correction (required):');
-        if (reason == null) return;
-        if (!String(reason).trim()) {
-          setError('A reason is required for stock corrections.');
-          return;
+      if (payload?.quantity !== undefined) {
+        if (!editDraft.reason.trim()) throw new Error('A reason is required for stock corrections.');
+        payload.reason = editDraft.reason.trim();
+        if (packed) {
+          const { boxes, packets, loose, qty_by_level, variable_containers } = editDraft;
+          Object.assign(payload, { quantity_entry: 'packaging', boxes, packets, loose, qty_by_level, variable_containers });
         }
-        payload.reason = String(reason).trim();
         editCorrectDraftKey = storeroomStockDraftKey('correct-edit', id, locationId);
         payload.stock_op_id = takePendingStockOp(
           correctOpIdRef.current,
@@ -500,14 +522,25 @@ export default function CarpentryWarehouseStockPage({
           }),
         );
       }
-      const result = await postStoreroomUpdateMaterial(payload);
+      if (payload) await postStoreroomUpdateMaterial(payload);
       if (editCorrectDraftKey) {
         clearPendingStockOp(correctOpIdRef.current, editCorrectDraftKey);
       }
-      const count = result?.updated_assembly_ids?.length || 1;
-      if (count > 1) {
-        setNotice(`Saved. Name, SKU, and UOM were updated on ${count} material records with the same SKU.`);
+      if (editDraft.file) {
+        try {
+          await uploadWarehouseAssemblyImage(id, editDraft.file);
+        } catch (err) {
+          // Keep the selected file, but never resubmit a successful correction on photo retry.
+          const { name, sku, uom, minQty, country_of_origin, packaging, dim_length, dim_width, dim_height, dim_unit } = editDraft;
+          const original = { name, sku, uom, minQty, country_of_origin, packaging, dim_length, dim_width, dim_height, dim_unit, qty };
+          setEditDraft(current => current?.id === id
+            ? { ...current, original, qty, quantityEntry: 'direct', reason: '' } : current);
+          if (payload) await load();
+          setError((payload ? 'Details saved. ' : '') + 'Photo upload failed. Retry Save changes. ' + (err?.message || ''));
+          return;
+        }
       }
+      if (payload || editDraft.file) setNotice('Changes saved.');
       cancelEditRow();
       await load();
     } catch (err) {
@@ -911,7 +944,7 @@ export default function CarpentryWarehouseStockPage({
 
   const saveParent = async (event) => {
     event.preventDefault();
-    if (!groupEdit || savingParent || !groupEdit.name.trim()) return;
+    if (!groupEdit || groupEdit.processing || savingParent || !groupEdit.name.trim()) return;
     setSavingParent(true);
     setError('');
     setNotice('');
@@ -1290,6 +1323,122 @@ export default function CarpentryWarehouseStockPage({
 
   if (!indexValid) {
     return <Navigate to="/warehouse-storerooms?room=all" replace />;
+  }
+
+  if (!isAllRooms && (groupEdit || editDraft)) {
+    const draft = groupEdit || editDraft;
+    const parent = Boolean(groupEdit);
+    const variation = Boolean(draft.row?.product_group_id);
+    const busy = savingParent || Boolean(stockBusyId) || Boolean(draft.processing);
+    const dirtyParent = parent && (draft.name !== draft.original || Boolean(draft.file));
+    const members = parent ? rows.filter(r => r.product_group_id === draft.id) : [];
+    const patch = changes => (parent ? setGroupEdit : setEditDraft)(prev =>
+      prev && prev.id === draft.id ? { ...prev, ...changes } : prev);
+    const close = () => { setError(''); setGroupEdit(null); cancelEditRow(); };
+    const title = parent ? 'Edit main product' : variation ? 'Edit variation' : 'Edit material';
+    const enabled = packagingIsEnabled(draft.packaging);
+    const correcting = !parent && (draft.quantityEntry === 'packaging' ||
+      Number(draft.qty) !== Number(draft.original.qty));
+    return (
+      <div className="kitwe-catalog-page storeroom-portal storeroom-stock-page" ref={editorPanel}>
+        <div className="sr-edit-bar">
+          <h2 className="storeroom-portal__title">{title}</h2>
+          <button type="button" disabled={busy} className="kitwe-btn-secondary" onClick={close}>Cancel</button>
+        </div>
+        <p className="storeroom-portal__lede">{pageTitle}{variation && ' · ' + draft.row.parent_name}</p>
+        <form key={draft.id} className="storeroom-card kitwe-create-form"
+          onSubmit={parent ? saveParent : event => { event.preventDefault(); saveEditRow(draft.row); }}>
+          <fieldset className="sr-edit-body" disabled={busy}>
+            <section className="storeroom-step">
+              <h3 className="storeroom-step__title"><span>01</span>{variation ? 'Variation information' : 'Product information'}</h3>
+              <div className="storeroom-create-grid">
+                <div className="sr-edit-photo">
+                  <StoreroomPhotoField label="New photo" disabled={busy} size="hero"
+                    currentPhoto={draft.image ? (
+                      <WarehouseAssemblyThumbnail protectedPhoto groupPhoto={parent} canEdit={false}
+                        assembly={{ id: draft.id, image_url: draft.image }} thumbSize="144px" />
+                    ) : null}
+                    onProcessing={processing => patch({ processing })} onError={setError}
+                    previewUrl={draft.preview} onFile={(file, preview) => patch({ file, preview })} />
+                  {draft.file && <button type="button" className="storeroom-link-btn"
+                    onClick={() => patch({ file: null, preview: '' })}>Undo replacement</button>}
+                </div>
+                <div>
+                  <label className="storeroom-field">{variation ? 'Variation name' : 'Product name'}
+                    <input required maxLength={250} className="kitwe-form-control" value={draft.name}
+                      onChange={e => patch({ name: e.target.value })} />
+                  </label>
+                  {!parent && <>
+                    <div className="storeroom-field"><span>Country of origin</span>
+                      <CountryOfOriginSelect compact value={draft.country_of_origin}
+                        onChange={code => patch({ country_of_origin: code })} />
+                    </div>
+                    <label className="storeroom-field">Base unit of measurement
+                      <select className="kitwe-form-control" required value={draft.uom} disabled={uomLoading}
+                        onChange={e => patch({ uom: e.target.value })}>
+                        <option value="">Choose unit…</option>
+                        {draft.uom && !uomLabelByCode.has(draft.uom) &&
+                          <option value={draft.uom}>{formatUomLabel(draft.uom)}</option>}
+                        {uomOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="storeroom-field">SKU
+                      <input required className="kitwe-form-control" value={draft.sku}
+                        onChange={e => patch({ sku: e.target.value.toUpperCase() })} />
+                    </label>
+                  </>}
+                </div>
+              </div>
+              {!parent && <StoreroomDimRow length={draft.dim_length} width={draft.dim_width}
+                height={draft.dim_height} unit={draft.dim_unit} onChange={patch} />}
+            </section>
+            {parent ? (
+              <section className="storeroom-step">
+                <h3 className="storeroom-step__title"><span>02</span>Variations in this storeroom</h3>
+                {dirtyParent && <p>Save the main product before editing or adding variations.</p>}
+                {members.map(item => (
+                  <div key={item.assembly_id} className="sr-edit-member">
+                    <WarehouseAssemblyThumbnail protectedPhoto canEdit={false} thumbSize="48px"
+                      assembly={{ id: item.assembly_id, image_url: item.image_url }} />
+                    <div><strong>{item.variant_name || item.name}</strong>
+                      <div className="storeroom-help">{item.sku} · {item.quantity} {formatUomLabel(item.default_uom)}</div>
+                    </div>
+                    <button type="button" className="kitwe-btn-secondary" disabled={Boolean(dirtyParent)}
+                      onClick={() => startEditRow(item)}>Edit</button>
+                  </div>
+                ))}
+                <button type="button" className="kitwe-btn-secondary" disabled={!members.length || Boolean(dirtyParent)}
+                  onClick={() => { close(); beginAppend(members[0]); }}>Add variation</button>
+              </section>
+            ) : <>
+              <StoreroomPackagingFields stockMode="edit" packaging={draft.packaging} uomLabel={formatUomLabel(draft.uom)}
+                unitDims={{ length: draft.dim_length, width: draft.dim_width, height: draft.dim_height, dim_unit: draft.dim_unit }}
+                onChange={packaging => patch({ packaging, packagingOp: generateProductCreateOperationId(), ...(!packagingIsEnabled(packaging) ? { quantityEntry: 'direct' } : {}) })}
+                quantityEntry={draft.quantityEntry} onQuantityEntryChange={quantityEntry => patch({ quantityEntry })}
+                directQuantity={draft.qty} boxes={draft.boxes} packets={draft.packets}
+                loose={enabled ? draft.loose : draft.qty} qtyByLevel={draft.qty_by_level}
+                variableContainers={draft.variable_containers}
+                onStockChange={next => patch(next.quantity != null ? { qty: next.quantity } : next)} />
+              {correcting && <label className="storeroom-field">
+                Reason for changing the current balance ({draft.original.qty} {formatUomLabel(draft.original.uom)})
+                <input className="kitwe-form-control" value={draft.reason}
+                  onChange={e => patch({ reason: e.target.value })} />
+              </label>}
+              <label className="storeroom-field">Minimum stock alert
+                <input className="kitwe-form-control kitwe-form-control--qty" type="number" min="0" step="1"
+                  value={draft.minQty} onChange={e => patch({ minQty: e.target.value })} />
+              </label>
+            </>}
+            {error && <p className="sr-edit-error" role="alert">{error}</p>}
+            <div className="sr-edit-bar">
+              <button className="storeroom-btn-primary" type="submit"
+                disabled={!draft.name.trim() || (parent && !dirtyParent)}>{draft.processing ? 'Preparing photo…' : busy ? 'Saving…' : 'Save changes'}</button>
+              <button className="kitwe-btn-secondary" type="button" onClick={close}>Cancel</button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
+    );
   }
 
   return (
@@ -1792,30 +1941,6 @@ export default function CarpentryWarehouseStockPage({
       <h2 className="storeroom-card__title">Inventory</h2>
       {loading ? <p>Loading…</p> : null}
       {error && (!append || isAllRooms) ? <p role="alert" className="storeroom-alert is-error">{error}</p> : null}
-      {groupEdit && !isAllRooms && (
-        <form className="storeroom-card sr-append" onSubmit={saveParent}>
-          <h3>Edit main product</h3>
-          <fieldset disabled={savingParent}>
-            <label className="storeroom-field">Product name
-              <input autoFocus required maxLength={250} value={groupEdit.name}
-                onChange={(e) => setGroupEdit({ ...groupEdit, name: e.target.value })} />
-            </label>
-            <p>Current product photo</p>
-            <WarehouseAssemblyThumbnail protectedPhoto groupPhoto canEdit={false}
-              assembly={{ id: groupEdit.id, image_url: groupEdit.image }} thumbSize="80px" />
-            <StoreroomPhotoField label="New product photo" disabled={savingParent}
-              previewUrl={groupEdit.preview}
-              onFile={(file, preview) => setGroupEdit((current) =>
-                current?.id === groupEdit.id ? { ...current, file, preview } : current)} />
-            <p>Leave the photo unchanged to keep the current one. Variation photos, SKUs and quantities stay unchanged.</p>
-            <button type="submit" className="storeroom-btn-primary"
-              disabled={!groupEdit.name.trim() || savingParent || (groupEdit.name.trim() === groupEdit.original && !groupEdit.file)}>
-              {savingParent ? 'Saving…' : 'Save product'}
-            </button>
-            <button type="button" className="kitwe-btn-secondary" onClick={() => setGroupEdit(null)}>Cancel</button>
-          </fieldset>
-        </form>
-      )}
       {append && !isAllRooms && (
         <form className="storeroom-card sr-append" ref={appendPanel} onSubmit={(ev) => submitCreate(ev, append)}>
           <h3>Add variations to {append.name}</h3>
@@ -1921,10 +2046,9 @@ export default function CarpentryWarehouseStockPage({
               if (row.groupId) return renderProductHeader(row);
               const id = String(row.assembly_id);
 
-              const isEditing = editingId === id && editDraft;
               const rowLocked = Boolean(stockBusyId) && stockBusyId !== id && !stockBusyId.startsWith(`edit-${id}`);
               return (
-                <tr key={row.assembly_id} className={row.product_group_id && !isEditing
+                <tr key={row.assembly_id} className={row.product_group_id
                   ? (row.lastVariation ? 'sr-variant sr-variant-last' : 'sr-variant') : undefined}>
                   {canPrintLabels ? (
                     <td className="col-check">
@@ -1943,56 +2067,10 @@ export default function CarpentryWarehouseStockPage({
                     </td>
                   ) : null}
                   <td className="col-sku">
-                    {isEditing ? (
-                      <input
-                        type="text"
-                        className="kitwe-form-control"
-                        value={editDraft.sku}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, sku: e.target.value.toUpperCase() }))}
-                        autoComplete="off"
-                      />
-                    ) : (
-                      row.sku
-                    )}
+                    {row.sku}
                   </td>
                   <td className="col-product col-material">
-                    {isEditing ? (
-                      <>
-                      <input
-                        type="text"
-                        className="kitwe-form-control kitwe-form-control--product"
-                        value={editDraft.name}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
-                        autoComplete="off"
-                      />
-                      <div style={{ marginTop: 8 }}>
-                        <CountryOfOriginSelect
-                          compact
-                          value={editDraft.country_of_origin}
-                          onChange={(code) => setEditDraft((d) => ({ ...d, country_of_origin: code }))}
-                        />
-                      </div>
-                      {row.product_group_id && row.parent_name && (
-                        <button type="button" className="kitwe-btn-secondary sr-add-variant"
-                          disabled={Boolean(append || stockBusyId || createBusy)}
-                          onClick={() => {
-                            if (storeroomEditPayload(id, locationId, editDraft)) {
-                              setError('Save or cancel your current edits before adding a variation.');
-                              return;
-                            }
-                            cancelEditRow();
-                            beginAppend(row);
-                          }}>Add variation to {row.parent_name}</button>
-                      )}
-                      <StoreroomPackagingFields
-                        packaging={editDraft.packaging}
-                        onChange={(packaging) => setEditDraft((d) => ({ ...d, packaging }))}
-                        showStock={false}
-                        showSections={false}
-                      />
-                      </>
-                    ) : (
-                      <>
+                    {<>
                         <div className="sr-material-content">
                           <WarehouseAssemblyThumbnail
                             protectedPhoto
@@ -2027,24 +2105,10 @@ export default function CarpentryWarehouseStockPage({
                         />
                           </details>
                         </div>
-                      </>
-                    )}
+                      </>}
                   </td>
                   <td className="col-uom">
-                    {isEditing ? (
-                      <select
-                        className="kitwe-form-control"
-                        value={editDraft.uom}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, uom: e.target.value }))}
-                        disabled={uomLoading || !uomOptions.length}
-                      >
-                        {uomOptions.map((o) => (
-                          <option key={o.value} value={o.value}>{o.label}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      formatUomLabel(row.default_uom)
-                    )}
+                    {formatUomLabel(row.default_uom)}
                   </td>
                   <td className="col-qty">
                     {isAllRooms ? (
@@ -2062,17 +2126,7 @@ export default function CarpentryWarehouseStockPage({
                           Total {row.quantity}
                         </div>
                       </div>
-                    ) : isEditing ? (
-                      <input
-                        type="number"
-                        min={0}
-                        step="any"
-                        className="kitwe-form-control kitwe-form-control--qty"
-                        value={editDraft.qty}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, qty: e.target.value }))}
-                      />
-                    ) : (
-                      <>
+                    ) : <>
                       {(() => { const b = stockBadge(row.quantity, row.min_qty); return <span className={`storeroom-badge ${b.cls}`}>{b.label}</span>; })()}
                       <strong className="sr-balance">{Number(row.quantity).toLocaleString()}</strong>
                       {row.packaging?.enabled && <div className="warehouse-field-hint">
@@ -2082,47 +2136,14 @@ export default function CarpentryWarehouseStockPage({
                             unitDims: { length: row.dim_length, width: row.dim_width, height: row.dim_height, dim_unit: row.dim_unit },
                           })}
                       </div>}
-                      </>
-                    )}
+                      </>}
                   </td>
                   <td className="col-min-qty">
-                    {isEditing ? (
-                      <input
-                        type="number"
-                        min={0}
-                        step="1"
-                        className="kitwe-form-control kitwe-form-control--qty"
-                        value={editDraft.minQty}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, minQty: e.target.value }))}
-                        title="Alert when total on-hand reaches this qty"
-                      />
-                    ) : (
-                      row.min_qty > 0 ? row.min_qty : '—'
-                    )}
+                    {row.min_qty > 0 ? row.min_qty : '—'}
                   </td>
                   <td className="col-actions">
                     <div className="kitwe-row-actions">
-                      {isAllRooms ? null : isEditing ? (
-                        <>
-                          <button
-                            type="button"
-                            className="kitwe-btn-secondary kitwe-btn-compact"
-                            disabled={stockBusyId === `edit-${id}`}
-                            onClick={() => saveEditRow(row)}
-                          >
-                            {stockBusyId === `edit-${id}` ? '…' : 'Save'}
-                          </button>
-                          <button
-                            type="button"
-                            className="kitwe-btn-secondary kitwe-btn-compact"
-                            disabled={Boolean(stockBusyId)}
-                            onClick={cancelEditRow}
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <>
+                      {isAllRooms ? null : <>
                           {canPrintLabels ? (
                             <StoreroomLabelPrintIconButton
                               disabled={rowLocked || Boolean(editingId)}
@@ -2146,8 +2167,7 @@ export default function CarpentryWarehouseStockPage({
                           >
                             {stockBusyId === `del-${id}` ? '…' : 'Delete'}
                           </button>
-                        </>
-                      )}
+                        </>}
                     </div>
                   </td>
                 </tr>

@@ -243,7 +243,7 @@ export default function StoreroomPackagingFields({
   const [openDimId, setOpenDimId] = useState('');
   const packagingEntry = !enabled || quantityEntry !== 'direct';
   const presetId = enabled ? (pkg.preset || PACKAGING_PRESETS.BOXES_PACKETS_UNITS) : PACKAGING_PRESETS.INDIVIDUAL_UNITS;
-  const openingWord = stockMode === 'receive' ? 'Receiving' : 'Opening quantity';
+  const openingWord = stockMode === 'edit' ? 'Quantity on hand' : stockMode === 'receive' ? 'Receiving' : 'Opening quantity';
   const extraWord = stockMode === 'receive' ? 'to receive' : '(optional)';
   const supportsUnequal = levels.some((lvl) => FLEXIBLE_TYPES.has(lvl.type));
 
@@ -325,7 +325,7 @@ export default function StoreroomPackagingFields({
 
   const summary = (
     <div className="storeroom-live-total" role="status">
-      <em>{stockMode === 'receive' ? 'RECEIVING' : 'TOTAL OPENING STOCK'}</em>
+      <em>{stockMode === 'edit' ? 'TOTAL ON HAND' : stockMode === 'receive' ? 'RECEIVING' : 'TOTAL OPENING STOCK'}</em>
       {totalError ? (
         <p className="storeroom-help">{totalError}</p>
       ) : total == null ? (
@@ -600,7 +600,7 @@ export default function StoreroomPackagingFields({
         {storageBlock}
         {configBlock}
       </Step>
-      <Step n={3} title="Opening stock">
+      <Step n={3} title={stockMode === 'edit' ? 'Current stock' : 'Opening stock'}>
         {stockBlock}
       </Step>
       <Step n={4} title="Dimensions and occupied space">

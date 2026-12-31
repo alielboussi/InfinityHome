@@ -1214,12 +1214,25 @@ export async function updateStoreroomMaterial(sb, body = {}) {
 
   const { data: row, error: readErr } = await sb
     .from(ASSEMBLIES)
-    .select('id, name, family_sku, metadata')
+    .select('id, name, family_sku, metadata, dim_length, dim_width, dim_height')
     .eq('id', aid)
     .maybeSingle();
   if (readErr) throw new Error(readErr.message || 'Failed to read assembly');
   if (!row?.id) throw new Error('Material not found');
   if (!isStoreroomMaterialRow(row)) throw new Error('Not a storeroom material');
+
+  if (body.minimum_only === true) {
+    if (minQtyInput == null || !Number.isSafeInteger(Number(minQtyInput)) || Number(minQtyInput) < 0) {
+      throw new Error('Enter a whole minimum quantity of zero or more.');
+    }
+    const minimum = parseStoreroomMinQty(minQtyInput);
+    const metadata = { ...row.metadata, storeroom: { ...row.metadata.storeroom, min_qty: minimum } };
+    const { error } = await sb.from(ASSEMBLIES).update({
+      metadata, updated_at: new Date().toISOString(),
+    }).eq('id', aid);
+    if (error) throw new Error(error.message || 'Failed to update minimum stock.');
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId, min_qty: minimum };
+  }
 
   if (body.country_only === true) {
     if (!countryFieldPresent) throw new Error('Country field required for country-only update');
@@ -1232,7 +1245,7 @@ export async function updateStoreroomMaterial(sb, body = {}) {
   }
 
   if (body.packaging_only === true) {
-    const rawMeta = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging, {
+    const rawMeta = applyPackagingToStoreroomMetadata(takePendingPackagingHistory(row.metadata || {}).metadata, body.packaging, {
       assembly_id: aid,
       sku: row.family_sku || body.family_sku,
       actor: body.actor,
@@ -1250,7 +1263,42 @@ export async function updateStoreroomMaterial(sb, body = {}) {
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
 
-  const materialName = String(name ?? row.name ?? '').trim();
+  const dimensions = {};
+  for (const field of ['dim_length', 'dim_width', 'dim_height']) {
+    if (body[field] === undefined) continue;
+    const raw = String(body[field] ?? '').trim();
+    if (raw && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) {
+      throw new Error('Enter positive dimensions or leave them empty.');
+    }
+    dimensions[field] = raw ? Number(raw) : null;
+  }
+  if (body.dim_unit !== undefined && !['mm', 'cm', 'm'].includes(body.dim_unit)) {
+    throw new Error('Choose a measurement unit.');
+  }
+  const groupId = String(row.metadata?.product_group_id || '');
+  let materialName = String(name ?? row.name ?? '').trim();
+  if (body.product_group_id !== undefined && body.product_group_id !== groupId) {
+    throw new Error('Product group changed. Reload before editing.');
+  }
+  const rename = body.variant_name !== undefined;
+  const variant = String(body.variant_name ?? row.metadata?.variant_name ?? '').trim();
+  if (rename) {
+    if (!groupId || !variant || applyToSameSku) throw new Error('Choose one variation and enter its name.');
+    const { data: parent, error } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE)
+      .select('id, name').eq('id', groupId).maybeSingle();
+    if (error || !parent?.name) throw new Error('Cannot load the main product.');
+    materialName = [parent.name, variant].join(' ');
+  }
+  if (groupId && (rename || Object.keys(dimensions).length)) {
+    const { data: peers, error } = await sb.from(ASSEMBLIES)
+      .select('id, name, metadata, dim_length, dim_width, dim_height');
+    if (error) throw new Error('Cannot check existing variations.');
+    const key = variantDefinitionKey({ ...row, ...dimensions, variant_name: variant });
+    if ((peers || []).some(peer => String(peer.id) !== aid &&
+      peer.metadata?.product_group_id === groupId && variantDefinitionKey(peer) === key)) {
+      throw new Error('A variation with that name and size already exists.');
+    }
+  }
   if (!materialName) throw new Error('Material name is required');
 
   const oldSkuKey = normalizeWarehouseSkuKey(row.family_sku);
@@ -1272,6 +1320,17 @@ export async function updateStoreroomMaterial(sb, body = {}) {
     ? parseStoreroomMinQty(minQtyInput)
     : prevMeta.min_qty;
 
+  if (quantity != null && String(quantity).trim()) {
+    assertAuthoritativeBaseQuantity(quantity, uom, { allowZero: true, label: 'Correction quantity' });
+    if (!String(body.reason || '').trim() || body.expected_quantity == null || body.expected_quantity === '') {
+      throw new Error('A stock correction requires a reason and the previous quantity.');
+    }
+    if (body.quantity_entry === 'packaging' &&
+      unitsFromPackagingEntry(body.packaging ?? packagingFromAssembly(row), body, { uom }) !== Number(quantity)) {
+      throw new Error('The pack counts do not match the corrected quantity.');
+    }
+  }
+
   const targets = applyToSameSku
     ? await listStoreroomMaterialsWithSameSku(sb, row)
     : [row];
@@ -1287,29 +1346,27 @@ export async function updateStoreroomMaterial(sb, body = {}) {
   for (const target of targets) {
     const metadata = applyCountryOfOriginToMetadata({
       ...(target.metadata || {}),
+      ...(rename ? { variant_name: variant } : {}),
       storeroom: {
         ...(target.metadata?.storeroom && typeof target.metadata.storeroom === 'object'
           ? target.metadata.storeroom
           : {}),
+        ...(String(target.id) === aid && body.dim_unit ? { dim_unit: body.dim_unit } : {}),
         default_uom: uom,
         is_storeroom_material: true,
         min_qty: minQty,
       },
     }, String(target.id) === aid ? countryPayload : {});
-    const metadataWithPack = applyPackagingToStoreroomMetadata(
-      metadata,
-      String(target.id) === aid && body.packaging != null ? body.packaging : undefined,
-      {
-        assembly_id: String(target.id),
-        sku: newSku,
-        actor: body.actor,
+    // A pending marker read from an older product is not a new history event.
+    let committed = { metadata, historyRecord: null };
+    if (String(target.id) === aid && body.packaging != null) {
+      const clean = takePendingPackagingHistory(metadata).metadata;
+      const updated = applyPackagingToStoreroomMetadata(clean, body.packaging, {
+        assembly_id: aid, sku: newSku, actor: body.actor,
         operation_id: body.packaging_op_id || body.stock_op_id,
-      },
-    );
-    const committed = commitPackagingMetadata(metadataWithPack, {
-      assemblyId: String(target.id),
-      sku: newSku,
-    });
+      });
+      committed = commitPackagingMetadata(updated, { assemblyId: aid, sku: newSku });
+    }
     if (committed.historyRecord) {
       await persistCommittedPackaging(sb, {
         assemblyId: String(target.id),
@@ -1317,12 +1374,14 @@ export async function updateStoreroomMaterial(sb, body = {}) {
         historyRecord: committed.historyRecord,
         updatedAt: now,
         assemblyPatch: {
+          ...(String(target.id) === aid ? dimensions : {}),
           name: materialName,
           family_sku: newSku,
         },
       });
     } else {
       const { error: updErr } = await sb.from(ASSEMBLIES).update({
+        ...(String(target.id) === aid ? dimensions : {}),
         name: materialName,
         family_sku: newSku,
         metadata: committed.metadata,
@@ -1341,6 +1400,10 @@ export async function updateStoreroomMaterial(sb, body = {}) {
       expected_quantity: body.expected_quantity,
       stock_op_id: body.stock_op_id,
       reason: body.reason,
+      ...(body.quantity_entry === 'packaging' ? {
+        quantity_entry: 'packaging', boxes: body.boxes, packets: body.packets,
+        loose: body.loose, qty_by_level: body.qty_by_level, variable_containers: body.variable_containers,
+      } : {}),
     });
   }
 
@@ -1413,7 +1476,7 @@ export async function setStoreroomMaterialStockQty(sb, {
         length: row.dim_length,
         width: row.dim_width,
         height: row.dim_height,
-        dim_unit: row.dim_unit || 'mm',
+        dim_unit: row.metadata?.storeroom?.dim_unit || row.dim_unit || 'mm',
       };
       const isDirect = String(quantity_entry || '') === 'direct';
       const hasPack = !isDirect && (qty_by_level || variable_containers || boxes != null);
@@ -1535,7 +1598,7 @@ export async function receiveStoreroomMaterial(sb, body) {
         length: asm?.dim_length,
         width: asm?.dim_width,
         height: asm?.dim_height,
-        dim_unit: asm?.dim_unit || 'mm',
+        dim_unit: asm?.metadata?.storeroom?.dim_unit || asm?.dim_unit || 'mm',
       };
       const addEntry = {
         boxes: body.boxes,

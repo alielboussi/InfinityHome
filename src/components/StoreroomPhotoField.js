@@ -3,6 +3,9 @@ import { fileToSquareCatalogImage } from '../utils/squareCatalogImage';
 
 export default function StoreroomPhotoField({
   previewUrl,
+  currentPhoto,
+  onProcessing,
+  onError,
   onFile,
   label = 'Photo',
   disabled = false,
@@ -15,9 +18,16 @@ export default function StoreroomPhotoField({
 
   const takeFile = async (file) => {
     if (!file || disabled) return;
-    const square = await fileToSquareCatalogImage(file, undefined, { fit: 'contain', preserveCanvas: true });
-    const url = URL.createObjectURL(square);
-    onFile?.(square, url);
+    onProcessing?.(true);
+    try {
+      const square = await fileToSquareCatalogImage(file, undefined, { fit: 'contain', preserveCanvas: true });
+      const url = URL.createObjectURL(square);
+      onFile?.(square, url);
+    } catch (err) {
+      onError?.(err?.message || 'Could not prepare this image.');
+    } finally {
+      onProcessing?.(false);
+    }
   };
 
   const hero = size === 'hero';
@@ -33,6 +43,7 @@ export default function StoreroomPhotoField({
         takeFile(e.dataTransfer?.files?.[0]).catch(() => {});
       }}
     >
+      {!previewUrl && currentPhoto ? currentPhoto : (
       <button
         type="button"
         className="storeroom-photo-field__thumb"
@@ -48,6 +59,7 @@ export default function StoreroomPhotoField({
           </span>
         )}
       </button>
+      )}
       <div className="storeroom-photo-field__actions">
         <button
           type="button"
@@ -55,7 +67,7 @@ export default function StoreroomPhotoField({
           disabled={disabled}
           onClick={() => inputRef.current?.click()}
         >
-          {previewUrl ? 'Replace image' : 'Choose image'}
+          {previewUrl || currentPhoto ? 'Replace image' : 'Choose image'}
         </button>
         {previewUrl ? (
           <button type="button" className="kitwe-btn-secondary" onClick={() => setEnlarge(true)}>

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FaTag } from 'react-icons/fa';
 import {
-  defaultStoreroomLabelCopies,
+  STOREROOM_LABEL_MAX_COPIES,
   totalStoreroomPhysicalLabels,
   validateStoreroomLabelCopies,
 } from '../utils/storeroomLabelV2';
@@ -10,6 +10,23 @@ import {
   fetchStoreroomLabelPreview,
   printStoreroomLabels,
 } from '../services/warehouseProductionApi';
+
+function onHand(row, room, requireRoom) {
+  if (requireRoom && !room) return null;
+  const qty = Number(requireRoom ? (row.qty_by_location?.[room] ?? 0) : row.quantity);
+  return Number.isFinite(qty) ? Math.max(0, qty) : null;
+}
+
+function stockCopies(items, room, requireRoom) {
+  return Object.fromEntries(items.map(row => [
+    String(row.assembly_id), Math.floor(onHand(row, room, requireRoom) ?? 0),
+  ]));
+}
+
+function validCount(raw) {
+  const n = Number(raw);
+  return String(raw).trim() !== '' && Number.isInteger(n) && n >= 0 && n <= STOREROOM_LABEL_MAX_COPIES;
+}
 
 function newPrintId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
@@ -40,11 +57,7 @@ export default function StoreroomLabelPrintDialog({
   useEffect(() => {
     if (!open) return;
     setRoomId(String(locationId || ''));
-    const next = {};
-    (items || []).forEach((row) => {
-      next[String(row.assembly_id)] = defaultStoreroomLabelCopies();
-    });
-    setCopiesById(next);
+    setCopiesById(stockCopies(items, locationId, requireRoom));
     setApplyAll('1');
     setPrintNameById({});
     setSkipQrById({});
@@ -53,16 +66,11 @@ export default function StoreroomLabelPrintDialog({
     setError('');
     setPrintedAt('');
     submittingRef.current = false;
-  }, [open, items, locationId]);
+  }, [open, items, locationId, requireRoom]);
 
   const payloadItems = useMemo(() => (items || []).map((row) => {
     const id = String(row.assembly_id);
-    let copies = copiesById[id] ?? 1;
-    try {
-      copies = validateStoreroomLabelCopies(copies);
-    } catch {
-      copies = 1;
-    }
+    const copies = Number(copiesById[id]);
     return {
       assembly_id: id,
       sku: row.sku,
@@ -71,9 +79,18 @@ export default function StoreroomLabelPrintDialog({
       skip_qr: skipQrById[id] === true,
       allow_missing_photo: skipQrById[id] === true,
     };
-  }), [items, copiesById, printNameById, skipQrById]);
+  }).filter(item => item.copies > 0), [items, copiesById, printNameById, skipQrById]);
 
   const totalLabels = useMemo(() => totalStoreroomPhysicalLabels(payloadItems), [payloadItems]);
+
+  const invalid = items.some(row => !validCount(copiesById[String(row.assembly_id)]));
+  const ready = !invalid && payloadItems.length > 0 && (!requireRoom || Boolean(roomId));
+  useEffect(() => {
+    setPreview(null);
+    setResults(null);
+    setError('');
+    setPrintedAt('');
+  }, [payloadItems, roomId]);
 
   if (!open) return null;
 
@@ -110,7 +127,7 @@ export default function StoreroomLabelPrintDialog({
   }
 
   async function confirmPrint({ reprintFailed = false } = {}) {
-    if (submittingRef.current) return;
+    if (submittingRef.current || !ready || !preview) return;
     if (requireRoom && !String(roomId || '').trim()) {
       setError('Choose a source storeroom before printing.');
       return;
@@ -166,7 +183,7 @@ export default function StoreroomLabelPrintDialog({
         if (e.target.classList.contains('products-adjust-modal-overlay')) onClose();
       }}
     >
-      <div className="products-adjust-modal warehouse-label-print-modal">
+      <div className="products-adjust-modal warehouse-label-print-modal sr-label-sheet">
         <h2 id="storeroom-label-print-title" className="products-adjust-modal__title">
           Print storeroom labels
         </h2>
@@ -176,7 +193,10 @@ export default function StoreroomLabelPrintDialog({
             <select
               className="warehouse-label-print-modal__dim-select"
               value={roomId}
-              onChange={(e) => setRoomId(e.target.value)}
+              onChange={(e) => {
+                setRoomId(e.target.value);
+                setCopiesById(stockCopies(items, e.target.value, requireRoom));
+              }}
               disabled={busy}
             >
               <option value="">Select a room…</option>
@@ -190,77 +210,58 @@ export default function StoreroomLabelPrintDialog({
             Room: <strong>{locationName}</strong>
           </p>
         )}
-        <p className="products-adjust-modal__meta">
-          {payloadItems.length} item{payloadItems.length === 1 ? '' : 's'} · {totalLabels} physical label{totalLabels === 1 ? '' : 's'}
-        </p>
-        <div className="warehouse-label-print-modal__qty">
-          <label className="products-adjust-modal__label">
-            Apply copies to all
-            <input
-              type="number"
-              min={1}
-              max={99}
-              value={applyAll}
-              disabled={busy}
-              onChange={(e) => setApplyAll(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="kitwe-btn-secondary kitwe-btn-compact"
-            disabled={busy}
-            onClick={() => {
-              try {
-                const n = validateStoreroomLabelCopies(applyAll);
-                const next = {};
-                payloadItems.forEach((row) => { next[row.assembly_id] = n; });
-                setCopiesById(next);
-              } catch (err) {
-                setError(err.message);
-              }
-            }}
-          >
-            Apply copies to all
-          </button>
+        <div className="sr-print-summary">
+          <span>{items.length} selected</span>
+          <strong>{invalid ? 'Check quantities' : totalLabels + (totalLabels === 1 ? ' label' : ' labels')}</strong>
         </div>
-        <ul className="storeroom-label-print-items">
-          {items.map((row) => {
-            const id = String(row.assembly_id);
-            return (
-              <li key={id}>
+        <p className="sr-print-hint">One label per whole unit. Enter 0 to skip an item. Printing leaves stock unchanged.</p>
+        <div className="sr-print-tools">
+          <label>Copies each
+            <input type="number" min={1} max={STOREROOM_LABEL_MAX_COPIES} value={applyAll}
+              disabled={busy} onChange={e => setApplyAll(e.target.value)} />
+          </label>
+          <button type="button" className="kitwe-btn-secondary"
+            disabled={busy || !validCount(applyAll) || Number(applyAll) < 1}
+            onClick={() => setCopiesById(Object.fromEntries(items.map(row => [row.assembly_id, Number(applyAll)])))}>
+            Apply to all
+          </button>
+          <button type="button" className="kitwe-btn-secondary" disabled={busy}
+            onClick={() => setCopiesById(stockCopies(items, activeLocation, requireRoom))}>Use stock</button>
+        </div>
+        {items.map(row => {
+          const id = String(row.assembly_id);
+          const qty = onHand(row, activeLocation, requireRoom);
+          const count = copiesById[id] ?? '';
+          const setCount = value => setCopiesById(prev => ({ ...prev, [id]: value }));
+          return (
+            <section key={id} className="sr-print-card">
+              <div>
                 <code>{row.sku}</code>
-                {' '}
-                {row.name}
-                {row.variant_name ? ` · ${row.variant_name}` : ''}
-                <input
-                  type="number"
-                  min={1}
-                  max={99}
-                  aria-label={`Copies for ${row.sku}`}
-                  value={copiesById[id] ?? 1}
-                  disabled={busy}
-                  onChange={(e) => setCopiesById((p) => ({ ...p, [id]: e.target.value }))}
-                />
-                <input
-                  type="text"
-                  placeholder="Print-only short name"
-                  value={printNameById[id] || ''}
-                  disabled={busy}
-                  onChange={(e) => setPrintNameById((p) => ({ ...p, [id]: e.target.value }))}
-                />
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={skipQrById[id] === true}
-                    disabled={busy}
-                    onChange={(e) => setSkipQrById((p) => ({ ...p, [id]: e.target.checked }))}
-                  />
-                  Print without QR
+                <strong>{row.parent_name && row.variant_name ? row.parent_name + ' · ' + row.variant_name : row.name}</strong>
+                <span>On hand <b>{qty == null ? '—' : qty.toLocaleString()} {row.default_uom}</b></span>
+              </div>
+              <label>Labels
+                <input type="number" min={0} max={STOREROOM_LABEL_MAX_COPIES}
+                  aria-label={'Copies for ' + row.sku} aria-invalid={!validCount(count)}
+                  value={count} disabled={busy} onChange={e => setCount(e.target.value)} />
+              </label>
+              {!validCount(count) && <div className="sr-print-warning">
+                Enter 0–{STOREROOM_LABEL_MAX_COPIES} whole labels per batch.
+                {Number(count) > STOREROOM_LABEL_MAX_COPIES &&
+                  <button type="button" className="kitwe-btn-secondary" disabled={busy}
+                    onClick={() => setCount(STOREROOM_LABEL_MAX_COPIES)}>Use {STOREROOM_LABEL_MAX_COPIES}</button>}
+              </div>}
+              <details><summary>Label options</summary>
+                <label>Print-only short name
+                  <input type="text" value={printNameById[id] || ''} disabled={busy}
+                    onChange={e => setPrintNameById(p => ({ ...p, [id]: e.target.value }))} />
                 </label>
-              </li>
-            );
-          })}
-        </ul>
+                <label><input type="checkbox" checked={skipQrById[id] === true} disabled={busy}
+                  onChange={e => setSkipQrById(p => ({ ...p, [id]: e.target.checked }))} /> Print without QR</label>
+              </details>
+            </section>
+          );
+        })}
         {error ? <p className="storeroom-alert is-error">{error}</p> : null}
         {preview?.labels?.length ? (
           <div className="storeroom-label-previews">
@@ -272,7 +273,7 @@ export default function StoreroomLabelPrintDialog({
                     src={`data:image/png;base64,${lab.png_base64}`}
                     width={320}
                     height={272}
-                    style={{ imageRendering: 'pixelated', width: 320, height: 272 }}
+                    style={{ imageRendering: 'pixelated', width: 320, maxWidth: '100%', height: 'auto' }}
                   />
                 ) : null}
                 {lab.missing_photo ? <p className="storeroom-alert is-error">{lab.error || 'Missing photo'}</p> : null}
@@ -298,7 +299,7 @@ export default function StoreroomLabelPrintDialog({
           <button type="button" className="kitwe-btn-secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="kitwe-btn-secondary" disabled={busy} onClick={runPreview}>
+          <button type="button" className="kitwe-btn-secondary" disabled={busy || !ready} onClick={runPreview}>
             {busy ? '…' : 'Preview'}
           </button>
           <button
@@ -318,7 +319,7 @@ export default function StoreroomLabelPrintDialog({
           <button
             type="button"
             className="kitwe-btn-primary"
-            disabled={busy || !preview}
+            disabled={busy || !ready || !preview || Boolean(results)}
             onClick={() => confirmPrint()}
           >
             Print {totalLabels} label{totalLabels === 1 ? '' : 's'}
