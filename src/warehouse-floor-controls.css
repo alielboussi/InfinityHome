@@ -1,5 +1,5 @@
 /* Override the enterprise button theme only for the warehouse filter controls. */
-html body .products-container.warehouse-products-page :is(
+html body #root .products-container.warehouse-products-page :is(
   .catalog-location-chip-row button.catalog-location-chip[aria-selected],
   .warehouse-catalog-filter-row button.catalog-qty-zero-btn[aria-pressed]
 ) {
@@ -10,7 +10,7 @@ html body .products-container.warehouse-products-page :is(
   box-shadow: none !important;
 }
 
-html body .products-container.warehouse-products-page :is(
+html body #root .products-container.warehouse-products-page :is(
   .catalog-location-chip-row button.catalog-location-chip[aria-selected="true"],
   .warehouse-catalog-filter-row button.catalog-qty-zero-btn[aria-pressed="true"]
 ) {
