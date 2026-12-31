@@ -189,16 +189,16 @@ export default function LabelLayoutDesigner({
   );
   const primary = selectedEls[0] || null;
 
-  function fitScreen() {
+  const fitScreen = useCallback(() => {
     const el = stageRef.current;
     if (!el) return;
     const pad = 64;
     const zx = (el.clientWidth - pad) / w;
     const zy = (el.clientHeight - pad) / h;
     setZoom(Math.max(2, Math.min(10, Math.min(zx, zy))));
-  }
+  }, [w, h]);
 
-  useEffect(() => { fitScreen(); }, [w, h]);
+  useEffect(() => { fitScreen(); }, [fitScreen]);
 
   useEffect(() => {
     document.body.classList.add('wls-designer-open');
@@ -221,7 +221,7 @@ export default function LabelLayoutDesigner({
       if (!cancelled) setCodes(next);
     })();
     return () => { cancelled = true; };
-  }, [draft.elements, data.sku]);
+  }, [draft.elements, data]);
 
   function patchEls(ids, mutator) {
     commit({ ...draft, elements: draft.elements.map((e) => (ids.includes(e.id) ? mutator(e) : e)) });
