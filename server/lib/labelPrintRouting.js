@@ -8,7 +8,6 @@ import {
   getTemplate,
   listLabelLibrary,
   listRouteAssignments,
-  resolveActivePrintLayout,
   saveRouteAssignment,
 } from './labelSettingsStore.js';
 
@@ -36,22 +35,22 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
   for (const job of jobs) {
     const asg = assignments[job.id] || null;
     let source = 'built-in';
-    let templateId = job.defaultTemplateId || null;
+    const activeId = lib.printer?.assignments?.[job.labelKind];
+    let templateId = activeId || job.defaultTemplateId || null;
     let paused = job.pausedByDefault;
     let printerId = lib.printer_id;
-    if (asg?.template_id && dangling(asg.template_id, lib)) {
-      /* drop missing template rather than print a ghost layout */
-    } else if (asg?.template_id) {
+    if (asg?.template_id) {
       templateId = asg.template_id;
       source = 'assigned';
       paused = asg.paused === true;
       if (asg.printer_id) printerId = asg.printer_id;
-    } else if (job.defaultTemplateId) {
+    } else if (templateId) {
       source = 'inherited';
     } else {
       source = 'built-in';
       templateId = null;
     }
+    if (asg?.paused === true) paused = true;
     const tmplRow = (lib.templates || []).find((t) => t.id === templateId) || null;
     const roll = (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id) || null;
     let status = 'Active';
@@ -66,6 +65,9 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
     } else if (job.discoveryMock && !asg?.template_id) {
       status = 'New · Needs assignment';
       reason = 'Hold printing until a template is assigned.';
+    } else if (templateId && (!tmplRow || !roll || !tmplRow.face)) {
+      status = 'Needs attention';
+      reason = 'The template or loaded roll is unavailable. Review this assignment.';
     } else if (!tmplRow && source === 'built-in') {
       status = 'Active';
       reason = 'Using the built-in layout until a template is assigned.';
@@ -98,7 +100,7 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
       face: tmplRow?.face || null,
       roll: roll ? { id: roll.id, name: roll.name, widthMm: roll.widthMm, heightMm: roll.heightMm, gapMm: roll.gapMm } : null,
       source,
-      inheritedFrom: source === 'inherited' ? 'job default' : (source === 'built-in' ? 'system Classic' : null),
+      inheritedFrom: source === 'inherited' ? (activeId ? 'printer' : 'job default') : (source === 'built-in' ? 'system Classic' : null),
       status,
       reason,
       paused,
@@ -109,6 +111,7 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
     });
   }
   return {
+    dpi: lib.dpi,
     printer: lib.printer,
     printer_id: lib.printer_id,
     rolls: lib.rolls,
@@ -116,6 +119,14 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
     destinations: rows,
     revision: lib.printer?.revision || 1,
   };
+}
+
+function assertTemplateKind(template, job) {
+  if (!template || template.labelKind !== job.labelKind) {
+    throw Object.assign(new Error('Select a ' + job.labelKind + ' layout for this print job.'), {
+      status: 409, code: 'label-incompatible',
+    });
+  }
 }
 
 export async function saveAssignments(sb, { changes, expectedRevision, actor }) {
@@ -137,6 +148,10 @@ export async function saveAssignments(sb, { changes, expectedRevision, actor }) 
       const err = new Error('Cannot assign a template that is not in the library.');
       err.status = 400;
       throw err;
+    }
+    if (change.template_id) {
+      const selected = await getTemplate(sb, change.template_id);
+      assertTemplateKind(selected.template, job);
     }
     const row = {
       route_id: job.id,
@@ -181,27 +196,25 @@ export async function resolveRouteLayout(sb, { routeId, source, labelKind, handl
     err.code = 'label-incompatible';
     throw err;
   }
-  let layout = null;
-  try {
-    layout = await resolveActivePrintLayout(sb, { labelKind: job.labelKind || 'storeroom' });
-  } catch {
-    layout = null;
+  if (!dest?.templateId) {
+    throw Object.assign(new Error('This print job needs a layout.'), { status: 409, code: 'label-unassigned' });
   }
-  if (dest?.templateId) {
-    try {
-      const tmpl = await getTemplate(sb, dest.templateId);
-      layout = {
-        ...(layout || {}),
-        template: tmpl.template,
-        template_id: tmpl.id,
-        template_revision: tmpl.revision,
-        source: dest.source,
-        roll: dest.roll || layout?.roll,
-      };
-    } catch {
-      /* missing assigned template already stripped */
-    }
+  const tmpl = await getTemplate(sb, dest.templateId);
+  assertTemplateKind(tmpl.template, job);
+  const compat = templateCompatibleWithRoll(tmpl.template, dest.roll);
+  if (!compat.ok) {
+    throw Object.assign(new Error(compat.reason), { status: 409, code: 'label-incompatible' });
   }
+  const layout = {
+    dpi: catalog.dpi,
+    printer_revision: catalog.revision,
+    printer_id: dest.printerId,
+    template: tmpl.template,
+    template_id: tmpl.id,
+    template_revision: tmpl.revision,
+    source: dest.source,
+    roll: dest.roll,
+  };
   return {
     routeId: id,
     job,
