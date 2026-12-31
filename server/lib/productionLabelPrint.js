@@ -58,6 +58,69 @@ export async function enqueueWarehouseProductionLabelJob(db, {
   if (!labelName || !labelSku) return null;
 
   const printedAtEarly = printedAtInput ? new Date(printedAtInput) : new Date();
+  try {
+    const routing = await import('./labelPrintRouting.js');
+    const resolved = await routing.resolveRouteLayout(db, {
+      source,
+      labelKind: kind,
+      handler: 'production-label-print',
+    });
+    if (resolved?.layout?.template && (resolved.layout.roll || resolved.roll)) {
+      const { renderResolvedLabel } = await import('./labelTemplateRender.js');
+      const rendered = await renderResolvedLabel({
+        template: resolved.layout.template,
+        roll: resolved.layout.roll || resolved.roll,
+        input: {
+          sku: labelSku,
+          product_name: labelName,
+          name: labelName,
+          copies,
+          printed_at: printedAtEarly.toISOString(),
+          customer_name: customerName,
+          customer_phone: customerPhone,
+          quote_number: quoteNumber,
+          destination_banner: destinationBanner,
+        },
+      });
+      if (!String(rendered?.zpl || '').trim()) {
+        const empty = new Error('Assigned template produced empty ZPL. Refusing generic substitute.');
+        empty.code = 'label-assigned-zpl-missing';
+        empty.status = 500;
+        throw empty;
+      }
+      if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') return 'mock-printer';
+      if (isZebraWeblinkPrintConfigured()) {
+        await sendZplToZebraPrinter({ zpl: rendered.zpl });
+        return 'zebra-weblink';
+      }
+      const preferAssignedQueue = String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || 'true').trim().toLowerCase() === 'false';
+      if (!preferAssignedQueue) {
+        console.warn('[productionLabelPrint] assigned layout rendered; Weblink not configured; label skipped (set ZEBRA_PRINT_* or WAREHOUSE_LABEL_CLOUD_ONLY=false).');
+        return null;
+      }
+      const queued = await db
+        .from('label_print_jobs')
+        .insert([{
+          payload: {
+            job_type: 'warehouse_production',
+            source,
+            label_kind: kind || null,
+            assigned_template_id: resolved.layout.template_id || null,
+            printed_at: printedAtEarly.toISOString(),
+            items: [{ name: labelName, sku: labelSku, qty: copies, zpl: rendered.zpl }],
+          },
+        }])
+        .select('id')
+        .single();
+      if (queued.error) {
+        console.warn('[productionLabelPrint] assigned enqueue failed:', queued.error.message || queued.error);
+        return null;
+      }
+      return queued.data?.id ? String(queued.data.id) : null;
+    }
+  } catch (err) {
+    if (err?.code === 'label-unassigned' || err?.code === 'label-incompatible') throw err;
+  }
   const bannerLine = String(destinationBanner || '').trim();
   const tempReserveLine = useTempWarehouseTemplate
     ? 'CUSTOMER RESERVED — NOT FOR SALE'

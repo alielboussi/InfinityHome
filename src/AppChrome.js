@@ -56,6 +56,7 @@ const NAV_GROUPS = [
     items: [
       { label: 'Warehouses', route: '/warehouse-floors?floor=1' },
       { label: 'Storerooms', route: '/warehouse-storerooms?room=1', catalogOnly: true },
+      { label: 'Label settings', route: '/warehouse-label-settings', catalogOnly: true },
       { label: 'Units of measure', route: '/materials-uom', catalogOnly: true },
     ],
   },
@@ -139,6 +140,7 @@ const TITLE_MAP = {
   '/products-list/locations': 'Product locations',
   '/warehouse-floors': 'Warehouses',
   '/warehouse-storerooms': 'Storerooms',
+  '/warehouse-label-settings': 'Label settings',
   '/production-workspace': 'Production',
   '/production-catalogs': 'Catalogs',
   '/production-jobs': 'Jobs',

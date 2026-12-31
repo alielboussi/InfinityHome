@@ -251,6 +251,7 @@ function getUserEmail(user) {
 // Email-based overrides are useful when a user's UUID can differ across environments.
 const EMAIL_ROUTE_ALLOWLIST = new Map([
   ['husseinelboussizam@gmail.com', ['*']],
+  ['emu@test.local', ['*']],
   [HASSAN_AWAD.emails[0], [...HASSAN_AWAD.allowedRoutes]],
 ]);
 
@@ -642,6 +643,9 @@ export function isPathAllowed(user, path) {
     return pathInAllow('/warehouse-products') || canManageCatalog(user);
   }
   if (p === '/warehouse-storerooms' || p.startsWith('/warehouse-storerooms/')) {
+    return canManageCatalog(user);
+  }
+  if (p === '/warehouse-label-settings' || p.startsWith('/warehouse-label-settings/')) {
     return canManageCatalog(user);
   }
   if (p === '/production-workspace' || p.startsWith('/production-workspace/')

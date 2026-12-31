@@ -23,6 +23,26 @@ export async function printWarehouseReturnCustomerLabel(db, {
   if (!labelName || !labelSku) throw new Error('Product name and SKU are required for label.');
   if (!custName) throw new Error('Customer name is required for this label.');
 
+  try {
+    const routing = await import('./labelPrintRouting.js');
+    const assigned = await routing.renderAssignedLabel(db, {
+      routeId: 'returns.customer.pickup',
+      handler: 'return-order-customer-label-print',
+      source: 'warehouse_return_pickup',
+      input: {
+        sku: labelSku,
+        product_name: labelName,
+        copies,
+        skip_qr: true,
+      },
+    });
+    if (assigned?.rendered && String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+      return { channel: 'mock-printer', copies, decoded_sku: assigned.rendered.decoded_sku, assigned: true };
+    }
+  } catch (err) {
+    if (err?.code === 'label-route-unregistered') throw err;
+  }
+
   const at = printedAt ? new Date(printedAt) : new Date();
   const operator = String(printedBy || '').trim() || 'Production kiosk';
 

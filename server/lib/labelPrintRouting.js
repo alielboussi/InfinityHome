@@ -1,0 +1,239 @@
+import { CLASSIC_TEMPLATE_ID, templateCompatibleWithRoll } from '../../src/utils/labelTemplateContract.js';
+import {
+  deriveLabelPrintRoute,
+  getLabelPrintJob,
+  listLabelPrintJobs,
+} from '../../src/utils/labelPrintJobs.js';
+import {
+  getTemplate,
+  listLabelLibrary,
+  listRouteAssignments,
+  resolveActivePrintLayout,
+  saveRouteAssignment,
+} from './labelSettingsStore.js';
+
+const ASSIGNMENTS = 'warehouse_label_assignments';
+const HISTORY = 'warehouse_label_assignment_history';
+
+function siteScope() {
+  return 'site:default';
+}
+
+export async function getAssignmentMap(sb) {
+  return listRouteAssignments(sb);
+}
+
+function dangling(templateId, lib) {
+  if (!templateId) return false;
+  return !(lib.templates || []).some((t) => t.id === templateId);
+}
+
+export async function listPrintDestinations(sb, { includeDiscoveryMock = false } = {}) {
+  const lib = await listLabelLibrary(sb);
+  const assignments = await getAssignmentMap(sb);
+  const jobs = listLabelPrintJobs({ includeDiscoveryMock });
+  const rows = [];
+  for (const job of jobs) {
+    const asg = assignments[job.id] || null;
+    let source = 'built-in';
+    let templateId = job.defaultTemplateId || null;
+    let paused = job.pausedByDefault;
+    let printerId = lib.printer_id;
+    if (asg?.template_id && dangling(asg.template_id, lib)) {
+      /* drop missing template rather than print a ghost layout */
+    } else if (asg?.template_id) {
+      templateId = asg.template_id;
+      source = 'assigned';
+      paused = asg.paused === true;
+      if (asg.printer_id) printerId = asg.printer_id;
+    } else if (job.defaultTemplateId) {
+      source = 'inherited';
+    } else {
+      source = 'built-in';
+      templateId = null;
+    }
+    const tmplRow = (lib.templates || []).find((t) => t.id === templateId) || null;
+    const roll = (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id) || null;
+    let status = 'Active';
+    let reason = '';
+    if (job.deviceLocal) {
+      status = 'Device controlled';
+      reason = 'This destination prints from the device, not this page.';
+    } else if (job.exportOnly) {
+      status = 'Export only';
+    } else if (paused) {
+      status = 'Paused';
+    } else if (job.discoveryMock && !asg?.template_id) {
+      status = 'New · Needs assignment';
+      reason = 'Hold printing until a template is assigned.';
+    } else if (!tmplRow && source === 'built-in') {
+      status = 'Active';
+      reason = 'Using the built-in layout until a template is assigned.';
+    } else if (tmplRow && roll && tmplRow.face) {
+      const compat = templateCompatibleWithRoll({
+        format: 'infinityhome.label',
+        schemaVersion: job.labelKind === 'storeroom' && Number(tmplRow.face.widthMm) !== 50 ? 1 : 2,
+        name: tmplRow.name,
+        labelKind: job.labelKind || 'storeroom',
+        face: tmplRow.face,
+        recommendedGapMm: tmplRow.recommendedGapMm ?? 3,
+        safeInsetMm: 2,
+        elements: [{ id: 'x', type: 'rect', box: { xMm: 1, yMm: 1, widthMm: 8, heightMm: 8 } }],
+      }, roll);
+      if (!compat.ok) {
+        status = 'Needs attention';
+        reason = 'This layout does not match the loaded label size.';
+      }
+    }
+    rows.push({
+      id: job.id,
+      name: job.name,
+      department: job.department,
+      labelKind: job.labelKind,
+      printerId,
+      printerName: printerId === 'default-zebra' ? 'Warehouse printer' : printerId,
+      templateId,
+      templateName: tmplRow?.name || (source === 'built-in' ? 'Built-in production layout' : 'Unverified'),
+      templateRevision: tmplRow?.revision || 1,
+      face: tmplRow?.face || null,
+      roll: roll ? { id: roll.id, name: roll.name, widthMm: roll.widthMm, heightMm: roll.heightMm, gapMm: roll.gapMm } : null,
+      source,
+      inheritedFrom: source === 'inherited' ? 'job default' : (source === 'built-in' ? 'system Classic' : null),
+      status,
+      reason,
+      paused,
+      deviceLocal: job.deviceLocal === true,
+      exportOnly: job.exportOnly === true,
+      sharedEndpoint: job.sharedEndpoint,
+      bindings: job.bindings,
+    });
+  }
+  return {
+    printer: lib.printer,
+    printer_id: lib.printer_id,
+    rolls: lib.rolls,
+    templates: lib.templates,
+    destinations: rows,
+    revision: lib.printer?.revision || 1,
+  };
+}
+
+export async function saveAssignments(sb, { changes, expectedRevision, actor }) {
+  const lib = await listLabelLibrary(sb);
+  if (expectedRevision != null && Number(lib.printer?.revision) !== Number(expectedRevision)) {
+    const err = new Error('Assignments were updated by someone else. Reload and try again.');
+    err.status = 409;
+    throw err;
+  }
+  const applied = [];
+  for (const change of changes || []) {
+    const job = getLabelPrintJob(change.route_id);
+    if (!job) {
+      const err = new Error('Unknown print job. Register it with defineLabelPrintJob.');
+      err.status = 400;
+      throw err;
+    }
+    if (change.template_id && dangling(change.template_id, lib)) {
+      const err = new Error('Cannot assign a template that is not in the library.');
+      err.status = 400;
+      throw err;
+    }
+    const row = {
+      route_id: job.id,
+      printer_id: String(change.printer_id || lib.printer_id),
+      template_id: change.template_id || null,
+      paused: change.paused === true,
+      updated_at: new Date().toISOString(),
+      updated_by: String(actor || ''),
+    };
+    await saveRouteAssignment(sb, row);
+    applied.push(row);
+  }
+  return { ok: true, applied, revision: Number(lib.printer?.revision || 1) };
+}
+
+export async function resolveRouteLayout(sb, { routeId, source, labelKind, handler }) {
+  const id = routeId || deriveLabelPrintRoute({ source, labelKind, handler });
+  if (!id) {
+    const err = new Error('Ambiguous print destination. Send route_id or a trusted client_source.');
+    err.status = 409;
+    err.code = 'label-route-ambiguous';
+    throw err;
+  }
+  const job = getLabelPrintJob(id);
+  if (!job) {
+    const err = new Error(`Unregistered print destination "${id}". Add defineLabelPrintJob.`);
+    err.status = 400;
+    err.code = 'label-route-unregistered';
+    throw err;
+  }
+  const catalog = await listPrintDestinations(sb);
+  const dest = catalog.destinations.find((d) => d.id === id);
+  if (dest?.status === 'New · Needs assignment' || dest?.paused) {
+    const err = new Error(dest.reason || 'This print job is not assigned.');
+    err.status = 409;
+    err.code = 'label-unassigned';
+    throw err;
+  }
+  if (dest?.status === 'Needs attention') {
+    const err = new Error(dest.reason || 'Label size does not match this layout.');
+    err.status = 409;
+    err.code = 'label-incompatible';
+    throw err;
+  }
+  let layout = null;
+  try {
+    layout = await resolveActivePrintLayout(sb, { labelKind: job.labelKind || 'storeroom' });
+  } catch {
+    layout = null;
+  }
+  if (dest?.templateId) {
+    try {
+      const tmpl = await getTemplate(sb, dest.templateId);
+      layout = {
+        ...(layout || {}),
+        template: tmpl.template,
+        template_id: tmpl.id,
+        template_revision: tmpl.revision,
+        source: dest.source,
+        roll: dest.roll || layout?.roll,
+      };
+    } catch {
+      /* missing assigned template already stripped */
+    }
+  }
+  return {
+    routeId: id,
+    job,
+    destination: dest,
+    layout,
+    printer_id: dest?.printerId,
+    roll: dest?.roll || layout?.roll,
+  };
+}
+
+export async function renderAssignedLabel(sb, {
+  routeId,
+  source,
+  handler,
+  labelKind,
+  input,
+}) {
+  const resolved = await resolveRouteLayout(sb, { routeId, source, handler, labelKind });
+  if (!resolved.layout?.template) return { resolved, rendered: null, builtin: true };
+  const { renderResolvedLabel } = await import('./labelTemplateRender.js');
+  const rendered = await renderResolvedLabel({
+    template: resolved.layout.template,
+    roll: resolved.layout.roll || resolved.roll,
+    input,
+  });
+  if (!String(rendered?.zpl || '').trim()) {
+    const empty = new Error('Assigned template produced empty ZPL. Refusing generic substitute.');
+    empty.code = 'label-assigned-zpl-missing';
+    empty.status = 500;
+    throw empty;
+  }
+  return { resolved, rendered, builtin: false };
+}
+
+export { ASSIGNMENTS, HISTORY, siteScope };

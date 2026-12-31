@@ -7,20 +7,30 @@ import UpholsteryPageComponent from './UpholsteryPage';
 
 const modulePromises = new WeakMap();
 
+function wait(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 /** Same import promise for lazy(), preload, and drawer prefetch (avoids duplicate / racing loads). */
 function importRouteModule(factory, retriesLeft = 2) {
   const cached = modulePromises.get(factory);
   if (cached) return cached;
 
-  const attempt = (left) => factory().catch((err) => {
+  const attempt = (left) => factory().catch(async (err) => {
     if (left <= 0) throw err;
-    return new Promise((resolve) => {
-      setTimeout(resolve, 400);
-    }).then(() => attempt(left - 1));
+    await wait(400);
+    return attempt(left - 1);
   });
 
   const promise = attempt(retriesLeft);
   modulePromises.set(factory, promise);
+  promise.catch(() => {
+    if (modulePromises.get(factory) === promise) {
+      modulePromises.delete(factory);
+    }
+  });
   return promise;
 }
 
@@ -50,6 +60,7 @@ export const WarehouseRepairsAdmin = lazyRoute(() => import('./WarehouseRepairsA
 export const WarehouseSalesStorageAdmin = lazyRoute(() => import('./WarehouseSalesStorageAdmin'));
 export const WarehouseDeliveryDriversPage = lazyRoute(() => import('./WarehouseDeliveryDriversPage'));
 export const WarehouseProductionPresetsPage = lazyRoute(() => import('./WarehouseProductionPresetsPage'));
+export const WarehouseLabelSettingsPage = lazyRoute(() => import('./WarehouseLabelSettingsPage'));
 export const KitweProductsPage = lazyRoute(() => import('./KitweProductsPage'));
 export const KitweSetsPage = lazyRoute(() => import('./KitweSetsPage'));
 /** Eager-loaded: factory tablets must not depend on a lazy chunk for stock moves. */
@@ -154,6 +165,7 @@ export const routePreloadByPath = {
   '/reversal': () => Reversal.preload(),
   '/warehouse-delivery-drivers': () => WarehouseDeliveryDriversPage.preload(),
   '/warehouse-production-presets': () => WarehouseProductionPresetsPage.preload(),
+  '/warehouse-label-settings': () => WarehouseLabelSettingsPage.preload(),
   '/warehouse-deliveries-admin': () => WarehouseDeliveriesAdmin.preload(),
   '/warehouse-sent-deliveries': () => SentDeliveriesPage.preload(),
   '/warehouse-repairs-admin': () => WarehouseRepairsAdmin.preload(),
@@ -216,6 +228,9 @@ function scheduleIdleWork(fn) {
 /** Warm lazy chunks for sidebar routes when the browser is idle (smooth first click). */
 export function prefetchNavRoutesOnIdle(paths, { batchSize = 2, gapMs = 40 } = {}) {
   if (typeof window === 'undefined') return;
+  // Local webpack-dev-server 404s in-flight chunks (HTML body) while compiling;
+  // idle prefetch of the whole sidebar then poisons React.lazy with ChunkLoadError.
+  if (process.env.NODE_ENV !== 'production') return;
   const list = [...new Set((paths || [])
     .map((p) => String(p || '').split('?')[0].toLowerCase())
     .filter(Boolean))];
@@ -238,11 +253,13 @@ export function prefetchNavRoutesOnIdle(paths, { batchSize = 2, gapMs = 40 } = {
 export function preloadAppRoute(path) {
   const key = String(path || '').split('?')[0].toLowerCase();
   const fn = routePreloadByPath[key];
-  if (fn) {
-    try {
-      fn();
-    } catch {
-      /* ignore prefetch errors */
+  if (!fn) return;
+  try {
+    const result = fn();
+    if (result && typeof result.catch === 'function') {
+      result.catch(() => {});
     }
+  } catch {
+    /* ignore prefetch errors */
   }
 }

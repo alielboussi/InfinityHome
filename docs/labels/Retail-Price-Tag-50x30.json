@@ -1,0 +1,71 @@
+{
+  "format": "infinityhome.label",
+  "schemaVersion": 2,
+  "id": "retail-price-tag-50x30",
+  "name": "Retail price tag — 50 × 30 mm",
+  "labelKind": "price_tag",
+  "system": true,
+  "face": {
+    "widthMm": 50,
+    "heightMm": 30
+  },
+  "recommendedGapMm": 3,
+  "safeInsetMm": 1.5,
+  "elements": [
+    {
+      "id": "name",
+      "type": "text",
+      "box": {
+        "xMm": 2,
+        "yMm": 2,
+        "widthMm": 46,
+        "heightMm": 8
+      },
+      "binding": "product.name",
+      "font": "DejaVu Sans",
+      "fontMm": 3.6,
+      "weight": 700
+    },
+    {
+      "id": "sku",
+      "type": "barcode_code128",
+      "box": {
+        "xMm": 2,
+        "yMm": 11,
+        "widthMm": 32,
+        "heightMm": 10
+      },
+      "binding": "product.sku"
+    },
+    {
+      "id": "price",
+      "type": "text",
+      "box": {
+        "xMm": 35,
+        "yMm": 12,
+        "widthMm": 13,
+        "heightMm": 8
+      },
+      "binding": "product.price",
+      "font": "DejaVu Sans",
+      "fontMm": 4,
+      "weight": 700,
+      "align": "right"
+    },
+    {
+      "id": "sku-text",
+      "type": "text",
+      "box": {
+        "xMm": 2,
+        "yMm": 22,
+        "widthMm": 46,
+        "heightMm": 6
+      },
+      "binding": "product.sku",
+      "font": "DejaVu Sans",
+      "fontMm": 2.8,
+      "weight": 700
+    }
+  ],
+  "notes": "Portable price-tag layout for assignment routing. Thermal A4/PDF remains available until a destination is assigned."
+}

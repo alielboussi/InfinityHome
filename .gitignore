@@ -94,3 +94,8 @@ pubsub-debug.log
 
 # Written per `npm run eas:build:android` — eas-cli reads git-root .easignore only.
 /.easignore
+
+# Local emulator / Label Manager proof artifacts (never production)
+tmp-storeroom-label-proofs/
+emulator/label-settings-persist.json
+emulator/*.json.bak
