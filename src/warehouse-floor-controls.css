@@ -1,0 +1,32 @@
+/* Override the enterprise button theme only for the warehouse filter controls. */
+html body .products-container.warehouse-products-page :is(
+  .catalog-location-chip-row button.catalog-location-chip[aria-selected],
+  .warehouse-catalog-filter-row button.catalog-qty-zero-btn[aria-pressed]
+) {
+  background: #fff !important;
+  border: 1px solid #19385c !important;
+  color: #19385c !important;
+  opacity: 1 !important;
+  box-shadow: none !important;
+}
+
+html body .products-container.warehouse-products-page :is(
+  .catalog-location-chip-row button.catalog-location-chip[aria-selected="true"],
+  .warehouse-catalog-filter-row button.catalog-qty-zero-btn[aria-pressed="true"]
+) {
+  background: #19385c !important;
+  color: #fff !important;
+}
+
+.warehouse-products-page .warehouse-floor-empty {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #b42318;
+  color: #fff;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}

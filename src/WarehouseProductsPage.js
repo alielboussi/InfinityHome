@@ -61,12 +61,12 @@ import {
 import { isFarmCatalogAssembly } from './utils/farmWarehouseCatalogView';
 import { farmProductHasFloor1Route } from './utils/farmDeliveryRoutes';
 import {
-  readWarehouseFloor2FarmMirror,
   resolveWarehouseFloor1PortalImageUrl,
   resolveWarehouseFloor2PortalImageUrl,
   warehouseProductListedOnFloor2AtZero,
 } from './utils/farmWarehouseCatalogView';
-import { assemblyListsOnFloorsWhenZero, isWarehouseFloorProductListed } from './utils/warehouseFloorListFilter';
+import './warehouse-floor-controls.css';
+import { assemblyListsOnFloorsWhenZero, isWarehouseFloorProductListed, workshopFloorMembership, floorHasNoStock } from './utils/warehouseFloorListFilter';
 import { resolveWarehouseFloor2Location } from './constants/warehouseFloorLocations';
 import FarmWarehouseFootprintPanel from './components/FarmWarehouseFootprintPanel';
 import {
@@ -624,27 +624,17 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       if (isIncompleteView || isUncategorizedView || isSalesStorageView) return true;
       if (floorFilter === 'floor2' && isWarehouseSetAssembly(a)) return false;
       const id = String(a.id);
-      if (
-        floorFilter === 'floor2'
-        && (readWarehouseFloor2FarmMirror(a) || warehouseProductListedOnFloor2AtZero(a, assemblies))
-      ) {
-        return isWarehouseFloorProductListed(
-          warehouseSetStockContext.qtyById.get(id) ?? 0,
-          floor2QtyById.get(id) ?? 0,
-          floorFilter,
-          { qtyZero: qtyZeroActive, listOnFloor2WhenZero: true },
-        );
-      }
+      const membership = workshopFloorMembership(a);
+      const alwaysListed = assemblyListsOnFloorsWhenZero(a);
       return isWarehouseFloorProductListed(
         warehouseSetStockContext.qtyById.get(id) ?? 0,
         floor2QtyById.get(id) ?? 0,
         floorFilter,
         {
           qtyZero: qtyZeroActive,
-          listOnFloor1WhenZero: farmProductHasFloor1Route(a)
-            || assemblyListsOnFloorsWhenZero(a),
-          listOnFloor2WhenZero: warehouseProductListedOnFloor2AtZero(a, assemblies)
-            || assemblyListsOnFloorsWhenZero(a),
+          searching: Boolean(raw) && !isSetsView,
+          listOnFloor1WhenZero: membership.floor1 || alwaysListed || farmProductHasFloor1Route(a),
+          listOnFloor2WhenZero: membership.floor2 || alwaysListed || warehouseProductListedOnFloor2AtZero(a, assemblies),
         },
       );
     };
@@ -652,7 +642,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
 
     if (!raw) return base;
     const matched = base.filter((a) => assemblyMatchesCatalogSearch(a, raw));
-    if (!allFloorsListing) return matched;
+    if (!allFloorsListing || qtyZeroActive) return matched;
     const seen = new Set(matched.map((a) => String(a.id)));
     const componentSearchHits = warehouseCatalogProducts.filter((a) => {
       if (!passesCategory(a)) return false;
@@ -669,6 +659,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     categoryFilter,
     debouncedSearch,
     warehouseCatalogProducts,
+    isSetsView,
     isIncompleteView,
     isUncategorizedView,
     isSalesStorageView,
@@ -1159,7 +1150,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         {!isIncompleteView && !isUncategorizedView && !isSalesStorageView ? (
           <button
             type="button"
-            className={`catalog-qty-zero-btn${qtyZeroActive ? ' is-on' : ''}${!allFloorsTab ? ' is-dim' : ''}`}
+            className={`catalog-qty-zero-btn${qtyZeroActive ? ' is-on' : ''}`}
             onClick={() => {
               if (!allFloorsTab) {
                 setFloorChip('');
@@ -1236,7 +1227,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
         <>
           {filteredAssemblies.length === 0 ? (
             <p>
-              {isUncategorizedView
+              {debouncedSearch.trim() && !isSetsView
+                ? (qtyZeroActive ? 'No zero-stock matches. Turn off Qty 0 to search all balances.' : 'No matching products. Check the floor or category filter.')
+                : isUncategorizedView
                 ? 'No uncategorized products — every product has a category assigned.'
                 : isIncompleteView
                   ? 'No incomplete products — all packet BOMs match their carton counts.'
@@ -1294,6 +1287,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
               const qtyFloor2Of = (a) => floor2QtyById.get(String(a.id)) ?? 0;
               const skuFloor1Qty = sumVariantQty(skuVariants, qtyFloor1Of);
               const skuFloor2Qty = sumVariantQty(skuVariants, qtyFloor2Of);
+              const noStock = floorHasNoStock(skuFloor1Qty, skuFloor2Qty, floorFilter);
               const dimQtyOf = (a) => (
                 floorFilter === 'floor2'
                   ? qtyFloor2Of(a)
@@ -1480,8 +1474,10 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                     <div className="warehouse-assembly-card__stock">
                       {!isIncompleteView && !isUncategorizedView && !isSetsView && !isSetRow ? (
                         <div className="farm-warehouse-qty-lines">
+                          {noStock && <span className="warehouse-floor-empty">Out of stock</span>}
                           {floorFilter !== 'floor2'
-                            && (                              skuFloor1Qty > 0
+                            && (skuFloor1Qty > 0
+                              || skuVariants.some(v => workshopFloorMembership(v).floor1)
                               || farmProductHasFloor1Route(assembly)
                               || floorFilter === 'floor1') ? (
                             <div
@@ -1504,10 +1500,11 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                               />
                             </div>
                           ) : null}
-                          {floorFilter === 'floor2'
+                          {floorFilter !== 'floor1' && (floorFilter === 'floor2'
+                            || skuVariants.some(v => workshopFloorMembership(v).floor2)
                             || skuFloor2Qty > 0
                             || warehouseProductListedOnFloor2AtZero(assembly, assemblies)
-                            || assemblyListsOnFloorsWhenZero(assembly) ? (
+                            || assemblyListsOnFloorsWhenZero(assembly)) ? (
                             <div className={`farm-warehouse-qty-line${
                               skuFloor2Qty > 0 ? ' is-positive' : ' is-zero'
                             }`}
