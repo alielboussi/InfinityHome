@@ -102,13 +102,23 @@ export async function buildStoreroomLabelRenderInput(sb, {
   assembly,
   room,
   printedAt,
-  printName,
   skipQr,
   copies,
 }) {
   const meta = parseStoreroomMaterialMeta(assembly);
   const variantName = readVariantName(assembly);
-  const productName = String(printName || assembly.name || '').trim();
+  const groupId = readProductGroupId(assembly);
+  let productName = String(assembly.name || '').trim();
+  if (groupId) {
+    const { data: group, error } = await sb.from('warehouse_product_groups')
+      .select('id, name').eq('id', groupId).maybeSingle();
+    if (error) throw new Error(error.message || 'Cannot read the product name.');
+    const parent = String(group?.name || assembly.metadata?.parent_name || '').trim();
+    if (parent) productName = parent;
+    else if (variantName && productName.endsWith(' ' + variantName)) {
+      productName = productName.slice(0, -variantName.length).trimEnd();
+    }
+  }
   const sku = String(assembly.family_sku || '');
   const missingPhoto = await previewNeedsPhotoWarning(sb, sku);
   return {
@@ -121,7 +131,7 @@ export async function buildStoreroomLabelRenderInput(sb, {
     printed_at: printedAt,
     skip_qr: skipQr === true,
     copies,
-    product_group_id: readProductGroupId(assembly),
+    product_group_id: groupId,
     missing_photo: missingPhoto,
     ...sizeFromAssembly(assembly),
   };
@@ -192,7 +202,6 @@ export async function previewStoreroomLabels(sb, body, { calibration = false } =
       assembly,
       room,
       printedAt,
-      printName: item.print_name,
       skipQr: item.skip_qr === true,
       copies,
     });
@@ -251,7 +260,6 @@ export async function printStoreroomLabels(sb, body) {
         assembly,
         room,
         printedAt,
-        printName: item.print_name,
         skipQr: item.skip_qr === true || item.allow_missing_photo === true,
         copies,
       });

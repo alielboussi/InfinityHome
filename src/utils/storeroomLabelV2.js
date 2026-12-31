@@ -5,7 +5,7 @@ export const STOREROOM_LABEL_FACE_WIDTH_MM = 80;
 export const STOREROOM_LABEL_FACE_HEIGHT_MM = 68;
 export const STOREROOM_LABEL_GAP_MM = 3;
 export const STOREROOM_LABEL_MIN_INSET_MM = 2;
-export const STOREROOM_LABEL_MAX_COPIES = 99;
+export const STOREROOM_LABEL_MAX_COPIES = 99_999_999; // Zebra ^PQ quantity range
 export const STOREROOM_LABEL_REF_DPMM = 8;
 
 /** 203 dpi Zebra heads are treated as 8 dots/mm so the face is 640×544. */
@@ -56,8 +56,8 @@ export function storeroomLabelPitchMm() {
 }
 
 export function validateStoreroomLabelCopies(raw) {
-  const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n) || n < 1) {
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
     throw new Error('Copies must be a positive whole number.');
   }
   if (n > STOREROOM_LABEL_MAX_COPIES) {
@@ -66,7 +66,7 @@ export function validateStoreroomLabelCopies(raw) {
   return n;
 }
 
-/** Copies are never taken from on-hand qty. */
+/** Fallback for callers without a stock balance. */
 export function defaultStoreroomLabelCopies() {
   return 1;
 }

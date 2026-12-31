@@ -27,7 +27,7 @@ import {
   storeroomLabelPitchDots,
   storeroomLabelPitchMm,
   storeroomLabelV2Zones,
-  wrapStoreroomLabelText,
+  validateStoreroomLabelCopies,
 } from '../../src/utils/storeroomLabelV2.js';
 import { decodeCode128FromMonoPixels } from './decodeMonoBarcode.js';
 
@@ -124,7 +124,7 @@ function packagingLines(packaging, uomDisplay) {
 export function buildStoreroomLabelPayload(input = {}) {
   const sku = exactStoreroomLabelSku(input.sku);
   if (!sku) throw new Error('SKU is required.');
-  const productName = String(input.print_name || input.product_name || input.name || '').trim();
+  const productName = String(input.product_name || input.name || '').trim();
   if (!productName) throw new Error('Product name is required.');
   const variationName = String(input.variation_name || input.variant_name || '').trim();
   const roomName = String(input.room_name || input.storeroom_name || '').trim();
@@ -226,38 +226,78 @@ async function encodeQrMono(url, maxSize) {
   throw labelFitError('', 'qr', `QR including quiet zone is ${last} dots and does not fit ${maxSize} dots.`);
 }
 
-function wrapName(text, maxChars, maxLines, sku, field) {
-  try {
-    return wrapStoreroomLabelText(text, maxChars, maxLines);
-  } catch (err) {
-    throw labelFitError(sku, field, err.message || `${field} does not fit. Enter a print-only short name.`);
+// Measure the actual label font. Keep both names separate and reserve the
+// remaining panel height for size, unit and packaging before laying out text.
+function fitNames(payload, width, fontOptions) {
+  const widths = new Map();
+  const measure = text => {
+    if (!widths.has(text)) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="65535" height="64"><text x="0" y="40" font-size="32" font-family="DejaVu Sans, sans-serif" font-weight="700">${escapeXml(text)}</text></svg>`;
+      const bounds = new Resvg(svg, { font: fontOptions }).getBBox();
+      widths.set(text, bounds ? (bounds.x + bounds.width + 2) / 32 : Math.max(1, text.length));
+    }
+    return widths.get(text);
+  };
+  const wrap = (name, size) => {
+    const lines = [];
+    let rest = name.trim().replace(/\s+/g, ' ');
+    while (rest) {
+      if (measure(rest) * size <= width) {
+        lines.push(rest);
+        break;
+      }
+      const chars = Array.from(rest);
+      let lo = 1;
+      let hi = chars.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (measure(chars.slice(0, mid).join('')) * size <= width) lo = mid;
+        else hi = mid - 1;
+      }
+      const space = chars.lastIndexOf(' ', lo);
+      const cut = space > 0 ? space : lo;
+      lines.push(chars.slice(0, cut).join(''));
+      rest = chars.slice(cut).join('').trimStart();
+    }
+    // Avoid leaving a single short word alone on the second line.
+    if (lines.length === 2 && lines.join(' ') === name.trim().replace(/\s+/g, ' ')) {
+      while (lines[0].includes(' ')) {
+        const split = lines[0].lastIndexOf(' ');
+        const left = lines[0].slice(0, split);
+        const right = lines[0].slice(split + 1) + ' ' + lines[1];
+        if (measure(right) >= measure(lines[0]) || measure(right) * size > width) break;
+        lines[0] = left;
+        lines[1] = right;
+      }
+    }
+    return lines;
+  };
+  const available = 310 - 84 - 34 - (payload.size_line ? 22 : 0)
+    - (payload.uom_display ? 22 : 0) - payload.packaging_lines.length * 20;
+  for (let size = 32; size >= 9; size--) {
+    const variantSize = Math.max(9, Math.round(size * 0.87));
+    const title = wrap(payload.product_name, size);
+    const variant = wrap(payload.variation_name, variantSize);
+    if (size > 16 && (title.length > 2 || variant.length > 2)) continue;
+    const lines = [...title.map(text => ({ text, size })),
+      ...variant.map(text => ({ text, size: variantSize }))];
+    if (lines.reduce((sum, line) => sum + line.size + Math.ceil(line.size * 0.25), 0) <= available) {
+      return lines;
+    }
   }
+  throw labelFitError(payload.sku, 'name', 'Full name exceeds the printable area. Try without QR for more space.');
 }
 
-function textSvg({ geo, payload, withQr }) {
+function textSvg({ geo, payload, withQr, fontOptions }) {
   const { face } = geo;
   const font = 'DejaVu Sans, sans-serif';
   const detailsRight = withQr ? 400 : 613;
-  const detailsWidth = detailsRight - 26;
-  const nameChars = Math.max(12, Math.floor(detailsWidth / (withQr ? 14 : 16)));
-  const nameLines = wrapName(payload.product_name, nameChars, 3, payload.sku, 'name');
-  const varLines = payload.variation_name
-    ? wrapName(payload.variation_name, nameChars + 4, 2, payload.sku, 'variation')
-    : [];
-  const nameSize = nameLines.length > 2 ? 22 : nameLines.join('').length < 16 ? 36 : nameLines.join('').length < 28 ? 28 : 24;
-  const varSize = varLines.length > 1 ? 20 : 26;
-  let y = 84 + nameSize;
   const parts = [];
-  nameLines.forEach((line, i) => {
-    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${nameSize}" font-weight="700" fill="#000">${escapeXml(line)}</text>`);
-    if (i < nameLines.length - 1) y += nameSize + 2;
-  });
-  if (varLines.length) {
-    y += varSize + 6;
-    varLines.forEach((line, i) => {
-      parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${varSize}" font-weight="700" fill="#000">${escapeXml(line)}</text>`);
-      if (i < varLines.length - 1) y += varSize + 2;
-    });
+  let y = 84;
+  for (const { text, size } of fitNames(payload, detailsRight - 30, fontOptions)) {
+    y += size;
+    parts.push(`<text x="28" y="${y}" font-family="${font}" font-size="${size}" font-weight="700" fill="#000">${escapeXml(text)}</text>`);
+    y += Math.ceil(size * 0.25);
   }
   y += 10;
   parts.push(`<line x1="26" y1="${y}" x2="${detailsRight}" y2="${y}" stroke="#000" stroke-width="2"/>`);
@@ -280,7 +320,7 @@ function textSvg({ geo, payload, withQr }) {
     y += 20;
   });
   if (y > 310) {
-    throw labelFitError(payload.sku, 'name', 'Details overflow the product panel. Enter a print-only short name.');
+    throw labelFitError(payload.sku, 'name', 'Details overflow the product panel.');
   }
   const skuLabel = `SKU  ${payload.sku}`;
   let skuSize = 32;
@@ -337,14 +377,15 @@ export async function renderStoreroomLabelV2(input = {}) {
   assertNoCollisions(boxes, payload.sku);
 
   const fontFile = dejavuSansFontPath();
-  const svg = textSvg({ geo, payload, withQr });
+  const fontOptions = {
+    fontFiles: fontFile ? [fontFile] : [],
+    loadSystemFonts: !fontFile,
+    defaultFontFamily: 'DejaVu Sans',
+  };
+  const svg = textSvg({ geo, payload, withQr, fontOptions });
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'width', value: geo.face.width },
-    font: {
-      fontFiles: fontFile ? [fontFile] : [],
-      loadSystemFonts: true,
-      defaultFontFamily: 'DejaVu Sans',
-    },
+    font: fontOptions,
   });
   const canvas = Buffer.from(resvg.render().asPng());
   const pixels = await pngToMonoPixels(canvas, geo.face.width, geo.face.height);
@@ -388,7 +429,7 @@ export async function renderStoreroomLabelV2(input = {}) {
     `^LL${geo.pitchDots}`,
     '^LH0,0',
     buildGfaZplField({ ...gfa, x: 0, y: 0 }),
-    `^PQ${Math.max(1, Math.floor(Number(input.copies) || 1))},0,1,Y`,
+    `^PQ${validateStoreroomLabelCopies(input.copies ?? 1)},0,1,Y`,
     '^XZ',
   ].join('\n');
   return {
