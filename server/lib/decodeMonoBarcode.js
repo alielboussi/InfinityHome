@@ -77,7 +77,10 @@ export function decodeCode128FromMonoPixels(pixels, width, height) {
   for (let y = mid - 8; y <= mid + 8; y += 1) {
     if (y < 0 || y >= height) continue;
     const bits = modulesFromRuns(rowRuns(pixels, width, y));
-    const stopAt = bits.indexOf(STOP);
+    // A stop-like sequence may span two data symbols. Only the terminal bars count.
+    const bars = bits.replace(/0+$/, '');
+    if (!bars.endsWith(STOP)) continue;
+    const stopAt = bars.length - STOP.length;
     if (stopAt < 11) continue;
     const body = bits.slice(0, stopAt);
     if (body.length % 11 !== 0) continue;

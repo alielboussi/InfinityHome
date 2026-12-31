@@ -38,6 +38,7 @@ import {
   takePendingStockOp,
 } from './utils/storeroomPendingStockOp';
 import { storeroomEditPayload } from './utils/storeroomEditPayload';
+import { editVariation, prefillVariation, variationDefaults } from './utils/storeroomVariationDefaults';
 import CountryOfOriginSelect from './components/CountryOfOriginSelect';
 import StoreroomPackagingFields from './components/StoreroomPackagingFields';
 import StoreroomPhotoField from './components/StoreroomPhotoField';
@@ -179,6 +180,8 @@ export default function CarpentryWarehouseStockPage({
   const [createUom, setCreateUom] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [append, setAppend] = useState(null);
+  const [createDefaults, setCreateDefaults] = useState(null);
+  const [appendDefaults, setAppendDefaults] = useState(null);
   const [newVariants, setNewVariants] = useState([]);
   const appendPanel = useRef(null);
   useEffect(() => {
@@ -849,6 +852,7 @@ export default function CarpentryWarehouseStockPage({
       setCreateUom(defaultUom || '');
       setSkuLinkHint('');
       setDefaultCountryOfOrigin(reset.defaultCountryOfOrigin);
+      setCreateDefaults(null);
       setCreateWithVariants(reset.createWithVariants);
       setStoreroomVariantDrafts([emptyStoreroomVariantDraft('')]);
       setCountryFieldError('');
@@ -932,6 +936,7 @@ export default function CarpentryWarehouseStockPage({
 
   const beginAppend = (row) => {
     setError('');
+    setAppendDefaults(null);
     setNewVariants([{ ...emptyStoreroomVariantDraft(row.country_of_origin), default_uom: row.default_uom }]);
     setAppend({ id: row.product_group_id, name: row.parent_name, location: locationId,
       room, country: row.country_of_origin, op: generateProductCreateOperationId() });
@@ -1147,10 +1152,11 @@ export default function CarpentryWarehouseStockPage({
   const uomWord = formatUomLabel(createUom) || 'units';
   const duplicateVariantSettings = (row) => ({
     ...emptyStoreroomVariantDraft(row.country_of_origin || ''),
+    localSettings: { ...row.localSettings },
     country_of_origin: row.country_of_origin || '',
     countryManual: true,
     default_uom: row.default_uom || '',
-    packaging: { ...(row.packaging || emptyStoreroomPackaging()) },
+    packaging: variationDefaults(row).packaging,
     dim_length: row.dim_length,
     dim_width: row.dim_width,
     dim_height: row.dim_height,
@@ -1165,8 +1171,66 @@ export default function CarpentryWarehouseStockPage({
     quantityEntry: row.quantityEntry || 'direct',
   });
 
-  const renderVariantFields = (draftRows, setDraftRows, country) => (
+  const renderVariantFields = (draftRows, setDraftRows, country, shared, setShared, scope) => {
+    const updateShared = changes => {
+      const next = { ...shared, ...changes };
+      setShared(next);
+      setDraftRows(rows => rows.map(row => prefillVariation(row, next, changes)));
+    };
+    const toggleShared = enabled => {
+      const next = enabled ? variationDefaults(draftRows[0]) : null;
+      setShared(next);
+      if (next) setDraftRows(rows => rows.map((row, index) => (
+        prefillVariation(index === 0 ? { ...row, localSettings: {} } : row, next)
+      )));
+    };
+    const dimsId = 'shared-unit-dims-' + scope;
+    return (
     <div style={{ marginTop: 16 }}>
+      <fieldset className="storeroom-variant-card" disabled={createBusy}>
+        <legend>
+          <label>
+            <input type="checkbox" disabled={createBusy} checked={Boolean(shared)}
+              onChange={e => toggleShared(e.target.checked)} />
+            {' '}Use shared variation defaults
+          </label>
+        </legend>
+        <p className="storeroom-help">
+          Start with the first variation’s settings. Defaults fill unedited settings in this draft
+          and new variations. Turning this off keeps values already entered.
+        </p>
+        {shared && (
+          <>
+            <div className="storeroom-create-grid">
+              <div className="storeroom-field">
+                <span>Country of origin</span>
+                <CountryOfOriginSelect compact value={shared.country_of_origin}
+                  onChange={code => updateShared({ country_of_origin: code })} />
+              </div>
+              <label className="storeroom-field">Base unit of measurement
+                <select className="kitwe-form-control" value={shared.default_uom}
+                  disabled={uomLoading || !uomOptions.length}
+                  onChange={e => updateShared({ default_uom: e.target.value })}>
+                  <option value="">Choose unit…</option>
+                  {uomOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            </div>
+            <strong>Individual unit dimensions</strong>
+            <StoreroomDimRow id={dimsId} length={shared.dim_length} width={shared.dim_width}
+              height={shared.dim_height} unit={shared.dim_unit} onChange={updateShared} />
+            <strong>Package sizes and quantities</strong>
+            <StoreroomPackagingFields showStock={false} showSections={false}
+              packaging={shared.packaging} unitDimsAnchorId={dimsId}
+              uomLabel={formatUomLabel(shared.default_uom) || 'units'}
+              onChange={packaging => updateShared({ packaging })} />
+            <p className="storeroom-help">
+              Edit any variation below to override its defaults. Enter stock separately for each colour.
+              Variations with stock entered keep their own packaging and base unit.
+            </p>
+          </>
+        )}
+      </fieldset>
       {draftRows.map((row, index) => {
         const collapsed = variantCollapsed[row.key];
         let vTotal = 0;
@@ -1177,7 +1241,7 @@ export default function CarpentryWarehouseStockPage({
         } catch { vTotal = 0; }
         const vUomWord = formatUomLabel(row.default_uom) || 'units';
         const patchVar = (fields) => setDraftRows((prev) => prev.map((v, i) => (
-          i === index ? { ...v, ...fields } : v
+          i === index ? editVariation(v, fields) : v
         )));
         return (
         <div key={row.key} className="storeroom-variant-card">
@@ -1312,14 +1376,15 @@ export default function CarpentryWarehouseStockPage({
         className="kitwe-btn-secondary"
         onClick={() => setDraftRows((prev) => [
           ...prev,
-          emptyStoreroomVariantDraft(country),
+          prefillVariation(emptyStoreroomVariantDraft(country), shared),
         ])}
       >
         Add variation
       </button>
       <p className="storeroom-help">Each variation gets its own SKU and photo. Opening quantity is for this storeroom only.</p>
     </div>
-  );
+    );
+  };
 
   if (!indexValid) {
     return <Navigate to="/warehouse-storerooms?room=all" replace />;
@@ -1734,7 +1799,7 @@ export default function CarpentryWarehouseStockPage({
               }}
             />
           ) : null}
-          {createWithVariants && renderVariantFields(storeroomVariantDrafts, setStoreroomVariantDrafts, defaultCountryOfOrigin)}
+          {createWithVariants && renderVariantFields(storeroomVariantDrafts, setStoreroomVariantDrafts, defaultCountryOfOrigin, createDefaults, setCreateDefaults, 'create')}
           {skuLookupBusy ? (
             <p className="storeroom-help">Looking up SKU…</p>
           ) : null}
@@ -1946,7 +2011,7 @@ export default function CarpentryWarehouseStockPage({
           <h3>Add variations to {append.name}</h3>
           <p>Existing variations and quantities will stay unchanged. Enter opening stock for new variations in {pageTitle} only.</p>
           <fieldset disabled={createBusy}>
-            {renderVariantFields(newVariants, setNewVariants, append.country)}
+            {renderVariantFields(newVariants, setNewVariants, append.country, appendDefaults, setAppendDefaults, 'append')}
             {error && <p role="alert" className="storeroom-alert is-error">{error}</p>}
             <button type="submit" className="storeroom-btn-primary">{createBusy ? 'Saving…' : 'Save new variations'}</button>
             <button type="button" className="kitwe-btn-secondary" onClick={() => {
