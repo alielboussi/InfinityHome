@@ -330,7 +330,7 @@ function textSvg({ geo, payload, withQr, fontOptions }) {
   }
   const badgeText = payload.room_name.toUpperCase();
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
+<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 640 544">
   <rect width="100%" height="100%" fill="#fff"/>
   <text x="27" y="52" font-family="${font}" font-size="24" font-weight="700" fill="#000">${escapeXml(payload.company_name)}</text>
   <rect x="418" y="20" width="195" height="38" fill="#000"/>
@@ -370,11 +370,17 @@ export async function renderStoreroomLabelV2(input = {}) {
     { x: 27, y: 337, w: 586, h: 88, field: 'barcode' },
     { x: 27, y: 431, w: 586, h: 43, field: 'sku-text' },
     { x: 27, y: 483, w: 586, h: 2, field: 'sep-foot' },
-    { x: 27, y: 494, w: 586, h: 34, field: 'footer' },
+    { x: 27, y: 494, w: 586, h: 31, field: 'footer' },
   ];
   if (withQr) boxes.push({ x: 414, y: 79, w: 205, h: 226, field: 'qr' });
-  boxes.forEach((b) => assertInsideFace(b, geo.face, 16, payload.sku, b.field));
-  assertNoCollisions(boxes, payload.sku);
+  // SVG uses the 640 x 544 reference grid. Render machine-readable codes at
+  // native resolution so every barcode module occupies whole printer dots.
+  const dot = n => Math.round(n * geo.dpmm / STOREROOM_LABEL_REF_DPMM);
+  const nativeBoxes = boxes.map(({ x, y, w, h, field }) => ({
+    field, x: dot(x), y: dot(y), w: dot(x + w) - dot(x), h: dot(y + h) - dot(y),
+  }));
+  nativeBoxes.forEach(b => assertInsideFace(b, geo.face, geo.face.inset, payload.sku, b.field));
+  assertNoCollisions(nativeBoxes, payload.sku);
 
   const fontFile = dejavuSansFontPath();
   const fontOptions = {
@@ -390,16 +396,16 @@ export async function renderStoreroomLabelV2(input = {}) {
   const canvas = Buffer.from(resvg.render().asPng());
   const pixels = await pngToMonoPixels(canvas, geo.face.width, geo.face.height);
 
-  const bar = await encodeCode128Mono(payload.sku, 586, 88);
-  const barX = 27 + Math.floor((586 - bar.width) / 2);
-  const barY = 337 + Math.floor((88 - bar.height) / 2);
+  const bar = await encodeCode128Mono(payload.sku, dot(586), dot(88));
+  const barX = dot(27) + Math.floor((dot(586) - bar.width) / 2);
+  const barY = dot(337) + Math.floor((dot(88) - bar.height) / 2);
   stampMono(pixels, geo.face.width, geo.face.height, bar.pixels, bar.width, bar.height, barX, barY);
 
   let qrMeta = null;
   if (withQr) {
-    const qr = await encodeQrMono(payload.photo_qr_url, 200);
-    const qx = 414 + Math.floor((205 - qr.width) / 2);
-    const qy = 79 + Math.floor((200 - qr.height) / 2);
+    const qr = await encodeQrMono(payload.photo_qr_url, dot(200));
+    const qx = dot(414) + Math.floor((dot(205) - qr.width) / 2);
+    const qy = dot(79) + Math.floor((dot(200) - qr.height) / 2);
     stampMono(pixels, geo.face.width, geo.face.height, qr.pixels, qr.width, qr.height, qx, qy);
     qrMeta = { x: qx, y: qy, width: qr.width, height: qr.height, scale: qr.scale };
   }
