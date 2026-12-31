@@ -5,7 +5,7 @@ import {
   totalStoreroomPhysicalLabels,
   validateStoreroomLabelCopies,
 } from '../utils/storeroomLabelV2';
-import { normalizeStoreroomPackaging, unitsPerContainer } from '../utils/storeroomPackaging';
+import { labelAllocation } from '../utils/storeroomLabelAllocation';
 import { downloadStoreroomLabelPdf } from '../utils/storeroomLabelPdf';
 import {
   fetchStoreroomLabelPreview,
@@ -16,20 +16,6 @@ function onHand(row, room, requireRoom) {
   if (requireRoom && !room) return null;
   const qty = Number(requireRoom ? (row.qty_by_location?.[room] ?? 0) : row.quantity);
   return Number.isFinite(qty) ? Math.max(0, qty) : null;
-}
-
-function labelAllocation(row, qty) {
-  const pkg = normalizeStoreroomPackaging(row.packaging);
-  const index = pkg.enabled ? pkg.levels.findIndex(level => level.type === 'box') : -1;
-  const per = index >= 0 ? unitsPerContainer(pkg.levels, index) : 0;
-  if (!per || qty == null) return { copies: Math.floor(qty ?? 0), description: '' };
-  const full = Math.floor(qty / per);
-  const loose = qty % per;
-  return {
-    copies: full + (loose > 0 ? 1 : 0),
-    description: full + (full === 1 ? ' full box' : ' full boxes') +
-      (loose ? ' + 1 label for ' + loose.toLocaleString() + ' remaining' : ''),
-  };
 }
 
 function stockCopies(items, room, requireRoom) {
@@ -226,7 +212,7 @@ export default function StoreroomLabelPrintDialog({
           <span>{items.length} selected</span>
           <strong>{invalid ? 'Check quantities' : totalLabels + (totalLabels === 1 ? ' label' : ' labels')}</strong>
         </div>
-        <p className="sr-print-hint">One label per box, plus one for any remainder. Unboxed items use whole units. Enter 0 to skip.</p>
+        <p className="sr-print-hint">One label per outer package, plus one for any remainder. Unpackaged items use whole units. Enter 0 to skip.</p>
         <div className="sr-print-tools">
           <label>Copies each
             <input type="number" min={1} max={STOREROOM_LABEL_MAX_COPIES} value={applyAll}
