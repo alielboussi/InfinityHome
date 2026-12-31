@@ -103,7 +103,8 @@ export function decodeCode128FromMonoPixels(pixels, width, height) {
     let text = '';
     dataCodes.forEach((code, idx) => {
       sum += code * (idx + 1);
-      if (code === 99) {
+      // In set C, 99 is a digit pair. Only A and B use it to enter set C.
+      if (code === 99 && set !== 'C') {
         set = 'C';
         return;
       }
