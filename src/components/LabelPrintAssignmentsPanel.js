@@ -122,6 +122,23 @@ export default function LabelPrintAssignmentsPanel({ onNotice, onError }) {
     });
   }
 
+  async function previewChoice(row) {
+    const id = drafts[row.id] || row.defaultTemplateId;
+    const choice = catalog.templates.find(t => t.id === id);
+    if (!choice) return onError('Layout unavailable. Refresh the list.');
+    setBusy(true);
+    try {
+      const response = await previewLabelSettings({ template_id: id, sample: sampleForDestination(row) });
+      if (!response.png_base64) throw new Error('Empty preview');
+      setPreview({ row: { ...row, templateName: choice.name }, png: response.png_base64,
+        w: choice.face.widthMm, h: choice.face.heightMm });
+    } catch (err) {
+      onError(err.message || 'Preview unavailable');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveRow(row) {
     const template_id = drafts[row.id];
     if (template_id === undefined) return;
@@ -177,6 +194,7 @@ export default function LabelPrintAssignmentsPanel({ onNotice, onError }) {
           </button>
         ) : (
           <>
+            <button type="button" className="wls-btn wls-btn--ghost" disabled={busy} onClick={() => previewChoice(row)}>Preview</button>
             <button type="button" className="wls-btn wls-btn--primary" disabled={busy} onClick={() => saveRow(row)}>Save</button>
             <button type="button" className="wls-btn wls-btn--ghost" onClick={() => setDrafts((d) => { const n = { ...d }; delete n[row.id]; return n; })}>Cancel</button>
           </>
@@ -189,6 +207,7 @@ export default function LabelPrintAssignmentsPanel({ onNotice, onError }) {
     return (
       <>
         <div className="wls-tmpl-name">{displayTemplateName(row.templateName)}</div>
+        {row.id === 'warehouse.kitwe.catalog.print' && <div className="wls-hint">Warehouse catalog jobs only. Kitwe retail tags use the separate price queue.</div>}
         {row.reason && <div className="wls-hint">{row.reason}</div>}
         {!row.readOnly && <div className="wls-hint">rev {row.templateRevision} · {row.source}</div>}
         {drafts[row.id] !== undefined ? (

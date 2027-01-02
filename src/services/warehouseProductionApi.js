@@ -329,7 +329,7 @@ export async function printStoreroomLabels(body) {
 
 export async function printWarehouseProductionLabel({
   name, sku, copies = 1, color = '', boxUnitsPerCarton = 0, dimLength, dimWidth, dimHeight, photoFloor,
-  catalogNumber,
+  catalogNumber, bulk = false,
 }) {
   try {
     const per = Math.max(0, Math.floor(Number(boxUnitsPerCarton) || 0));
@@ -339,7 +339,7 @@ export async function printWarehouseProductionLabel({
       qty: copies,
       color: String(color || '').trim() || undefined,
       box_units_per_carton: per > 1 ? per : undefined,
-      client_source: photoFloor === 'floor2' ? 'warehouse_floor2_portal' : 'warehouse_catalog_portal',
+      client_source: bulk ? 'warehouse_bulk_portal' : photoFloor === 'floor2' ? 'warehouse_floor2_portal' : 'warehouse_catalog_portal',
       ...productionLabelDimBody({ dimLength, dimWidth, dimHeight }),
       ...(photoFloor ? { photo_floor: photoFloor } : {}),
       ...(catalogNumber ? { catalog_number: catalogNumber } : {}),

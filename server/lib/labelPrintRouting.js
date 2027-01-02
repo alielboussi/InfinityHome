@@ -90,7 +90,7 @@ export async function listPrintDestinations(sb, { includeDiscoveryMock = false }
       }
     }
     rows.push({
-      id: job.id, readOnly, updatedAt: asg?.updated_at || null,
+      id: job.id, defaultTemplateId: job.defaultTemplateId, readOnly, updatedAt: asg?.updated_at || null,
       name: job.name,
       department: job.department,
       labelKind: job.labelKind,
