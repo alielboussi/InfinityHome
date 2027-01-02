@@ -1,3 +1,4 @@
+import { countryOfOriginName, normalizeCountryOfOrigin } from '../../src/utils/countryOfOrigin.js';
 /**
  * Storeroom label V2 — one native-resolution monochrome bitmap for PNG, PDF, and ^GFA.
  * Face only; ^LL uses pitch (face + gap) without drawing into the gap.
@@ -137,6 +138,7 @@ export function buildStoreroomLabelPayload(input = {}) {
     kind: STOREROOM_LABEL_KIND,
     sku,
     product_name: productName,
+    country_of_origin: normalizeCountryOfOrigin(input.country_of_origin),
     variation_name: variationName,
     room_name: roomName,
     company_name: String(input.company_name || COMPANY_NAME || '').trim().toUpperCase(),
@@ -329,6 +331,18 @@ function textSvg({ geo, payload, withQr, fontOptions }) {
     throw labelFitError(payload.sku, 'sku', 'Human-readable SKU does not fit.');
   }
   const badgeText = payload.room_name.toUpperCase();
+  // Reserve the right side for the timestamp, including its CAT suffix.
+  const code = payload.country_of_origin;
+  let footer = 'ORIGIN  Not set';
+  let footerSize = 20;
+  if (code) {
+    footer = 'ORIGIN  ' + countryOfOriginName(code);
+    const proof = `<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="40"><text x="0" y="25" font-family="${font}" font-weight="700" font-size="20">${escapeXml(footer)}</text></svg>`;
+    const width = new Resvg(proof, { font: fontOptions }).getBBox()?.width;
+    const size = width ? Math.floor(20 * 280 / width) : 0;
+    if (size < 16) footer = 'ORIGIN  ' + code;
+    else footerSize = Math.min(20, size);
+  }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 640 544">
   <rect width="100%" height="100%" fill="#fff"/>
@@ -341,7 +355,7 @@ function textSvg({ geo, payload, withQr, fontOptions }) {
   <line x1="27" y1="316" x2="613" y2="316" stroke="#000" stroke-width="2"/>
   <text x="320" y="462" text-anchor="middle" font-family="${font}" font-size="${skuSize}" font-weight="700" fill="#000">${escapeXml(skuLabel)}</text>
   <line x1="27" y1="483" x2="613" y2="483" stroke="#000" stroke-width="2"/>
-  <text x="27" y="518" font-family="${font}" font-size="20" font-weight="700" fill="#000">PRINTED</text>
+  <text x="27" y="518" font-family="${font}" font-size="${footerSize}" font-weight="700" fill="#000">${escapeXml(footer)}</text>
   <text x="613" y="518" text-anchor="end" font-family="${font}" font-size="21" font-weight="700" fill="#000">${escapeXml(payload.printed_stamp)}</text>
 </svg>`;
 }
