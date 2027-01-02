@@ -1,3 +1,4 @@
+import { orderedStockGroups, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
@@ -251,7 +252,7 @@ export default function WarehouseFloor2Page({
 
   const filteredStockFamilyGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return stockFamilyGroups.filter((group) => {
+    const visible = stockFamilyGroups.filter((group) => {
       const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
       const asm = assemblyById.get(aid);
       if (!assemblyMatchesCategoryFilter(asm, categoryFilter)) return false;
@@ -262,6 +263,9 @@ export default function WarehouseFloor2Page({
       const cat = String(categoryName(asm?.category_id) || '').toLowerCase();
       return name.includes(q) || sku.includes(q) || cat.includes(q);
     });
+    const peers = [...assemblyById.values()];
+    return orderedStockGroups(visible, assemblyById, (item, group) =>
+      floor2ProductDisplayName(overlaySkuFamilyIdentity(item, peers), group.familyBase));
   }, [stockFamilyGroups, search, assemblyById, categoryFilter, categoryName]);
 
   const renderStockEditor = (aid, rowQty) => {
@@ -574,7 +578,7 @@ export default function WarehouseFloor2Page({
               const sku = asm?.family_sku || '—';
               const skuVariantAsms = (group.assemblyIds || [])
                 .map((id) => overlaySkuFamilyIdentity(assemblyById.get(String(id)), [...assemblyById.values()]))
-                .filter(Boolean);
+                .filter(Boolean).sort(compareVariants);
               const qtyOf = (a) => Math.max(0, Number(floor2QtyByAssembly.get(String(a.id)) ?? 0));
               const stockQty = skuVariantAsms.length
                 ? sumVariantQty(skuVariantAsms, qtyOf)

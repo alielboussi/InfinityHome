@@ -1,3 +1,4 @@
+import { compareCatalogNames, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -686,15 +687,25 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
   ]);
 
   const catalogListRows = useMemo(() => {
-    if (isIncompleteView || isUncategorizedView || isSalesStorageView || isSetsView) {
-      return (filteredAssemblies || []).map((assembly) => ({
-        key: String(assembly.id),
-        assembly,
-        variants: [assembly],
-      }));
-    }
-    return collapseWarehouseAssembliesBySku(filteredAssemblies);
+    const separate = isIncompleteView || isUncategorizedView || isSalesStorageView || isSetsView;
+    const entries = separate
+      ? (filteredAssemblies || []).map((assembly) => ({
+        key: String(assembly.id), assembly, variants: [assembly],
+      }))
+      : collapseWarehouseAssembliesBySku(filteredAssemblies);
+    return entries.map((entry) => {
+      const display = overlaySkuFamilyIdentity(entry.assembly, assemblies);
+      const parent = entry.key.startsWith('group:')
+        && (entry.assembly.metadata?.parent_name || entry.assembly.parent_name);
+      return {
+        ...entry,
+        display,
+        orderName: parent || display.name,
+        variants: [...entry.variants].sort(compareVariants),
+      };
+    }).sort((a, b) => compareCatalogNames(a.orderName, b.orderName));
   }, [
+    assemblies,
     filteredAssemblies,
     isIncompleteView,
     isUncategorizedView,
@@ -771,14 +782,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
     ));
   };
 
-  const handleBulkLabelToggleOne = (assemblyId, checked) => {
-    const key = String(assemblyId);
-    setBulkLabelSelected((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+  const handleBulkLabelToggle = (ids, checked) => {
+    const update = checked ? addBulkLabelIds : removeBulkLabelIds;
+    setBulkLabelSelected((prev) => update(prev, ids));
   };
 
   const handleBulkLabelPrintJobs = async (jobs) => {
@@ -1339,7 +1345,9 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                 ? unitsPerBox
                 : 0;
               const isSetRow = isWarehouseSetAssembly(assembly);
-              const displayAsm = overlaySkuFamilyIdentity(assembly, assemblies);
+              const displayAsm = listRow.display;
+              const selectIds = skuVariants.map((item) => String(item.id));
+              const selectedCount = selectIds.filter((id) => bulkLabelSelected.has(id)).length;
               const thumbAsm = floorFilter === 'floor2'
                 ? {
                   ...displayAsm,
@@ -1366,10 +1374,12 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
                     {canPrintLabels ? (
                       <WarehouseBulkLabelSelectCheckbox
                         assemblyId={assembly.id}
-                        checked={bulkLabelSelected.has(String(assembly.id))}
+                        checked={selectedCount === selectIds.length}
+                        indeterminate={selectedCount > 0 && selectedCount < selectIds.length}
+                        groupName={selectIds.length > 1 ? listRow.orderName : undefined}
                         copies={labelCopiesAtWarehouse}
                         disabled={bulkLabelBusy}
-                        onChange={handleBulkLabelToggleOne}
+                        onChange={(_, checked) => handleBulkLabelToggle(selectIds, checked)}
                       />
                     ) : null}
                     <button
