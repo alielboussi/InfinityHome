@@ -1,3 +1,4 @@
+import { labelErrorText } from '../utils/storeroomPrintStatus';
 import { canManageCatalog, getCurrentUser } from '../accessControl';
 import {
   defaultMobileAccessGrant,
@@ -26,7 +27,7 @@ async function productionOp(op, body = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.error || `Request failed (${response.status})`);
+    throw new Error(labelErrorText(payload, `Request failed (${response.status})`));
   }
   return payload;
 }
