@@ -1,7 +1,10 @@
-import { LABEL_SAMPLE_DEFAULT } from './labelDesignerModel';
+import { LABEL_SAMPLE_DEFAULT } from './labelDesignerModel.js';
 
 export function sampleForDestination(row) {
   const kind = String(row?.labelKind || '');
+  if (kind === 'storeroom') {
+    return { ...LABEL_SAMPLE_DEFAULT, country_of_origin: 'CN', skip_qr: false };
+  }
   if (kind === 'customer_order') {
     return {
       ...LABEL_SAMPLE_DEFAULT,
