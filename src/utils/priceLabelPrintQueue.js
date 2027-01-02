@@ -1,5 +1,7 @@
 import db from '../dataClient';
 import { getCurrentUser } from '../accessControl';
+import { isFirebaseEmulatorMode } from './firebaseEmulatorMode';
+import { printPriceLabelsViaRoute } from '../services/warehouseProductionApi';
 
 function resolvePrintedBy() {
   const user = getCurrentUser();
@@ -37,6 +39,15 @@ export async function enqueuePriceLabelPrintJobs({ items, locationName = '' } = 
 
   if (!cleanItems.length) {
     return { ok: false, error: 'No valid items to print (name and SKU required).' };
+  }
+
+  if (isFirebaseEmulatorMode() || String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+    try {
+      const routed = await printPriceLabelsViaRoute({ items: cleanItems, location_name: locationName });
+      return { ok: true, jobId: 'mock-printer', routed };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
   }
 
   const payload = {

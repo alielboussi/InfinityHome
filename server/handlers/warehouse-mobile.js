@@ -3647,6 +3647,10 @@ async function opProductionLabelPrint(body, user) {
       boxLine,
       boxRowKind,
       catalogNumber,
+      labelKind: body.label_kind || body.labelKind || null,
+      customerName: body.customer_name || body.customerName || '',
+      customerPhone: body.customer_phone || body.customerPhone || '',
+      quoteNumber: body.quote_number || body.quoteNumber || '',
       ...productionLabelDimArgs(body),
       ...productionLabelPhotoFloorArgs({ ...body, client_source: printSource }),
     });
@@ -3701,6 +3705,196 @@ async function opStoreroomLabelPrint(body, user) {
     ...body,
     client_source: String(body.client_source || '').trim() || 'storeroom_portal',
   });
+}
+
+async function assertLabelSettingsAdmin(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
+  const err = new Error('Only catalog administrators can change label settings.');
+  err.status = 403;
+  throw err;
+}
+
+async function opLabelSettingsLibrary(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.listLabelLibrary(getService());
+}
+
+async function opLabelSettingsSaveRoll(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.saveRollProfile(getService(), body);
+}
+
+async function opLabelSettingsDeleteRoll(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.deleteRollProfile(getService(), body.id || body.roll_id);
+}
+
+async function opLabelSettingsImportTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.importTemplateRevision(getService(), body.template || body.json, { actor: user?.email });
+}
+
+async function opLabelSettingsDuplicateTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.duplicateTemplate(getService(), body.template_id, body.name);
+}
+
+async function opLabelSettingsGetTemplate(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.getTemplate(getService(), body.template_id);
+}
+
+async function opLabelSettingsActivate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.activateOnPrinter(getService(), {
+    rollId: body.roll_id,
+    templateId: body.template_id,
+    labelKind: body.label_kind || 'storeroom',
+    expectedRevision: body.expected_revision,
+    actor: user?.email,
+  });
+}
+
+async function opLabelSettingsPreview(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  const { renderResolvedLabel } = await import('../lib/labelTemplateRender.js');
+  const {
+    classicStoreroomTemplate,
+    fitTemplateToRoll,
+    portablePriceTagTemplate,
+    PRICE_TEMPLATE_ID,
+    validateLabelTemplate,
+    validateRollProfile,
+  } = await import('../../src/utils/labelTemplateContract.js');
+  async function loadPreviewTemplate() {
+    if (body.template) return validateLabelTemplate(body.template);
+    const id = String(body.template_id || '').trim();
+    if (!id) return classicStoreroomTemplate();
+    try {
+      const row = await store.getTemplate(getService(), id);
+      return validateLabelTemplate(row.template);
+    } catch (err) {
+      if (id === PRICE_TEMPLATE_ID) return portablePriceTagTemplate();
+      throw err;
+    }
+  }
+  let template;
+  try {
+    template = await loadPreviewTemplate();
+  } catch (err) {
+    if (String(body.template_id || '') === PRICE_TEMPLATE_ID) template = portablePriceTagTemplate();
+    else throw err;
+  }
+  const faceRoll = {
+    name: 'preview',
+    widthMm: template.face.widthMm,
+    heightMm: template.face.heightMm,
+    gapMm: template.recommendedGapMm,
+  };
+  const roll = body.fit_to_roll === true && body.roll
+    ? validateRollProfile({ name: body.roll.name || 'draft', ...body.roll })
+    : faceRoll;
+  if (body.fit_to_roll === true) template = fitTemplateToRoll(template, roll);
+  const sample = body.sample || {
+    sku: '0000000000001037',
+    product_name: 'Gate hinge pin',
+    variation_name: '250 mm',
+    room_name: 'Storeroom 1',
+    defaultUom: 'pcs',
+    printed_at: body.printed_at || '2026-12-31T10:00:00.000Z',
+    skip_qr: body.skip_qr === true,
+  };
+  const rendered = await renderResolvedLabel({ template, roll, input: { ...sample, copies: 1 } });
+  return {
+    png_base64: rendered.png_base64,
+    geometry: rendered.geometry,
+    decoded_sku: rendered.decoded_sku,
+    template_name: template.name,
+    mock: String(process.env.LABEL_PRINT_MOCK || '') === '1',
+  };
+}
+
+async function opLabelSettingsTestPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.dispatchLabelSettingsTestPrint(getService(), body || {});
+}
+
+async function opLabelSettingsDestinations(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.listPrintDestinations(getService(), {
+    includeDiscoveryMock: String(process.env.LABEL_PRINT_DISCOVERY_MOCK || '') === '1',
+  });
+}
+
+async function opLabelSettingsAssignmentsSave(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.saveAssignments(getService(), {
+    changes: body.changes || [],
+    expectedRevision: body.expected_revision,
+    actor: user?.email,
+  });
+}
+
+async function opLabelSettingsSaveTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.saveTemplateRevision(getService(), {
+    templateId: body.template_id,
+    template: body.template,
+    asNew: body.as_new === true,
+    actor: user?.email,
+  });
+}
+
+async function opLabelSettingsDeleteTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.softDeleteTemplate(getService(), body.template_id, { actor: user?.email });
+}
+
+async function opLabelSettingsRestoreTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  return store.restoreTemplate(getService(), body.template_id);
+}
+
+async function opPriceLabelPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  const items = Array.isArray(body.items) ? body.items : [];
+  const results = [];
+  for (const item of items) {
+    const out = await routing.renderAssignedLabel(getService(), {
+      routeId: 'retail.price.tag',
+      handler: 'price-label-queue',
+      source: 'price_labels_page',
+      input: {
+        sku: item.sku,
+        product_name: item.name,
+        copies: item.qty || 1,
+        skip_qr: true,
+      },
+    });
+    results.push({
+      sku: item.sku,
+      mock: String(process.env.LABEL_PRINT_MOCK || '') === '1',
+      decoded_sku: out.rendered?.decoded_sku || null,
+      builtin: out.builtin === true,
+      png_base64: out.rendered?.png_base64 || null,
+    });
+  }
+  return { results };
 }
 
 async function opProductionSuggestBaseName(body, user) {
@@ -6728,6 +6922,51 @@ export default async function handler(req, res) {
         break;
       case 'storeroom-label-print':
         result = await opStoreroomLabelPrint(body, user);
+        break;
+      case 'label-settings-library':
+        result = await opLabelSettingsLibrary(body, user);
+        break;
+      case 'label-settings-save-roll':
+        result = await opLabelSettingsSaveRoll(body, user);
+        break;
+      case 'label-settings-delete-roll':
+        result = await opLabelSettingsDeleteRoll(body, user);
+        break;
+      case 'label-settings-import-template':
+        result = await opLabelSettingsImportTemplate(body, user);
+        break;
+      case 'label-settings-duplicate-template':
+        result = await opLabelSettingsDuplicateTemplate(body, user);
+        break;
+      case 'label-settings-get-template':
+        result = await opLabelSettingsGetTemplate(body, user);
+        break;
+      case 'label-settings-activate':
+        result = await opLabelSettingsActivate(body, user);
+        break;
+      case 'label-settings-preview':
+        result = await opLabelSettingsPreview(body, user);
+        break;
+      case 'label-settings-test-print':
+        result = await opLabelSettingsTestPrint(body, user);
+        break;
+      case 'label-settings-destinations':
+        result = await opLabelSettingsDestinations(body, user);
+        break;
+      case 'label-settings-assignments-save':
+        result = await opLabelSettingsAssignmentsSave(body, user);
+        break;
+      case 'label-settings-save-template':
+        result = await opLabelSettingsSaveTemplate(body, user);
+        break;
+      case 'label-settings-delete-template':
+        result = await opLabelSettingsDeleteTemplate(body, user);
+        break;
+      case 'label-settings-restore-template':
+        result = await opLabelSettingsRestoreTemplate(body, user);
+        break;
+      case 'price-label-print':
+        result = await opPriceLabelPrint(body, user);
         break;
       case 'production-packet-create':
         result = await opProductionPacketCreate(body, user);

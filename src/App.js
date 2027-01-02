@@ -53,6 +53,7 @@ import {
   WarehouseSalesStorageAdmin,
   WarehouseDeliveryDriversPage,
   WarehouseProductionPresetsPage,
+  WarehouseLabelSettingsPage,
   MaterialsUomPage,
   KitweProductsPage,
   KitweSetsPage,
@@ -119,6 +120,7 @@ const DASHBOARD_THEME_PATHS = new Set([
       '/painting-jobs',
       '/warehouse-floors',
       '/warehouse-storerooms',
+      '/warehouse-label-settings',
       '/production-workspace',
       '/production-catalogs',
       '/production-jobs',
@@ -518,6 +520,14 @@ function App() {
           />
           <Route path="/warehouse-delivery-drivers" element={<WarehouseDeliveryDriversPage />} />
           <Route path="/warehouse-production-presets" element={<WarehouseProductionPresetsPage />} />
+          <Route
+            path="/warehouse-label-settings"
+            element={(
+              <RequireAdminPage check={canManageCatalog}>
+                <WarehouseLabelSettingsPage />
+              </RequireAdminPage>
+            )}
+          />
           <Route path="/kitwe-products/sets/create" element={<KitweSetsPage mode="create" />} />
           <Route path="/kitwe-products/sets" element={<KitweSetsPage />} />
           <Route path="/kitwe-products" element={<KitweProductsPage />} />

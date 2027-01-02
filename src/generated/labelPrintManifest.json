@@ -1,0 +1,107 @@
+{
+  "generatedAt": "2026-12-31T17:02:48.018Z",
+  "jobs": [
+    {
+      "id": "storeroom.material.print",
+      "name": "Storeroom · Material label",
+      "department": "Storeroom",
+      "handler": "storeroom-label-print"
+    },
+    {
+      "id": "warehouse.catalog.print",
+      "name": "Warehouse catalog · Product label",
+      "department": "Warehouse",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "warehouse.catalog.bulk",
+      "name": "Warehouse catalog · Bulk labels",
+      "department": "Warehouse",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "warehouse.farm.catalog.print",
+      "name": "Farm warehouse · Catalog label",
+      "department": "Farm warehouse",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "warehouse.kitwe.catalog.print",
+      "name": "Kitwe · Catalog label",
+      "department": "Kitwe",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "workshop.carpentry.catalog.print",
+      "name": "Carpentry · Catalog / new product",
+      "department": "Carpentry",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "workshop.upholstery.catalog.print",
+      "name": "Upholstery · Catalog / new product",
+      "department": "Upholstery",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "production.packet.create",
+      "name": "Production · New packet",
+      "department": "Production",
+      "handler": "production-packet-create"
+    },
+    {
+      "id": "production.stock.increase",
+      "name": "Production · Stock increase",
+      "department": "Production",
+      "handler": "production-stock-increase"
+    },
+    {
+      "id": "orders.customer.completion",
+      "name": "Orders · Customer completion label",
+      "department": "Orders",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "returns.customer.pickup",
+      "name": "Returns · Customer pickup label",
+      "department": "Returns",
+      "handler": "return-order-customer-label-print"
+    },
+    {
+      "id": "sales.storage",
+      "name": "Sales storage · Sold item label",
+      "department": "Sales storage",
+      "handler": "orders-storage-label-test"
+    },
+    {
+      "id": "retail.price.tag",
+      "name": "Retail · Price tag",
+      "department": "Retail",
+      "handler": "price-label-queue"
+    },
+    {
+      "id": "production.completion.customer_delivery",
+      "name": "Production · Customer delivery completion",
+      "department": "Production",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "production.completion.customer_painting",
+      "name": "Production · Customer painting completion",
+      "department": "Production",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "production.completion.temp_floor1",
+      "name": "Production · Temporary Floor 1 customer reserve",
+      "department": "Production",
+      "handler": "production-label-print"
+    },
+    {
+      "id": "workshop.aluminum.catalog.print",
+      "name": "Aluminium · Workshop (no independent thermal label)",
+      "department": "Aluminium",
+      "handler": "aluminum-stock-list"
+    }
+  ]
+}

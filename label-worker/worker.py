@@ -520,6 +520,15 @@ def build_zebra_zpl_price_label(name, sku, print_date, printed_by=None, item=Non
         qty = max(qty, 1)
         for _ in range(qty):
             zpl_raw = _safe_text(item.get("zpl"))
+            assigned = _safe_text(
+                payload.get("assigned_template_id")
+                or item.get("assigned_template_id")
+            )
+            if assigned and not zpl_raw:
+                raise RuntimeError(
+                    "Assigned template %s produced no ZPL; refusing generic substitute."
+                    % assigned
+                )
             if zpl_raw and PRINTER_LANGUAGE == "ZPL":
                 label_payload = zpl_raw.encode("utf-8")
             elif job_type == "price_label" and PRINTER_LANGUAGE == "ZPL":
@@ -652,6 +661,15 @@ def process_job(job):
         qty = max(qty, 1)
         for _ in range(qty):
             zpl_raw = _safe_text(item.get("zpl"))
+            assigned = _safe_text(
+                payload.get("assigned_template_id")
+                or item.get("assigned_template_id")
+            )
+            if assigned and not zpl_raw:
+                raise RuntimeError(
+                    "Assigned template %s produced no ZPL; refusing generic substitute."
+                    % assigned
+                )
             if zpl_raw and PRINTER_LANGUAGE == "ZPL":
                 label_payload = zpl_raw.encode("utf-8")
             elif job_type == "price_label" and PRINTER_LANGUAGE == "ZPL":

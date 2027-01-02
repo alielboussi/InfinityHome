@@ -23,22 +23,39 @@ export async function printWarehouseReturnCustomerLabel(db, {
   if (!labelName || !labelSku) throw new Error('Product name and SKU are required for label.');
   if (!custName) throw new Error('Customer name is required for this label.');
 
+  const { resolveRouteLayout } = await import('./labelPrintRouting.js');
+  const { layout } = await resolveRouteLayout(db, { routeId: 'returns.customer.pickup' });
   const at = printedAt ? new Date(printedAt) : new Date();
   const operator = String(printedBy || '').trim() || 'Production kiosk';
 
-  const zpl = buildWarehouseReturnCustomerLabelZpl({
-    name: labelName,
-    sku: labelSku,
-    customerName: custName,
-    customerPhone: custPhone || '—',
-    copies,
-    printedAt: at,
-    returnNotePdfUrl: returnNotePdfUrl,
-  });
+  const zpl = layout.template.nativeRenderer === 'customer_order'
+    ? buildWarehouseReturnCustomerLabelZpl({
+        name: labelName,
+        sku: labelSku,
+        customerName: custName,
+        customerPhone: custPhone || '—',
+        copies,
+        printedAt: at,
+        returnNotePdfUrl: returnNotePdfUrl,
+      })
+    : (await (await import('./labelTemplateRender.js')).renderResolvedLabel({
+        template: layout.template,
+        roll: layout.roll,
+        input: {
+          sku: labelSku, product_name: labelName, copies, skip_qr: true,
+          customer_name: custName, customer_phone: custPhone,
+          printed_at: at.toISOString(),
+          return_note_pdf_url: returnNotePdfUrl,
+        },
+      })).zpl;
+  if (!String(zpl || '').trim()) throw new Error('Assigned layout produced empty ZPL.');
+  if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+    return { channel: 'mock-printer', copies, assigned: true };
+  }
 
   if (isZebraWeblinkPrintConfigured()) {
     await sendZplToZebraPrinter({ zpl });
-    return { channel: 'zebra-weblink', copies };
+    return { channel: 'zebra-weblink', copies, assigned: true };
   }
 
   const preferCloudOnly = String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || 'true').trim().toLowerCase() !== 'false';
@@ -47,6 +64,7 @@ export async function printWarehouseReturnCustomerLabel(db, {
   }
 
   const payload = {
+    assigned_template_id: layout.template_id,
     job_type: 'warehouse_return_customer',
     source: 'warehouse_return_pickup',
     print_date: formatProductionLabelBlockDate(at),
@@ -55,6 +73,7 @@ export async function printWarehouseReturnCustomerLabel(db, {
     items: [{
       name: labelName,
       sku: labelSku,
+      assigned_template_id: layout.template_id,
       qty: copies,
       zpl,
       customer_name: custName,

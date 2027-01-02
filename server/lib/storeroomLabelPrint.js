@@ -1,5 +1,9 @@
+import { readCountryOfOrigin } from '../../src/utils/countryOfOrigin.js';
 import { isZebraWeblinkPrintConfigured, sendZplToZebraPrinter } from './zebraSendFileToPrinter.js';
-import { renderStoreroomLabelV2, previewNeedsPhotoWarning } from './storeroomLabelV2Render.js';
+import { previewNeedsPhotoWarning } from './storeroomLabelV2Render.js';
+import { renderResolvedLabel } from './labelTemplateRender.js';
+import { snapshotLabelJob } from './labelSettingsStore.js';
+import { resolveRouteLayout } from './labelPrintRouting.js';
 import {
   STOREROOM_LABEL_KIND,
   dedupeStoreroomLabelSelections,
@@ -124,6 +128,7 @@ export async function buildStoreroomLabelRenderInput(sb, {
   return {
     sku,
     product_name: productName,
+    country_of_origin: readCountryOfOrigin(assembly),
     variation_name: variantName,
     room_name: room.label || room.name,
     defaultUom: meta.default_uom,
@@ -141,14 +146,23 @@ function classifyPrintStatus({ jobId, error, queued }) {
   if (error && /timeout|timed out|abort/i.test(String(error.message || error))) {
     return { status: 'unknown', error: error.message };
   }
-  if (error) return { status: 'failed', error: formatZebraPrintError(error) };
+  if (error) return { status: 'unknown', error: formatZebraPrintError(error) };
   if (jobId === 'zebra-weblink') return { status: 'sent', job_id: jobId };
   if (queued && jobId) return { status: 'queued', job_id: jobId };
   if (!jobId) return { status: 'unknown', error: 'Printer did not confirm the job.' };
   return { status: 'sent', job_id: jobId };
 }
 
-async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
+async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name, assignedTemplateId }) {
+  if (!String(zpl || '').trim()) {
+    const empty = new Error('Assigned template produced empty ZPL. Refusing generic substitute.');
+    empty.code = 'label-assigned-zpl-missing';
+    empty.status = 500;
+    throw empty;
+  }
+  if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') {
+    return { jobId: 'mock-printer', queued: false };
+  }
   if (isZebraWeblinkPrintConfigured()) {
     await sendZplToZebraPrinter({ zpl });
     return { jobId: 'zebra-weblink', queued: false };
@@ -165,6 +179,7 @@ async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
         label_kind: STOREROOM_LABEL_KIND,
         source,
         printed_at: printedAt,
+        assigned_template_id: assignedTemplateId || null,
         items: [{ name, sku, qty: copies, zpl }],
       },
     }])
@@ -216,9 +231,19 @@ export async function previewStoreroomLabels(sb, body, { calibration = false } =
       });
       continue;
     }
-    const rendered = await renderStoreroomLabelV2({
-      ...renderInput,
-      skip_qr: item.skip_qr === true || item.allow_missing_photo === true,
+    const routed = await resolveRouteLayout(sb, {
+      routeId: 'storeroom.material.print',
+      handler: 'storeroom-label-print',
+      source: 'storeroom_portal',
+    });
+    const layout = routed.layout;
+    const rendered = await renderResolvedLabel({
+      template: layout.template,
+      roll: layout.roll || routed.roll,
+      input: {
+        ...renderInput,
+        skip_qr: item.skip_qr === true || item.allow_missing_photo === true,
+      },
     });
     labels.push({
       assembly_id: assembly.id,
@@ -273,7 +298,28 @@ export async function printStoreroomLabels(sb, body) {
         });
         continue;
       }
-      const rendered = await renderStoreroomLabelV2(renderInput);
+      const routed = await resolveRouteLayout(sb, {
+        routeId: 'storeroom.material.print',
+        handler: 'storeroom-label-print',
+        source,
+      });
+      const layout = routed.layout;
+      const rendered = await renderResolvedLabel({
+        template: layout.template,
+        roll: layout.roll || routed.roll,
+        input: renderInput,
+      });
+      await snapshotLabelJob(sb, {
+        kind: STOREROOM_LABEL_KIND,
+        printer_id: layout.printer_id,
+        roll_id: layout.roll?.id,
+        template_id: layout.template_id,
+        template_revision: layout.template_revision,
+        dpi: layout.dpi,
+        sku: rendered.payload.sku,
+        copies,
+        printed_at: printedAt,
+      });
       let jobId = null;
       let queued = false;
       try {
@@ -284,6 +330,7 @@ export async function printStoreroomLabels(sb, body) {
           printedAt,
           sku: rendered.payload.sku,
           name: rendered.payload.product_name,
+          assignedTemplateId: layout.template_id,
         });
         jobId = sent.jobId;
         queued = sent.queued;
@@ -292,7 +339,6 @@ export async function printStoreroomLabels(sb, body) {
           assembly_id: assembly.id,
           sku: rendered.payload.sku,
           copies,
-          png_base64: rendered.png_base64,
           ...classifyPrintStatus({ error: printErr }),
         });
         continue;
@@ -301,7 +347,6 @@ export async function printStoreroomLabels(sb, body) {
         assembly_id: assembly.id,
         sku: rendered.payload.sku,
         copies,
-        png_base64: rendered.png_base64,
         printed_stamp: rendered.payload.printed_stamp,
         ...classifyPrintStatus({ jobId, queued }),
       });

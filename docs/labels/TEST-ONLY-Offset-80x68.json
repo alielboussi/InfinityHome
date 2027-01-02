@@ -1,0 +1,165 @@
+{
+  "format": "infinityhome.label",
+  "schemaVersion": 1,
+  "id": "storeroom-test-offset-80x68",
+  "name": "TEST ONLY — Offset layout (do not activate)",
+  "labelKind": "storeroom",
+  "testOnly": true,
+  "face": {
+    "widthMm": 80,
+    "heightMm": 68
+  },
+  "recommendedGapMm": 3,
+  "safeInsetMm": 2,
+  "elements": [
+    {
+      "id": "company",
+      "type": "branding",
+      "box": {
+        "xMm": 2.125,
+        "yMm": 58.5,
+        "widthMm": 75,
+        "heightMm": 6.5
+      },
+      "binding": "company.name",
+      "font": "DejaVu Sans",
+      "fontMm": 3,
+      "weight": 700,
+      "align": "left"
+    },
+    {
+      "id": "room-badge",
+      "type": "rect",
+      "box": {
+        "xMm": 52.25,
+        "yMm": 2.5,
+        "widthMm": 24.375,
+        "heightMm": 4.75
+      },
+      "fill": "black",
+      "binding": "room.name",
+      "font": "DejaVu Sans",
+      "fontMm": 2,
+      "weight": 700,
+      "align": "center",
+      "invert": true
+    },
+    {
+      "id": "header-rule",
+      "type": "line",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 8.75,
+        "widthMm": 73.25,
+        "heightMm": 0.375
+      }
+    },
+    {
+      "id": "details",
+      "type": "group",
+      "box": {
+        "xMm": 3.25,
+        "yMm": 10.5,
+        "widthMm": 46.75,
+        "heightMm": 27.375
+      },
+      "binding": "product.name",
+      "childrenBindings": [
+        "product.variant",
+        "product.size",
+        "product.uom",
+        "product.packaging"
+      ],
+      "font": "DejaVu Sans",
+      "maxLines": 3,
+      "minFontMm": 2.75
+    },
+    {
+      "id": "qr",
+      "type": "qr",
+      "box": {
+        "xMm": 51.75,
+        "yMm": 9.875,
+        "widthMm": 25.625,
+        "heightMm": 28.25
+      },
+      "binding": "product.photoQr"
+    },
+    {
+      "id": "mid-rule",
+      "type": "line",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 39.5,
+        "widthMm": 73.25,
+        "heightMm": 0.25
+      }
+    },
+    {
+      "id": "barcode",
+      "type": "barcode_code128",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 3,
+        "widthMm": 73.25,
+        "heightMm": 10
+      },
+      "binding": "product.sku"
+    },
+    {
+      "id": "sku-text",
+      "type": "text",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 14,
+        "widthMm": 73.25,
+        "heightMm": 5
+      },
+      "binding": "product.sku",
+      "font": "DejaVu Sans",
+      "fontMm": 4,
+      "weight": 700,
+      "align": "center"
+    },
+    {
+      "id": "foot-rule",
+      "type": "line",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 60.375,
+        "widthMm": 73.25,
+        "heightMm": 0.25
+      }
+    },
+    {
+      "id": "printed-label",
+      "type": "text",
+      "box": {
+        "xMm": 3.375,
+        "yMm": 61.75,
+        "widthMm": 16,
+        "heightMm": 3.875
+      },
+      "font": "DejaVu Sans",
+      "fontMm": 2.5,
+      "weight": 700,
+      "staticText": "PRINTED"
+    },
+    {
+      "id": "printed-at",
+      "type": "text",
+      "box": {
+        "xMm": 20,
+        "yMm": 61.75,
+        "widthMm": 56.625,
+        "heightMm": 3.875
+      },
+      "binding": "print.timestamp",
+      "font": "DejaVu Sans",
+      "fontMm": 2.625,
+      "weight": 700,
+      "align": "right"
+    }
+  ],
+  "notes": "TEST ONLY. Moves the Code 128 to the header and the company name to the footer so renderer movement is obvious. Never the live default."
+}

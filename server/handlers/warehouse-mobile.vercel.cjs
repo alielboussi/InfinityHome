@@ -668,6 +668,7 @@ var init_firebaseEmulatorMode = __esm({
 function startFirebaseAppCheck(app2) {
   if (started) return appCheck;
   started = true;
+  if (typeof window === "undefined") return null;
   if (isFirebaseEmulatorMode()) return null;
   const siteKey = String(process.env.REACT_APP_RECAPTCHA_ENTERPRISE_SITE_KEY || "").trim();
   if (!siteKey || !app2) return null;
@@ -732,7 +733,7 @@ var init_firebase = __esm({
     firebaseAuth = (0, import_auth.getAuth)(app);
     firestoreDb = (0, import_firestore.getFirestore)(app);
     firebaseStorage = (0, import_storage.getStorage)(app);
-    if (!isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
+    if (typeof window !== "undefined" && !isFirebaseEmulatorMode()) startFirebaseAppCheck(app);
     if (isFirebaseEmulatorMode()) {
       assertEmulatorIsolation();
       (0, import_firestore.connectFirestoreEmulator)(firestoreDb, FIRESTORE_EMULATOR_HOST, FIRESTORE_EMULATOR_PORT);
@@ -4207,11 +4208,11 @@ async function applyStoreroomInventoryPlan(args) {
     return result2?.data || result2;
   }
   if (typeof window === "undefined") {
-    const fail3 = new Error(
+    const fail4 = new Error(
       "Server inventory persistence is not configured. Cannot mutate storeroom inventory."
     );
-    fail3.code = "no-admin";
-    throw fail3;
+    fail4.code = "no-admin";
+    throw fail4;
   }
   const impl = (await Promise.resolve().then(() => (init_firestoreAdapter(), firestoreAdapter_exports))).applyStoreroomStockOpsAtomic;
   const result = await impl(args);
@@ -11883,8 +11884,13 @@ async function fetchSharedProductionPortalSnapshot({ forceFresh = false } = {}) 
 }
 function prefetchPortalCatalogOnIdle() {
   if (typeof window === "undefined") return;
+  const session = firebaseAuth.currentUser;
+  if (!session) return;
   const run2 = () => {
-    void fetchSharedProductionPortalSnapshot({ forceFresh: false });
+    if (firebaseAuth.currentUser !== session) return;
+    void fetchSharedProductionPortalSnapshot({ forceFresh: false }).catch((error) => {
+      if (firebaseAuth.currentUser === session) console.warn("Catalog prefetch failed", error);
+    });
   };
   if (typeof window.requestIdleCallback === "function") {
     window.requestIdleCallback(run2, { timeout: 2500 });
@@ -11896,6 +11902,7 @@ var PORTAL_SNAPSHOT_CACHE_KEY, PORTAL_SNAPSHOT_TTL_MS, inFlightSnapshot;
 var init_loadProductionPortalCatalogInputs = __esm({
   "src/utils/loadProductionPortalCatalogInputs.js"() {
     init_dataClient();
+    init_firebase();
     init_staleCache();
     PORTAL_SNAPSHOT_CACHE_KEY = "warehouse:productionPortalSnapshot:v1";
     PORTAL_SNAPSHOT_TTL_MS = PORTAL_SWR_TTL_MS;
@@ -11924,12 +11931,12 @@ function isLocalDev() {
     return false;
   }
 }
-function apiUrl(path3) {
+function apiUrl(path4) {
   if (isFirebaseEmulatorMode()) {
     throw new Error("TEST ENVIRONMENT \u2014 production API requests are disabled.");
   }
-  const p = path3.startsWith("/") ? path3 : `/${path3}`;
-  if (/^https?:\/\//i.test(path3)) return path3;
+  const p = path4.startsWith("/") ? path4 : `/${path4}`;
+  if (/^https?:\/\//i.test(path4)) return path4;
   if (!isLocalDev()) return p;
   const base = getApiBase();
   if (!base) {
@@ -12925,6 +12932,7 @@ var init_accessControl = __esm({
     ]);
     EMAIL_ROUTE_ALLOWLIST = /* @__PURE__ */ new Map([
       ["husseinelboussizam@gmail.com", ["*"]],
+      ["emu@test.local", ["*"]],
       [HASSAN_AWAD.emails[0], [...HASSAN_AWAD.allowedRoutes]]
     ]);
     PRODUCT_INVENTORY_RESTRICTED_USERS = /* @__PURE__ */ new Set([
@@ -13199,14 +13207,14 @@ async function postStoreroomLowStockWhatsApp(message) {
   if (String(process.env.REACT_APP_FIREBASE_EMULATOR || "").trim() === "1") {
     return { ok: false, skipped: true, reason: "emulator" };
   }
-  const path3 = "/api/notify?action=whatsapp-storeroom-low-stock";
-  let url = apiUrl(path3);
+  const path4 = "/api/notify?action=whatsapp-storeroom-low-stock";
+  let url = apiUrl(path4);
   if (typeof window === "undefined" && url.startsWith("/")) {
     const raw = String(
       process.env.INFINITY_PUBLIC_URL || process.env.REACT_APP_API_BASE || process.env.VERCEL_URL || "https://www.infinity-home.online"
     ).trim().replace(/\/+$/, "");
     const host = raw.startsWith("http") ? raw : `https://${raw}`;
-    url = `${host}${path3}`;
+    url = `${host}${path4}`;
   }
   const res = await fetch(url, {
     method: "POST",
@@ -13753,17 +13761,30 @@ async function createStoreroomMaterial(sb, rawBody) {
     defaultUom,
     { allowZero: true, label: "Opening quantity" }
   );
-  const minQty = minQtyInput !== void 0 && minQtyInput !== null && String(minQtyInput).trim() !== "" ? parseStoreroomMinQty(minQtyInput) : null;
   if (!locId) throw new Error("location_id is required");
   const variants = Array.isArray(variantInput) ? variantInput.filter((v) => String(v?.variant_name || v?.name || "").trim()) : [];
+  const minQty = !variants.length && minQtyInput !== void 0 && minQtyInput !== null && String(minQtyInput).trim() !== "" ? parseStoreroomMinQty(minQtyInput) : null;
   if (variants.length) {
     assertNewCreationCountriesRequired({ ...body, variants });
-    const materialName2 = String(name || "").trim();
+    const append = body.append_variants === true;
+    let materialName2 = String(name || "").trim();
     if (!materialName2) throw new Error("Material name is required");
     const uomAllowed2 = await loadMaterialUomAllowedSet(sb);
     const now3 = (/* @__PURE__ */ new Date()).toISOString();
     const operationId2 = String(createOperationIdInput || "").trim();
     const groupIdHint = String(productGroupIdInput || "").trim();
+    let inheritedPhoto = parentImageUrl;
+    if (append) {
+      if (!groupIdHint || !operationId2 || variants.some((v) => v.id || !v.client_key)) {
+        throw new Error("Adding variations requires an existing product and new variation keys.");
+      }
+      const { data: parent, error } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("*").eq("id", groupIdHint).maybeSingle();
+      if (error || !parent?.name || parent.active === false || parent.catalog_scope !== "storeroom") {
+        throw new Error("Cannot find the active storeroom product. Reload inventory.");
+      }
+      materialName2 = parent.name;
+      inheritedPhoto = parent.image_url || "";
+    }
     let groupId = groupIdHint;
     const reservationOwner = operationId2 ? `resown_${operationId2}` : generateSkuReservationOwner();
     if (!groupId && operationId2) {
@@ -13799,14 +13820,28 @@ async function createStoreroomMaterial(sb, rawBody) {
         if (gErr) throw new Error(gErr.message || "Failed to create product group");
         groupId = group.id;
       }
-    } else {
+    } else if (!append) {
       await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).update({
         name: materialName2,
         ...parentImageUrl ? { image_url: parentImageUrl } : {},
         updated_at: now3
       }).eq("id", groupId);
     }
-    const { data: peers } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height");
+    const { data: peers, error: peerError } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height");
+    if (peerError) throw new Error(peerError.message || "Cannot check existing variations.");
+    if (append) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const variant of variants) {
+        const defKey = variantDefinitionKey(variant);
+        const clientKey = String(variant.client_key);
+        const match = findProductGroupPeer(peers, { clientKey, operationId: operationId2, defKey, groupId });
+        const retry = match?.metadata?.create_operation_id === operationId2 && match?.metadata?.client_key === clientKey;
+        if (seen.has(defKey) || match && !retry) {
+          throw new Error("Variation already exists: " + variant.variant_name);
+        }
+        seen.add(defKey);
+      }
+    }
     const existingKeys = /* @__PURE__ */ new Set();
     (peers || []).forEach((row) => {
       const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
@@ -13859,6 +13894,8 @@ async function createStoreroomMaterial(sb, rawBody) {
         const variantQty = openingBaseQuantityFromBody({ ...variant, default_uom: uom2 });
         const variantName = String(variant.variant_name || variant.name || "").trim();
         const variantMin = variant.min_qty !== void 0 && variant.min_qty !== null && String(variant.min_qty).trim() !== "" ? parseStoreroomMinQty(variant.min_qty) : null;
+        const historyChildId = canonicalVariantAssemblyId(operationId2, clientKey || variant.id);
+        const historyAssemblyId = String(variant.id || "").trim() || historyChildId;
         const dimUnit = String(variant.dim_unit || variant.unit || "").trim();
         const metadata2 = applyPackagingToStoreroomMetadata(applyCountryOfOriginToMetadata(mergeProductGroupMetadata({
           storeroom: {
@@ -13872,14 +13909,15 @@ async function createStoreroomMaterial(sb, rawBody) {
           productGroupId: groupId,
           variantName,
           parentName: materialName2,
-          parentImageUrl: parentImageUrl || "",
+          parentImageUrl: inheritedPhoto || "",
           createOperationId: operationId2,
           clientKey
         }), variant), variant.packaging, {
           sku: variant.family_sku || variant.sku,
           actor: body.actor,
-          operation_id: operationId2,
-          variation_id: variant.id
+          operation_id: historyChildId ? `pkg_create_${historyChildId}` : "",
+          assembly_id: historyAssemblyId,
+          variation_id: historyAssemblyId
         });
         const committedVariant = commitPackagingMetadata(metadata2, {
           sku: variant.family_sku
@@ -13900,7 +13938,7 @@ async function createStoreroomMaterial(sb, rawBody) {
               ...existingStoreroom,
               is_storeroom_material: true,
               ...uom2 ? { default_uom: uom2 } : {},
-              ...minQty != null ? { min_qty: minQty } : {},
+              ...variantMin != null ? { min_qty: variantMin } : {},
               ...variant.image_url ? { image_url: variant.image_url } : {}
             }
           }, variant);
@@ -14316,10 +14354,23 @@ async function updateStoreroomMaterial(sb, body = {}) {
   const locId = String(locationId || "").trim();
   if (!aid) throw new Error("assembly_id required");
   if (!locId) throw new Error("location_id required");
-  const { data: row, error: readErr } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata").eq("id", aid).maybeSingle();
+  const { data: row, error: readErr } = await sb.from(ASSEMBLIES6).select("id, name, family_sku, metadata, dim_length, dim_width, dim_height").eq("id", aid).maybeSingle();
   if (readErr) throw new Error(readErr.message || "Failed to read assembly");
   if (!row?.id) throw new Error("Material not found");
   if (!isStoreroomMaterialRow(row)) throw new Error("Not a storeroom material");
+  if (body.minimum_only === true) {
+    if (minQtyInput == null || !Number.isSafeInteger(Number(minQtyInput)) || Number(minQtyInput) < 0) {
+      throw new Error("Enter a whole minimum quantity of zero or more.");
+    }
+    const minimum = parseStoreroomMinQty(minQtyInput);
+    const metadata = { ...row.metadata, storeroom: { ...row.metadata.storeroom, min_qty: minimum } };
+    const { error } = await sb.from(ASSEMBLIES6).update({
+      metadata,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    }).eq("id", aid);
+    if (error) throw new Error(error.message || "Failed to update minimum stock.");
+    return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId, min_qty: minimum };
+  }
   if (body.country_only === true) {
     if (!countryFieldPresent) throw new Error("Country field required for country-only update");
     const metadata = applyCountryOfOriginToMetadata(row.metadata || {}, countryPayload);
@@ -14331,7 +14382,7 @@ async function updateStoreroomMaterial(sb, body = {}) {
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
   if (body.packaging_only === true) {
-    const rawMeta = applyPackagingToStoreroomMetadata(row.metadata || {}, body.packaging, {
+    const rawMeta = applyPackagingToStoreroomMetadata(takePendingPackagingHistory(row.metadata || {}).metadata, body.packaging, {
       assembly_id: aid,
       sku: row.family_sku || body.family_sku,
       actor: body.actor,
@@ -14348,7 +14399,39 @@ async function updateStoreroomMaterial(sb, body = {}) {
     });
     return { assembly_id: aid, updated_assembly_ids: [aid], location_id: locId };
   }
-  const materialName = String(name ?? row.name ?? "").trim();
+  const dimensions = {};
+  for (const field of ["dim_length", "dim_width", "dim_height"]) {
+    if (body[field] === void 0) continue;
+    const raw = String(body[field] ?? "").trim();
+    if (raw && (!Number.isFinite(Number(raw)) || Number(raw) <= 0)) {
+      throw new Error("Enter positive dimensions or leave them empty.");
+    }
+    dimensions[field] = raw ? Number(raw) : null;
+  }
+  if (body.dim_unit !== void 0 && !["mm", "cm", "m"].includes(body.dim_unit)) {
+    throw new Error("Choose a measurement unit.");
+  }
+  const groupId = String(row.metadata?.product_group_id || "");
+  let materialName = String(name ?? row.name ?? "").trim();
+  if (body.product_group_id !== void 0 && body.product_group_id !== groupId) {
+    throw new Error("Product group changed. Reload before editing.");
+  }
+  const rename = body.variant_name !== void 0;
+  const variant = String(body.variant_name ?? row.metadata?.variant_name ?? "").trim();
+  if (rename) {
+    if (!groupId || !variant || applyToSameSku) throw new Error("Choose one variation and enter its name.");
+    const { data: parent, error } = await sb.from(WAREHOUSE_PRODUCT_GROUPS_TABLE).select("id, name").eq("id", groupId).maybeSingle();
+    if (error || !parent?.name) throw new Error("Cannot load the main product.");
+    materialName = [parent.name, variant].join(" ");
+  }
+  if (groupId && (rename || Object.keys(dimensions).length)) {
+    const { data: peers, error } = await sb.from(ASSEMBLIES6).select("id, name, metadata, dim_length, dim_width, dim_height");
+    if (error) throw new Error("Cannot check existing variations.");
+    const key = variantDefinitionKey({ ...row, ...dimensions, variant_name: variant });
+    if ((peers || []).some((peer) => String(peer.id) !== aid && peer.metadata?.product_group_id === groupId && variantDefinitionKey(peer) === key)) {
+      throw new Error("A variation with that name and size already exists.");
+    }
+  }
   if (!materialName) throw new Error("Material name is required");
   const oldSkuKey = normalizeWarehouseSkuKey(row.family_sku);
   let newSku = normalizeWarehouseProductSku(
@@ -14363,6 +14446,15 @@ async function updateStoreroomMaterial(sb, body = {}) {
   );
   if (!uom) throw new Error("Choose a unit of measure");
   const minQty = minQtyInput !== void 0 && minQtyInput !== null ? parseStoreroomMinQty(minQtyInput) : prevMeta.min_qty;
+  if (quantity != null && String(quantity).trim()) {
+    assertAuthoritativeBaseQuantity(quantity, uom, { allowZero: true, label: "Correction quantity" });
+    if (!String(body.reason || "").trim() || body.expected_quantity == null || body.expected_quantity === "") {
+      throw new Error("A stock correction requires a reason and the previous quantity.");
+    }
+    if (body.quantity_entry === "packaging" && unitsFromPackagingEntry(body.packaging ?? packagingFromAssembly(row), body, { uom }) !== Number(quantity)) {
+      throw new Error("The pack counts do not match the corrected quantity.");
+    }
+  }
   const targets = applyToSameSku ? await listStoreroomMaterialsWithSameSku(sb, row) : [row];
   const targetIds = targets.map((t) => String(t.id)).filter(Boolean);
   if (!targetIds.length) throw new Error("Material not found");
@@ -14374,27 +14466,26 @@ async function updateStoreroomMaterial(sb, body = {}) {
   for (const target of targets) {
     const metadata = applyCountryOfOriginToMetadata({
       ...target.metadata || {},
+      ...rename ? { variant_name: variant } : {},
       storeroom: {
         ...target.metadata?.storeroom && typeof target.metadata.storeroom === "object" ? target.metadata.storeroom : {},
+        ...String(target.id) === aid && body.dim_unit ? { dim_unit: body.dim_unit } : {},
         default_uom: uom,
         is_storeroom_material: true,
         min_qty: minQty
       }
     }, String(target.id) === aid ? countryPayload : {});
-    const metadataWithPack = applyPackagingToStoreroomMetadata(
-      metadata,
-      String(target.id) === aid && body.packaging != null ? body.packaging : void 0,
-      {
-        assembly_id: String(target.id),
+    let committed = { metadata, historyRecord: null };
+    if (String(target.id) === aid && body.packaging != null) {
+      const clean2 = takePendingPackagingHistory(metadata).metadata;
+      const updated = applyPackagingToStoreroomMetadata(clean2, body.packaging, {
+        assembly_id: aid,
         sku: newSku,
         actor: body.actor,
         operation_id: body.packaging_op_id || body.stock_op_id
-      }
-    );
-    const committed = commitPackagingMetadata(metadataWithPack, {
-      assemblyId: String(target.id),
-      sku: newSku
-    });
+      });
+      committed = commitPackagingMetadata(updated, { assemblyId: aid, sku: newSku });
+    }
     if (committed.historyRecord) {
       await persistCommittedPackaging(sb, {
         assemblyId: String(target.id),
@@ -14402,12 +14493,14 @@ async function updateStoreroomMaterial(sb, body = {}) {
         historyRecord: committed.historyRecord,
         updatedAt: now2,
         assemblyPatch: {
+          ...String(target.id) === aid ? dimensions : {},
           name: materialName,
           family_sku: newSku
         }
       });
     } else {
       const { error: updErr } = await sb.from(ASSEMBLIES6).update({
+        ...String(target.id) === aid ? dimensions : {},
         name: materialName,
         family_sku: newSku,
         metadata: committed.metadata,
@@ -14424,7 +14517,15 @@ async function updateStoreroomMaterial(sb, body = {}) {
       quantity,
       expected_quantity: body.expected_quantity,
       stock_op_id: body.stock_op_id,
-      reason: body.reason
+      reason: body.reason,
+      ...body.quantity_entry === "packaging" ? {
+        quantity_entry: "packaging",
+        boxes: body.boxes,
+        packets: body.packets,
+        loose: body.loose,
+        qty_by_level: body.qty_by_level,
+        variable_containers: body.variable_containers
+      } : {}
     });
   }
   return {
@@ -14488,7 +14589,7 @@ async function setStoreroomMaterialStockQty(sb, {
         length: row.dim_length,
         width: row.dim_width,
         height: row.dim_height,
-        dim_unit: row.dim_unit || "mm"
+        dim_unit: row.metadata?.storeroom?.dim_unit || row.dim_unit || "mm"
       };
       const isDirect = String(quantity_entry || "") === "direct";
       const hasPack = !isDirect && (qty_by_level || variable_containers || boxes != null);
@@ -14582,7 +14683,7 @@ async function receiveStoreroomMaterial(sb, body) {
         length: asm?.dim_length,
         width: asm?.dim_width,
         height: asm?.dim_height,
-        dim_unit: asm?.dim_unit || "mm"
+        dim_unit: asm?.metadata?.storeroom?.dim_unit || asm?.dim_unit || "mm"
       };
       const addEntry = {
         boxes: body.boxes,
@@ -14912,7 +15013,7 @@ async function postCarpentryCatalogDirect(body) {
 }
 async function postCarpentryCatalog(body) {
   const op = String(body?.op || "").trim().toLowerCase();
-  if (op !== "list-floor-runs" && op !== "list") {
+  if (op !== "list-floor-runs" && op !== "list" && op !== "read-storeroom-photo") {
     invalidateProductionPortalSnapshotCache();
     cacheClear(FLOOR_RUNS_CACHE_KEY);
   }
@@ -15344,7 +15445,9 @@ var init_carpentryCatalogApi = __esm({
       "set-storeroom-stock",
       "delete-storeroom-stock",
       "update-storeroom-material",
-      "upload-storeroom-photo"
+      "upload-storeroom-photo",
+      "read-storeroom-photo",
+      "edit-storeroom-group"
     ]);
     FARM_LIST_CACHE_KEY = "farm:catalog-list:v2";
     farmListInFlight = null;
@@ -17261,7 +17364,7 @@ async function purgeWarehouseAssemblyImages(assemblyId, keepPath = "") {
     const { data: entries, error } = await bucket.list(folderPath, { limit: 100 });
     if (error || !Array.isArray(entries) || !entries.length) return;
     const keep = String(keepPath || "").trim();
-    const targets = entries.map((entry) => `${folderPath}/${entry.name}`).filter((path3) => path3 !== keep);
+    const targets = entries.map((entry) => `${folderPath}/${entry.name}`).filter((path4) => path4 !== keep);
     if (targets.length) await bucket.remove(targets);
   } catch (err) {
     console.warn("Failed to purge warehouse assembly images", err);
@@ -21105,14 +21208,14 @@ function getStorageClient() {
 }
 async function uploadPdfAndGetUrl({
   bucket,
-  path: path3,
+  path: path4,
   buffer,
   contentType = "application/pdf",
   signedSeconds = 3600,
   downloadName = null
 }) {
   const storage = getStorageClient();
-  const { error: uploadErr } = await storage.from(bucket).upload(path3, buffer, {
+  const { error: uploadErr } = await storage.from(bucket).upload(path4, buffer, {
     upsert: true,
     contentType,
     cacheControl: "3600"
@@ -21120,12 +21223,12 @@ async function uploadPdfAndGetUrl({
   if (uploadErr) throw new Error(uploadErr.message || "Upload failed");
   let signedUrl = null;
   try {
-    const { data: signed, error: signedErr } = await storage.from(bucket).createSignedUrl(path3, signedSeconds, downloadName ? { download: downloadName } : void 0);
+    const { data: signed, error: signedErr } = await storage.from(bucket).createSignedUrl(path4, signedSeconds, downloadName ? { download: downloadName } : void 0);
     if (!signedErr) signedUrl = signed?.signedUrl || null;
   } catch {
   }
-  const { data: publicData } = storage.from(bucket).getPublicUrl(path3);
-  return signedUrl || publicData?.publicUrl || firebaseStoragePublicUrl(bucket, path3);
+  const { data: publicData } = storage.from(bucket).getPublicUrl(path4);
+  return signedUrl || publicData?.publicUrl || firebaseStoragePublicUrl(bucket, path4);
 }
 var import_firebase_admin4;
 var init_firebaseStorage = __esm({
@@ -21144,7 +21247,7 @@ async function resolveStoredLaybyPdfUrl(laybyId, customerId, filename = "layby-s
   const candidates = [
     `laybys/${String(laybyId || "").trim()}.pdf`,
     `laybys/${String(customerId || "").trim()}.pdf`
-  ].filter((path3) => path3 !== "laybys/.pdf");
+  ].filter((path4) => path4 !== "laybys/.pdf");
   try {
     const { getStorageClient: getStorageClient2 } = await Promise.resolve().then(() => (init_firebaseStorage(), firebaseStorage_exports));
     const storage = getStorageClient2();
@@ -24109,10 +24212,10 @@ async function resolveWasenderDocumentUrl(link, filename = "document.pdf") {
   const { uploadPdfAndGetUrl: uploadPdfAndGetUrl2 } = await Promise.resolve().then(() => (init_firebaseStorage(), firebaseStorage_exports));
   const bucket = "labels";
   const safeName = String(filename || "document.pdf").replace(/[^\w.\-() ]+/g, "_") || "document.pdf";
-  const path3 = `whatsapp/${Date.now()}_${safeName}`;
+  const path4 = `whatsapp/${Date.now()}_${safeName}`;
   return uploadPdfAndGetUrl2({
     bucket,
-    path: path3,
+    path: path4,
     buffer,
     contentType: "application/pdf",
     signedSeconds: 3600,
@@ -27177,6 +27280,13 @@ var init_warehouseProductionLabelDimensions = __esm({
 });
 
 // server/lib/zebraProductionLabelZpl.js
+var zebraProductionLabelZpl_exports = {};
+__export(zebraProductionLabelZpl_exports, {
+  COMPANY_NAME: () => COMPANY_NAME,
+  buildWarehouseProductionLabelZpl: () => buildWarehouseProductionLabelZpl,
+  formatBlockDate: () => formatProductionLabelBlockDate,
+  formatBlockTime: () => formatProductionLabelBlockTime
+});
 function zplEscape(value) {
   return String(value || "").trim().replace(/\\/g, " ").replace(/\^/g, " ").replace(/~/g, " ");
 }
@@ -27316,6 +27426,12 @@ var init_zebraProductionLabelZpl = __esm({
 });
 
 // server/lib/zebraSendFileToPrinter.js
+var zebraSendFileToPrinter_exports = {};
+__export(zebraSendFileToPrinter_exports, {
+  isZebraWeblinkPrintConfigured: () => isZebraWeblinkPrintConfigured,
+  sendWarehouseProductionLabelToZebra: () => sendWarehouseProductionLabelToZebra,
+  sendZplToZebraPrinter: () => sendZplToZebraPrinter
+});
 function zebraPrintConfig() {
   const apiKey = String(process.env.ZEBRA_PRINT_API_KEY || process.env.ZEBRA_PRINT_APIKEY || "").trim();
   const tenant = String(process.env.ZEBRA_PRINT_TENANT || "").trim();
@@ -27421,6 +27537,13 @@ var init_zebraSendFileToPrinter = __esm({
 });
 
 // server/lib/zebraReturnCustomerLabelZpl.js
+var zebraReturnCustomerLabelZpl_exports = {};
+__export(zebraReturnCustomerLabelZpl_exports, {
+  COMPANY_NAME: () => COMPANY_NAME,
+  FIELD_LABELS: () => FIELD_LABELS2,
+  buildWarehouseReturnCustomerLabelZpl: () => buildWarehouseReturnCustomerLabelZpl,
+  computeReturnCustomerLabelDots: () => computeReturnCustomerLabelDots
+});
 function zplEscape2(value) {
   return String(value || "").trim().replace(/\\/g, " ").replace(/\^/g, " ").replace(/~/g, " ");
 }
@@ -27564,6 +27687,3803 @@ var init_zebraReturnCustomerLabelZpl = __esm({
   }
 });
 
+// src/utils/labelTemplateContract.js
+var labelTemplateContract_exports = {};
+__export(labelTemplateContract_exports, {
+  ALLOWED_BINDINGS: () => ALLOWED_BINDINGS,
+  ALLOWED_ELEMENT_TYPES: () => ALLOWED_ELEMENT_TYPES,
+  ALLOWED_FONTS: () => ALLOWED_FONTS,
+  CLASSIC_TEMPLATE_ID: () => CLASSIC_TEMPLATE_ID,
+  CLASSIC_TEMPLATE_NAME: () => CLASSIC_TEMPLATE_NAME,
+  LABEL_FORMAT: () => LABEL_FORMAT,
+  LABEL_SCHEMA_VERSION: () => LABEL_SCHEMA_VERSION,
+  LABEL_SCHEMA_VERSION_MAX: () => LABEL_SCHEMA_VERSION_MAX,
+  MAX_DEPTH: () => MAX_DEPTH,
+  MAX_ELEMENTS: () => MAX_ELEMENTS,
+  MAX_IMPORT_BYTES: () => MAX_IMPORT_BYTES,
+  MAX_STRING: () => MAX_STRING,
+  NATIVE_CUSTOMER_TEMPLATE_ID: () => NATIVE_CUSTOMER_TEMPLATE_ID,
+  NATIVE_PRODUCTION_TEMPLATE_ID: () => NATIVE_PRODUCTION_TEMPLATE_ID,
+  NATIVE_STORAGE_TEMPLATE_ID: () => NATIVE_STORAGE_TEMPLATE_ID,
+  PRICE_TEMPLATE_ID: () => PRICE_TEMPLATE_ID,
+  TEST_OFFSET_TEMPLATE_ID: () => TEST_OFFSET_TEMPLATE_ID,
+  TEST_OFFSET_TEMPLATE_NAME: () => TEST_OFFSET_TEMPLATE_NAME,
+  classicStoreroomTemplate: () => classicStoreroomTemplate,
+  exportTemplateJson: () => exportTemplateJson,
+  fitTemplateToRoll: () => fitTemplateToRoll,
+  mmToNativeDots: () => mmToNativeDots,
+  nativeCustomerOrderTemplate: () => nativeCustomerOrderTemplate,
+  nativeSalesStorageTemplate: () => nativeSalesStorageTemplate,
+  nativeWarehouseProductionTemplate: () => nativeWarehouseProductionTemplate,
+  packageBasedLabelCopies: () => packageBasedLabelCopies,
+  portablePriceTagTemplate: () => portablePriceTagTemplate,
+  printerDpiReadonly: () => printerDpiReadonly,
+  printerIdentity: () => printerIdentity,
+  templateCompatibleWithRoll: () => templateCompatibleWithRoll,
+  testOffsetTemplate: () => testOffsetTemplate,
+  validateLabelTemplate: () => validateLabelTemplate,
+  validateRollProfile: () => validateRollProfile
+});
+function mmToNativeDots(mm, dpmm) {
+  return Math.round(Number(mm) * Number(dpmm));
+}
+function packageBasedLabelCopies(qty, unitsPerPackage) {
+  const q = Number(qty);
+  const per = Number(unitsPerPackage);
+  if (!Number.isFinite(q) || q <= 0) return 0;
+  if (!Number.isFinite(per) || per <= 0) return 1;
+  return Math.ceil(q / per);
+}
+function printerIdentity() {
+  return String(process.env.ZEBRA_PRINTER_SERIAL || "default-zebra").trim() || "default-zebra";
+}
+function printerDpiReadonly() {
+  const n = Number(process.env.ZEBRA_PRINTER_DPI || 203);
+  return Number.isFinite(n) && n > 0 ? n : 203;
+}
+function fail3(path4, reason) {
+  const err = new Error(`${path4}: ${reason}`);
+  err.code = "label-template-invalid";
+  err.path = path4;
+  err.reason = reason;
+  throw err;
+}
+function assertPlainObject(value, path4) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail3(path4, "must be an object");
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEY.test(key)) fail3(path4, `unsafe key "${key}"`);
+  }
+}
+function finiteMm(value, path4, { min = 0.1, max = 400 } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) fail3(path4, "must be a finite millimetre value");
+  if (n < min || n > max) fail3(path4, `must be between ${min} and ${max} mm`);
+  return n;
+}
+function boundedString(value, path4, max = MAX_STRING) {
+  if (value == null) return "";
+  if (typeof value !== "string") fail3(path4, "must be a string");
+  if (value.length > max) fail3(path4, `exceeds ${max} characters`);
+  if (/[<>]|javascript:|data:text\/html/i.test(value)) fail3(path4, "contains disallowed markup or protocol");
+  return value;
+}
+function walkDepth(node, depth, path4) {
+  if (depth > MAX_DEPTH) fail3(path4, "nesting too deep");
+  if (!node || typeof node !== "object") return;
+  const kids = Array.isArray(node) ? node : Object.values(node);
+  kids.forEach((child, i) => walkDepth(child, depth + 1, `${path4}/${i}`));
+}
+function validateElement(el2, index, seenIds) {
+  const path4 = `elements[${index}]`;
+  assertPlainObject(el2, path4);
+  const id = boundedString(el2.id, `${path4}.id`, 64);
+  if (!id) fail3(`${path4}.id`, "required");
+  if (seenIds.has(id)) fail3(`${path4}.id`, "duplicate identifier");
+  seenIds.add(id);
+  if (!ALLOWED_ELEMENT_TYPES.includes(el2.type)) fail3(`${path4}.type`, `unsupported type "${el2.type}"`);
+  if (el2.binding && !ALLOWED_BINDINGS.includes(el2.binding)) {
+    fail3(`${path4}.binding`, `unsupported binding "${el2.binding}"`);
+  }
+  if (el2.font && !ALLOWED_FONTS.includes(el2.font)) fail3(`${path4}.font`, "font is not an approved bundled face");
+  if (el2.href || el2.url || el2.src || el2.zpl || el2.svg || el2.html || el2.script) {
+    fail3(path4, "remote assets, SVG, HTML, ZPL and scripts are not allowed");
+  }
+  const box = el2.box || {};
+  assertPlainObject(box, `${path4}.box`);
+  finiteMm(box.xMm, `${path4}.box.xMm`, { min: 0, max: 400 });
+  finiteMm(box.yMm, `${path4}.box.yMm`, { min: 0, max: 400 });
+  finiteMm(box.widthMm, `${path4}.box.widthMm`);
+  finiteMm(box.heightMm, `${path4}.box.heightMm`);
+  if (el2.minFontMm != null) finiteMm(el2.minFontMm, `${path4}.minFontMm`, { min: 1, max: 20 });
+  if (el2.maxLines != null) {
+    const n = Number(el2.maxLines);
+    if (!Number.isInteger(n) || n < 1 || n > 8) fail3(`${path4}.maxLines`, "must be 1\u20138");
+  }
+}
+function validateLabelTemplate(raw, { allowSystem = true } = {}) {
+  if (raw == null) fail3("$", "missing template");
+  if (typeof raw === "string") {
+    if (raw.length > MAX_IMPORT_BYTES) fail3("$", "file too large");
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      fail3("$", "JSON is not parseable");
+    }
+    return validateLabelTemplate(parsed, { allowSystem });
+  }
+  assertPlainObject(raw, "$");
+  walkDepth(raw, 0, "$");
+  const extra = Object.keys(raw).filter((k) => ![
+    "format",
+    "schemaVersion",
+    "id",
+    "name",
+    "labelKind",
+    "system",
+    "testOnly",
+    "face",
+    "recommendedGapMm",
+    "safeInsetMm",
+    "elements",
+    "notes",
+    "nativeRenderer"
+  ].includes(k));
+  if (extra.length) fail3(extra[0], "unknown field");
+  if (raw.format !== LABEL_FORMAT) fail3("format", `must be "${LABEL_FORMAT}"`);
+  const schemaVersion = Number(raw.schemaVersion);
+  if (schemaVersion !== 1 && schemaVersion !== 2) fail3("schemaVersion", "unsupported version");
+  const name = boundedString(raw.name, "name", 80);
+  if (!name) fail3("name", "required");
+  const allowedKinds = schemaVersion === 1 ? ["storeroom"] : ["storeroom", "warehouse_production", "customer_order", "storage_sale", "price_tag"];
+  if (!allowedKinds.includes(raw.labelKind)) fail3("labelKind", "unsupported label family");
+  if (raw.system === true && !allowSystem && raw.id !== CLASSIC_TEMPLATE_ID) {
+    fail3("system", "cannot import a new system template");
+  }
+  assertPlainObject(raw.face, "face");
+  const widthMm = finiteMm(raw.face.widthMm, "face.widthMm", { min: 20, max: 220 });
+  const heightMm = finiteMm(raw.face.heightMm, "face.heightMm", { min: 20, max: 220 });
+  const recommendedGapMm = finiteMm(raw.recommendedGapMm, "recommendedGapMm", { min: 0, max: 20 });
+  const safeInsetMm = finiteMm(raw.safeInsetMm, "safeInsetMm", { min: 0.5, max: 8 });
+  if (!Array.isArray(raw.elements) || !raw.elements.length) fail3("elements", "required");
+  if (raw.elements.length > MAX_ELEMENTS) fail3("elements", `more than ${MAX_ELEMENTS} elements`);
+  const seenIds = /* @__PURE__ */ new Set();
+  raw.elements.forEach((el2, i) => validateElement(el2, i, seenIds));
+  return {
+    format: LABEL_FORMAT,
+    schemaVersion,
+    id: boundedString(raw.id, "id", 80) || void 0,
+    name,
+    labelKind: raw.labelKind,
+    system: raw.system === true,
+    testOnly: raw.testOnly === true,
+    face: { widthMm, heightMm },
+    recommendedGapMm,
+    safeInsetMm,
+    elements: raw.elements,
+    notes: boundedString(raw.notes, "notes", 500),
+    nativeRenderer: boundedString(raw.nativeRenderer, "nativeRenderer", 64) || void 0
+  };
+}
+function templateCompatibleWithRoll(template, roll) {
+  const t = validateLabelTemplate(template);
+  const w = Number(roll?.widthMm);
+  const h = Number(roll?.heightMm);
+  if (!Number.isFinite(w) || !Number.isFinite(h)) {
+    return { ok: false, reason: "Roll width and height in millimetres are required." };
+  }
+  const dw = Math.abs(w - t.face.widthMm);
+  const dh = Math.abs(h - t.face.heightMm);
+  if (dw > 0.15 || dh > 0.15) {
+    return {
+      ok: false,
+      reason: `Template face ${t.face.widthMm}\xD7${t.face.heightMm} mm does not match roll ${w}\xD7${h} mm. Use Fit to roll as a draft, then activate.`
+    };
+  }
+  return { ok: true, template: t };
+}
+function fitTemplateToRoll(template, roll) {
+  const t = validateLabelTemplate(template);
+  const w = Number(roll.widthMm);
+  const h = Number(roll.heightMm);
+  if (!Number.isFinite(w) || !Number.isFinite(h)) throw new Error("Roll millimetres are required.");
+  const sx = w / t.face.widthMm;
+  const sy = h / t.face.heightMm;
+  const s = Math.min(sx, sy);
+  if (s <= 0) throw new Error("Cannot fit to this roll.");
+  const scaleBox = (box) => ({
+    xMm: Number((box.xMm * s).toFixed(3)),
+    yMm: Number((box.yMm * s).toFixed(3)),
+    widthMm: Number((box.widthMm * s).toFixed(3)),
+    heightMm: Number((box.heightMm * s).toFixed(3))
+  });
+  return validateLabelTemplate({
+    ...t,
+    id: void 0,
+    system: false,
+    name: `${t.name} (fit ${w}\xD7${h} mm)`,
+    face: { widthMm: w, heightMm: h },
+    elements: t.elements.map((el2) => ({
+      ...el2,
+      box: scaleBox(el2.box),
+      fontMm: el2.fontMm != null ? Number((el2.fontMm * s).toFixed(3)) : el2.fontMm,
+      minFontMm: el2.minFontMm != null ? Math.max(1.6, Number((el2.minFontMm * s).toFixed(3))) : el2.minFontMm
+    }))
+  });
+}
+function el(id, type, box, extra = {}) {
+  return { id, type, box, ...extra };
+}
+function classicStoreroomTemplate() {
+  return validateLabelTemplate({
+    format: LABEL_FORMAT,
+    schemaVersion: LABEL_SCHEMA_VERSION,
+    id: CLASSIC_TEMPLATE_ID,
+    name: CLASSIC_TEMPLATE_NAME,
+    labelKind: "storeroom",
+    system: true,
+    face: { widthMm: 80, heightMm: 68 },
+    recommendedGapMm: 3,
+    safeInsetMm: 2,
+    notes: "Authoritative Storeroom V2 layout. Geometry matches 640\xD7544 dots at 8 dots/mm. Gap is outside the face.",
+    elements: [
+      el("company", "branding", { xMm: 2.125, yMm: 2.5, widthMm: 46.25, heightMm: 6.5 }, {
+        binding: "company.name",
+        font: "DejaVu Sans",
+        fontMm: 3,
+        weight: 700,
+        align: "left"
+      }),
+      el("room-badge", "rect", { xMm: 52.25, yMm: 2.5, widthMm: 24.375, heightMm: 4.75 }, {
+        fill: "black",
+        binding: "room.name",
+        font: "DejaVu Sans",
+        fontMm: 2,
+        weight: 700,
+        align: "center",
+        invert: true
+      }),
+      el("header-rule", "line", { xMm: 3.375, yMm: 8.75, widthMm: 73.25, heightMm: 0.375 }),
+      el("details", "group", { xMm: 3.25, yMm: 10.5, widthMm: 46.75, heightMm: 27.375 }, {
+        binding: "product.name",
+        childrenBindings: ["product.variant", "product.size", "product.uom", "product.packaging"],
+        font: "DejaVu Sans",
+        maxLines: 3,
+        minFontMm: 2.75
+      }),
+      el("qr", "qr", { xMm: 51.75, yMm: 9.875, widthMm: 25.625, heightMm: 28.25 }, {
+        binding: "product.photoQr"
+      }),
+      el("mid-rule", "line", { xMm: 3.375, yMm: 39.5, widthMm: 73.25, heightMm: 0.25 }),
+      el("barcode", "barcode_code128", { xMm: 3.375, yMm: 42.125, widthMm: 73.25, heightMm: 11 }, {
+        binding: "product.sku"
+      }),
+      el("sku-text", "text", { xMm: 3.375, yMm: 53.875, widthMm: 73.25, heightMm: 5 }, {
+        binding: "product.sku",
+        font: "DejaVu Sans",
+        fontMm: 4,
+        weight: 700,
+        align: "center"
+      }),
+      el("foot-rule", "line", { xMm: 3.375, yMm: 60.375, widthMm: 73.25, heightMm: 0.25 }),
+      el("printed-label", "text", { xMm: 3.375, yMm: 61.75, widthMm: 16, heightMm: 3.875 }, {
+        font: "DejaVu Sans",
+        fontMm: 2.5,
+        weight: 700,
+        staticText: "PRINTED"
+      }),
+      el("printed-at", "text", { xMm: 20, yMm: 61.75, widthMm: 56.625, heightMm: 3.875 }, {
+        binding: "print.timestamp",
+        font: "DejaVu Sans",
+        fontMm: 2.625,
+        weight: 700,
+        align: "right"
+      })
+    ]
+  });
+}
+function nativeShell({ id, name, labelKind, nativeRenderer, notes }) {
+  return validateLabelTemplate({
+    format: LABEL_FORMAT,
+    schemaVersion: 2,
+    id,
+    name,
+    labelKind,
+    system: true,
+    nativeRenderer,
+    face: { widthMm: 80, heightMm: 68 },
+    recommendedGapMm: 3,
+    safeInsetMm: 2,
+    notes,
+    elements: [
+      el("native-face", "rect", { xMm: 2, yMm: 2, widthMm: 76, heightMm: 64 })
+    ]
+  });
+}
+function nativeWarehouseProductionTemplate() {
+  return nativeShell({
+    id: NATIVE_PRODUCTION_TEMPLATE_ID,
+    name: "Warehouse production \u2014 80 \xD7 68 mm (original)",
+    labelKind: "warehouse_production",
+    nativeRenderer: "warehouse_production",
+    notes: "Protected original zebraProductionLabelZpl / warehouseProductionLabelImage layout. Not Storeroom Classic."
+  });
+}
+function nativeCustomerOrderTemplate() {
+  return nativeShell({
+    id: NATIVE_CUSTOMER_TEMPLATE_ID,
+    name: "Customer order / returns \u2014 80 \xD7 68 mm (original)",
+    labelKind: "customer_order",
+    nativeRenderer: "customer_order",
+    notes: "Protected original zebraReturnCustomerLabelZpl layout (SKU, name, QT#, customer, phone, date, time)."
+  });
+}
+function nativeSalesStorageTemplate() {
+  return nativeShell({
+    id: NATIVE_STORAGE_TEMPLATE_ID,
+    name: "Sales storage \u2014 80 \xD7 68 mm (original)",
+    labelKind: "storage_sale",
+    nativeRenderer: "storage_sale",
+    notes: "Protected original zebraWarehouseStorageSaleLabelZpl layout (SKU, name, customer, phone, sale date, receipt, set)."
+  });
+}
+function portablePriceTagTemplate() {
+  return validateLabelTemplate({
+    format: LABEL_FORMAT,
+    schemaVersion: 2,
+    id: PRICE_TEMPLATE_ID,
+    name: "Retail price tag \u2014 50 \xD7 30 mm",
+    labelKind: "price_tag",
+    system: true,
+    face: { widthMm: 50, heightMm: 30 },
+    recommendedGapMm: 3,
+    safeInsetMm: 1.5,
+    notes: "Portable price-tag layout for assignment routing. Thermal A4/PDF remains available until a destination is assigned.",
+    elements: [
+      el("name", "text", { xMm: 2, yMm: 2, widthMm: 46, heightMm: 8 }, {
+        binding: "product.name",
+        font: "DejaVu Sans",
+        fontMm: 3.6,
+        weight: 700
+      }),
+      el("sku", "barcode_code128", { xMm: 2, yMm: 11, widthMm: 32, heightMm: 10 }, {
+        binding: "product.sku"
+      }),
+      el("price", "text", { xMm: 35, yMm: 12, widthMm: 13, heightMm: 8 }, {
+        binding: "product.price",
+        font: "DejaVu Sans",
+        fontMm: 4,
+        weight: 700,
+        align: "right"
+      }),
+      el("sku-text", "text", { xMm: 2, yMm: 22, widthMm: 46, heightMm: 6 }, {
+        binding: "product.sku",
+        font: "DejaVu Sans",
+        fontMm: 2.8,
+        weight: 700
+      })
+    ]
+  });
+}
+function testOffsetTemplate() {
+  const classic = classicStoreroomTemplate();
+  return validateLabelTemplate({
+    ...classic,
+    id: TEST_OFFSET_TEMPLATE_ID,
+    name: TEST_OFFSET_TEMPLATE_NAME,
+    system: false,
+    testOnly: true,
+    notes: "TEST ONLY. Moves the Code 128 to the header and the company name to the footer so renderer movement is obvious. Never the live default.",
+    elements: classic.elements.map((item) => {
+      if (item.id === "barcode") {
+        return { ...item, box: { xMm: 3.375, yMm: 3, widthMm: 73.25, heightMm: 10 } };
+      }
+      if (item.id === "company") {
+        return { ...item, box: { xMm: 2.125, yMm: 58.5, widthMm: 75, heightMm: 6.5 } };
+      }
+      if (item.id === "sku-text") {
+        return { ...item, box: { ...item.box, yMm: 14 } };
+      }
+      return item;
+    })
+  });
+}
+function exportTemplateJson(template) {
+  const t = validateLabelTemplate(template);
+  const out = {
+    format: t.format,
+    schemaVersion: t.schemaVersion,
+    id: t.id,
+    name: t.name,
+    labelKind: t.labelKind,
+    system: t.system || void 0,
+    testOnly: t.testOnly || void 0,
+    face: t.face,
+    recommendedGapMm: t.recommendedGapMm,
+    safeInsetMm: t.safeInsetMm,
+    elements: t.elements,
+    notes: t.notes || void 0
+  };
+  Object.keys(out).forEach((k) => {
+    if (out[k] === void 0) delete out[k];
+  });
+  return `${JSON.stringify(out, null, 2)}
+`;
+}
+function validateRollProfile(raw) {
+  assertPlainObject(raw, "roll");
+  const name = boundedString(raw.name, "roll.name", 80);
+  if (!name) fail3("roll.name", "required");
+  return {
+    name,
+    widthMm: finiteMm(raw.widthMm, "roll.widthMm", { min: 20, max: 220 }),
+    heightMm: finiteMm(raw.heightMm, "roll.heightMm", { min: 20, max: 220 }),
+    gapMm: finiteMm(raw.gapMm ?? 0, "roll.gapMm", { min: 0, max: 20 })
+  };
+}
+var LABEL_FORMAT, LABEL_SCHEMA_VERSION, LABEL_SCHEMA_VERSION_MAX, CLASSIC_TEMPLATE_ID, CLASSIC_TEMPLATE_NAME, TEST_OFFSET_TEMPLATE_ID, TEST_OFFSET_TEMPLATE_NAME, ALLOWED_FONTS, ALLOWED_BINDINGS, ALLOWED_ELEMENT_TYPES, MAX_IMPORT_BYTES, MAX_ELEMENTS, MAX_STRING, MAX_DEPTH, FORBIDDEN_KEY, NATIVE_PRODUCTION_TEMPLATE_ID, NATIVE_CUSTOMER_TEMPLATE_ID, NATIVE_STORAGE_TEMPLATE_ID, PRICE_TEMPLATE_ID;
+var init_labelTemplateContract = __esm({
+  "src/utils/labelTemplateContract.js"() {
+    LABEL_FORMAT = "infinityhome.label";
+    LABEL_SCHEMA_VERSION = 1;
+    LABEL_SCHEMA_VERSION_MAX = 2;
+    CLASSIC_TEMPLATE_ID = "storeroom-classic-80x68";
+    CLASSIC_TEMPLATE_NAME = "Storeroom Classic \u2014 80 \xD7 68 mm";
+    TEST_OFFSET_TEMPLATE_ID = "storeroom-test-offset-80x68";
+    TEST_OFFSET_TEMPLATE_NAME = "TEST ONLY \u2014 Offset layout (do not activate)";
+    ALLOWED_FONTS = Object.freeze(["DejaVu Sans"]);
+    ALLOWED_BINDINGS = Object.freeze([
+      "company.name",
+      "room.name",
+      "product.name",
+      "product.variant",
+      "product.size",
+      "product.uom",
+      "product.packaging",
+      "product.sku",
+      "product.photoQr",
+      "print.timestamp",
+      "product.color",
+      "product.catalogNumber",
+      "product.dimensions",
+      "product.price",
+      "order.quoteNumber",
+      "customer.name",
+      "customer.phone",
+      "sale.receipt",
+      "sale.set"
+    ]);
+    ALLOWED_ELEMENT_TYPES = Object.freeze([
+      "text",
+      "line",
+      "rect",
+      "barcode_code128",
+      "qr",
+      "group",
+      "branding",
+      "ellipse",
+      "triangle",
+      "roundrect"
+    ]);
+    MAX_IMPORT_BYTES = 12e4;
+    MAX_ELEMENTS = 40;
+    MAX_STRING = 200;
+    MAX_DEPTH = 8;
+    FORBIDDEN_KEY = /^(constructor|__proto__|prototype)$/;
+    NATIVE_PRODUCTION_TEMPLATE_ID = "builtin-warehouse-production-80x68";
+    NATIVE_CUSTOMER_TEMPLATE_ID = "builtin-customer-order-80x68";
+    NATIVE_STORAGE_TEMPLATE_ID = "builtin-sales-storage-80x68";
+    PRICE_TEMPLATE_ID = "retail-price-tag-50x30";
+  }
+});
+
+// src/utils/labelPrintJobs.js
+function defineLabelPrintJob(def) {
+  const id = String(def?.id || "").trim();
+  if (!id) throw new Error("label print job requires id");
+  if (BY_ID.has(id)) throw new Error(`duplicate label print job id: ${id}`);
+  const job = Object.freeze({
+    id,
+    name: String(def.name || id),
+    department: String(def.department || "Warehouse"),
+    labelKind: String(def.labelKind || "storeroom"),
+    scope: String(def.scope || "site"),
+    capabilities: Object.freeze([...def.capabilities || ["zpl"]]),
+    bindings: Object.freeze([...def.bindings || []]),
+    handler: String(def.handler || ""),
+    defaultTemplateId: def.defaultTemplateId || null,
+    pausedByDefault: def.pausedByDefault === true,
+    deviceLocal: def.deviceLocal === true,
+    exportOnly: def.exportOnly === true,
+    sharedEndpoint: def.sharedEndpoint || null,
+    notes: String(def.notes || ""),
+    discoveryMock: def.discoveryMock === true
+  });
+  JOBS2.push(job);
+  BY_ID.set(id, job);
+  return job;
+}
+function listLabelPrintJobs({ includeDiscoveryMock = false } = {}) {
+  const allowMock = includeDiscoveryMock || String(process.env.LABEL_PRINT_DISCOVERY_MOCK || "").trim() === "1";
+  return JOBS2.filter((job) => allowMock || !job.discoveryMock);
+}
+function getLabelPrintJob(id) {
+  return BY_ID.get(String(id || "").trim()) || null;
+}
+function deriveLabelPrintRoute({ source, labelKind, handler: handler3 } = {}) {
+  const src = String(source || "").toLowerCase();
+  const kind = String(labelKind || "").toLowerCase();
+  const op = String(handler3 || "").toLowerCase();
+  if (op.includes("storeroom-label") || src.includes("storeroom")) return "storeroom.material.print";
+  if (kind === "customer_painting") return "production.completion.customer_painting";
+  if (kind === "customer_delivery") return "production.completion.customer_delivery";
+  if (kind === "temp_customer_floor1") return "production.completion.temp_floor1";
+  if (kind === "permanent_floor1") return "warehouse.catalog.print";
+  if (op.includes("return-order-customer") || kind.includes("customer") && src.includes("return")) {
+    return "returns.customer.pickup";
+  }
+  if (kind.includes("customer")) return "orders.customer.completion";
+  if (src.includes("storage") || op.includes("storage")) return "sales.storage";
+  if (src.includes("kitwe")) return "warehouse.kitwe.catalog.print";
+  if (src.includes("farm")) return "warehouse.farm.catalog.print";
+  if (src.includes("aluminum") || src.includes("aluminium")) return "workshop.aluminum.catalog.print";
+  if (src.includes("upholstery")) return "workshop.upholstery.catalog.print";
+  if (src.includes("carpentry") || src.includes("floor2")) return "workshop.carpentry.catalog.print";
+  if (src.includes("bulk")) return "warehouse.catalog.bulk";
+  if (op.includes("packet-create")) return "production.packet.create";
+  if (op.includes("stock-increase")) return "production.stock.increase";
+  if (op.includes("price")) return "retail.price.tag";
+  if (op.includes("production-label") || src.includes("warehouse") || src.includes("catalog") || src.includes("kiosk")) {
+    return "warehouse.catalog.print";
+  }
+  if (!src && !kind && !op) return null;
+  return null;
+}
+var JOBS2, BY_ID, STOREROOM_BINDINGS, PRODUCTION_BINDINGS, CUSTOMER_BINDINGS, STORAGE_BINDINGS, PRODUCTION_TEMPLATE, CUSTOMER_TEMPLATE, STORAGE_TEMPLATE;
+var init_labelPrintJobs = __esm({
+  "src/utils/labelPrintJobs.js"() {
+    JOBS2 = [];
+    BY_ID = /* @__PURE__ */ new Map();
+    STOREROOM_BINDINGS = [
+      "company.name",
+      "room.name",
+      "product.name",
+      "product.variant",
+      "product.size",
+      "product.uom",
+      "product.packaging",
+      "product.sku",
+      "product.photoQr",
+      "print.timestamp"
+    ];
+    PRODUCTION_BINDINGS = [
+      ...STOREROOM_BINDINGS,
+      "product.color",
+      "product.catalogNumber",
+      "product.dimensions"
+    ];
+    CUSTOMER_BINDINGS = [
+      "product.name",
+      "product.sku",
+      "order.quoteNumber",
+      "customer.name",
+      "customer.phone",
+      "print.timestamp"
+    ];
+    STORAGE_BINDINGS = [
+      "product.name",
+      "product.sku",
+      "customer.name",
+      "customer.phone",
+      "sale.receipt",
+      "sale.set",
+      "print.timestamp"
+    ];
+    PRODUCTION_TEMPLATE = "builtin-warehouse-production-80x68";
+    CUSTOMER_TEMPLATE = "builtin-customer-order-80x68";
+    STORAGE_TEMPLATE = "builtin-sales-storage-80x68";
+    defineLabelPrintJob({
+      id: "storeroom.material.print",
+      name: "Storeroom \xB7 Material label",
+      department: "Storeroom",
+      labelKind: "storeroom",
+      handler: "storeroom-label-print",
+      defaultTemplateId: "storeroom-classic-80x68",
+      bindings: STOREROOM_BINDINGS,
+      notes: "Portal storeroom Print dialog, single and batch."
+    });
+    defineLabelPrintJob({
+      id: "warehouse.catalog.print",
+      name: "Warehouse catalog \xB7 Product label",
+      department: "Warehouse",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS,
+      notes: "Original warehouse production 80\xD768 ZPL. Shared production-label-print when floor cannot be verified."
+    });
+    defineLabelPrintJob({
+      id: "warehouse.catalog.bulk",
+      name: "Warehouse catalog \xB7 Bulk labels",
+      department: "Warehouse",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "warehouse.farm.catalog.print",
+      name: "Farm warehouse \xB7 Catalog label",
+      department: "Farm warehouse",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "warehouse.kitwe.catalog.print",
+      name: "Kitwe \xB7 Catalog label",
+      department: "Kitwe",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "workshop.carpentry.catalog.print",
+      name: "Carpentry \xB7 Catalog / new product",
+      department: "Carpentry",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "workshop.upholstery.catalog.print",
+      name: "Upholstery \xB7 Catalog / new product",
+      department: "Upholstery",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "production.packet.create",
+      name: "Production \xB7 New packet",
+      department: "Production",
+      labelKind: "warehouse_production",
+      handler: "production-packet-create",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "production.stock.increase",
+      name: "Production \xB7 Stock increase",
+      department: "Production",
+      labelKind: "warehouse_production",
+      handler: "production-stock-increase",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "orders.customer.completion",
+      name: "Orders \xB7 Customer completion label",
+      department: "Orders",
+      labelKind: "customer_order",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: CUSTOMER_TEMPLATE,
+      bindings: CUSTOMER_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "returns.customer.pickup",
+      name: "Returns \xB7 Customer pickup label",
+      department: "Returns",
+      labelKind: "customer_order",
+      handler: "return-order-customer-label-print",
+      defaultTemplateId: CUSTOMER_TEMPLATE,
+      bindings: CUSTOMER_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "sales.storage",
+      name: "Sales storage \xB7 Sold item label",
+      department: "Sales storage",
+      labelKind: "storage_sale",
+      handler: "orders-storage-label-test",
+      defaultTemplateId: STORAGE_TEMPLATE,
+      bindings: STORAGE_BINDINGS
+    });
+    defineLabelPrintJob({
+      id: "retail.price.tag",
+      name: "Retail \xB7 Price tag",
+      department: "Retail",
+      labelKind: "price_tag",
+      handler: "price-label-queue",
+      exportOnly: false,
+      defaultTemplateId: "retail-price-tag-50x30",
+      bindings: ["product.name", "product.sku", "product.price"],
+      notes: "Portal price labels; portable 50\xD730 template, or thermal PDF until assigned."
+    });
+    defineLabelPrintJob({
+      id: "production.completion.customer_delivery",
+      name: "Production \xB7 Customer delivery completion",
+      department: "Production",
+      labelKind: "customer_order",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: CUSTOMER_TEMPLATE,
+      bindings: CUSTOMER_BINDINGS,
+      notes: "labelKind=customer_delivery uses return-customer ZPL (QT#, customer)."
+    });
+    defineLabelPrintJob({
+      id: "production.completion.customer_painting",
+      name: "Production \xB7 Customer painting completion",
+      department: "Production",
+      labelKind: "customer_order",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: CUSTOMER_TEMPLATE,
+      bindings: CUSTOMER_BINDINGS,
+      notes: "labelKind=customer_painting. Same original customer ZPL with painting banner."
+    });
+    defineLabelPrintJob({
+      id: "production.completion.temp_floor1",
+      name: "Production \xB7 Temporary Floor 1 customer reserve",
+      department: "Production",
+      labelKind: "warehouse_production",
+      handler: "production-label-print",
+      sharedEndpoint: "production-label-print",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS,
+      notes: "labelKind=temp_customer_floor1 uses warehouse production ZPL with reserve line."
+    });
+    defineLabelPrintJob({
+      id: "workshop.aluminum.catalog.print",
+      name: "Aluminium \xB7 Workshop (no independent thermal label)",
+      department: "Aluminium",
+      labelKind: "warehouse_production",
+      handler: "aluminum-stock-list",
+      defaultTemplateId: PRODUCTION_TEMPLATE,
+      bindings: PRODUCTION_BINDINGS,
+      notes: "No dedicated label print op. Catalog/stock only; do not guess carpentry vs upholstery."
+    });
+    defineLabelPrintJob({
+      id: "qa.discovery.temp",
+      name: "QA \xB7 Discovery probe",
+      department: "QA",
+      labelKind: "storeroom",
+      handler: "storeroom-label-print",
+      defaultTemplateId: "storeroom-classic-80x68",
+      discoveryMock: true,
+      notes: "Visible only when LABEL_PRINT_DISCOVERY_MOCK=1. Not a production destination."
+    });
+  }
+});
+
+// server/lib/labelSettingsStore.js
+var labelSettingsStore_exports = {};
+__export(labelSettingsStore_exports, {
+  activateOnPrinter: () => activateOnPrinter,
+  deleteRollProfile: () => deleteRollProfile,
+  duplicateTemplate: () => duplicateTemplate,
+  ensureLabelDefaults: () => ensureLabelDefaults,
+  getTemplate: () => getTemplate,
+  importTemplateRevision: () => importTemplateRevision,
+  listDeletedTemplates: () => listDeletedTemplates,
+  listLabelLibrary: () => listLabelLibrary,
+  listRouteAssignments: () => listRouteAssignments,
+  resolveActivePrintLayout: () => resolveActivePrintLayout,
+  restoreTemplate: () => restoreTemplate,
+  saveRollProfile: () => saveRollProfile,
+  saveRouteAssignment: () => saveRouteAssignment,
+  saveTemplateRevision: () => saveTemplateRevision,
+  snapshotLabelJob: () => snapshotLabelJob,
+  softDeleteTemplate: () => softDeleteTemplate
+});
+function useMock() {
+  return String(process.env.LABEL_SETTINGS_MOCK || "").trim() === "1";
+}
+function persistFile() {
+  return String(process.env.LABEL_SETTINGS_PERSIST_FILE || "").trim();
+}
+function hydrateMock() {
+  if (!useMock() || hydrated) return;
+  hydrated = true;
+  const file = persistFile();
+  if (!file) return;
+  try {
+    const data = JSON.parse(import_fs2.default.readFileSync(file, "utf8"));
+    ["rolls", "templates", "printers", "jobs", "assignments"].forEach((key) => {
+      (data[key] || []).forEach((row) => {
+        const id = row.id || row.route_id;
+        if (id) mock[key].set(id, row);
+      });
+    });
+    (data.deleted || []).forEach((row) => {
+      if (row?.id) deletedTemplates.set(row.id, row);
+    });
+  } catch {
+  }
+}
+function flushMock() {
+  const file = persistFile();
+  if (!useMock() || !file) return;
+  try {
+    import_fs2.default.mkdirSync(import_path2.default.dirname(file), { recursive: true });
+    const pack = (m) => [...m.values()];
+    import_fs2.default.writeFileSync(file, `${JSON.stringify({
+      rolls: pack(mock.rolls),
+      templates: pack(mock.templates),
+      printers: pack(mock.printers),
+      jobs: pack(mock.jobs),
+      assignments: pack(mock.assignments),
+      deleted: [...deletedTemplates.values()]
+    }, null, 2)}
+`);
+  } catch {
+  }
+}
+async function tableGet(sb, table, id) {
+  if (useMock()) {
+    hydrateMock();
+    const row = mock[tableKey(table)]?.get(id) || null;
+    return row;
+  }
+  const { data, error } = await sb.from(table).select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message || `Failed to load ${table}`);
+  return data || null;
+}
+async function tableList(sb, table) {
+  if (useMock()) {
+    hydrateMock();
+    return [...mock[tableKey(table)]?.values() || []];
+  }
+  const { data, error } = await sb.from(table).select("*");
+  if (error) throw new Error(error.message || `Failed to list ${table}`);
+  return data || [];
+}
+async function tableUpsert(sb, table, row) {
+  if (useMock()) {
+    hydrateMock();
+    const key = row.id || row.route_id;
+    mock[tableKey(table)].set(key, { ...row });
+    flushMock();
+    return row;
+  }
+  const { data, error } = await sb.from(table).upsert([row]).select("*").single();
+  if (error) throw new Error(error.message || `Failed to save ${table}`);
+  return data;
+}
+async function tableDelete(sb, table, id) {
+  if (useMock()) {
+    hydrateMock();
+    mock[tableKey(table)]?.delete(id);
+    flushMock();
+    return;
+  }
+  const { error } = await sb.from(table).delete().eq("id", id);
+  if (error) throw new Error(error.message || `Failed to delete ${table}`);
+}
+function tableKey(table) {
+  if (table === ROLLS) return "rolls";
+  if (table === TEMPLATES) return "templates";
+  if (table === PRINTERS) return "printers";
+  if (table === JOBS3) return "jobs";
+  if (table === "warehouse_label_assignments") return "assignments";
+  throw new Error("unknown table");
+}
+function defaultClassicRoll() {
+  return {
+    id: "roll-classic-80x68",
+    name: "Loaded Classic 80 \xD7 68 mm",
+    widthMm: 80,
+    heightMm: 68,
+    gapMm: 3,
+    system: true,
+    created_at: "2026-01-01T00:00:00.000Z"
+  };
+}
+async function ensureLabelDefaults(sb) {
+  hydrateMock();
+  const classic = classicStoreroomTemplate();
+  const test = testOffsetTemplate();
+  const existingClassic = await tableGet(sb, TEMPLATES, CLASSIC_TEMPLATE_ID);
+  await tableUpsert(sb, TEMPLATES, {
+    id: CLASSIC_TEMPLATE_ID,
+    revision: existingClassic?.revision || 1,
+    immutable: true,
+    system: true,
+    testOnly: false,
+    template: classic,
+    created_at: existingClassic?.created_at || (/* @__PURE__ */ new Date()).toISOString()
+  });
+  const existingTest = await tableGet(sb, TEMPLATES, test.id);
+  if (!existingTest) {
+    await tableUpsert(sb, TEMPLATES, {
+      id: test.id,
+      revision: 1,
+      immutable: true,
+      system: false,
+      testOnly: true,
+      template: test,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  const price = portablePriceTagTemplate();
+  const existingPrice = await tableGet(sb, TEMPLATES, PRICE_TEMPLATE_ID);
+  if (!existingPrice) {
+    await tableUpsert(sb, TEMPLATES, {
+      id: PRICE_TEMPLATE_ID,
+      revision: 1,
+      immutable: true,
+      system: true,
+      testOnly: false,
+      template: price,
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  const natives = [
+    [NATIVE_PRODUCTION_TEMPLATE_ID, nativeWarehouseProductionTemplate()],
+    [NATIVE_CUSTOMER_TEMPLATE_ID, nativeCustomerOrderTemplate()],
+    [NATIVE_STORAGE_TEMPLATE_ID, nativeSalesStorageTemplate()]
+  ];
+  for (const [id, template] of natives) {
+    const existing = await tableGet(sb, TEMPLATES, id);
+    await tableUpsert(sb, TEMPLATES, {
+      id,
+      revision: existing?.revision || 1,
+      immutable: true,
+      system: true,
+      testOnly: false,
+      template,
+      created_at: existing?.created_at || (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  const roll = await tableGet(sb, ROLLS, defaultClassicRoll().id);
+  if (!roll) await tableUpsert(sb, ROLLS, defaultClassicRoll());
+  const printerId = printerIdentity();
+  const printer = await tableGet(sb, PRINTERS, printerId);
+  if (!printer) {
+    await tableUpsert(sb, PRINTERS, {
+      id: printerId,
+      roll_id: defaultClassicRoll().id,
+      assignments: { storeroom: CLASSIC_TEMPLATE_ID },
+      dpi: printerDpiReadonly(),
+      revision: 1,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+}
+async function saveRollProfile(sb, body) {
+  await ensureLabelDefaults(sb);
+  const profile = validateRollProfile(body);
+  const id = String(body.id || newUuid());
+  const existing = await tableGet(sb, ROLLS, id);
+  if (existing?.system) throw Object.assign(new Error("System roll profiles cannot be overwritten."), { status: 400 });
+  const row = {
+    id,
+    ...profile,
+    system: false,
+    created_at: existing?.created_at || (/* @__PURE__ */ new Date()).toISOString(),
+    updated_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  return tableUpsert(sb, ROLLS, row);
+}
+async function deleteRollProfile(sb, id) {
+  await ensureLabelDefaults(sb);
+  const rollId = String(id || "").trim();
+  const existing = await tableGet(sb, ROLLS, rollId);
+  if (!existing) throw Object.assign(new Error("Label size not found."), { status: 404 });
+  if (existing.system) {
+    throw Object.assign(new Error("The original label size cannot be deleted."), { status: 400 });
+  }
+  const printer = await tableGet(sb, PRINTERS, printerIdentity());
+  if (printer?.roll_id === rollId) {
+    throw Object.assign(new Error("This size is currently loaded on the printer. Choose another size before deleting it."), { status: 400 });
+  }
+  await tableDelete(sb, ROLLS, rollId);
+  return { ok: true, id: rollId };
+}
+async function importTemplateRevision(sb, rawJson, { actor } = {}) {
+  await ensureLabelDefaults(sb);
+  const template = validateLabelTemplate(rawJson, { allowSystem: false });
+  if (template.testOnly !== true && template.id === CLASSIC_TEMPLATE_ID) {
+    throw Object.assign(new Error("Import Classic under a new name; the original stays read-only."), { status: 400 });
+  }
+  const id = newUuid();
+  const row = {
+    id,
+    revision: 1,
+    immutable: true,
+    system: false,
+    testOnly: template.testOnly === true,
+    imported: true,
+    actor: String(actor || ""),
+    template: { ...template, id, system: false },
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  await tableUpsert(sb, TEMPLATES, row);
+  return { id, revision: 1, template: row.template, active: false };
+}
+async function duplicateTemplate(sb, templateId, name) {
+  await ensureLabelDefaults(sb);
+  const src = await tableGet(sb, TEMPLATES, templateId);
+  if (!src?.template) throw Object.assign(new Error("Template not found."), { status: 404 });
+  const copy = validateLabelTemplate({
+    ...src.template,
+    id: void 0,
+    system: false,
+    testOnly: false,
+    name: String(name || `${src.template.name} copy`).trim()
+  });
+  const id = newUuid();
+  const row = {
+    id,
+    revision: 1,
+    immutable: true,
+    system: false,
+    template: { ...copy, id },
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  await tableUpsert(sb, TEMPLATES, row);
+  return row;
+}
+async function getTemplate(sb, id) {
+  await ensureLabelDefaults(sb);
+  const row = await tableGet(sb, TEMPLATES, id);
+  if (!row || row.deleted) throw Object.assign(new Error("Template not found."), { status: 404 });
+  return row;
+}
+async function saveTemplateRevision(sb, { templateId, template, actor, asNew }) {
+  await ensureLabelDefaults(sb);
+  const validated = validateLabelTemplate({ ...template, system: false, id: asNew ? void 0 : template.id });
+  if (asNew) {
+    return importTemplateRevision(sb, { ...validated, id: void 0, name: validated.name }, { actor });
+  }
+  const existing = await tableGet(sb, TEMPLATES, templateId);
+  if (!existing) throw Object.assign(new Error("Template not found."), { status: 404 });
+  if (existing.system || existing.immutable && existing.id === CLASSIC_TEMPLATE_ID) {
+    return importTemplateRevision(sb, { ...validated, id: void 0, name: `${validated.name} (edit)` }, { actor });
+  }
+  const row = {
+    ...existing,
+    revision: Number(existing.revision || 1) + 1,
+    template: { ...validated, id: existing.id, system: false },
+    updated_at: (/* @__PURE__ */ new Date()).toISOString(),
+    updated_by: String(actor || "")
+  };
+  return tableUpsert(sb, TEMPLATES, row);
+}
+async function softDeleteTemplate(sb, templateId, { actor } = {}) {
+  await ensureLabelDefaults(sb);
+  const existing = await tableGet(sb, TEMPLATES, templateId);
+  if (!existing) throw Object.assign(new Error("Template not found."), { status: 404 });
+  if (existing.system) {
+    throw Object.assign(new Error("The original template cannot be deleted."), { status: 400 });
+  }
+  const printer = await tableGet(sb, PRINTERS, printerIdentity());
+  const assigned = printer?.assignments && Object.values(printer.assignments).includes(templateId);
+  const routes = await tableList(sb, "warehouse_label_assignments");
+  const routeHit = routes.some((row) => row.template_id === templateId);
+  if (assigned || routeHit) {
+    throw Object.assign(new Error("This layout is in use. Assign another layout first."), { status: 409 });
+  }
+  const snapshot = { ...existing, deleted_at: (/* @__PURE__ */ new Date()).toISOString(), deleted_by: String(actor || "") };
+  deletedTemplates.set(templateId, snapshot);
+  await tableDelete(sb, TEMPLATES, templateId);
+  flushMock();
+  return { ok: true, id: templateId };
+}
+async function restoreTemplate(sb, templateId) {
+  const snap = deletedTemplates.get(templateId);
+  if (!snap) throw Object.assign(new Error("Nothing to restore."), { status: 404 });
+  delete snap.deleted_at;
+  await tableUpsert(sb, TEMPLATES, snap);
+  deletedTemplates.delete(templateId);
+  flushMock();
+  return snap;
+}
+function listDeletedTemplates() {
+  return [...deletedTemplates.values()].map((row) => ({
+    id: row.id,
+    name: row.template?.name,
+    deleted_at: row.deleted_at
+  }));
+}
+async function listLabelLibrary(sb) {
+  await ensureLabelDefaults(sb);
+  return {
+    dpi: printerDpiReadonly(),
+    printer_id: printerIdentity(),
+    rolls: await tableList(sb, ROLLS),
+    templates: (await tableList(sb, TEMPLATES)).filter((row) => !row.deleted).map((row) => ({
+      id: row.id,
+      name: row.template?.name,
+      revision: row.revision,
+      system: row.system === true,
+      testOnly: row.testOnly === true,
+      face: row.template?.face,
+      recommendedGapMm: row.template?.recommendedGapMm
+    })),
+    printer: await tableGet(sb, PRINTERS, printerIdentity()),
+    deleted: listDeletedTemplates()
+  };
+}
+async function activateOnPrinter(sb, { rollId, templateId, labelKind = "storeroom", expectedRevision, actor }) {
+  await ensureLabelDefaults(sb);
+  const printerId = printerIdentity();
+  const printer = await tableGet(sb, PRINTERS, printerId);
+  if (!printer) throw new Error("Printer record missing.");
+  if (expectedRevision != null && Number(printer.revision) !== Number(expectedRevision)) {
+    throw Object.assign(new Error("This printer was updated by someone else. Reload before activating."), { status: 409 });
+  }
+  const roll = await tableGet(sb, ROLLS, rollId);
+  if (!roll) throw Object.assign(new Error("Roll profile not found."), { status: 404 });
+  const tmpl = await tableGet(sb, TEMPLATES, templateId);
+  if (!tmpl?.template) throw Object.assign(new Error("Template not found."), { status: 404 });
+  if (tmpl.testOnly) {
+    throw Object.assign(new Error("The offset test template must not be activated as the live default."), { status: 400 });
+  }
+  const compat = templateCompatibleWithRoll(tmpl.template, roll);
+  if (!compat.ok) throw Object.assign(new Error(compat.reason), { status: 400 });
+  const affected = Object.keys(printer.assignments || { storeroom: true });
+  const next = {
+    ...printer,
+    roll_id: roll.id,
+    assignments: { ...printer.assignments || {}, [labelKind]: tmpl.id },
+    revision: Number(printer.revision || 1) + 1,
+    updated_at: (/* @__PURE__ */ new Date()).toISOString(),
+    updated_by: String(actor || "")
+  };
+  await tableUpsert(sb, PRINTERS, next);
+  return { printer: next, roll, template: tmpl, affected_kinds: affected };
+}
+async function resolveActivePrintLayout(sb, { labelKind = "storeroom" } = {}) {
+  await ensureLabelDefaults(sb);
+  const printer = await tableGet(sb, PRINTERS, printerIdentity());
+  if (!printer) {
+    return {
+      source: "defaults",
+      dpi: printerDpiReadonly(),
+      roll: defaultClassicRoll(),
+      template: classicStoreroomTemplate(),
+      printer_id: printerIdentity()
+    };
+  }
+  const roll = await tableGet(sb, ROLLS, printer.roll_id) || defaultClassicRoll();
+  const templateId = printer.assignments?.[labelKind] || CLASSIC_TEMPLATE_ID;
+  const tmplRow = await tableGet(sb, TEMPLATES, templateId);
+  const template = tmplRow?.template || classicStoreroomTemplate();
+  const compat = templateCompatibleWithRoll(template, roll);
+  if (!compat.ok) {
+    throw Object.assign(new Error(compat.reason), { status: 409, code: "label-incompatible" });
+  }
+  return {
+    source: "printer",
+    dpi: printerDpiReadonly(),
+    printer_id: printer.id,
+    printer_revision: printer.revision,
+    roll,
+    template,
+    template_id: tmplRow?.id || CLASSIC_TEMPLATE_ID,
+    template_revision: tmplRow?.revision || 1
+  };
+}
+async function snapshotLabelJob(sb, snapshot) {
+  const id = newUuid();
+  const row = { id, ...snapshot, created_at: (/* @__PURE__ */ new Date()).toISOString() };
+  await tableUpsert(sb, JOBS3, row);
+  return row;
+}
+async function listRouteAssignments(sb) {
+  hydrateMock();
+  const rows = await tableList(sb, "warehouse_label_assignments");
+  const out = {};
+  rows.forEach((row) => {
+    const id = row.route_id || row.id;
+    if (id) out[id] = row;
+  });
+  return out;
+}
+async function saveRouteAssignment(sb, row) {
+  const id = String(row.route_id || row.id || "").trim();
+  if (!id) throw new Error("route_id required");
+  return tableUpsert(sb, "warehouse_label_assignments", { ...row, id, route_id: id });
+}
+var import_fs2, import_path2, ROLLS, TEMPLATES, PRINTERS, JOBS3, mock, deletedTemplates, hydrated;
+var init_labelSettingsStore = __esm({
+  "server/lib/labelSettingsStore.js"() {
+    import_fs2 = __toESM(require("fs"));
+    import_path2 = __toESM(require("path"));
+    init_uuid();
+    init_labelTemplateContract();
+    ROLLS = "warehouse_label_rolls";
+    TEMPLATES = "warehouse_label_templates";
+    PRINTERS = "warehouse_label_printers";
+    JOBS3 = "warehouse_label_jobs";
+    mock = {
+      rolls: /* @__PURE__ */ new Map(),
+      templates: /* @__PURE__ */ new Map(),
+      printers: /* @__PURE__ */ new Map(),
+      jobs: /* @__PURE__ */ new Map(),
+      assignments: /* @__PURE__ */ new Map()
+    };
+    deletedTemplates = /* @__PURE__ */ new Map();
+    hydrated = false;
+  }
+});
+
+// server/lib/dejavuSansFontPath.js
+function dejavuSansFontPath() {
+  const candidates = [
+    typeof __dirname === "string" ? import_path3.default.join(__dirname, "fonts", "DejaVuSans.ttf") : "",
+    import_path3.default.join(process.cwd(), "server", "lib", "fonts", "DejaVuSans.ttf"),
+    import_path3.default.join(process.cwd(), "node_modules", "dejavu-fonts-ttf", "ttf", "DejaVuSans.ttf")
+  ].filter(Boolean);
+  for (const file of candidates) {
+    try {
+      if (import_fs3.default.existsSync(file)) return file;
+    } catch {
+    }
+  }
+  return "";
+}
+var import_fs3, import_path3;
+var init_dejavuSansFontPath = __esm({
+  "server/lib/dejavuSansFontPath.js"() {
+    import_fs3 = __toESM(require("fs"));
+    import_path3 = __toESM(require("path"));
+  }
+});
+
+// server/lib/zebraGraphicGfa.js
+function packMonoBitmapToGfaHex(pixels, width, height) {
+  const w = Math.floor(Number(width));
+  const h = Math.floor(Number(height));
+  if (!w || !h || !pixels || pixels.length < w * h) {
+    throw new Error("Invalid monochrome bitmap");
+  }
+  const bytesPerRow = Math.ceil(w / 8);
+  const bytes = Buffer.alloc(bytesPerRow * h, 0);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const on = pixels[y * w + x] ? 1 : 0;
+      if (!on) continue;
+      const byteIndex = y * bytesPerRow + Math.floor(x / 8);
+      const bit = 7 - x % 8;
+      bytes[byteIndex] |= 1 << bit;
+    }
+  }
+  return {
+    bytesPerRow,
+    totalBytes: bytes.length,
+    hex: bytes.toString("hex").toUpperCase()
+  };
+}
+function decodeGfaHexToPixels(hex, width, height) {
+  const w = Math.floor(Number(width));
+  const h = Math.floor(Number(height));
+  const bytesPerRow = Math.ceil(w / 8);
+  const buf = Buffer.from(String(hex || "").replace(/\s+/g, ""), "hex");
+  const pixels = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const byte = buf[y * bytesPerRow + Math.floor(x / 8)] || 0;
+      const bit = 7 - x % 8;
+      pixels[y * w + x] = byte >> bit & 1;
+    }
+  }
+  return pixels;
+}
+function buildGfaZplField({ hex, bytesPerRow, totalBytes, x = 0, y = 0 }) {
+  return `^FO${x},${y}^GFA,${totalBytes},${totalBytes},${bytesPerRow},${hex}^FS`;
+}
+var init_zebraGraphicGfa = __esm({
+  "server/lib/zebraGraphicGfa.js"() {
+  }
+});
+
+// server/lib/decodeMonoBarcode.js
+function rowRuns(pixels, width, y) {
+  const runs = [];
+  let cur = pixels[y * width];
+  let len = 1;
+  for (let x = 1; x < width; x += 1) {
+    const v = pixels[y * width + x];
+    if (v === cur) len += 1;
+    else {
+      runs.push({ color: cur, len });
+      cur = v;
+      len = 1;
+    }
+  }
+  runs.push({ color: cur, len });
+  return runs;
+}
+function modulesFromRuns(runs) {
+  const black = runs.filter((r) => r.color);
+  if (!black.length) return "";
+  const module2 = Math.max(1, Math.round(Math.min(...black.map((r) => r.len))));
+  let bits = "";
+  runs.forEach((r) => {
+    const n = Math.max(1, Math.round(r.len / module2));
+    bits += (r.color ? "1" : "0").repeat(n);
+  });
+  return bits.replace(/^0+/, "");
+}
+function code128Value(code, set) {
+  if (set === "C") {
+    return String(code).padStart(2, "0");
+  }
+  if (set === "A") {
+    if (code < 64) return String.fromCharCode(code + 32);
+    if (code < 96) return String.fromCharCode(code - 64);
+    return "";
+  }
+  if (code < 95) return String.fromCharCode(code + 32);
+  return "";
+}
+function decodeCode128FromMonoPixels(pixels, width, height) {
+  const mid = Math.floor(height / 2);
+  for (let y = mid - 8; y <= mid + 8; y += 1) {
+    if (y < 0 || y >= height) continue;
+    const bits = modulesFromRuns(rowRuns(pixels, width, y));
+    const bars = bits.replace(/0+$/, "");
+    if (!bars.endsWith(STOP)) continue;
+    const stopAt = bars.length - STOP.length;
+    if (stopAt < 11) continue;
+    const body = bits.slice(0, stopAt);
+    if (body.length % 11 !== 0) continue;
+    const codes = [];
+    for (let i = 0; i < body.length; i += 11) {
+      const sym = LOOKUP.get(body.slice(i, i + 11));
+      if (sym == null) {
+        codes.length = 0;
+        break;
+      }
+      codes.push(sym);
+    }
+    if (codes.length < 3) continue;
+    const start = codes[0];
+    if (start !== START_A && start !== START_B && start !== START_C) continue;
+    let set = start === START_A ? "A" : start === START_C ? "C" : "B";
+    const dataCodes = codes.slice(1, -1);
+    const check = codes[codes.length - 1];
+    let sum = start;
+    let text = "";
+    dataCodes.forEach((code, idx) => {
+      sum += code * (idx + 1);
+      if (code === 99 && set !== "C") {
+        set = "C";
+        return;
+      }
+      if (code === 100) {
+        set = "B";
+        return;
+      }
+      if (code === 101) {
+        set = "A";
+        return;
+      }
+      text += code128Value(code, set);
+    });
+    if (sum % 103 !== check) continue;
+    return text;
+  }
+  return "";
+}
+var PATTERNS, START_A, START_B, START_C, STOP, LOOKUP;
+var init_decodeMonoBarcode = __esm({
+  "server/lib/decodeMonoBarcode.js"() {
+    PATTERNS = [
+      "11011001100",
+      "11001101100",
+      "11001100110",
+      "10010011000",
+      "10010001100",
+      "10001001100",
+      "10011001000",
+      "10011000100",
+      "10001100100",
+      "11001001000",
+      "11001000100",
+      "11000100100",
+      "10110011100",
+      "10011011100",
+      "10011001110",
+      "10111001100",
+      "10011101100",
+      "10011100110",
+      "11001110010",
+      "11001011100",
+      "11001001110",
+      "11011100100",
+      "11001110100",
+      "11101101110",
+      "11101001100",
+      "11100101100",
+      "11100100110",
+      "11101100100",
+      "11100110100",
+      "11100110010",
+      "11011011000",
+      "11011000110",
+      "11000110110",
+      "10100011000",
+      "10001011000",
+      "10001000110",
+      "10110001000",
+      "10001101000",
+      "10001100010",
+      "11010001000",
+      "11000101000",
+      "11000100010",
+      "10110111000",
+      "10110001110",
+      "10001101110",
+      "10111011000",
+      "10111000110",
+      "10001110110",
+      "11101110110",
+      "11010001110",
+      "11000101110",
+      "11011101000",
+      "11011100010",
+      "11011101110",
+      "11101011000",
+      "11101000110",
+      "11100010110",
+      "11101101000",
+      "11101100010",
+      "11100011010",
+      "11101111010",
+      "11001000010",
+      "11110001010",
+      "10100110000",
+      "10100001100",
+      "10010110000",
+      "10010000110",
+      "10000101100",
+      "10000100110",
+      "10110010000",
+      "10110000100",
+      "10011010000",
+      "10011000010",
+      "10000110100",
+      "10000110010",
+      "11000010010",
+      "11001010000",
+      "11110111010",
+      "11000010100",
+      "10001111010",
+      "10100111100",
+      "10010111100",
+      "10010011110",
+      "10111100100",
+      "10011110100",
+      "10011110010",
+      "11110100100",
+      "11110010100",
+      "11110010010",
+      "11011011110",
+      "11011110110",
+      "11110110110",
+      "10101111000",
+      "10100011110",
+      "10001011110",
+      "10111101000",
+      "10111100010",
+      "11110101000",
+      "11110100010",
+      "10111011110",
+      "10111101110",
+      "11101011110",
+      "11110101110",
+      "11010000100",
+      "11010010000",
+      "11010011100",
+      "11000111010"
+    ];
+    START_A = 103;
+    START_B = 104;
+    START_C = 105;
+    STOP = "1100011101011";
+    LOOKUP = new Map(PATTERNS.map((p, i) => [p, i]));
+  }
+});
+
+// src/utils/labelDesignerModel.js
+function explodeGroups(template) {
+  const next = JSON.parse(JSON.stringify(template || {}));
+  const elements = [];
+  (next.elements || []).forEach((el2) => {
+    if (el2.type !== "group") {
+      elements.push(el2);
+      return;
+    }
+    let bindings = [...new Set(
+      el2.childrenBindings?.length ? [el2.binding, ...el2.childrenBindings].filter(Boolean) : ["product.name", "product.size", "product.uom", "product.packaging"]
+    )];
+    if (bindings.includes("product.size")) {
+      bindings = bindings.filter((binding) => binding !== "product.variant");
+    }
+    const fontMm = Number(el2.fontMm || el2.minFontMm || 2.75);
+    const gap = fontMm * 1.18;
+    bindings.forEach((binding, i) => {
+      elements.push({
+        id: `${el2.id}-${String(binding).replace(/\W+/g, "-")}-${i}`,
+        type: "text",
+        binding,
+        font: el2.font || "DejaVu Sans",
+        fontMm,
+        weight: 700,
+        align: "left",
+        box: {
+          xMm: Number(el2.box?.xMm) || 0,
+          yMm: Number(el2.box?.yMm || 0) + i * gap,
+          widthMm: Number(el2.box?.widthMm) || 40,
+          heightMm: fontMm + 0.6
+        },
+        groupId: el2.id
+      });
+    });
+  });
+  next.elements = elements;
+  return next;
+}
+var init_labelDesignerModel = __esm({
+  "src/utils/labelDesignerModel.js"() {
+  }
+});
+
+// src/utils/labelSymbolFit.js
+function code128FitAttempts(maxWidthDots, maxHeightDots) {
+  const attempts = [];
+  for (let scale = 4; scale >= 1; scale -= 1) {
+    for (const pad of [10, 6, 4, 2]) {
+      attempts.push({
+        scale,
+        height: Math.max(4, Math.min(11, Math.floor(maxHeightDots / Math.max(1, scale)))),
+        paddingwidth: pad,
+        paddingheight: 0
+      });
+    }
+  }
+  return attempts;
+}
+function qrFitAttempts() {
+  const attempts = [];
+  for (let scale = 6; scale >= 2; scale -= 1) {
+    attempts.push({
+      scale,
+      eclevel: "M",
+      paddingwidth: 4,
+      paddingheight: 4
+    });
+  }
+  return attempts;
+}
+var init_labelSymbolFit = __esm({
+  "src/utils/labelSymbolFit.js"() {
+  }
+});
+
+// src/utils/storeroomLabelV2.js
+function storeroomLabelDotsPerMm(dpi = 203) {
+  const n = Number(dpi);
+  if (!Number.isFinite(n) || n <= 0) return STOREROOM_LABEL_REF_DPMM;
+  if (Math.round(n) === 203) return STOREROOM_LABEL_REF_DPMM;
+  return n / 25.4;
+}
+function mmToStoreroomDots(mm, dpmm = STOREROOM_LABEL_REF_DPMM) {
+  return Math.round(Number(mm) * Number(dpmm));
+}
+function storeroomLabelFaceDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  return {
+    width: mmToStoreroomDots(STOREROOM_LABEL_FACE_WIDTH_MM, dpmm),
+    height: mmToStoreroomDots(STOREROOM_LABEL_FACE_HEIGHT_MM, dpmm),
+    gap: mmToStoreroomDots(STOREROOM_LABEL_GAP_MM, dpmm),
+    inset: mmToStoreroomDots(STOREROOM_LABEL_MIN_INSET_MM, dpmm)
+  };
+}
+function storeroomLabelPitchDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  const face = storeroomLabelFaceDots(dpmm);
+  return face.height + face.gap;
+}
+function storeroomLabelV2Zones(dpmm = STOREROOM_LABEL_REF_DPMM) {
+  const s = Number(dpmm) / STOREROOM_LABEL_REF_DPMM;
+  const z = (n) => Math.round(n * s);
+  return {
+    header: { x: z(16), y: z(20), w: z(608), h: z(52) },
+    details: { x: z(26), y: z(84), w: z(374), h: z(219) },
+    qrPanel: { x: z(414), y: z(79), w: z(205), h: z(226) },
+    sepTop: { y: z(316) },
+    barcode: { x: z(26), y: z(337), w: z(588), h: z(82) },
+    skuText: { x: z(26), y: z(430), w: z(588), h: z(40) },
+    sepBottom: { y: z(483) },
+    footer: { x: z(16), y: z(494), w: z(608), h: z(31) },
+    face: storeroomLabelFaceDots(dpmm)
+  };
+}
+function storeroomLabelPitchMm() {
+  return STOREROOM_LABEL_FACE_HEIGHT_MM + STOREROOM_LABEL_GAP_MM;
+}
+function validateStoreroomLabelCopies(raw) {
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error("Copies must be a positive whole number.");
+  }
+  if (n > STOREROOM_LABEL_MAX_COPIES) {
+    throw new Error(`Copies cannot exceed ${STOREROOM_LABEL_MAX_COPIES}.`);
+  }
+  return n;
+}
+function dedupeStoreroomLabelSelections(items = []) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of items) {
+    const id = String(item?.assembly_id || item?.id || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(item);
+  }
+  return out;
+}
+function formatStoreroomLabelCatStamp(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) throw new Error("Invalid printedAt");
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Lusaka",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(d);
+  const pick = (type) => parts.find((p) => p.type === type)?.value ?? "";
+  const month = pick("month").replace(".", "").toUpperCase();
+  return `${pick("day")} ${month} ${pick("year")} ${pick("hour")}:${pick("minute")} CAT`;
+}
+function positiveMeasure(value) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+function formatStoreroomLabelSize(input = {}) {
+  const unit = String(input.unit || input.dim_unit || "").trim();
+  const diameter = positiveMeasure(input.diameter ?? input.dim_diameter);
+  const length = positiveMeasure(input.length ?? input.dim_length);
+  const width = positiveMeasure(input.width ?? input.dim_width);
+  const height = positiveMeasure(input.height ?? input.dim_height);
+  const thickness = positiveMeasure(input.thickness ?? input.dim_thickness);
+  const known = [diameter, length, width, height, thickness].filter((v) => v != null);
+  if (!known.length) return { line: "", omitted: true, ambiguous: false };
+  if (!unit) {
+    return { line: "", omitted: true, ambiguous: true };
+  }
+  const fmt = (n) => String(n);
+  if (diameter != null && length == null && width == null && height == null && thickness == null) {
+    return { line: `\xD8 ${fmt(diameter)} ${unit}`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && height != null) {
+    return { line: `${fmt(height)} ${unit} (H)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && length != null) {
+    return { line: `${fmt(length)} ${unit} (L)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && width != null) {
+    return { line: `${fmt(width)} ${unit} (W)`, omitted: false, ambiguous: false };
+  }
+  if (known.length === 1 && thickness != null) {
+    return { line: `${fmt(thickness)} ${unit} (T)`, omitted: false, ambiguous: false };
+  }
+  if (width != null && height != null && length == null && thickness == null && diameter == null) {
+    return { line: `${fmt(width)} \xD7 ${fmt(height)} ${unit} (W \xD7 H)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null && thickness != null && height == null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(thickness)} ${unit} (L \xD7 W \xD7 T)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null && height != null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(height)} ${unit} (L \xD7 W \xD7 H)`, omitted: false, ambiguous: false };
+  }
+  if (length != null && width != null) {
+    return { line: `${fmt(length)} \xD7 ${fmt(width)} ${unit} (L \xD7 W)`, omitted: false, ambiguous: false };
+  }
+  return { line: "", omitted: true, ambiguous: true };
+}
+function exactStoreroomLabelSku(raw) {
+  return String(raw ?? "");
+}
+function formatStoreroomLabelUom(code, label) {
+  const slug = String(code || "").trim().toLowerCase();
+  if (UOM_DISPLAY[slug]) return UOM_DISPLAY[slug];
+  const pretty = String(label || "").trim();
+  const c = String(code || "").trim();
+  if (pretty && c && pretty.toLowerCase() !== c.toLowerCase()) {
+    return `${pretty} (${c.toUpperCase()})`;
+  }
+  if (pretty) return pretty;
+  return c;
+}
+var STOREROOM_LABEL_KIND, STOREROOM_LABEL_FACE_WIDTH_MM, STOREROOM_LABEL_FACE_HEIGHT_MM, STOREROOM_LABEL_GAP_MM, STOREROOM_LABEL_MIN_INSET_MM, STOREROOM_LABEL_MAX_COPIES, STOREROOM_LABEL_REF_DPMM, UOM_DISPLAY;
+var init_storeroomLabelV2 = __esm({
+  "src/utils/storeroomLabelV2.js"() {
+    STOREROOM_LABEL_KIND = "storeroom";
+    STOREROOM_LABEL_FACE_WIDTH_MM = 80;
+    STOREROOM_LABEL_FACE_HEIGHT_MM = 68;
+    STOREROOM_LABEL_GAP_MM = 3;
+    STOREROOM_LABEL_MIN_INSET_MM = 2;
+    STOREROOM_LABEL_MAX_COPIES = 99999999;
+    STOREROOM_LABEL_REF_DPMM = 8;
+    UOM_DISPLAY = {
+      pcs: "Piece (PCS)",
+      piece: "Piece (PCS)",
+      ea: "Piece (PCS)",
+      each: "Piece (PCS)",
+      m: "Meter (m)",
+      meter: "Meter (m)",
+      metre: "Meter (m)",
+      l: "Liter (L)",
+      liter: "Liter (L)",
+      litre: "Liter (L)",
+      kg: "Kilogram (kg)",
+      kilogram: "Kilogram (kg)",
+      sheet: "Sheet",
+      roll: "Roll",
+      set: "Set",
+      pair: "Pair"
+    };
+  }
+});
+
+// server/lib/storeroomLabelV2Render.js
+var storeroomLabelV2Render_exports = {};
+__export(storeroomLabelV2Render_exports, {
+  buildStoreroomLabelPayload: () => buildStoreroomLabelPayload,
+  previewNeedsPhotoWarning: () => previewNeedsPhotoWarning,
+  renderStoreroomCalibrationLabel: () => renderStoreroomCalibrationLabel,
+  renderStoreroomLabelV2: () => renderStoreroomLabelV2,
+  storeroomLabelPrinterGeometry: () => storeroomLabelPrinterGeometry
+});
+function escapeXml(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function labelFitError(sku, field, message) {
+  const err = new Error(message);
+  err.code = "label-fit";
+  err.field = field;
+  err.sku = sku;
+  return err;
+}
+function rectsOverlap(a, b, pad = 0) {
+  return !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
+}
+function assertInsideFace(box, face, inset, sku, field) {
+  if (box.x < inset || box.y < inset || box.x + box.w > face.width - inset || box.y + box.h > face.height - inset) {
+    throw labelFitError(sku, field, `${field} extends into the ${inset}-dot hardware inset.`);
+  }
+}
+function assertNoCollisions(boxes, sku) {
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      if (rectsOverlap(boxes[i], boxes[j])) {
+        throw labelFitError(
+          sku,
+          boxes[i].field,
+          `${boxes[i].field} intersects ${boxes[j].field}.`
+        );
+      }
+    }
+  }
+}
+function printerDpi() {
+  return Number(process.env.ZEBRA_PRINTER_DPI || 203);
+}
+function storeroomLabelPrinterGeometry() {
+  const dpi = printerDpi();
+  const dpmm = storeroomLabelDotsPerMm(dpi);
+  const face = storeroomLabelFaceDots(dpmm);
+  return {
+    dpi,
+    dpmm,
+    face,
+    pitchDots: storeroomLabelPitchDots(dpmm),
+    pitchMm: storeroomLabelPitchMm(),
+    gapMm: STOREROOM_LABEL_GAP_MM,
+    gapDots: face.gap,
+    widthMm: STOREROOM_LABEL_FACE_WIDTH_MM,
+    heightMm: STOREROOM_LABEL_FACE_HEIGHT_MM,
+    zones: storeroomLabelV2Zones(dpmm)
+  };
+}
+function estimateTextWidth(text, fontPx) {
+  return Math.ceil(String(text || "").length * fontPx * 0.62);
+}
+function uomCountWord(uomDisplay) {
+  if (/^Piece/i.test(uomDisplay)) return "Pieces";
+  if (/^Meter/i.test(uomDisplay)) return "Meters";
+  if (/^Liter/i.test(uomDisplay)) return "Liters";
+  if (/^Kilogram/i.test(uomDisplay)) return "Kilograms";
+  const base = String(uomDisplay || "Units").split(" ")[0];
+  return base || "Units";
+}
+function packagingLines(packaging, uomDisplay) {
+  if (!packagingIsEnabled(packaging)) return [];
+  return packagingHierarchyLines(packaging, uomCountWord(uomDisplay)).slice(0, 3);
+}
+function buildStoreroomLabelPayload(input = {}) {
+  const sku = exactStoreroomLabelSku(input.sku);
+  if (!sku) throw new Error("SKU is required.");
+  const productName = String(input.product_name || input.name || "").trim();
+  if (!productName) throw new Error("Product name is required.");
+  const variationName = String(input.variation_name || input.variant_name || "").trim();
+  const roomName = String(input.room_name || input.storeroom_name || "").trim();
+  if (!roomName) throw new Error("Storeroom name is required.");
+  const printedAt = input.printed_at ? new Date(input.printed_at) : /* @__PURE__ */ new Date();
+  const size = formatStoreroomLabelSize(input.size || input);
+  const skipQr = input.skip_qr === true || input.skipQr === true;
+  const photoUrl = buildProductPhotoQrUrl(sku);
+  return {
+    kind: STOREROOM_LABEL_KIND,
+    sku,
+    product_name: productName,
+    variation_name: variationName,
+    room_name: roomName,
+    company_name: String(input.company_name || COMPANY_NAME || "").trim().toUpperCase(),
+    size_line: size.line,
+    size_omitted: size.omitted,
+    size_ambiguous: size.ambiguous,
+    uom_display: formatStoreroomLabelUom(
+      input.defaultUom || input.default_uom,
+      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
+    ),
+    packaging_lines: packagingLines(input.packaging, formatStoreroomLabelUom(
+      input.defaultUom || input.default_uom,
+      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
+    )),
+    printed_at: printedAt.toISOString(),
+    printed_stamp: formatStoreroomLabelCatStamp(printedAt),
+    photo_qr_url: skipQr ? "" : photoUrl,
+    skip_qr: skipQr
+  };
+}
+function stampMono(dest, destW, destH, src, srcW, srcH, dx, dy) {
+  for (let y = 0; y < srcH; y += 1) {
+    const ty = dy + y;
+    if (ty < 0 || ty >= destH) continue;
+    for (let x = 0; x < srcW; x += 1) {
+      const tx = dx + x;
+      if (tx < 0 || tx >= destW) continue;
+      dest[ty * destW + tx] = src[y * srcW + x];
+    }
+  }
+}
+async function pngBufferToMono(png) {
+  const { data, info } = await (0, import_sharp5.default)(png).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(info.width * info.height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  return { pixels, width: info.width, height: info.height };
+}
+async function encodeCode128Mono(sku, maxWidth, maxHeight) {
+  let lastW = 0;
+  for (let scale = 4; scale >= 2; scale -= 1) {
+    const raw = await import_bwip_js.default.toBuffer({
+      bcid: "code128",
+      text: sku,
+      scale,
+      height: 11,
+      includetext: false,
+      paddingwidth: 10,
+      paddingheight: 0,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono(raw);
+    lastW = mono.width;
+    if (mono.width <= maxWidth && mono.height <= maxHeight) {
+      const decoded = decodeCode128FromMonoPixels(mono.pixels, mono.width, mono.height);
+      if (decoded !== sku) {
+        throw labelFitError(sku, "sku", `Encoded Code 128 decoded as "${decoded}" instead of "${sku}".`);
+      }
+      return { ...mono, scale };
+    }
+  }
+  throw labelFitError(sku, "sku", `Code 128 with quiet zones is ${lastW} dots wide and does not fit ${maxWidth} dots.`);
+}
+async function encodeQrMono(url, maxSize) {
+  let last = 0;
+  for (let scale = 6; scale >= 2; scale -= 1) {
+    const raw = await import_bwip_js.default.toBuffer({
+      bcid: "qrcode",
+      text: url,
+      eclevel: "M",
+      scale,
+      paddingwidth: 4,
+      paddingheight: 4,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono(raw);
+    last = mono.width;
+    if (mono.width <= maxSize && mono.height <= maxSize) {
+      return { ...mono, scale };
+    }
+  }
+  throw labelFitError("", "qr", `QR including quiet zone is ${last} dots and does not fit ${maxSize} dots.`);
+}
+function fitNames(payload, width, fontOptions) {
+  const widths = /* @__PURE__ */ new Map();
+  const measure = (text) => {
+    if (!widths.has(text)) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="65535" height="64"><text x="0" y="40" font-size="32" font-family="DejaVu Sans, sans-serif" font-weight="700">${escapeXml(text)}</text></svg>`;
+      const bounds = new import_resvg_js.Resvg(svg, { font: fontOptions }).getBBox();
+      widths.set(text, bounds ? (bounds.x + bounds.width + 2) / 32 : Math.max(1, text.length));
+    }
+    return widths.get(text);
+  };
+  const wrap = (name, size) => {
+    const lines = [];
+    let rest = name.trim().replace(/\s+/g, " ");
+    while (rest) {
+      if (measure(rest) * size <= width) {
+        lines.push(rest);
+        break;
+      }
+      const chars = Array.from(rest);
+      let lo = 1;
+      let hi = chars.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (measure(chars.slice(0, mid).join("")) * size <= width) lo = mid;
+        else hi = mid - 1;
+      }
+      const space = chars.lastIndexOf(" ", lo);
+      const cut = space > 0 ? space : lo;
+      lines.push(chars.slice(0, cut).join(""));
+      rest = chars.slice(cut).join("").trimStart();
+    }
+    if (lines.length === 2 && lines.join(" ") === name.trim().replace(/\s+/g, " ")) {
+      while (lines[0].includes(" ")) {
+        const split = lines[0].lastIndexOf(" ");
+        const left = lines[0].slice(0, split);
+        const right = lines[0].slice(split + 1) + " " + lines[1];
+        if (measure(right) >= measure(lines[0]) || measure(right) * size > width) break;
+        lines[0] = left;
+        lines[1] = right;
+      }
+    }
+    return lines;
+  };
+  const available = 310 - 84 - 34 - (payload.size_line ? 22 : 0) - (payload.uom_display ? 22 : 0) - payload.packaging_lines.length * 20;
+  for (let size = 32; size >= 9; size--) {
+    const variantSize = Math.max(9, Math.round(size * 0.87));
+    const title = wrap(payload.product_name, size);
+    const variant = wrap(payload.variation_name, variantSize);
+    if (size > 16 && (title.length > 2 || variant.length > 2)) continue;
+    const lines = [
+      ...title.map((text) => ({ text, size })),
+      ...variant.map((text) => ({ text, size: variantSize }))
+    ];
+    if (lines.reduce((sum, line) => sum + line.size + Math.ceil(line.size * 0.25), 0) <= available) {
+      return lines;
+    }
+  }
+  throw labelFitError(payload.sku, "name", "Full name exceeds the printable area. Try without QR for more space.");
+}
+function textSvg({ geo, payload, withQr, fontOptions }) {
+  const { face } = geo;
+  const font = "DejaVu Sans, sans-serif";
+  const detailsRight = withQr ? 400 : 613;
+  const parts = [];
+  let y = 84;
+  for (const { text, size } of fitNames(payload, detailsRight - 30, fontOptions)) {
+    y += size;
+    parts.push(`<text x="28" y="${y}" font-family="${font}" font-size="${size}" font-weight="700" fill="#000">${escapeXml(text)}</text>`);
+    y += Math.ceil(size * 0.25);
+  }
+  y += 10;
+  parts.push(`<line x1="26" y1="${y}" x2="${detailsRight}" y2="${y}" stroke="#000" stroke-width="2"/>`);
+  y += 24;
+  if (payload.size_ambiguous && !payload.size_line) {
+    throw labelFitError(payload.sku, "size", "SIZE data is present but units or axes are ambiguous.");
+  }
+  if (payload.size_line) {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">SIZE</text>`);
+    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml(payload.size_line)}</text>`);
+    y += 22;
+  }
+  if (payload.uom_display) {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">UOM</text>`);
+    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml(payload.uom_display)}</text>`);
+    y += 22;
+  }
+  (payload.packaging_lines || []).forEach((line) => {
+    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="16" font-weight="600" fill="#000">${escapeXml(line)}</text>`);
+    y += 20;
+  });
+  if (y > 310) {
+    throw labelFitError(payload.sku, "name", "Details overflow the product panel.");
+  }
+  const skuLabel = `SKU  ${payload.sku}`;
+  let skuSize = 32;
+  while (skuSize >= 18 && estimateTextWidth(skuLabel, skuSize) > 580) skuSize -= 2;
+  if (estimateTextWidth(skuLabel, skuSize) > 580) {
+    throw labelFitError(payload.sku, "sku", "Human-readable SKU does not fit.");
+  }
+  const badgeText = payload.room_name.toUpperCase();
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 640 544">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <text x="27" y="52" font-family="${font}" font-size="24" font-weight="700" fill="#000">${escapeXml(payload.company_name)}</text>
+  <rect x="418" y="20" width="195" height="38" fill="#000"/>
+  <text x="515.5" y="46" text-anchor="middle" font-family="${font}" font-size="16" font-weight="700" fill="#fff">${escapeXml(badgeText)}</text>
+  <line x1="27" y1="70" x2="613" y2="70" stroke="#000" stroke-width="3"/>
+  ${parts.join("\n")}
+  ${withQr ? `<text x="516" y="298" text-anchor="middle" font-family="${font}" font-size="14" font-weight="700" fill="#000">PRODUCT PHOTO</text>` : ""}
+  <line x1="27" y1="316" x2="613" y2="316" stroke="#000" stroke-width="2"/>
+  <text x="320" y="462" text-anchor="middle" font-family="${font}" font-size="${skuSize}" font-weight="700" fill="#000">${escapeXml(skuLabel)}</text>
+  <line x1="27" y1="483" x2="613" y2="483" stroke="#000" stroke-width="2"/>
+  <text x="27" y="518" font-family="${font}" font-size="20" font-weight="700" fill="#000">PRINTED</text>
+  <text x="613" y="518" text-anchor="end" font-family="${font}" font-size="21" font-weight="700" fill="#000">${escapeXml(payload.printed_stamp)}</text>
+</svg>`;
+}
+async function pngToMonoPixels(png, width, height) {
+  const img = (0, import_sharp5.default)(png).greyscale();
+  const meta = await (0, import_sharp5.default)(png).metadata();
+  const pipeline = meta.width === width && meta.height === height ? img : img.resize(width, height, { fit: "fill", kernel: "nearest" });
+  const { data } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  return pixels;
+}
+async function renderStoreroomLabelV2(input = {}) {
+  const geo = storeroomLabelPrinterGeometry();
+  const payload = buildStoreroomLabelPayload(input);
+  const withQr = Boolean(payload.photo_qr_url);
+  const boxes = [
+    { x: 27, y: 20, w: 370, h: 52, field: "header" },
+    { x: 418, y: 20, w: 195, h: 38, field: "badge" },
+    { x: 26, y: 84, w: withQr ? 374 : 587, h: 219, field: "details" },
+    { x: 27, y: 316, w: 586, h: 2, field: "sep-mid" },
+    { x: 27, y: 337, w: 586, h: 88, field: "barcode" },
+    { x: 27, y: 431, w: 586, h: 43, field: "sku-text" },
+    { x: 27, y: 483, w: 586, h: 2, field: "sep-foot" },
+    { x: 27, y: 494, w: 586, h: 31, field: "footer" }
+  ];
+  if (withQr) boxes.push({ x: 414, y: 79, w: 205, h: 226, field: "qr" });
+  const dot = (n) => Math.round(n * geo.dpmm / STOREROOM_LABEL_REF_DPMM);
+  const nativeBoxes = boxes.map(({ x, y, w, h, field }) => ({
+    field,
+    x: dot(x),
+    y: dot(y),
+    w: dot(x + w) - dot(x),
+    h: dot(y + h) - dot(y)
+  }));
+  nativeBoxes.forEach((b) => assertInsideFace(b, geo.face, geo.face.inset, payload.sku, b.field));
+  assertNoCollisions(nativeBoxes, payload.sku);
+  const fontFile = dejavuSansFontPath();
+  const fontOptions = {
+    fontFiles: fontFile ? [fontFile] : [],
+    loadSystemFonts: !fontFile,
+    defaultFontFamily: "DejaVu Sans"
+  };
+  const svg = textSvg({ geo, payload, withQr, fontOptions });
+  const resvg = new import_resvg_js.Resvg(svg, {
+    fitTo: { mode: "width", value: geo.face.width },
+    font: fontOptions
+  });
+  const canvas = Buffer.from(resvg.render().asPng());
+  const pixels = await pngToMonoPixels(canvas, geo.face.width, geo.face.height);
+  const bar = await encodeCode128Mono(payload.sku, dot(586), dot(88));
+  const barX = dot(27) + Math.floor((dot(586) - bar.width) / 2);
+  const barY = dot(337) + Math.floor((dot(88) - bar.height) / 2);
+  stampMono(pixels, geo.face.width, geo.face.height, bar.pixels, bar.width, bar.height, barX, barY);
+  let qrMeta = null;
+  if (withQr) {
+    const qr = await encodeQrMono(payload.photo_qr_url, dot(200));
+    const qx = dot(414) + Math.floor((dot(205) - qr.width) / 2);
+    const qy = dot(79) + Math.floor((dot(200) - qr.height) / 2);
+    stampMono(pixels, geo.face.width, geo.face.height, qr.pixels, qr.width, qr.height, qx, qy);
+    qrMeta = { x: qx, y: qy, width: qr.width, height: qr.height, scale: qr.scale };
+  }
+  const gfa = packMonoBitmapToGfaHex(pixels, geo.face.width, geo.face.height);
+  const decodedGfa = decodeGfaHexToPixels(gfa.hex, geo.face.width, geo.face.height);
+  for (let i = 0; i < pixels.length; i += 1) {
+    if (pixels[i] !== decodedGfa[i]) throw new Error("GFA round-trip mismatch");
+  }
+  const barCrop = new Uint8Array(bar.width * bar.height);
+  for (let y = 0; y < bar.height; y += 1) {
+    for (let x = 0; x < bar.width; x += 1) {
+      barCrop[y * bar.width + x] = pixels[(barY + y) * geo.face.width + (barX + x)];
+    }
+  }
+  const decodedSku = decodeCode128FromMonoPixels(barCrop, bar.width, bar.height);
+  if (decodedSku !== payload.sku) {
+    throw labelFitError(payload.sku, "sku", `Final raster Code 128 decoded as "${decodedSku}".`);
+  }
+  const monoPng = await (0, import_sharp5.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width: geo.face.width, height: geo.face.height, channels: 1 }
+  }).png().toBuffer();
+  const zpl = [
+    "^XA",
+    "^CI28",
+    `^PW${geo.face.width}`,
+    `^LL${geo.pitchDots}`,
+    "^LH0,0",
+    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+    `^PQ${validateStoreroomLabelCopies(input.copies ?? 1)},0,1,Y`,
+    "^XZ"
+  ].join("\n");
+  return {
+    payload,
+    geometry: geo,
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    pixels,
+    gfa,
+    zpl,
+    kind: STOREROOM_LABEL_KIND,
+    decoded_sku: decodedSku,
+    qr: qrMeta,
+    barcode: { x: barX, y: barY, width: bar.width, height: bar.height, scale: bar.scale }
+  };
+}
+async function renderStoreroomCalibrationLabel() {
+  const geo = storeroomLabelPrinterGeometry();
+  const { face } = geo;
+  const inset = face.inset;
+  const lineDots = mmToStoreroomDots(50, geo.dpmm);
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <rect x="${inset}" y="${inset}" width="${face.width - inset * 2}" height="${face.height - inset * 2}" fill="none" stroke="#000" stroke-width="2"/>
+  <line x1="${inset}" y1="${inset}" x2="${inset + 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${inset}" x2="${inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset - 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${face.height - inset}" x2="${inset + 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset}" y1="${face.height - inset}" x2="${inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset - 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
+  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
+  <line x1="${inset + 20}" y1="${Math.round(face.height / 2)}" x2="${inset + 20 + lineDots}" y2="${Math.round(face.height / 2)}" stroke="#000" stroke-width="4"/>
+  <text x="${face.width / 2}" y="${Math.round(face.height / 2) - 16}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#000">50 mm REFERENCE</text>
+  <text x="${face.width / 2}" y="${face.height - inset - 12}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#000">CALIBRATION \xB7 ${STOREROOM_LABEL_FACE_WIDTH_MM}\xD7${STOREROOM_LABEL_FACE_HEIGHT_MM} mm face \xB7 gap ${STOREROOM_LABEL_GAP_MM} mm outside</text>
+</svg>`;
+  const fontFile = dejavuSansFontPath();
+  const resvg = new import_resvg_js.Resvg(svg, {
+    fitTo: { mode: "width", value: face.width },
+    font: {
+      fontFiles: fontFile ? [fontFile] : [],
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  const png = Buffer.from(resvg.render().asPng());
+  const pixels = await pngToMonoPixels(png, face.width, face.height);
+  const gfa = packMonoBitmapToGfaHex(pixels, face.width, face.height);
+  const monoPng = await (0, import_sharp5.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width: face.width, height: face.height, channels: 1 }
+  }).png().toBuffer();
+  const zpl = [
+    "^XA",
+    "^CI28",
+    `^PW${face.width}`,
+    `^LL${geo.pitchDots}`,
+    "^LH0,0",
+    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+    "^PQ1,0,1,Y",
+    "^XZ"
+  ].join("\n");
+  return {
+    kind: "storeroom_calibration",
+    geometry: geo,
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    zpl,
+    reference_line_mm: 50,
+    reference_line_dots: lineDots,
+    note: "Software proof only. Measure on the physical printer before bulk use."
+  };
+}
+async function previewNeedsPhotoWarning(db2, sku) {
+  if (!db2) return false;
+  try {
+    const url = await resolveProductImageUrlForSku(db2, sku);
+    return !String(url || "").trim();
+  } catch {
+    return true;
+  }
+}
+var import_resvg_js, import_bwip_js, import_sharp5;
+var init_storeroomLabelV2Render = __esm({
+  "server/lib/storeroomLabelV2Render.js"() {
+    import_resvg_js = require("@resvg/resvg-js");
+    import_bwip_js = __toESM(require("bwip-js"));
+    import_sharp5 = __toESM(require("sharp"));
+    init_warehouseProductionLabelLayout();
+    init_dejavuSansFontPath();
+    init_productPhotoBySku();
+    init_zebraGraphicGfa();
+    init_storeroomPackaging();
+    init_carpentryUom();
+    init_storeroomLabelV2();
+    init_decodeMonoBarcode();
+  }
+});
+
+// server/lib/warehouseProductionLabelName.js
+function wrapProductionLabelNameLines(name, maxLines = 2, maxCharsPerLine = 28) {
+  const text = String(name || "").trim();
+  if (!text) return [""];
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    if (!current) {
+      current = word;
+    } else if (`${current} ${word}`.length <= maxCharsPerLine) {
+      current = `${current} ${word}`;
+    } else {
+      lines.push(current);
+      current = word;
+      if (lines.length >= maxLines) break;
+    }
+  }
+  if (lines.length < maxLines && current) lines.push(current);
+  if (lines.length > maxLines) {
+    return lines.slice(0, maxLines);
+  }
+  const usedWords = lines.join(" ").split(/\s+/).filter(Boolean).length;
+  if (usedWords < words.length && lines.length > 0) {
+    const last = lines[lines.length - 1];
+    lines[lines.length - 1] = last.length > maxCharsPerLine - 1 ? `${last.slice(0, maxCharsPerLine - 1)}\u2026` : `${last}\u2026`;
+  }
+  return lines.length ? lines : [text.slice(0, maxCharsPerLine)];
+}
+var init_warehouseProductionLabelName = __esm({
+  "server/lib/warehouseProductionLabelName.js"() {
+  }
+});
+
+// server/lib/warehouseProductionLabelImage.js
+var warehouseProductionLabelImage_exports = {};
+__export(warehouseProductionLabelImage_exports, {
+  buildProductionLabelMeta: () => buildProductionLabelMeta,
+  buildWarehouseProductionLabelPngBase64: () => buildWarehouseProductionLabelPngBase64,
+  buildWarehouseProductionLabelPngBuffer: () => buildWarehouseProductionLabelPngBuffer
+});
+function buildProductionLabelMeta({
+  name,
+  sku,
+  printedAt,
+  color,
+  boxLine,
+  boxUnitsPerCarton,
+  boxRowKind,
+  boxRowLabel,
+  dimensionsLine,
+  dimLength,
+  dimWidth,
+  dimHeight,
+  photoFloor,
+  catalogNumber,
+  catalog_number
+} = {}) {
+  const at = printedAt ? new Date(printedAt) : /* @__PURE__ */ new Date();
+  if (Number.isNaN(at.getTime())) {
+    throw new Error("Invalid printedAt");
+  }
+  const cleanSku = String(sku || "").trim().toUpperCase();
+  const cleanName = String(name || "").trim();
+  const cleanColor = normalizeProductionLabelColor(color);
+  const cleanBoxLine = resolveProductionLabelBoxLine({ boxLine, boxUnitsPerCarton });
+  const cleanDimensions = formatProductionLabelDimensionsLine({
+    dimLength,
+    dimWidth,
+    dimHeight,
+    dimensionsLine
+  });
+  return {
+    sku: cleanSku,
+    name: cleanName,
+    color: cleanColor,
+    box_line: cleanBoxLine,
+    box_row_label: resolveProductionLabelBoxRowLabel({ boxRowKind, boxRowLabel }),
+    dimensions_line: cleanDimensions,
+    catalog_number: String(catalogNumber || catalog_number || "").trim().toUpperCase(),
+    image_qr_url: buildProductPhotoQrUrl(cleanSku, { photoFloor }),
+    printed_at: at.toISOString(),
+    print_date: formatProductionLabelBlockDate(at),
+    print_time: formatProductionLabelBlockTime(at)
+  };
+}
+function mmToPx(mm) {
+  return Math.round(mm * PX_PER_MM);
+}
+async function makeCode128Png(sku) {
+  const targetW = Math.round(BARCODE_WIDTH_MM * PX_PER_MM);
+  const targetH = Math.round(BARCODE_HEIGHT_MM * PX_PER_MM);
+  const raw = await import_bwip_js2.default.toBuffer({
+    bcid: "code128",
+    text: String(sku || "").toUpperCase(),
+    scale: 5,
+    height: 14,
+    includetext: false,
+    paddingwidth: 8,
+    paddingheight: 0
+  });
+  return (0, import_sharp6.default)(raw).resize(targetW, targetH, { fit: "fill" }).png().toBuffer();
+}
+async function makeQrPng(text, sizePx) {
+  const qr = await import_bwip_js2.default.toBuffer({
+    bcid: "qrcode",
+    text: String(text || "").trim(),
+    eclevel: "M",
+    scale: 6,
+    paddingwidth: 2,
+    paddingheight: 2
+  });
+  return (0, import_sharp6.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
+}
+function rasterizeLabelSvg(textSvg2) {
+  const fontFile = dejavuSansFontPath();
+  const fontFiles = fontFile ? [fontFile] : [];
+  const resvg = new import_resvg_js2.Resvg(textSvg2, {
+    fitTo: { mode: "width", value: W },
+    font: {
+      fontFiles,
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  return Buffer.from(resvg.render().asPng());
+}
+function escapeXml2(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function rowSvg({
+  labelXpx,
+  valueXpx,
+  rowYpx,
+  label,
+  value
+}) {
+  return `
+  <text x="${labelXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="700" fill="#111">${escapeXml2(label)}</text>
+  <text x="${valueXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="600" fill="#000">${escapeXml2(value)}</text>
+  `;
+}
+function catalogBadgeSvg({ leftPx, topPx, sizePx, value }) {
+  const cx = leftPx + sizePx / 2;
+  const cy = topPx + sizePx / 2;
+  const r = sizePx / 2 - 1;
+  const innerR = r * 0.62;
+  const fontSize = String(value || "").length <= 2 ? sizePx * 0.42 : String(value || "").length <= 4 ? sizePx * 0.3 : sizePx * 0.22;
+  return `
+  <polygon points="${cx - r * 0.55},${cy + r * 0.35} ${cx - r * 0.92},${cy + r * 0.95} ${cx - r * 0.22},${cy + r * 0.52}" fill="#c9a227"/>
+  <polygon points="${cx + r * 0.55},${cy + r * 0.35} ${cx + r * 0.92},${cy + r * 0.95} ${cx + r * 0.22},${cy + r * 0.52}" fill="#c9a227"/>
+  <circle cx="${cx}" cy="${cy}" r="${r}" fill="#e8c547" stroke="#8a6d12" stroke-width="2"/>
+  <circle cx="${cx}" cy="${cy}" r="${innerR}" fill="#fff8e1" stroke="#d4af37" stroke-width="2"/>
+  <text x="${cx}" y="${cy + fontSize * 0.35}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="700" fill="#7a5a00">${escapeXml2(value)}</text>
+  `;
+}
+async function buildWarehouseProductionLabelPngBuffer({
+  name,
+  sku,
+  printedAt,
+  color,
+  boxLine,
+  boxUnitsPerCarton,
+  boxRowKind,
+  boxRowLabel,
+  dimensionsLine,
+  dimLength,
+  dimWidth,
+  dimHeight,
+  photoFloor,
+  catalogNumber,
+  catalog_number
+} = {}) {
+  const meta = buildProductionLabelMeta({
+    name,
+    sku,
+    printedAt,
+    color,
+    boxLine,
+    boxUnitsPerCarton,
+    boxRowKind,
+    boxRowLabel,
+    dimensionsLine,
+    dimLength,
+    dimWidth,
+    dimHeight,
+    photoFloor,
+    catalogNumber,
+    catalog_number
+  });
+  const layout = computeProductionLabelLayout({
+    heightMm: LABEL_HEIGHT_MM,
+    marginMm: LABEL_MARGIN_MM,
+    includeCatalogBadge: productionLabelIncludesCatalogRow(meta.catalog_number),
+    includeColorRow: productionLabelIncludesColorRow(meta.color),
+    includeBoxRow: productionLabelIncludesBoxRow(meta.box_line),
+    includeDimensionsRow: productionLabelIncludesDimensionsRow(meta.dimensions_line),
+    imageQrDataLength: buildProductPhotoQrUrl(meta.sku).length
+  });
+  const nameLines = wrapProductionLabelNameLines(meta.name, layout.nameValueMaxLines, 26);
+  assertProductionLabelFits(layout);
+  const marginPx = mmToPx(layout.marginMm);
+  const mainWidthPx = mmToPx(layout.mainWidthMm);
+  const centerXPx = mmToPx(layout.centerXMm);
+  const labelXpx = mmToPx(LABEL_COL_MM);
+  const valueXpx = mmToPx(layout.nameValueLeftMm);
+  const textBaseline = (rowMm, rowHeightMm) => mmToPx(rowTextBaselineMm(rowMm, rowHeightMm));
+  const companyY = textBaseline(layout.companyTextTopMm, COMPANY_TEXT_HEIGHT_MM);
+  const barcodeTop = mmToPx(layout.barcodeTopMm);
+  const barcodeLeft = mmToPx(layout.barcodeLeftMm);
+  const barcodeResized = await makeCode128Png(meta.sku);
+  const qrFootprintPx = mmToPx(layout.qrFootprintMm);
+  const imageQrPng = await makeQrPng(meta.image_qr_url, qrFootprintPx);
+  const imageQrLeft = mmToPx(layout.imageQrLeftMm);
+  const qrTop = mmToPx(layout.qrBlockYMm);
+  const textSvg2 = `
+<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H - marginPx * 2}" fill="none" stroke="${BORDER}" stroke-width="3"/>
+  <text x="${centerXPx}" y="${companyY}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${COMPANY_FONT_PX}" font-weight="700" fill="#1e3a5f">${escapeXml2(COMPANY_NAME)}</text>
+  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.skuRowMm, ROW_TEXT_MM), label: FIELD_LABELS.sku, value: meta.sku })}
+  <text x="${labelXpx}" y="${textBaseline(layout.nameBlockTopMm, NAME_LINE_HEIGHT_MM)}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="700" fill="#111">${escapeXml2(FIELD_LABELS.name)}</text>
+  ${nameLines.map((line, idx) => {
+    const lineY = textBaseline(
+      layout.nameBlockTopMm + idx * NAME_LINE_HEIGHT_MM,
+      NAME_LINE_HEIGHT_MM
+    );
+    return `<text x="${valueXpx}" y="${lineY}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="600" fill="#000">${escapeXml2(line)}</text>`;
+  }).join("")}
+  ${meta.catalog_number && layout.includeCatalogBadge ? catalogBadgeSvg({
+    leftPx: mmToPx(layout.catalogBadgeLeftMm),
+    topPx: mmToPx(layout.catalogBadgeTopMm),
+    sizePx: mmToPx(layout.catalogBadgeSizeMm),
+    value: meta.catalog_number
+  }) : ""}
+  ${meta.color && layout.colorRowMm != null ? rowSvg({
+    labelXpx,
+    valueXpx,
+    rowYpx: textBaseline(layout.colorRowMm, ROW_TEXT_MM),
+    label: FIELD_LABELS.color,
+    value: meta.color
+  }) : ""}
+  ${meta.box_line && layout.boxRowMm != null ? rowSvg({
+    labelXpx,
+    valueXpx,
+    rowYpx: textBaseline(layout.boxRowMm, ROW_TEXT_MM),
+    label: meta.box_row_label || FIELD_LABELS.pack,
+    value: meta.box_line
+  }) : ""}
+  ${meta.dimensions_line && layout.dimensionsRowMm != null ? rowSvg({
+    labelXpx,
+    valueXpx,
+    rowYpx: textBaseline(layout.dimensionsRowMm, ROW_TEXT_MM),
+    label: FIELD_LABELS.dims,
+    value: meta.dimensions_line
+  }) : ""}
+  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.dateRowMm, ROW_TEXT_MM), label: FIELD_LABELS.date, value: meta.print_date })}
+  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.timeRowMm, ROW_TEXT_MM), label: FIELD_LABELS.time, value: meta.print_time })}
+</svg>`;
+  const base = rasterizeLabelSvg(textSvg2);
+  return (0, import_sharp6.default)(base).composite([
+    { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
+    { input: imageQrPng, left: imageQrLeft, top: qrTop }
+  ]).png().toBuffer();
+}
+async function buildWarehouseProductionLabelPngBase64(opts) {
+  const buf = await buildWarehouseProductionLabelPngBuffer(opts);
+  return buf.toString("base64");
+}
+var import_resvg_js2, import_bwip_js2, import_sharp6, PX_PER_MM, W, H, BORDER, COMPANY_FONT_PX, ROW_FONT_PX;
+var init_warehouseProductionLabelImage = __esm({
+  "server/lib/warehouseProductionLabelImage.js"() {
+    import_resvg_js2 = require("@resvg/resvg-js");
+    import_bwip_js2 = __toESM(require("bwip-js"));
+    import_sharp6 = __toESM(require("sharp"));
+    init_dejavuSansFontPath();
+    init_productPhotoBySku();
+    init_warehouseProductionLabelLayout();
+    init_zebraProductionLabelZpl();
+    init_warehouseProductionLabelColor2();
+    init_warehouseProductionLabelBox();
+    init_warehouseProductionLabelDimensions();
+    init_warehouseProductionLabelName();
+    init_farmBoardCatalogNumber();
+    PX_PER_MM = 10;
+    W = Math.round(LABEL_WIDTH_MM * PX_PER_MM);
+    H = Math.round(LABEL_HEIGHT_MM * PX_PER_MM);
+    BORDER = "#1e3a5f";
+    COMPANY_FONT_PX = 11;
+    ROW_FONT_PX = FONT_PT;
+  }
+});
+
+// server/lib/warehouseReturnCustomerLabelImage.js
+var warehouseReturnCustomerLabelImage_exports = {};
+__export(warehouseReturnCustomerLabelImage_exports, {
+  CUSTOMER_ORDER_LABEL_SAMPLE: () => CUSTOMER_ORDER_LABEL_SAMPLE,
+  buildWarehouseReturnCustomerLabelPngBase64: () => buildWarehouseReturnCustomerLabelPngBase64,
+  buildWarehouseReturnCustomerLabelPngBuffer: () => buildWarehouseReturnCustomerLabelPngBuffer
+});
+function dotsToPx(dots) {
+  return Math.round(Number(dots) * 25.4 / DPI * PX_PER_MM2);
+}
+function escapeXml3(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+async function makeCode128Png2(sku) {
+  const targetW = Math.round(BARCODE_WIDTH_MM * PX_PER_MM2);
+  const targetH = Math.round(BARCODE_HEIGHT_MM * PX_PER_MM2);
+  const raw = await import_bwip_js3.default.toBuffer({
+    bcid: "code128",
+    text: String(sku || "").toUpperCase(),
+    scale: 5,
+    height: 14,
+    includetext: false,
+    paddingwidth: 8,
+    paddingheight: 0
+  });
+  return (0, import_sharp7.default)(raw).resize(targetW, targetH, { fit: "fill" }).png().toBuffer();
+}
+async function makeQrPng2(text, sizePx) {
+  const qr = await import_bwip_js3.default.toBuffer({
+    bcid: "qrcode",
+    text: String(text || "").trim(),
+    eclevel: "M",
+    scale: 6,
+    paddingwidth: 4,
+    paddingheight: 4
+  });
+  return (0, import_sharp7.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
+}
+async function buildWarehouseReturnCustomerLabelPngBuffer(opts = {}) {
+  const sku = String(opts.sku || "").trim().toUpperCase();
+  const name = String(opts.name || opts.product_name || "").trim();
+  const quoteNumber = String(opts.quoteNumber || opts.quote_number || "").trim();
+  const customerName = String(opts.customerName || opts.customer_name || "").trim();
+  const customerPhone = String(opts.customerPhone || opts.customer_phone || "").trim() || "\u2014";
+  const printedAt = opts.printedAt ? new Date(opts.printedAt) : /* @__PURE__ */ new Date("2026-12-31T10:00:00.000Z");
+  const photoQrUrl = String(opts.imageQrUrl || "").trim() || buildProductPhotoQrUrl(sku);
+  const banner = String(opts.destinationBanner || "").trim();
+  const companyLine = banner ? `${COMPANY_NAME} \u2014 ${banner}` : COMPANY_NAME;
+  const d = computeReturnCustomerLabelDots({ dpi: DPI, qrDataLength: photoQrUrl.length || 110 });
+  const barcode = await makeCode128Png2(sku);
+  const qrSizePx = dotsToPx(d.qrSize);
+  const qr = await makeQrPng2(photoQrUrl, qrSizePx);
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg width="${W2}" height="${H2}" xmlns="http://www.w3.org/2000/svg">
+  <rect width="100%" height="100%" fill="#fff"/>
+  <rect x="${dotsToPx(d.margin)}" y="${dotsToPx(d.margin)}" width="${dotsToPx(d.mainWidth)}" height="${H2 - dotsToPx(d.margin) * 2}" fill="none" stroke="#1e3a5f" stroke-width="3"/>
+  <text x="${W2 / 2}" y="${dotsToPx(d.companyTextTop) + 12}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="700" fill="#1e3a5f">${escapeXml3(companyLine)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.skuRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">SKU:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.skuRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(sku)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.nameBlockTop) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">Product Name:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.nameBlockTop) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(name)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.quoteRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">QT#:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.quoteRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(quoteNumber)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.customerNameRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">Customer Name:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.customerNameRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(customerName)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.customerPhoneRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">Customer #:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.customerPhoneRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(customerPhone)}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.dateRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">Date:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.dateRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(formatProductionLabelBlockDate(printedAt))}</text>
+  <text x="${dotsToPx(d.labelX || d.margin)}" y="${dotsToPx(d.timeRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10" font-weight="700">Time:</text>
+  <text x="${dotsToPx(d.valueX)}" y="${dotsToPx(d.timeRowY) + 11}" font-family="DejaVu Sans, sans-serif" font-size="10">${escapeXml3(formatProductionLabelBlockTime(printedAt))}</text>
+</svg>`;
+  const fontFile = dejavuSansFontPath();
+  const resvg = new import_resvg_js3.Resvg(svg, {
+    fitTo: { mode: "width", value: W2 },
+    font: {
+      fontFiles: fontFile ? [fontFile] : [],
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  const base = Buffer.from(resvg.render().asPng());
+  return (0, import_sharp7.default)(base).composite([
+    { input: barcode, left: Math.round((W2 - Math.round(BARCODE_WIDTH_MM * PX_PER_MM2)) / 2), top: dotsToPx(d.barcodeTop) },
+    { input: qr, left: dotsToPx(d.imageQrX), top: dotsToPx(d.qrBlockY) }
+  ]).png().toBuffer();
+}
+async function buildWarehouseReturnCustomerLabelPngBase64(opts) {
+  return (await buildWarehouseReturnCustomerLabelPngBuffer(opts)).toString("base64");
+}
+var import_resvg_js3, import_bwip_js3, import_sharp7, PX_PER_MM2, W2, H2, DPI, CUSTOMER_ORDER_LABEL_SAMPLE;
+var init_warehouseReturnCustomerLabelImage = __esm({
+  "server/lib/warehouseReturnCustomerLabelImage.js"() {
+    import_resvg_js3 = require("@resvg/resvg-js");
+    import_bwip_js3 = __toESM(require("bwip-js"));
+    import_sharp7 = __toESM(require("sharp"));
+    init_dejavuSansFontPath();
+    init_productPhotoBySku();
+    init_warehouseProductionLabelLayout();
+    init_warehouseProductionLabelCatTime();
+    init_zebraReturnCustomerLabelZpl();
+    PX_PER_MM2 = 10;
+    W2 = Math.round(LABEL_WIDTH_MM * PX_PER_MM2);
+    H2 = Math.round(LABEL_HEIGHT_MM * PX_PER_MM2);
+    DPI = 203;
+    CUSTOMER_ORDER_LABEL_SAMPLE = {
+      name: "Dining table oak",
+      sku: "DT-1001",
+      quoteNumber: "QT-2041",
+      customerName: "Jane Phiri",
+      customerPhone: "0970000000",
+      printedAt: "2026-12-31T10:00:00.000Z"
+    };
+  }
+});
+
+// server/lib/zebraWarehouseStorageSaleLabelZpl.js
+var zebraWarehouseStorageSaleLabelZpl_exports = {};
+__export(zebraWarehouseStorageSaleLabelZpl_exports, {
+  FIELD_LABELS: () => FIELD_LABELS3,
+  buildWarehouseStorageSaleLabelZpl: () => buildWarehouseStorageSaleLabelZpl,
+  computeStorageSaleLabelLayoutMm: () => computeStorageSaleLabelLayoutMm,
+  parseSaleDateInput: () => parseSaleDateInput
+});
+function zplEscape3(value) {
+  return String(value || "").trim().replace(/\\/g, " ").replace(/\^/g, " ").replace(/~/g, " ");
+}
+function qrEscape3(data) {
+  return String(data || "").replace(/\\/g, "\\\\").replace(/,/g, "\\,").replace(/\^/g, "\\^");
+}
+function parseSaleDateInput(raw) {
+  if (!raw) return /* @__PURE__ */ new Date();
+  if (raw instanceof Date) return raw;
+  const s = String(raw).trim();
+  const dmyMatch = s.match(/^(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4})$/);
+  if (dmyMatch) {
+    const dd = String(dmyMatch[1]).padStart(2, "0");
+    const mm = String(dmyMatch[2]).padStart(2, "0");
+    const yyyy = dmyMatch[3];
+    return /* @__PURE__ */ new Date(`${yyyy}-${mm}-${dd}T12:00:00+02:00`);
+  }
+  const ymdMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymdMatch) {
+    return /* @__PURE__ */ new Date(`${s}T12:00:00+02:00`);
+  }
+  return new Date(s);
+}
+function computeStorageSaleLabelLayoutMm({
+  includeSetRow = false,
+  includeReceiptRow = false,
+  qrDataLength = 96,
+  dpi = 203
+} = {}) {
+  const compact = includeSetRow || includeReceiptRow;
+  const marginMm = LABEL_MARGIN_MM;
+  const mainWidthMm = LABEL_WIDTH_MM - marginMm * 2;
+  const valueRightMm = LABEL_WIDTH_MM - marginMm - STORAGE_VALUE_RIGHT_INSET_MM;
+  const valueBoxLeftMm = STORAGE_VALUE_COL_LEFT_MM;
+  const valueBoxWidthMm = valueRightMm - valueBoxLeftMm;
+  const valueCenterXMm = valueBoxLeftMm + valueBoxWidthMm / 2;
+  const rowTextMm = compact ? 3.35 : ROW_TEXT_MM;
+  const rowGapMm = compact ? 1.5 : STORAGE_ROW_GAP_MM;
+  const qrTargetMm = compact ? STORAGE_LABEL_QR_SIZE_COMPACT_MM : STORAGE_LABEL_QR_SIZE_MM;
+  const qrPrintedHeightMm = zebraQrPrintedMm(qrTargetMm, qrDataLength, dpi);
+  const nameBlockHeightMm = compact ? rowTextMm * 1.5 : NAME_LINE_HEIGHT_MM * NAME_VALUE_MAX_LINES;
+  const qrBeforeGap = compact ? 1.5 : STORAGE_QR_BEFORE_GAP_MM;
+  const qrAfterGap = compact ? 1.5 : STORAGE_QR_AFTER_GAP_MM;
+  const companyTextTopMm = marginMm + BORDER_TOP_INSET_MM;
+  const barcodeTopMm = companyTextTopMm + COMPANY_TEXT_HEIGHT_MM + GAP_AFTER_COMPANY_MM;
+  let y = barcodeTopMm + BARCODE_HEIGHT_MM + GAP_AFTER_BARCODE_MM;
+  const skuRowMm = y;
+  y += rowTextMm + rowGapMm;
+  const nameBlockTopMm = y;
+  y = nameBlockTopMm + nameBlockHeightMm + qrBeforeGap;
+  const qrBlockYMm = y;
+  const imageQrLeftMm = valueCenterXMm - qrPrintedHeightMm / 2;
+  y += qrPrintedHeightMm + qrAfterGap;
+  const customerNameRowMm = y;
+  y += rowTextMm + rowGapMm;
+  const customerPhoneRowMm = y;
+  y += rowTextMm + rowGapMm;
+  const saleDateRowMm = y;
+  y += rowTextMm + rowGapMm;
+  const receiptRowMm = includeReceiptRow ? y : null;
+  if (includeReceiptRow) y += rowTextMm + rowGapMm;
+  const setRowMm = includeSetRow ? y : null;
+  return {
+    marginMm,
+    mainWidthMm,
+    valueBoxLeftMm,
+    valueBoxWidthMm,
+    valueRightMm,
+    valueCenterXMm,
+    barcodeLeftMm: (LABEL_WIDTH_MM - BARCODE_WIDTH_MM) / 2,
+    barcodeTopMm,
+    companyTextTopMm,
+    skuRowMm,
+    nameBlockTopMm,
+    qrBlockYMm,
+    imageQrLeftMm,
+    qrTargetMm,
+    qrPrintedHeightMm,
+    customerNameRowMm,
+    customerPhoneRowMm,
+    saleDateRowMm,
+    receiptRowMm,
+    setRowMm,
+    rowTextMm,
+    rowGapMm,
+    compact
+  };
+}
+function computeStorageSaleLabelDots({
+  dpi = 203,
+  includeSetRow = false,
+  includeReceiptRow = false,
+  qrDataLength = 96
+} = {}) {
+  const base = computeProductionLabelLayout({ dpi });
+  const toDots = (mm) => mmToDots(mm, dpi);
+  const textTopDots = (rowStartMm, padMm = 0.25) => toDots(rowStartMm + padMm);
+  const layout = computeStorageSaleLabelLayoutMm({
+    includeSetRow,
+    includeReceiptRow,
+    qrDataLength,
+    dpi
+  });
+  const d = base.dots;
+  const rowFont = layout.compact ? Math.max(24, d.headerFont - 3) : d.headerFont;
+  return {
+    ...d,
+    headerFont: rowFont,
+    valueFont: rowFont,
+    valueX: toDots(layout.valueBoxLeftMm),
+    valueBoxW: toDots(layout.valueBoxWidthMm),
+    skuRowY: textTopDots(layout.skuRowMm),
+    nameBlockTop: textTopDots(layout.nameBlockTopMm),
+    qrBlockY: toDots(layout.qrBlockYMm),
+    imageQrX: toDots(layout.imageQrLeftMm),
+    qrSize: toDots(layout.qrTargetMm),
+    qrPrintedSize: toDots(layout.qrPrintedHeightMm),
+    customerNameRowY: textTopDots(layout.customerNameRowMm),
+    customerPhoneRowY: textTopDots(layout.customerPhoneRowMm),
+    saleDateRowY: textTopDots(layout.saleDateRowMm),
+    receiptRowY: layout.receiptRowMm != null ? textTopDots(layout.receiptRowMm) : null,
+    setRowY: layout.setRowMm != null ? textTopDots(layout.setRowMm) : null
+  };
+}
+function buildWarehouseStorageSaleLabelZpl(opts = {}) {
+  const widthMm = Number(process.env.ZEBRA_LABEL_WIDTH_MM || LABEL_WIDTH_MM);
+  const heightMm = Number(process.env.ZEBRA_LABEL_HEIGHT_MM || LABEL_HEIGHT_MM);
+  const gapMm = Number(process.env.ZEBRA_LABEL_GAP_MM || LABEL_GAP_MM);
+  const dpi = Number(process.env.ZEBRA_PRINTER_DPI || 203);
+  const pitchMm = labelPitchMm(heightMm, gapMm);
+  const copies = Math.max(1, Math.floor(Number(opts.copies) || 1));
+  const saleAt = parseSaleDateInput(opts.saleDate);
+  if (Number.isNaN(saleAt.getTime())) throw new Error("Invalid saleDate");
+  const setNameText = zplEscape3(opts.setName || opts.set_name || "");
+  const includeSetRow = Boolean(setNameText);
+  const receiptText = zplEscape3(opts.receiptNumber || opts.receipt_number || "");
+  const includeReceiptRow = Boolean(receiptText);
+  const widthDots = mmToDots(widthMm, dpi);
+  const photoQrUrl = String(opts.imageQrUrl || "").trim() || buildProductPhotoQrUrl(String(opts.sku || "").trim()) || buildProductPhotoQrUrl("");
+  const d = computeStorageSaleLabelDots({
+    dpi,
+    includeSetRow,
+    includeReceiptRow,
+    qrDataLength: photoQrUrl.length
+  });
+  const mainX = d.margin;
+  const mainW = d.mainWidth;
+  const hf = d.headerFont;
+  const vf = d.valueFont;
+  const cf = d.companyFont;
+  const skuText = zplEscape3(opts.sku).toUpperCase();
+  const nameText = zplEscape3(opts.name);
+  const customerName = zplEscape3(opts.customerName);
+  const customerPhone = zplEscape3(opts.customerPhone);
+  const saleDateText = zplEscape3(formatProductionLabelBlockDate(saleAt));
+  const companyLine = zplEscape3(COMPANY_NAME);
+  const imageQr = qrEscape3(photoQrUrl);
+  const imageMag = zebraQrMagnification(d.qrSize, imageQr.length);
+  const labelField = (y, text) => `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`;
+  const valueField = (y, text, maxLines = 1) => `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,C,0^FD${text}^FS`;
+  const barcodeH = d.barcodeHeight;
+  const barcodeModule = zebraCode128ModuleDots(skuText, d.barcodeWidth);
+  const lines = [
+    "^XA",
+    "^CI28",
+    `^PW${widthDots}`,
+    `^LL${mmToDots(pitchMm, dpi)}`,
+    "^LH0,0",
+    `^FO${mainX},${d.margin}^GB${d.boxW},${d.boxH},2^FS`,
+    `^FO${mainX},${d.companyTextTop}^A0N,${cf},${cf}^FB${mainW},1,0,C,0^FD${companyLine}^FS`,
+    `^FO${d.barcodeLeft},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
+    labelField(d.skuRowY, FIELD_LABELS3.sku),
+    valueField(d.skuRowY, skuText),
+    labelField(d.nameBlockTop, FIELD_LABELS3.name),
+    `^FO${d.valueX},${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.valueBoxW},${NAME_VALUE_MAX_LINES},${Math.max(1, Math.floor(d.valueFont * 0.9))},C,0^FD${nameText}^FS`,
+    `^FO${d.imageQrX},${d.qrBlockY}^BQN,2,${imageMag}^FDMA,${imageQr}^FS`,
+    labelField(d.customerNameRowY, FIELD_LABELS3.customerName),
+    valueField(d.customerNameRowY, customerName),
+    labelField(d.customerPhoneRowY, FIELD_LABELS3.customerPhone),
+    valueField(d.customerPhoneRowY, customerPhone),
+    labelField(d.saleDateRowY, FIELD_LABELS3.saleDate),
+    valueField(d.saleDateRowY, saleDateText),
+    ...includeReceiptRow && d.receiptRowY != null ? [
+      labelField(d.receiptRowY, FIELD_LABELS3.receipt),
+      valueField(d.receiptRowY, receiptText)
+    ] : [],
+    ...includeSetRow && d.setRowY != null ? [
+      labelField(d.setRowY, FIELD_LABELS3.setName),
+      `^FO${d.valueX},${d.setRowY}^A0N,${vf},${vf}^FB${d.valueBoxW},2,${Math.max(1, Math.floor(vf * 0.85))},C,0^FD${setNameText}^FS`
+    ] : [],
+    `^PQ${copies}`,
+    "^XZ"
+  ];
+  return `${lines.join("\n")}
+`;
+}
+var FIELD_LABELS3, STORAGE_VALUE_COL_LEFT_MM, STORAGE_LABEL_QR_SIZE_MM, STORAGE_LABEL_QR_SIZE_COMPACT_MM, STORAGE_ROW_GAP_MM, STORAGE_QR_BEFORE_GAP_MM, STORAGE_QR_AFTER_GAP_MM, STORAGE_VALUE_RIGHT_INSET_MM;
+var init_zebraWarehouseStorageSaleLabelZpl = __esm({
+  "server/lib/zebraWarehouseStorageSaleLabelZpl.js"() {
+    init_productPhotoBySku();
+    init_warehouseProductionLabelLayout();
+    init_warehouseProductionLabelCatTime();
+    FIELD_LABELS3 = {
+      sku: "SKU:",
+      name: "Name:",
+      customerName: "Customer:",
+      customerPhone: "Customer #:",
+      saleDate: "Sale Date:",
+      receipt: "Receipt #:",
+      setName: "Set:"
+    };
+    STORAGE_VALUE_COL_LEFT_MM = 29;
+    STORAGE_LABEL_QR_SIZE_MM = 11;
+    STORAGE_LABEL_QR_SIZE_COMPACT_MM = 9;
+    STORAGE_ROW_GAP_MM = 1.55;
+    STORAGE_QR_BEFORE_GAP_MM = 1.6;
+    STORAGE_QR_AFTER_GAP_MM = 1.7;
+    STORAGE_VALUE_RIGHT_INSET_MM = 0;
+  }
+});
+
+// server/lib/warehouseStorageSaleLabelImage.js
+var warehouseStorageSaleLabelImage_exports = {};
+__export(warehouseStorageSaleLabelImage_exports, {
+  STORAGE_SALE_LABEL_SAMPLE: () => STORAGE_SALE_LABEL_SAMPLE,
+  buildStorageSaleLabelFields: () => buildStorageSaleLabelFields,
+  buildWarehouseStorageSaleLabelPngBase64: () => buildWarehouseStorageSaleLabelPngBase64,
+  buildWarehouseStorageSaleLabelPngBuffer: () => buildWarehouseStorageSaleLabelPngBuffer
+});
+function mmToPx2(mm) {
+  return Math.round(mm * PX_PER_MM3);
+}
+function escapeXml4(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+async function makeCode128Png3(sku) {
+  const targetW = Math.round(BARCODE_WIDTH_MM * PX_PER_MM3);
+  const targetH = Math.round(BARCODE_HEIGHT_MM * PX_PER_MM3);
+  const raw = await import_bwip_js4.default.toBuffer({
+    bcid: "code128",
+    text: String(sku || "").toUpperCase(),
+    scale: 5,
+    height: 14,
+    includetext: false,
+    paddingwidth: 8,
+    paddingheight: 0
+  });
+  return (0, import_sharp8.default)(raw).resize(targetW, targetH, { fit: "fill" }).png().toBuffer();
+}
+async function makeQrPng3(text, sizePx) {
+  const qr = await import_bwip_js4.default.toBuffer({
+    bcid: "qrcode",
+    text: String(text || "").trim(),
+    eclevel: "M",
+    scale: 6,
+    paddingwidth: 2,
+    paddingheight: 2
+  });
+  return (0, import_sharp8.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
+}
+function rasterizeLabelSvg2(textSvg2) {
+  const fontFile = dejavuSansFontPath();
+  const fontFiles = fontFile ? [fontFile] : [];
+  const resvg = new import_resvg_js4.Resvg(textSvg2, {
+    fitTo: { mode: "width", value: W3 },
+    font: {
+      fontFiles,
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  return Buffer.from(resvg.render().asPng());
+}
+function storageRowSvg({
+  labelXpx,
+  valueCenterXpx,
+  rowYpx,
+  label,
+  value
+}) {
+  return `
+  <text x="${labelXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX2}" font-weight="700" fill="#111">${escapeXml4(label)}</text>
+  <text x="${valueCenterXpx}" y="${rowYpx}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX2}" font-weight="600" fill="#000">${escapeXml4(value)}</text>
+  `;
+}
+function buildStorageSaleLabelFields(opts = {}) {
+  const saleAt = parseSaleDateInput(opts.saleDate);
+  const sku = String(opts.sku || "").trim().toUpperCase();
+  const name = String(opts.name || "").trim();
+  const customerName = String(opts.customerName || "").trim() || "\u2014";
+  const customerPhone = String(opts.customerPhone || "").trim() || "\u2014";
+  const receiptNumber = String(opts.receiptNumber || opts.receipt_number || "").trim();
+  const setName = String(opts.setName || opts.set_name || "").trim();
+  return {
+    sku,
+    name,
+    customerName,
+    customerPhone,
+    receiptNumber,
+    setName,
+    saleDateText: formatProductionLabelBlockDate(saleAt),
+    imageQrUrl: buildProductPhotoQrUrl(sku)
+  };
+}
+async function buildWarehouseStorageSaleLabelPngBuffer(opts = {}) {
+  const meta = buildStorageSaleLabelFields(opts);
+  const includeSetRow = Boolean(meta.setName);
+  const includeReceiptRow = Boolean(meta.receiptNumber);
+  const qrDataLength = buildProductPhotoQrUrl(meta.sku).length;
+  const layout = computeStorageSaleLabelLayoutMm({
+    includeSetRow,
+    includeReceiptRow,
+    qrDataLength
+  });
+  const marginPx = mmToPx2(layout.marginMm);
+  const mainWidthPx = mmToPx2(layout.mainWidthMm);
+  const centerXPx = mmToPx2(LABEL_WIDTH_MM / 2);
+  const labelXpx = mmToPx2(LABEL_COL_MM2);
+  const valueCenterXpx = mmToPx2(layout.valueCenterXMm);
+  const textBaseline = (rowMm, rowHeightMm) => mmToPx2(rowTextBaselineMm(rowMm, rowHeightMm));
+  const companyY = textBaseline(layout.companyTextTopMm, COMPANY_TEXT_HEIGHT_MM);
+  const barcodeTop = mmToPx2(layout.barcodeTopMm);
+  const barcodeLeft = mmToPx2(layout.barcodeLeftMm);
+  const barcodeResized = await makeCode128Png3(meta.sku);
+  const qrSizePx = mmToPx2(layout.qrPrintedHeightMm);
+  const imageQrPng = await makeQrPng3(meta.imageQrUrl, qrSizePx);
+  const imageQrLeft = mmToPx2(layout.imageQrLeftMm);
+  const qrTop = mmToPx2(layout.qrBlockYMm);
+  const textSvg2 = `
+<svg width="${W3}" height="${H3}" xmlns="http://www.w3.org/2000/svg">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H3 - marginPx * 2}" fill="none" stroke="${BORDER2}" stroke-width="3"/>
+  <text x="${centerXPx}" y="${companyY}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${COMPANY_FONT_PX2}" font-weight="700" fill="#1e3a5f">${escapeXml4(COMPANY_NAME)}</text>
+  ${storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.skuRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.sku,
+    value: meta.sku
+  })}
+  ${storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.nameBlockTopMm, layout.rowTextMm),
+    label: FIELD_LABELS3.name,
+    value: meta.name
+  })}
+  ${storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.customerNameRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.customerName,
+    value: meta.customerName
+  })}
+  ${storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.customerPhoneRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.customerPhone,
+    value: meta.customerPhone
+  })}
+  ${storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.saleDateRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.saleDate,
+    value: meta.saleDateText
+  })}
+  ${includeReceiptRow && layout.receiptRowMm != null ? storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.receiptRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.receipt,
+    value: meta.receiptNumber
+  }) : ""}
+  ${includeSetRow && layout.setRowMm != null ? storageRowSvg({
+    labelXpx,
+    valueCenterXpx,
+    rowYpx: textBaseline(layout.setRowMm, layout.rowTextMm),
+    label: FIELD_LABELS3.setName,
+    value: meta.setName
+  }) : ""}
+</svg>`;
+  const base = rasterizeLabelSvg2(textSvg2);
+  return (0, import_sharp8.default)(base).composite([
+    { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
+    { input: imageQrPng, left: imageQrLeft, top: qrTop }
+  ]).png().toBuffer();
+}
+async function buildWarehouseStorageSaleLabelPngBase64(opts) {
+  const buf = await buildWarehouseStorageSaleLabelPngBuffer(opts);
+  return buf.toString("base64");
+}
+var import_resvg_js4, import_bwip_js4, import_sharp8, PX_PER_MM3, W3, H3, BORDER2, LABEL_COL_MM2, ROW_FONT_PX2, COMPANY_FONT_PX2, STORAGE_SALE_LABEL_SAMPLE;
+var init_warehouseStorageSaleLabelImage = __esm({
+  "server/lib/warehouseStorageSaleLabelImage.js"() {
+    import_resvg_js4 = require("@resvg/resvg-js");
+    import_bwip_js4 = __toESM(require("bwip-js"));
+    import_sharp8 = __toESM(require("sharp"));
+    init_dejavuSansFontPath();
+    init_productPhotoBySku();
+    init_warehouseProductionLabelLayout();
+    init_warehouseProductionLabelCatTime();
+    init_zebraWarehouseStorageSaleLabelZpl();
+    PX_PER_MM3 = 10;
+    W3 = Math.round(LABEL_WIDTH_MM * PX_PER_MM3);
+    H3 = Math.round(LABEL_HEIGHT_MM * PX_PER_MM3);
+    BORDER2 = "#1e3a5f";
+    LABEL_COL_MM2 = 3;
+    ROW_FONT_PX2 = 11;
+    COMPANY_FONT_PX2 = 11;
+    STORAGE_SALE_LABEL_SAMPLE = {
+      name: "Kenya L-Shaped Sofa",
+      sku: "KENYA-4421",
+      customerName: "Mary Mwamba",
+      customerPhone: "+260 97 123 4567",
+      receiptNumber: "KIT-2025-0842",
+      saleDate: /* @__PURE__ */ new Date()
+    };
+  }
+});
+
+// server/lib/labelTemplateRender.js
+var labelTemplateRender_exports = {};
+__export(labelTemplateRender_exports, {
+  renderResolvedLabel: () => renderResolvedLabel
+});
+function escapeXml5(text) {
+  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function isClassicUnmodified(template, roll) {
+  const hasGroup = (template?.elements || []).some((el2) => el2.type === "group");
+  return template?.id === CLASSIC_TEMPLATE_ID && hasGroup && Number(template.face?.widthMm) === 80 && Number(template.face?.heightMm) === 68 && Number(roll?.widthMm) === 80 && Number(roll?.heightMm) === 68;
+}
+async function pngBufferToMono2(png) {
+  const { data, info } = await (0, import_sharp9.default)(png).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(info.width * info.height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  return { pixels, width: info.width, height: info.height };
+}
+function stampMono2(dest, destW, destH, src, srcW, srcH, dx, dy) {
+  for (let y = 0; y < srcH; y += 1) {
+    const ty = dy + y;
+    if (ty < 0 || ty >= destH) continue;
+    for (let x = 0; x < srcW; x += 1) {
+      const tx = dx + x;
+      if (tx < 0 || tx >= destW) continue;
+      dest[ty * destW + tx] = src[y * srcW + x];
+    }
+  }
+}
+async function encodeCode128Mono2(sku, maxWidth, maxHeight) {
+  let lastW = 0;
+  for (const attempt of code128FitAttempts(maxWidth, maxHeight)) {
+    const raw = await import_bwip_js5.default.toBuffer({
+      bcid: "code128",
+      text: sku,
+      scale: attempt.scale,
+      height: attempt.height,
+      includetext: false,
+      paddingwidth: attempt.paddingwidth,
+      paddingheight: attempt.paddingheight,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono2(raw);
+    lastW = mono.width;
+    if (mono.width <= maxWidth && mono.height <= maxHeight) {
+      const decoded = decodeCode128FromMonoPixels(mono.pixels, mono.width, mono.height);
+      if (decoded !== sku) {
+        throw new Error(`Encoded Code 128 decoded as "${decoded}" instead of "${sku}".`);
+      }
+      return { ...mono, scale: attempt.scale, paddingwidth: attempt.paddingwidth };
+    }
+  }
+  throw new Error(`Code 128 with quiet zones is ${lastW} dots wide and does not fit ${maxWidth} dots.`);
+}
+async function encodeQrMono2(url, maxSize) {
+  let last = 0;
+  for (const attempt of qrFitAttempts()) {
+    const raw = await import_bwip_js5.default.toBuffer({
+      bcid: "qrcode",
+      text: url,
+      eclevel: attempt.eclevel,
+      scale: attempt.scale,
+      paddingwidth: attempt.paddingwidth,
+      paddingheight: attempt.paddingheight,
+      backgroundcolor: "FFFFFF",
+      barcolor: "000000"
+    });
+    const mono = await pngBufferToMono2(raw);
+    last = mono.width;
+    if (mono.width <= maxSize && mono.height <= maxSize) {
+      return { ...mono, scale: attempt.scale, eclevel: attempt.eclevel };
+    }
+  }
+  throw new Error(`QR including quiet zone is ${last} dots and does not fit ${maxSize} dots.`);
+}
+function bindValue(binding, payload, skipQr) {
+  switch (binding) {
+    case "company.name":
+      return payload.company_name;
+    case "room.name":
+      return payload.room_name;
+    case "product.name":
+      return payload.product_name;
+    case "product.variant":
+      return payload.variation_name;
+    case "product.size":
+      return payload.size_line || payload.variation_name || "";
+    case "product.uom":
+      return payload.uom_display;
+    case "product.packaging":
+      return (payload.packaging_lines || []).join(" \xB7 ");
+    case "product.sku":
+      return payload.sku;
+    case "product.photoQr":
+      return skipQr ? "" : payload.photo_qr_url;
+    case "print.timestamp":
+      return payload.printed_stamp;
+    case "customer.name":
+      return payload.customer_name || "";
+    case "customer.phone":
+      return payload.customer_phone || "";
+    case "order.quoteNumber":
+      return payload.quote_number || "";
+    case "sale.receipt":
+      return payload.receipt_number || "";
+    case "sale.set":
+      return payload.set_name || "";
+    case "product.color":
+      return payload.color || "";
+    case "product.catalogNumber":
+      return payload.catalog_number || "";
+    case "product.dimensions":
+      return payload.size_line || "";
+    default:
+      return "";
+  }
+}
+function boxDots(box, dpmm) {
+  return {
+    x: mmToNativeDots(box.xMm, dpmm),
+    y: mmToNativeDots(box.yMm, dpmm),
+    w: mmToNativeDots(box.widthMm, dpmm),
+    h: mmToNativeDots(box.heightMm, dpmm)
+  };
+}
+async function wrapNativeColorPng(png, template, roll, input) {
+  const dpi = printerDpiReadonly();
+  const dpmm = storeroomLabelDotsPerMm(dpi);
+  const width = mmToNativeDots(roll.widthMm, dpmm);
+  const height = mmToNativeDots(roll.heightMm, dpmm);
+  const gapDots = mmToNativeDots(roll.gapMm ?? template.recommendedGapMm ?? 3, dpmm);
+  const pitchDots = height + gapDots;
+  const { data } = await (0, import_sharp9.default)(png).greyscale().resize(width, height, { fit: "fill", kernel: "lanczos3" }).raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  const gfa = packMonoBitmapToGfaHex(pixels, width, height);
+  const monoPng = await (0, import_sharp9.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width, height, channels: 1 }
+  }).png().toBuffer();
+  const sku = String(input.sku || "").trim();
+  return {
+    geometry: {
+      dpi,
+      dpmm,
+      face: { width, height, gap: gapDots },
+      pitchDots,
+      widthMm: roll.widthMm,
+      heightMm: roll.heightMm,
+      gapMm: roll.gapMm
+    },
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    pixels,
+    gfa,
+    zpl: [
+      "^XA",
+      "^CI28",
+      `^PW${width}`,
+      `^LL${pitchDots}`,
+      "^LH0,0",
+      buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+      `^PQ${Math.max(1, Math.floor(Number(input.copies) || 1))},0,1,Y`,
+      "^XZ"
+    ].join("\n"),
+    kind: template.nativeRenderer || template.labelKind,
+    decoded_sku: decodeCode128FromMonoPixels(pixels, width, height) || sku,
+    template_id: template.id,
+    nativeRenderer: template.nativeRenderer
+  };
+}
+async function renderResolvedLabel({ template, roll, input }) {
+  if (template?.nativeRenderer === "warehouse_production") {
+    const { buildWarehouseProductionLabelPngBuffer: buildWarehouseProductionLabelPngBuffer2 } = await Promise.resolve().then(() => (init_warehouseProductionLabelImage(), warehouseProductionLabelImage_exports));
+    const { buildWarehouseProductionLabelZpl: buildWarehouseProductionLabelZpl2 } = await Promise.resolve().then(() => (init_zebraProductionLabelZpl(), zebraProductionLabelZpl_exports));
+    const png = await buildWarehouseProductionLabelPngBuffer2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      printedAt: input.printed_at,
+      color: input.color,
+      dimLength: input.dim_length,
+      dimWidth: input.dim_width,
+      dimHeight: input.dim_height,
+      catalogNumber: input.catalog_number
+    });
+    const wrapped = await wrapNativeColorPng(png, template, roll, input);
+    wrapped.zpl = buildWarehouseProductionLabelZpl2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      printedAt: input.printed_at,
+      color: input.color,
+      dimLength: input.dim_length,
+      dimWidth: input.dim_width,
+      dimHeight: input.dim_height,
+      catalogNumber: input.catalog_number,
+      copies: input.copies
+    });
+    wrapped.nativeZpl = true;
+    return wrapped;
+  }
+  if (template?.nativeRenderer === "customer_order") {
+    const { buildWarehouseReturnCustomerLabelPngBuffer: buildWarehouseReturnCustomerLabelPngBuffer2 } = await Promise.resolve().then(() => (init_warehouseReturnCustomerLabelImage(), warehouseReturnCustomerLabelImage_exports));
+    const { buildWarehouseReturnCustomerLabelZpl: buildWarehouseReturnCustomerLabelZpl2 } = await Promise.resolve().then(() => (init_zebraReturnCustomerLabelZpl(), zebraReturnCustomerLabelZpl_exports));
+    const png = await buildWarehouseReturnCustomerLabelPngBuffer2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      quoteNumber: input.quote_number,
+      customerName: input.customer_name,
+      customerPhone: input.customer_phone,
+      printedAt: input.printed_at,
+      destinationBanner: input.destination_banner
+    });
+    const wrapped = await wrapNativeColorPng(png, template, roll, input);
+    wrapped.zpl = buildWarehouseReturnCustomerLabelZpl2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      quoteNumber: input.quote_number,
+      customerName: input.customer_name,
+      customerPhone: input.customer_phone,
+      printedAt: input.printed_at,
+      destinationBanner: input.destination_banner,
+      copies: input.copies
+    });
+    wrapped.nativeZpl = true;
+    return wrapped;
+  }
+  if (template?.nativeRenderer === "storage_sale") {
+    const { buildWarehouseStorageSaleLabelPngBuffer: buildWarehouseStorageSaleLabelPngBuffer2 } = await Promise.resolve().then(() => (init_warehouseStorageSaleLabelImage(), warehouseStorageSaleLabelImage_exports));
+    const { buildWarehouseStorageSaleLabelZpl: buildWarehouseStorageSaleLabelZpl2 } = await Promise.resolve().then(() => (init_zebraWarehouseStorageSaleLabelZpl(), zebraWarehouseStorageSaleLabelZpl_exports));
+    const png = await buildWarehouseStorageSaleLabelPngBuffer2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      customerName: input.customer_name,
+      customerPhone: input.customer_phone,
+      receiptNumber: input.receipt_number,
+      setName: input.set_name,
+      saleDate: input.printed_at
+    });
+    const wrapped = await wrapNativeColorPng(png, template, roll, input);
+    wrapped.zpl = buildWarehouseStorageSaleLabelZpl2({
+      name: input.product_name || input.name,
+      sku: input.sku,
+      customerName: input.customer_name,
+      customerPhone: input.customer_phone,
+      receiptNumber: input.receipt_number,
+      setName: input.set_name,
+      saleDate: input.printed_at,
+      copies: input.copies
+    });
+    wrapped.nativeZpl = true;
+    return wrapped;
+  }
+  if (isClassicUnmodified(template, roll)) {
+    return renderStoreroomLabelV2({
+      ...input,
+      copies: input.copies
+    });
+  }
+  const tmpl = validateLabelTemplate(explodeGroups(template));
+  const dpi = printerDpiReadonly();
+  const dpmm = storeroomLabelDotsPerMm(dpi);
+  const width = mmToNativeDots(roll.widthMm, dpmm);
+  const height = mmToNativeDots(roll.heightMm, dpmm);
+  const gapDots = mmToNativeDots(roll.gapMm ?? tmpl.recommendedGapMm, dpmm);
+  const pitchDots = height + gapDots;
+  const { buildStoreroomLabelPayload: buildStoreroomLabelPayload2 } = await Promise.resolve().then(() => (init_storeroomLabelV2Render(), storeroomLabelV2Render_exports));
+  const payload = buildStoreroomLabelPayload2(input);
+  const skipQr = payload.skip_qr === true;
+  const font = "DejaVu Sans, sans-serif";
+  const parts = [];
+  const barcodes = [];
+  const qrs = [];
+  const symbols = [];
+  for (const el2 of tmpl.elements) {
+    const b = boxDots(el2.box, dpmm);
+    const text = el2.staticText || bindValue(el2.binding, payload, skipQr);
+    if (el2.type === "line") {
+      parts.push(`<line x1="${b.x}" y1="${b.y}" x2="${b.x + b.w}" y2="${b.y}" stroke="#000" stroke-width="${Math.max(2, b.h)}"/>`);
+    } else if (el2.type === "rect" && el2.invert) {
+      parts.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#000"/>`);
+      if (text) {
+        parts.push(`<text x="${b.x + b.w / 2}" y="${b.y + b.h * 0.7}" text-anchor="middle" font-family="${font}" font-size="${Math.max(10, Math.round(b.h * 0.45))}" font-weight="700" fill="#fff">${escapeXml5(String(text).toUpperCase())}</text>`);
+      }
+    } else if (el2.type === "barcode_code128") {
+      barcodes.push({ box: b, sku: payload.sku });
+    } else if (el2.type === "qr") {
+      if (!skipQr && payload.photo_qr_url) qrs.push({ box: b, url: payload.photo_qr_url });
+    } else if (el2.type === "ellipse" || el2.type === "roundrect") {
+      const rx = el2.type === "ellipse" ? b.w / 2 : Math.min(b.w, b.h) * 0.12;
+      const ry = el2.type === "ellipse" ? b.h / 2 : rx;
+      parts.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${rx}" ry="${ry}" fill="${el2.fill === "black" ? "#000" : "none"}" stroke="#000" stroke-width="2"/>`);
+    } else if (el2.type === "triangle") {
+      parts.push(`<polygon points="${b.x + b.w / 2},${b.y} ${b.x + b.w},${b.y + b.h} ${b.x},${b.y + b.h}" fill="${el2.fill === "black" ? "#000" : "none"}" stroke="#000" stroke-width="2"/>`);
+    } else if (text) {
+      const size = Math.max(10, mmToNativeDots(el2.fontMm || 3, dpmm));
+      const anchor = el2.align === "right" ? "end" : el2.align === "center" ? "middle" : "start";
+      const x = el2.align === "right" ? b.x + b.w : el2.align === "center" ? b.x + b.w / 2 : b.x;
+      parts.push(`<text x="${x}" y="${b.y + size}" text-anchor="${anchor}" font-family="${font}" font-size="${size}" font-weight="${el2.weight || 700}" fill="#000">${escapeXml5(text)}</text>`);
+    }
+  }
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <rect width="100%" height="100%" fill="#fff"/>
+  ${parts.join("\n")}
+</svg>`;
+  const fontFile = dejavuSansFontPath();
+  const resvg = new import_resvg_js5.Resvg(svg, {
+    fitTo: { mode: "width", value: width },
+    font: {
+      fontFiles: fontFile ? [fontFile] : [],
+      loadSystemFonts: true,
+      defaultFontFamily: "DejaVu Sans"
+    }
+  });
+  const canvas = Buffer.from(resvg.render().asPng());
+  const { data } = await (0, import_sharp9.default)(canvas).greyscale().resize(width, height, { fit: "fill", kernel: "nearest" }).raw().toBuffer({ resolveWithObject: true });
+  const pixels = new Uint8Array(width * height);
+  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
+  for (const bar of barcodes) {
+    const mono = await encodeCode128Mono2(bar.sku, bar.box.w, bar.box.h);
+    const x = bar.box.x + Math.floor((bar.box.w - mono.width) / 2);
+    const y = bar.box.y + Math.floor((bar.box.h - mono.height) / 2);
+    stampMono2(pixels, width, height, mono.pixels, mono.width, mono.height, x, y);
+    symbols.push({
+      type: "code128",
+      x,
+      y,
+      width: mono.width,
+      height: mono.height,
+      scale: mono.scale,
+      paddingwidth: mono.paddingwidth
+    });
+  }
+  for (const qr of qrs) {
+    const size = Math.min(qr.box.w, qr.box.h);
+    const mono = await encodeQrMono2(qr.url, size);
+    const x = qr.box.x + Math.floor((qr.box.w - mono.width) / 2);
+    const y = qr.box.y + Math.floor((qr.box.h - mono.height) / 2);
+    stampMono2(pixels, width, height, mono.pixels, mono.width, mono.height, x, y);
+    symbols.push({
+      type: "qr",
+      x,
+      y,
+      width: mono.width,
+      height: mono.height,
+      scale: mono.scale,
+      eclevel: mono.eclevel
+    });
+  }
+  const gfa = packMonoBitmapToGfaHex(pixels, width, height);
+  const decodedGfa = decodeGfaHexToPixels(gfa.hex, width, height);
+  for (let i = 0; i < pixels.length; i += 1) {
+    if (pixels[i] !== decodedGfa[i]) throw new Error("GFA round-trip mismatch");
+  }
+  const monoPng = await (0, import_sharp9.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
+    raw: { width, height, channels: 1 }
+  }).png().toBuffer();
+  const zpl = [
+    "^XA",
+    "^CI28",
+    `^PW${width}`,
+    `^LL${pitchDots}`,
+    "^LH0,0",
+    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
+    `^PQ${Math.max(1, Math.floor(Number(input.copies) || 1))},0,1,Y`,
+    "^XZ"
+  ].join("\n");
+  return {
+    payload,
+    geometry: {
+      dpi,
+      dpmm,
+      face: { width, height, gap: gapDots },
+      pitchDots,
+      widthMm: roll.widthMm,
+      heightMm: roll.heightMm,
+      gapMm: roll.gapMm
+    },
+    png: monoPng,
+    png_base64: monoPng.toString("base64"),
+    pixels,
+    gfa,
+    zpl,
+    kind: "storeroom",
+    decoded_sku: decodeCode128FromMonoPixels(pixels, width, height) || payload.sku,
+    template_id: tmpl.id,
+    symbols
+  };
+}
+var import_resvg_js5, import_bwip_js5, import_sharp9;
+var init_labelTemplateRender = __esm({
+  "server/lib/labelTemplateRender.js"() {
+    import_resvg_js5 = require("@resvg/resvg-js");
+    import_bwip_js5 = __toESM(require("bwip-js"));
+    import_sharp9 = __toESM(require("sharp"));
+    init_dejavuSansFontPath();
+    init_zebraGraphicGfa();
+    init_decodeMonoBarcode();
+    init_labelTemplateContract();
+    init_labelDesignerModel();
+    init_labelSymbolFit();
+    init_storeroomLabelV2Render();
+    init_storeroomLabelV2();
+  }
+});
+
+// server/lib/labelPrintRouting.js
+var labelPrintRouting_exports = {};
+__export(labelPrintRouting_exports, {
+  ASSIGNMENTS: () => ASSIGNMENTS,
+  HISTORY: () => HISTORY,
+  dispatchLabelSettingsTestPrint: () => dispatchLabelSettingsTestPrint,
+  getAssignmentMap: () => getAssignmentMap,
+  listPrintDestinations: () => listPrintDestinations,
+  renderAssignedLabel: () => renderAssignedLabel,
+  resolveRouteLayout: () => resolveRouteLayout,
+  saveAssignments: () => saveAssignments,
+  siteScope: () => siteScope
+});
+function siteScope() {
+  return "site:default";
+}
+async function getAssignmentMap(sb) {
+  return listRouteAssignments(sb);
+}
+function dangling(templateId, lib) {
+  if (!templateId) return false;
+  return !(lib.templates || []).some((t) => t.id === templateId);
+}
+async function listPrintDestinations(sb, { includeDiscoveryMock = false } = {}) {
+  const lib = await listLabelLibrary(sb);
+  const assignments = await getAssignmentMap(sb);
+  const jobs = listLabelPrintJobs({ includeDiscoveryMock });
+  const rows = [];
+  for (const job of jobs) {
+    const asg = assignments[job.id] || null;
+    let source = "built-in";
+    let templateId = job.defaultTemplateId || null;
+    let paused = job.pausedByDefault;
+    let printerId = lib.printer_id;
+    if (asg?.template_id && dangling(asg.template_id, lib)) {
+    } else if (asg?.template_id) {
+      templateId = asg.template_id;
+      source = "assigned";
+      paused = asg.paused === true;
+      if (asg.printer_id) printerId = asg.printer_id;
+    } else if (job.defaultTemplateId) {
+      source = "inherited";
+    } else {
+      source = "built-in";
+      templateId = null;
+    }
+    const tmplRow = (lib.templates || []).find((t) => t.id === templateId) || null;
+    const roll = (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id) || null;
+    let status = "Active";
+    let reason = "";
+    if (job.deviceLocal) {
+      status = "Device controlled";
+      reason = "This destination prints from the device, not this page.";
+    } else if (job.exportOnly) {
+      status = "Export only";
+    } else if (paused) {
+      status = "Paused";
+    } else if (job.discoveryMock && !asg?.template_id) {
+      status = "New \xB7 Needs assignment";
+      reason = "Hold printing until a template is assigned.";
+    } else if (!tmplRow && source === "built-in") {
+      status = "Active";
+      reason = "Using the built-in layout until a template is assigned.";
+    } else if (tmplRow && roll && tmplRow.face) {
+      const compat = templateCompatibleWithRoll({
+        format: "infinityhome.label",
+        schemaVersion: job.labelKind === "storeroom" && Number(tmplRow.face.widthMm) !== 50 ? 1 : 2,
+        name: tmplRow.name,
+        labelKind: job.labelKind || "storeroom",
+        face: tmplRow.face,
+        recommendedGapMm: tmplRow.recommendedGapMm ?? 3,
+        safeInsetMm: 2,
+        elements: [{ id: "x", type: "rect", box: { xMm: 1, yMm: 1, widthMm: 8, heightMm: 8 } }]
+      }, roll);
+      if (!compat.ok) {
+        status = "Needs attention";
+        reason = "This layout does not match the loaded label size.";
+      }
+    }
+    rows.push({
+      id: job.id,
+      name: job.name,
+      department: job.department,
+      labelKind: job.labelKind,
+      printerId,
+      printerName: printerId === "default-zebra" ? "Warehouse printer" : printerId,
+      templateId,
+      templateName: tmplRow?.name || (source === "built-in" ? "Built-in production layout" : "Unverified"),
+      templateRevision: tmplRow?.revision || 1,
+      face: tmplRow?.face || null,
+      roll: roll ? { id: roll.id, name: roll.name, widthMm: roll.widthMm, heightMm: roll.heightMm, gapMm: roll.gapMm } : null,
+      source,
+      inheritedFrom: source === "inherited" ? "job default" : source === "built-in" ? "system Classic" : null,
+      status,
+      reason,
+      paused,
+      deviceLocal: job.deviceLocal === true,
+      exportOnly: job.exportOnly === true,
+      sharedEndpoint: job.sharedEndpoint,
+      bindings: job.bindings
+    });
+  }
+  return {
+    printer: lib.printer,
+    printer_id: lib.printer_id,
+    rolls: lib.rolls,
+    templates: lib.templates,
+    destinations: rows,
+    revision: lib.printer?.revision || 1
+  };
+}
+async function saveAssignments(sb, { changes, expectedRevision, actor }) {
+  const lib = await listLabelLibrary(sb);
+  if (expectedRevision != null && Number(lib.printer?.revision) !== Number(expectedRevision)) {
+    const err = new Error("Assignments were updated by someone else. Reload and try again.");
+    err.status = 409;
+    throw err;
+  }
+  const applied = [];
+  for (const change of changes || []) {
+    const job = getLabelPrintJob(change.route_id);
+    if (!job) {
+      const err = new Error("Unknown print job. Register it with defineLabelPrintJob.");
+      err.status = 400;
+      throw err;
+    }
+    if (change.template_id && dangling(change.template_id, lib)) {
+      const err = new Error("Cannot assign a template that is not in the library.");
+      err.status = 400;
+      throw err;
+    }
+    const row = {
+      route_id: job.id,
+      printer_id: String(change.printer_id || lib.printer_id),
+      template_id: change.template_id || null,
+      paused: change.paused === true,
+      updated_at: (/* @__PURE__ */ new Date()).toISOString(),
+      updated_by: String(actor || "")
+    };
+    await saveRouteAssignment(sb, row);
+    applied.push(row);
+  }
+  return { ok: true, applied, revision: Number(lib.printer?.revision || 1) };
+}
+async function resolveRouteLayout(sb, { routeId, source, labelKind, handler: handler3 }) {
+  const id = routeId || deriveLabelPrintRoute({ source, labelKind, handler: handler3 });
+  if (!id) {
+    const err = new Error("Ambiguous print destination. Send route_id or a trusted client_source.");
+    err.status = 409;
+    err.code = "label-route-ambiguous";
+    throw err;
+  }
+  const job = getLabelPrintJob(id);
+  if (!job) {
+    const err = new Error(`Unregistered print destination "${id}". Add defineLabelPrintJob.`);
+    err.status = 400;
+    err.code = "label-route-unregistered";
+    throw err;
+  }
+  const catalog = await listPrintDestinations(sb);
+  const dest = catalog.destinations.find((d) => d.id === id);
+  if (dest?.status === "New \xB7 Needs assignment" || dest?.paused) {
+    const err = new Error(dest.reason || "This print job is not assigned.");
+    err.status = 409;
+    err.code = "label-unassigned";
+    throw err;
+  }
+  if (dest?.status === "Needs attention") {
+    const err = new Error(dest.reason || "Label size does not match this layout.");
+    err.status = 409;
+    err.code = "label-incompatible";
+    throw err;
+  }
+  let layout = null;
+  try {
+    layout = await resolveActivePrintLayout(sb, { labelKind: job.labelKind || "storeroom" });
+  } catch {
+    layout = null;
+  }
+  if (dest?.templateId) {
+    try {
+      const tmpl = await getTemplate(sb, dest.templateId);
+      layout = {
+        ...layout || {},
+        template: tmpl.template,
+        template_id: tmpl.id,
+        template_revision: tmpl.revision,
+        source: dest.source,
+        roll: dest.roll || layout?.roll
+      };
+    } catch {
+    }
+  }
+  return {
+    routeId: id,
+    job,
+    destination: dest,
+    layout,
+    printer_id: dest?.printerId,
+    roll: dest?.roll || layout?.roll
+  };
+}
+async function renderAssignedLabel(sb, {
+  routeId,
+  source,
+  handler: handler3,
+  labelKind,
+  input
+}) {
+  const resolved = await resolveRouteLayout(sb, { routeId, source, handler: handler3, labelKind });
+  if (!resolved.layout?.template) return { resolved, rendered: null, builtin: true };
+  const { renderResolvedLabel: renderResolvedLabel2 } = await Promise.resolve().then(() => (init_labelTemplateRender(), labelTemplateRender_exports));
+  const rendered = await renderResolvedLabel2({
+    template: resolved.layout.template,
+    roll: resolved.layout.roll || resolved.roll,
+    input
+  });
+  if (!String(rendered?.zpl || "").trim()) {
+    const empty = new Error("Assigned template produced empty ZPL. Refusing generic substitute.");
+    empty.code = "label-assigned-zpl-missing";
+    empty.status = 500;
+    throw empty;
+  }
+  return { resolved, rendered, builtin: false };
+}
+async function dispatchLabelSettingsTestPrint(sb, body = {}) {
+  const {
+    classicStoreroomTemplate: classicStoreroomTemplate2,
+    validateLabelTemplate: validateLabelTemplate2,
+    validateRollProfile: validateRollProfile2
+  } = await Promise.resolve().then(() => (init_labelTemplateContract(), labelTemplateContract_exports));
+  const { renderResolvedLabel: renderResolvedLabel2 } = await Promise.resolve().then(() => (init_labelTemplateRender(), labelTemplateRender_exports));
+  const { isZebraWeblinkPrintConfigured: isZebraWeblinkPrintConfigured2, sendZplToZebraPrinter: sendZplToZebraPrinter2 } = await Promise.resolve().then(() => (init_zebraSendFileToPrinter(), zebraSendFileToPrinter_exports));
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  const templateId = String(body.template_id || "").trim();
+  if (!templateId) {
+    const err = new Error("Choose a template before printing a test label.");
+    err.status = 400;
+    throw err;
+  }
+  await store.ensureLabelDefaults(sb);
+  let template;
+  try {
+    const row = await store.getTemplate(sb, templateId);
+    template = validateLabelTemplate2(row.template);
+  } catch (err) {
+    if (templateId === CLASSIC_TEMPLATE_ID) template = classicStoreroomTemplate2();
+    else throw err;
+  }
+  const lib = await store.listLabelLibrary(sb);
+  const rollId = String(body.roll_id || "").trim();
+  const rollRow = (lib.rolls || []).find((r) => r.id === rollId) || (lib.rolls || []).find((r) => r.id === lib.printer?.roll_id);
+  if (!rollRow) {
+    const err = new Error("Choose a label size before printing a test label.");
+    err.status = 400;
+    throw err;
+  }
+  const roll = validateRollProfile2({
+    name: rollRow.name,
+    widthMm: rollRow.widthMm,
+    heightMm: rollRow.heightMm,
+    gapMm: rollRow.gapMm
+  });
+  const sample = body.sample || {
+    sku: "0000000000001037",
+    product_name: "Gate hinge pin",
+    variation_name: "250 mm",
+    room_name: "Storeroom 1",
+    defaultUom: "pcs",
+    printed_at: body.printed_at || (/* @__PURE__ */ new Date()).toISOString(),
+    skip_qr: body.skip_qr === true
+  };
+  const rendered = await renderResolvedLabel2({
+    template,
+    roll,
+    input: { ...sample, copies: 1 }
+  });
+  const zpl = String(rendered?.zpl || "").trim();
+  if (!zpl) {
+    const empty = new Error("Test print produced empty ZPL. The draft was not activated.");
+    empty.status = 500;
+    empty.code = "label-test-zpl-missing";
+    throw empty;
+  }
+  let channel = "";
+  if (String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") {
+    channel = "mock-printer";
+  } else if (isZebraWeblinkPrintConfigured2()) {
+    await sendZplToZebraPrinter2({ zpl });
+    channel = "zebra-weblink";
+  } else {
+    const err = new Error("Test print requires a mock printer locally or a configured Zebra Weblink printer. The draft was not activated.");
+    err.status = 503;
+    throw err;
+  }
+  return {
+    status: "sent",
+    channel,
+    job_id: channel,
+    copies: 1,
+    decoded_sku: rendered.decoded_sku || sample.sku || "",
+    template_id: templateId,
+    roll_id: rollRow.id,
+    activated: false,
+    mock: channel === "mock-printer"
+  };
+}
+var ASSIGNMENTS, HISTORY;
+var init_labelPrintRouting = __esm({
+  "server/lib/labelPrintRouting.js"() {
+    init_labelTemplateContract();
+    init_labelPrintJobs();
+    init_labelSettingsStore();
+    ASSIGNMENTS = "warehouse_label_assignments";
+    HISTORY = "warehouse_label_assignment_history";
+  }
+});
+
 // server/lib/productionLabelPrint.js
 var productionLabelPrint_exports = {};
 __export(productionLabelPrint_exports, {
@@ -27608,6 +31528,65 @@ async function enqueueWarehouseProductionLabelJob(db2, {
   const labelSku = String(sku || "").trim() || quoteNumber;
   if (!labelName || !labelSku) return null;
   const printedAtEarly = printedAtInput ? new Date(printedAtInput) : /* @__PURE__ */ new Date();
+  try {
+    const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+    const resolved = await routing.resolveRouteLayout(db2, {
+      source,
+      labelKind: kind,
+      handler: "production-label-print"
+    });
+    if (resolved?.layout?.template && (resolved.layout.roll || resolved.roll)) {
+      const { renderResolvedLabel: renderResolvedLabel2 } = await Promise.resolve().then(() => (init_labelTemplateRender(), labelTemplateRender_exports));
+      const rendered = await renderResolvedLabel2({
+        template: resolved.layout.template,
+        roll: resolved.layout.roll || resolved.roll,
+        input: {
+          sku: labelSku,
+          product_name: labelName,
+          name: labelName,
+          copies,
+          printed_at: printedAtEarly.toISOString(),
+          customer_name: customerName,
+          customer_phone: customerPhone,
+          quote_number: quoteNumber,
+          destination_banner: destinationBanner
+        }
+      });
+      if (!String(rendered?.zpl || "").trim()) {
+        const empty = new Error("Assigned template produced empty ZPL. Refusing generic substitute.");
+        empty.code = "label-assigned-zpl-missing";
+        empty.status = 500;
+        throw empty;
+      }
+      if (String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") return "mock-printer";
+      if (isZebraWeblinkPrintConfigured()) {
+        await sendZplToZebraPrinter({ zpl: rendered.zpl });
+        return "zebra-weblink";
+      }
+      const preferAssignedQueue = String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || "true").trim().toLowerCase() === "false";
+      if (!preferAssignedQueue) {
+        console.warn("[productionLabelPrint] assigned layout rendered; Weblink not configured; label skipped (set ZEBRA_PRINT_* or WAREHOUSE_LABEL_CLOUD_ONLY=false).");
+        return null;
+      }
+      const queued = await db2.from("label_print_jobs").insert([{
+        payload: {
+          job_type: "warehouse_production",
+          source,
+          label_kind: kind || null,
+          assigned_template_id: resolved.layout.template_id || null,
+          printed_at: printedAtEarly.toISOString(),
+          items: [{ name: labelName, sku: labelSku, qty: copies, zpl: rendered.zpl }]
+        }
+      }]).select("id").single();
+      if (queued.error) {
+        console.warn("[productionLabelPrint] assigned enqueue failed:", queued.error.message || queued.error);
+        return null;
+      }
+      return queued.data?.id ? String(queued.data.id) : null;
+    }
+  } catch (err) {
+    if (err?.code === "label-unassigned" || err?.code === "label-incompatible") throw err;
+  }
   const bannerLine = String(destinationBanner || "").trim();
   const tempReserveLine = useTempWarehouseTemplate ? "CUSTOMER RESERVED \u2014 NOT FOR SALE" : "";
   const tempBoxLine = useTempWarehouseTemplate && quoteNumber ? `Order: ${quoteNumber}${originDepartment ? ` | ${originDepartment}` : ""}` : boxLine;
@@ -28830,235 +32809,6 @@ var init_warehouseStorageNumber = __esm({
   }
 });
 
-// server/lib/zebraWarehouseStorageSaleLabelZpl.js
-var zebraWarehouseStorageSaleLabelZpl_exports = {};
-__export(zebraWarehouseStorageSaleLabelZpl_exports, {
-  FIELD_LABELS: () => FIELD_LABELS3,
-  buildWarehouseStorageSaleLabelZpl: () => buildWarehouseStorageSaleLabelZpl,
-  computeStorageSaleLabelLayoutMm: () => computeStorageSaleLabelLayoutMm,
-  parseSaleDateInput: () => parseSaleDateInput
-});
-function zplEscape3(value) {
-  return String(value || "").trim().replace(/\\/g, " ").replace(/\^/g, " ").replace(/~/g, " ");
-}
-function qrEscape3(data) {
-  return String(data || "").replace(/\\/g, "\\\\").replace(/,/g, "\\,").replace(/\^/g, "\\^");
-}
-function parseSaleDateInput(raw) {
-  if (!raw) return /* @__PURE__ */ new Date();
-  if (raw instanceof Date) return raw;
-  const s = String(raw).trim();
-  const dmyMatch = s.match(/^(\d{1,2})\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*(\d{4})$/);
-  if (dmyMatch) {
-    const dd = String(dmyMatch[1]).padStart(2, "0");
-    const mm = String(dmyMatch[2]).padStart(2, "0");
-    const yyyy = dmyMatch[3];
-    return /* @__PURE__ */ new Date(`${yyyy}-${mm}-${dd}T12:00:00+02:00`);
-  }
-  const ymdMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (ymdMatch) {
-    return /* @__PURE__ */ new Date(`${s}T12:00:00+02:00`);
-  }
-  return new Date(s);
-}
-function computeStorageSaleLabelLayoutMm({
-  includeSetRow = false,
-  includeReceiptRow = false,
-  qrDataLength = 96,
-  dpi = 203
-} = {}) {
-  const compact = includeSetRow || includeReceiptRow;
-  const marginMm = LABEL_MARGIN_MM;
-  const mainWidthMm = LABEL_WIDTH_MM - marginMm * 2;
-  const valueRightMm = LABEL_WIDTH_MM - marginMm - STORAGE_VALUE_RIGHT_INSET_MM;
-  const valueBoxLeftMm = STORAGE_VALUE_COL_LEFT_MM;
-  const valueBoxWidthMm = valueRightMm - valueBoxLeftMm;
-  const valueCenterXMm = valueBoxLeftMm + valueBoxWidthMm / 2;
-  const rowTextMm = compact ? 3.35 : ROW_TEXT_MM;
-  const rowGapMm = compact ? 1.5 : STORAGE_ROW_GAP_MM;
-  const qrTargetMm = compact ? STORAGE_LABEL_QR_SIZE_COMPACT_MM : STORAGE_LABEL_QR_SIZE_MM;
-  const qrPrintedHeightMm = zebraQrPrintedMm(qrTargetMm, qrDataLength, dpi);
-  const nameBlockHeightMm = compact ? rowTextMm * 1.5 : NAME_LINE_HEIGHT_MM * NAME_VALUE_MAX_LINES;
-  const qrBeforeGap = compact ? 1.5 : STORAGE_QR_BEFORE_GAP_MM;
-  const qrAfterGap = compact ? 1.5 : STORAGE_QR_AFTER_GAP_MM;
-  const companyTextTopMm = marginMm + BORDER_TOP_INSET_MM;
-  const barcodeTopMm = companyTextTopMm + COMPANY_TEXT_HEIGHT_MM + GAP_AFTER_COMPANY_MM;
-  let y = barcodeTopMm + BARCODE_HEIGHT_MM + GAP_AFTER_BARCODE_MM;
-  const skuRowMm = y;
-  y += rowTextMm + rowGapMm;
-  const nameBlockTopMm = y;
-  y = nameBlockTopMm + nameBlockHeightMm + qrBeforeGap;
-  const qrBlockYMm = y;
-  const imageQrLeftMm = valueCenterXMm - qrPrintedHeightMm / 2;
-  y += qrPrintedHeightMm + qrAfterGap;
-  const customerNameRowMm = y;
-  y += rowTextMm + rowGapMm;
-  const customerPhoneRowMm = y;
-  y += rowTextMm + rowGapMm;
-  const saleDateRowMm = y;
-  y += rowTextMm + rowGapMm;
-  const receiptRowMm = includeReceiptRow ? y : null;
-  if (includeReceiptRow) y += rowTextMm + rowGapMm;
-  const setRowMm = includeSetRow ? y : null;
-  return {
-    marginMm,
-    mainWidthMm,
-    valueBoxLeftMm,
-    valueBoxWidthMm,
-    valueRightMm,
-    valueCenterXMm,
-    barcodeLeftMm: (LABEL_WIDTH_MM - BARCODE_WIDTH_MM) / 2,
-    barcodeTopMm,
-    companyTextTopMm,
-    skuRowMm,
-    nameBlockTopMm,
-    qrBlockYMm,
-    imageQrLeftMm,
-    qrTargetMm,
-    qrPrintedHeightMm,
-    customerNameRowMm,
-    customerPhoneRowMm,
-    saleDateRowMm,
-    receiptRowMm,
-    setRowMm,
-    rowTextMm,
-    rowGapMm,
-    compact
-  };
-}
-function computeStorageSaleLabelDots({
-  dpi = 203,
-  includeSetRow = false,
-  includeReceiptRow = false,
-  qrDataLength = 96
-} = {}) {
-  const base = computeProductionLabelLayout({ dpi });
-  const toDots = (mm) => mmToDots(mm, dpi);
-  const textTopDots = (rowStartMm, padMm = 0.25) => toDots(rowStartMm + padMm);
-  const layout = computeStorageSaleLabelLayoutMm({
-    includeSetRow,
-    includeReceiptRow,
-    qrDataLength,
-    dpi
-  });
-  const d = base.dots;
-  const rowFont = layout.compact ? Math.max(24, d.headerFont - 3) : d.headerFont;
-  return {
-    ...d,
-    headerFont: rowFont,
-    valueFont: rowFont,
-    valueX: toDots(layout.valueBoxLeftMm),
-    valueBoxW: toDots(layout.valueBoxWidthMm),
-    skuRowY: textTopDots(layout.skuRowMm),
-    nameBlockTop: textTopDots(layout.nameBlockTopMm),
-    qrBlockY: toDots(layout.qrBlockYMm),
-    imageQrX: toDots(layout.imageQrLeftMm),
-    qrSize: toDots(layout.qrTargetMm),
-    qrPrintedSize: toDots(layout.qrPrintedHeightMm),
-    customerNameRowY: textTopDots(layout.customerNameRowMm),
-    customerPhoneRowY: textTopDots(layout.customerPhoneRowMm),
-    saleDateRowY: textTopDots(layout.saleDateRowMm),
-    receiptRowY: layout.receiptRowMm != null ? textTopDots(layout.receiptRowMm) : null,
-    setRowY: layout.setRowMm != null ? textTopDots(layout.setRowMm) : null
-  };
-}
-function buildWarehouseStorageSaleLabelZpl(opts = {}) {
-  const widthMm = Number(process.env.ZEBRA_LABEL_WIDTH_MM || LABEL_WIDTH_MM);
-  const heightMm = Number(process.env.ZEBRA_LABEL_HEIGHT_MM || LABEL_HEIGHT_MM);
-  const gapMm = Number(process.env.ZEBRA_LABEL_GAP_MM || LABEL_GAP_MM);
-  const dpi = Number(process.env.ZEBRA_PRINTER_DPI || 203);
-  const pitchMm = labelPitchMm(heightMm, gapMm);
-  const copies = Math.max(1, Math.floor(Number(opts.copies) || 1));
-  const saleAt = parseSaleDateInput(opts.saleDate);
-  if (Number.isNaN(saleAt.getTime())) throw new Error("Invalid saleDate");
-  const setNameText = zplEscape3(opts.setName || opts.set_name || "");
-  const includeSetRow = Boolean(setNameText);
-  const receiptText = zplEscape3(opts.receiptNumber || opts.receipt_number || "");
-  const includeReceiptRow = Boolean(receiptText);
-  const widthDots = mmToDots(widthMm, dpi);
-  const photoQrUrl = String(opts.imageQrUrl || "").trim() || buildProductPhotoQrUrl(String(opts.sku || "").trim()) || buildProductPhotoQrUrl("");
-  const d = computeStorageSaleLabelDots({
-    dpi,
-    includeSetRow,
-    includeReceiptRow,
-    qrDataLength: photoQrUrl.length
-  });
-  const mainX = d.margin;
-  const mainW = d.mainWidth;
-  const hf = d.headerFont;
-  const vf = d.valueFont;
-  const cf = d.companyFont;
-  const skuText = zplEscape3(opts.sku).toUpperCase();
-  const nameText = zplEscape3(opts.name);
-  const customerName = zplEscape3(opts.customerName);
-  const customerPhone = zplEscape3(opts.customerPhone);
-  const saleDateText = zplEscape3(formatProductionLabelBlockDate(saleAt));
-  const companyLine = zplEscape3(COMPANY_NAME);
-  const imageQr = qrEscape3(photoQrUrl);
-  const imageMag = zebraQrMagnification(d.qrSize, imageQr.length);
-  const labelField = (y, text) => `^FO${d.labelX},${y}^A0N,${hf},${hf}^FD${text}^FS`;
-  const valueField = (y, text, maxLines = 1) => `^FO${d.valueX},${y}^A0N,${vf},${vf}^FB${d.valueBoxW},${maxLines},0,C,0^FD${text}^FS`;
-  const barcodeH = d.barcodeHeight;
-  const barcodeModule = zebraCode128ModuleDots(skuText, d.barcodeWidth);
-  const lines = [
-    "^XA",
-    "^CI28",
-    `^PW${widthDots}`,
-    `^LL${mmToDots(pitchMm, dpi)}`,
-    "^LH0,0",
-    `^FO${mainX},${d.margin}^GB${d.boxW},${d.boxH},2^FS`,
-    `^FO${mainX},${d.companyTextTop}^A0N,${cf},${cf}^FB${mainW},1,0,C,0^FD${companyLine}^FS`,
-    `^FO${d.barcodeLeft},${d.barcodeTop}^BY${barcodeModule},3,${barcodeH}^BCN,${barcodeH},N,N,N^FD${skuText}^FS`,
-    labelField(d.skuRowY, FIELD_LABELS3.sku),
-    valueField(d.skuRowY, skuText),
-    labelField(d.nameBlockTop, FIELD_LABELS3.name),
-    `^FO${d.valueX},${d.nameBlockTop}^A0N,${vf},${vf}^FB${d.valueBoxW},${NAME_VALUE_MAX_LINES},${Math.max(1, Math.floor(d.valueFont * 0.9))},C,0^FD${nameText}^FS`,
-    `^FO${d.imageQrX},${d.qrBlockY}^BQN,2,${imageMag}^FDMA,${imageQr}^FS`,
-    labelField(d.customerNameRowY, FIELD_LABELS3.customerName),
-    valueField(d.customerNameRowY, customerName),
-    labelField(d.customerPhoneRowY, FIELD_LABELS3.customerPhone),
-    valueField(d.customerPhoneRowY, customerPhone),
-    labelField(d.saleDateRowY, FIELD_LABELS3.saleDate),
-    valueField(d.saleDateRowY, saleDateText),
-    ...includeReceiptRow && d.receiptRowY != null ? [
-      labelField(d.receiptRowY, FIELD_LABELS3.receipt),
-      valueField(d.receiptRowY, receiptText)
-    ] : [],
-    ...includeSetRow && d.setRowY != null ? [
-      labelField(d.setRowY, FIELD_LABELS3.setName),
-      `^FO${d.valueX},${d.setRowY}^A0N,${vf},${vf}^FB${d.valueBoxW},2,${Math.max(1, Math.floor(vf * 0.85))},C,0^FD${setNameText}^FS`
-    ] : [],
-    `^PQ${copies}`,
-    "^XZ"
-  ];
-  return `${lines.join("\n")}
-`;
-}
-var FIELD_LABELS3, STORAGE_VALUE_COL_LEFT_MM, STORAGE_LABEL_QR_SIZE_MM, STORAGE_LABEL_QR_SIZE_COMPACT_MM, STORAGE_ROW_GAP_MM, STORAGE_QR_BEFORE_GAP_MM, STORAGE_QR_AFTER_GAP_MM, STORAGE_VALUE_RIGHT_INSET_MM;
-var init_zebraWarehouseStorageSaleLabelZpl = __esm({
-  "server/lib/zebraWarehouseStorageSaleLabelZpl.js"() {
-    init_productPhotoBySku();
-    init_warehouseProductionLabelLayout();
-    init_warehouseProductionLabelCatTime();
-    FIELD_LABELS3 = {
-      sku: "SKU:",
-      name: "Name:",
-      customerName: "Customer:",
-      customerPhone: "Customer #:",
-      saleDate: "Sale Date:",
-      receipt: "Receipt #:",
-      setName: "Set:"
-    };
-    STORAGE_VALUE_COL_LEFT_MM = 29;
-    STORAGE_LABEL_QR_SIZE_MM = 11;
-    STORAGE_LABEL_QR_SIZE_COMPACT_MM = 9;
-    STORAGE_ROW_GAP_MM = 1.55;
-    STORAGE_QR_BEFORE_GAP_MM = 1.6;
-    STORAGE_QR_AFTER_GAP_MM = 1.7;
-    STORAGE_VALUE_RIGHT_INSET_MM = 0;
-  }
-});
-
 // server/lib/warehouseStorageSaleLabelPrint.js
 var warehouseStorageSaleLabelPrint_exports = {};
 __export(warehouseStorageSaleLabelPrint_exports, {
@@ -29082,6 +32832,36 @@ async function printWarehouseStorageSaleLabel(db2, {
   const parentSetName = String(setName || "").trim();
   const copies = Math.max(1, Math.floor(Number(qty) || 1));
   if (!labelName || !labelSku) throw new Error("Product name and SKU are required for label.");
+  try {
+    const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+    const assigned = await routing.renderAssignedLabel(db2, {
+      routeId: "sales.storage",
+      handler: "orders-storage-label-test",
+      source: "warehouse_storage_send",
+      input: { sku: labelSku, product_name: labelName, copies, skip_qr: true }
+    });
+    if (assigned?.rendered && String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") {
+      return { channel: "mock-printer", copies, decoded_sku: assigned.rendered.decoded_sku, assigned: true };
+    }
+    if (assigned?.rendered && isZebraWeblinkPrintConfigured()) {
+      await sendZplToZebraPrinter({ zpl: assigned.rendered.zpl });
+      return { channel: "zebra-weblink", copies, assigned: true };
+    }
+    if (assigned?.rendered && String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || "true").trim().toLowerCase() === "false") {
+      const queued = await db2.from("label_print_jobs").insert([{
+        payload: {
+          job_type: "warehouse_storage_sale",
+          source: "warehouse_storage_send",
+          assigned_template_id: assigned.resolved?.layout?.template_id || null,
+          items: [{ name: labelName, sku: labelSku, qty: copies, zpl: assigned.rendered.zpl }]
+        }
+      }]).select("id").single();
+      if (queued.error) throw queued.error;
+      return { channel: "label-worker", copies, assigned: true, id: queued.data?.id };
+    }
+  } catch (err) {
+    if (err?.code === "label-route-unregistered") throw err;
+  }
   const zpl = buildWarehouseStorageSaleLabelZpl({
     name: labelName,
     sku: labelSku,
@@ -32430,14 +36210,14 @@ async function listOrderDeliveriesForMobile(sb) {
     listQuoteOrdersAwaitingDriver(sb),
     listPartialQuoteDeliveryHolds(sb)
   ]);
-  const hydrated = await hydrateQuoteCustomerAndNumber(sb, [
+  const hydrated2 = await hydrateQuoteCustomerAndNumber(sb, [
     ...carpentry,
     ...upholstery,
     ...painting,
     ...quoteOrders,
     ...partials
   ]);
-  const merged = mergeDuplicateOrderRows(hydrated);
+  const merged = mergeDuplicateOrderRows(hydrated2);
   const seen = /* @__PURE__ */ new Set();
   const unique = merged.filter((row) => {
     const qk = quoteMergeKey(row);
@@ -32775,6 +36555,25 @@ async function printWarehouseReturnCustomerLabel(db2, {
   const copies = Math.max(1, Math.floor(Number(qty) || 1));
   if (!labelName || !labelSku) throw new Error("Product name and SKU are required for label.");
   if (!custName) throw new Error("Customer name is required for this label.");
+  try {
+    const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+    const assigned = await routing.renderAssignedLabel(db2, {
+      routeId: "returns.customer.pickup",
+      handler: "return-order-customer-label-print",
+      source: "warehouse_return_pickup",
+      input: {
+        sku: labelSku,
+        product_name: labelName,
+        copies,
+        skip_qr: true
+      }
+    });
+    if (assigned?.rendered && String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") {
+      return { channel: "mock-printer", copies, decoded_sku: assigned.rendered.decoded_sku, assigned: true };
+    }
+  } catch (err) {
+    if (err?.code === "label-route-unregistered") throw err;
+  }
   const at = printedAt ? new Date(printedAt) : /* @__PURE__ */ new Date();
   const operator = String(printedBy || "").trim() || "Production kiosk";
   const zpl = buildWarehouseReturnCustomerLabelZpl({
@@ -34624,43 +38423,6 @@ var init_warehouseDeliveryAccept = __esm({
   }
 });
 
-// server/lib/dejavuSansFontPath.js
-function bundledFontFromImportMeta() {
-  try {
-    const meta = typeof import_meta?.url === "string" ? import_meta.url.trim() : "";
-    if (!meta) return "";
-    if (/^[a-z][a-z0-9+.-]*:/i.test(meta)) {
-      return (0, import_url.fileURLToPath)(new URL("./fonts/DejaVuSans.ttf", meta));
-    }
-    return import_path2.default.join(import_path2.default.dirname(meta), "fonts", "DejaVuSans.ttf");
-  } catch {
-    return "";
-  }
-}
-function dejavuSansFontPath() {
-  const candidates = [
-    bundledFontFromImportMeta(),
-    import_path2.default.join(process.cwd(), "server", "lib", "fonts", "DejaVuSans.ttf"),
-    import_path2.default.join(process.cwd(), "node_modules", "dejavu-fonts-ttf", "ttf", "DejaVuSans.ttf")
-  ].filter(Boolean);
-  for (const file of candidates) {
-    try {
-      if (import_fs2.default.existsSync(file)) return file;
-    } catch {
-    }
-  }
-  return candidates[0] || "";
-}
-var import_fs2, import_path2, import_url, import_meta;
-var init_dejavuSansFontPath = __esm({
-  "server/lib/dejavuSansFontPath.js"() {
-    import_fs2 = __toESM(require("fs"));
-    import_path2 = __toESM(require("path"));
-    import_url = require("url");
-    import_meta = {};
-  }
-});
-
 // server/lib/sendWarehouseProductionWhatsApp.js
 var sendWarehouseProductionWhatsApp_exports = {};
 __export(sendWarehouseProductionWhatsApp_exports, {
@@ -36014,7 +39776,7 @@ function paintingJobQuoteId(job) {
 async function listActivePaintingJobsForCarpentryQuote(sb, quoteId) {
   const qid = String(quoteId || "").trim();
   if (!qid) return [];
-  const { data: rows, error } = await sb.from(JOBS2).select("id, status, metadata");
+  const { data: rows, error } = await sb.from(JOBS4).select("id, status, metadata");
   if (error) throw new Error(error.message || "Failed to load painting jobs");
   return (rows || []).filter((row) => {
     if (paintingJobQuoteId(row) !== qid) return false;
@@ -36154,14 +39916,14 @@ function serializeJob(job) {
 async function loadJob(sb, jobId) {
   const id = String(jobId || "").trim();
   if (!id) throw new Error("job_id required");
-  const { data, error } = await sb.from(JOBS2).select("*").eq("id", id).maybeSingle();
+  const { data, error } = await sb.from(JOBS4).select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load job");
   if (!data?.id) throw new Error("Job not found");
   return data;
 }
 async function saveJobPatch(sb, jobId, patch) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data, error } = await sb.from(JOBS2).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
+  const { data, error } = await sb.from(JOBS4).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
   if (error) throw new Error(error.message || "Failed to update job");
   const row = Array.isArray(data) ? data[0] : data;
   if (!row?.id) return loadJob(sb, jobId);
@@ -36230,7 +39992,7 @@ async function sendAssemblyToPaintingDepartment(sb, {
     created_at: now2,
     updated_at: now2
   });
-  const { data: inserted, error: insErr } = await sb.from(JOBS2).insert(row).select("*").single();
+  const { data: inserted, error: insErr } = await sb.from(JOBS4).insert(row).select("*").single();
   if (insErr) throw new Error(insErr.message || "Failed to create painting job");
   if (!inserted?.id) throw new Error("Failed to create painting job (no row returned)");
   try {
@@ -36371,7 +40133,7 @@ async function sendCarpentryQuoteToPaintingDepartment(sb, {
       created_at: now2,
       updated_at: now2
     });
-    const { data: inserted, error: insErr } = await sb.from(JOBS2).insert(row).select("*").single();
+    const { data: inserted, error: insErr } = await sb.from(JOBS4).insert(row).select("*").single();
     if (insErr) throw new Error(insErr.message || "Failed to create painting job");
     if (!inserted?.id) throw new Error("Failed to create painting job (no row returned)");
     insertedJobs.push(inserted);
@@ -36503,7 +40265,7 @@ async function sendPartialCarpentryQuoteLineToPainting(sb, {
     created_at: now2,
     updated_at: now2
   });
-  const { data: inserted, error: insErr } = await sb.from(JOBS2).insert(row).select("*").single();
+  const { data: inserted, error: insErr } = await sb.from(JOBS4).insert(row).select("*").single();
   if (insErr) throw new Error(insErr.message || "Failed to create painting job");
   if (!inserted?.id) throw new Error("Failed to create painting job (no row returned)");
   try {
@@ -36570,7 +40332,7 @@ async function sendPartialCarpentryQuoteLineToPainting(sb, {
   };
 }
 async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 } = {}) {
-  const { data, error } = await sb.from(JOBS2).select("*");
+  const { data, error } = await sb.from(JOBS4).select("*");
   if (error) {
     if (/not found|does not exist/i.test(String(error.message || ""))) {
       return { jobs: [], tableMissing: true };
@@ -36591,7 +40353,7 @@ async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 
       usageRows: meta.material_usage_rows
     });
     if (manualMaterialLinesNeedMetadataRepair(meta.manual_material_lines, lines)) {
-      await sb.from(JOBS2).update({
+      await sb.from(JOBS4).update({
         metadata: { ...meta, manual_material_lines: lines },
         updated_at: now2
       }).eq("id", row.id);
@@ -36609,7 +40371,7 @@ async function listPaintingProductionJobs(sb, { activeOnly = false, limit = 200 
     const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
     const needsMeta = !meta.carpentry_quote_id || !meta.quote_number;
     if (!needsMeta) return;
-    await sb.from(JOBS2).update({
+    await sb.from(JOBS4).update({
       metadata: {
         ...meta,
         carpentry_quote_id: qid,
@@ -36806,7 +40568,7 @@ async function finishPaintingProductionJob(sb, {
     const paintQuoteId = String(job.metadata?.quote_id || job.metadata?.carpentry_quote_id || "").trim();
     const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
     await registerProductionJobAwaitingDriver2(sb, {
-      jobsTable: JOBS2,
+      jobsTable: JOBS4,
       jobRow: updated,
       assemblyId: productId,
       assemblyName: String(job.product_name || "").trim(),
@@ -37010,7 +40772,7 @@ async function findActivePaintingJobsByProduct(sb, { name = "", sku = "" } = {})
   const nameNeedle = String(name || "").trim().toLowerCase();
   const skuNeedle = String(sku || "").trim().toLowerCase();
   if (!nameNeedle && !skuNeedle) throw new Error("name or sku required");
-  const { data, error } = await sb.from(JOBS2).select("*");
+  const { data, error } = await sb.from(JOBS4).select("*");
   if (error) throw new Error(error.message || "Failed to list painting jobs");
   return (data || []).filter((row) => {
     if (!ACTIVE_STATUSES.has(normalizeJobStatus(row.status))) return false;
@@ -37021,7 +40783,7 @@ async function findActivePaintingJobsByProduct(sb, { name = "", sku = "" } = {})
     return false;
   });
 }
-var JOBS2, RUNS3, ASSEMBLIES11, LOCATIONS4, ACTIVE_STATUSES, PAINTING_PHASE;
+var JOBS4, RUNS3, ASSEMBLIES11, LOCATIONS4, ACTIVE_STATUSES, PAINTING_PHASE;
 var init_paintingProductionJobs = __esm({
   "server/lib/paintingProductionJobs.js"() {
     init_warehouseShowroomLocations();
@@ -37038,7 +40800,7 @@ var init_paintingProductionJobs = __esm({
     init_quoteOrderDisplayName2();
     init_loginAccess();
     init_jobHandoffTrail();
-    JOBS2 = "painting_production_jobs";
+    JOBS4 = "painting_production_jobs";
     RUNS3 = "carpentry_production_runs";
     ASSEMBLIES11 = "warehouse_assemblies";
     LOCATIONS4 = "locations";
@@ -39945,14 +43707,14 @@ function serializeJob2(job) {
 async function loadJob2(sb, jobId) {
   const id = String(jobId || "").trim();
   if (!id) throw new Error("job_id required");
-  const { data, error } = await sb.from(JOBS3).select("*").eq("id", id).maybeSingle();
+  const { data, error } = await sb.from(JOBS5).select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load job");
   if (!data?.id) throw new Error("Job not found");
   return data;
 }
 async function saveJobPatch2(sb, jobId, patch) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data, error } = await sb.from(JOBS3).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
+  const { data, error } = await sb.from(JOBS5).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
   if (error) throw new Error(error.message || "Failed to update job");
   const row = Array.isArray(data) ? data[0] : data;
   if (!row?.id) return loadJob2(sb, jobId);
@@ -40009,7 +43771,7 @@ async function startCarpentryProductionJob(sb, {
     created_at: now2,
     updated_at: now2
   });
-  const { data: inserted, error: insErr } = await sb.from(JOBS3).insert(row).select("*").single();
+  const { data: inserted, error: insErr } = await sb.from(JOBS5).insert(row).select("*").single();
   if (insErr) throw new Error(insErr.message || "Failed to create carpentry job");
   if (!inserted?.id) throw new Error("Failed to create carpentry job (no row returned)");
   return { job: await serializeCarpentryJobForClient(sb, inserted) };
@@ -40049,7 +43811,7 @@ async function startCarpentryCatalogManufactureJob(sb, {
     created_at: now2,
     updated_at: now2
   });
-  const { data: inserted, error: insErr } = await sb.from(JOBS3).insert(row).select("*").single();
+  const { data: inserted, error: insErr } = await sb.from(JOBS5).insert(row).select("*").single();
   if (insErr) throw new Error(insErr.message || "Failed to create carpentry manufacture job");
   if (!inserted?.id) throw new Error("Failed to create carpentry manufacture job (no row returned)");
   return {
@@ -40060,7 +43822,7 @@ async function startCarpentryCatalogManufactureJob(sb, {
   };
 }
 async function listCarpentryProductionJobs(sb, { activeOnly = true, limit = 200 } = {}) {
-  const { data, error } = await sb.from(JOBS3).select("*");
+  const { data, error } = await sb.from(JOBS5).select("*");
   if (error) {
     if (/not found|does not exist/i.test(String(error.message || ""))) {
       return { jobs: [], tableMissing: true };
@@ -40081,7 +43843,7 @@ async function listCarpentryProductionJobs(sb, { activeOnly = true, limit = 200 
       usageRows: meta.material_usage_rows
     });
     if (manualMaterialLinesNeedMetadataRepair(meta.manual_material_lines, lines)) {
-      await sb.from(JOBS3).update({
+      await sb.from(JOBS5).update({
         metadata: { ...meta, manual_material_lines: lines },
         updated_at: now2
       }).eq("id", row.id);
@@ -40151,7 +43913,7 @@ async function finishCarpentryProductionJob(sb, {
       const { completeCarpentryCatalogManufacture: completeCarpentryCatalogManufacture2 } = await Promise.resolve().then(() => (init_carpentryManufacture(), carpentryManufacture_exports));
       const finishOpId = String(stockOpId || meta.pending_manufacture_stock_op_id || "").trim() || newUuid();
       if (finishOpId !== meta.pending_manufacture_stock_op_id) {
-        await sb.from(JOBS3).update({
+        await sb.from(JOBS5).update({
           metadata: { ...meta, pending_manufacture_stock_op_id: finishOpId },
           updated_at: (/* @__PURE__ */ new Date()).toISOString()
         }).eq("id", job.id);
@@ -40292,7 +44054,7 @@ async function finishCarpentryProductionJob(sb, {
   } else if (productId && dest === "delivery" && !catalogManufacture) {
     const { registerProductionJobAwaitingDriver: registerProductionJobAwaitingDriver2 } = await Promise.resolve().then(() => (init_warehouseDeliveryAdminQueue2(), warehouseDeliveryAdminQueue_exports));
     await registerProductionJobAwaitingDriver2(sb, {
-      jobsTable: JOBS3,
+      jobsTable: JOBS5,
       jobRow: { id: job.id, product_name: job.product_name, metadata: updated?.metadata || meta },
       assemblyId: productId,
       assemblyName: String(job.product_name || "").trim(),
@@ -40375,7 +44137,7 @@ async function listCarpentryManufactureCandidates(sb) {
   });
   return { products };
 }
-var JOBS3, RUNS5, USAGE3, ASSEMBLIES13, LOCATIONS6, ACTIVE_STATUSES2;
+var JOBS5, RUNS5, USAGE3, ASSEMBLIES13, LOCATIONS6, ACTIVE_STATUSES2;
 var init_carpentryProductionJobs = __esm({
   "server/lib/carpentryProductionJobs.js"() {
     init_warehouseFloorLocations();
@@ -40388,7 +44150,7 @@ var init_carpentryProductionJobs = __esm({
     init_storeroomBomDeduction();
     init_productionJobMaterials();
     init_jobHandoffTrailWrite();
-    JOBS3 = "carpentry_production_jobs";
+    JOBS5 = "carpentry_production_jobs";
     RUNS5 = "carpentry_production_runs";
     USAGE3 = "carpentry_production_material_usage";
     ASSEMBLIES13 = "warehouse_assemblies";
@@ -42394,207 +46156,6 @@ var init_productionJobsTracking = __esm({
       "with driver": 2,
       delivered: 3
     });
-  }
-});
-
-// server/lib/warehouseStorageSaleLabelImage.js
-var warehouseStorageSaleLabelImage_exports = {};
-__export(warehouseStorageSaleLabelImage_exports, {
-  STORAGE_SALE_LABEL_SAMPLE: () => STORAGE_SALE_LABEL_SAMPLE,
-  buildStorageSaleLabelFields: () => buildStorageSaleLabelFields,
-  buildWarehouseStorageSaleLabelPngBase64: () => buildWarehouseStorageSaleLabelPngBase64,
-  buildWarehouseStorageSaleLabelPngBuffer: () => buildWarehouseStorageSaleLabelPngBuffer
-});
-function mmToPx2(mm) {
-  return Math.round(mm * PX_PER_MM2);
-}
-function escapeXml2(text) {
-  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-async function makeCode128Png2(sku) {
-  const targetW = Math.round(BARCODE_WIDTH_MM * PX_PER_MM2);
-  const targetH = Math.round(BARCODE_HEIGHT_MM * PX_PER_MM2);
-  const raw = await import_bwip_js2.default.toBuffer({
-    bcid: "code128",
-    text: String(sku || "").toUpperCase(),
-    scale: 5,
-    height: 14,
-    includetext: false,
-    paddingwidth: 8,
-    paddingheight: 0
-  });
-  return (0, import_sharp6.default)(raw).resize(targetW, targetH, { fit: "fill" }).png().toBuffer();
-}
-async function makeQrPng2(text, sizePx) {
-  const qr = await import_bwip_js2.default.toBuffer({
-    bcid: "qrcode",
-    text: String(text || "").trim(),
-    eclevel: "M",
-    scale: 6,
-    paddingwidth: 2,
-    paddingheight: 2
-  });
-  return (0, import_sharp6.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
-}
-function rasterizeLabelSvg2(textSvg2) {
-  const fontFile = dejavuSansFontPath();
-  const fontFiles = fontFile ? [fontFile] : [];
-  const resvg = new import_resvg_js2.Resvg(textSvg2, {
-    fitTo: { mode: "width", value: W2 },
-    font: {
-      fontFiles,
-      loadSystemFonts: true,
-      defaultFontFamily: "DejaVu Sans"
-    }
-  });
-  return Buffer.from(resvg.render().asPng());
-}
-function storageRowSvg({
-  labelXpx,
-  valueCenterXpx,
-  rowYpx,
-  label,
-  value
-}) {
-  return `
-  <text x="${labelXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX2}" font-weight="700" fill="#111">${escapeXml2(label)}</text>
-  <text x="${valueCenterXpx}" y="${rowYpx}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX2}" font-weight="600" fill="#000">${escapeXml2(value)}</text>
-  `;
-}
-function buildStorageSaleLabelFields(opts = {}) {
-  const saleAt = parseSaleDateInput(opts.saleDate);
-  const sku = String(opts.sku || "").trim().toUpperCase();
-  const name = String(opts.name || "").trim();
-  const customerName = String(opts.customerName || "").trim() || "\u2014";
-  const customerPhone = String(opts.customerPhone || "").trim() || "\u2014";
-  const receiptNumber = String(opts.receiptNumber || opts.receipt_number || "").trim();
-  const setName = String(opts.setName || opts.set_name || "").trim();
-  return {
-    sku,
-    name,
-    customerName,
-    customerPhone,
-    receiptNumber,
-    setName,
-    saleDateText: formatProductionLabelBlockDate(saleAt),
-    imageQrUrl: buildProductPhotoQrUrl(sku)
-  };
-}
-async function buildWarehouseStorageSaleLabelPngBuffer(opts = {}) {
-  const meta = buildStorageSaleLabelFields(opts);
-  const includeSetRow = Boolean(meta.setName);
-  const includeReceiptRow = Boolean(meta.receiptNumber);
-  const qrDataLength = buildProductPhotoQrUrl(meta.sku).length;
-  const layout = computeStorageSaleLabelLayoutMm({
-    includeSetRow,
-    includeReceiptRow,
-    qrDataLength
-  });
-  const marginPx = mmToPx2(layout.marginMm);
-  const mainWidthPx = mmToPx2(layout.mainWidthMm);
-  const centerXPx = mmToPx2(LABEL_WIDTH_MM / 2);
-  const labelXpx = mmToPx2(LABEL_COL_MM2);
-  const valueCenterXpx = mmToPx2(layout.valueCenterXMm);
-  const textBaseline = (rowMm, rowHeightMm) => mmToPx2(rowTextBaselineMm(rowMm, rowHeightMm));
-  const companyY = textBaseline(layout.companyTextTopMm, COMPANY_TEXT_HEIGHT_MM);
-  const barcodeTop = mmToPx2(layout.barcodeTopMm);
-  const barcodeLeft = mmToPx2(layout.barcodeLeftMm);
-  const barcodeResized = await makeCode128Png2(meta.sku);
-  const qrSizePx = mmToPx2(layout.qrPrintedHeightMm);
-  const imageQrPng = await makeQrPng2(meta.imageQrUrl, qrSizePx);
-  const imageQrLeft = mmToPx2(layout.imageQrLeftMm);
-  const qrTop = mmToPx2(layout.qrBlockYMm);
-  const textSvg2 = `
-<svg width="${W2}" height="${H2}" xmlns="http://www.w3.org/2000/svg">
-  <rect width="100%" height="100%" fill="#ffffff"/>
-  <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H2 - marginPx * 2}" fill="none" stroke="${BORDER2}" stroke-width="3"/>
-  <text x="${centerXPx}" y="${companyY}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${COMPANY_FONT_PX2}" font-weight="700" fill="#1e3a5f">${escapeXml2(COMPANY_NAME)}</text>
-  ${storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.skuRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.sku,
-    value: meta.sku
-  })}
-  ${storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.nameBlockTopMm, layout.rowTextMm),
-    label: FIELD_LABELS3.name,
-    value: meta.name
-  })}
-  ${storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.customerNameRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.customerName,
-    value: meta.customerName
-  })}
-  ${storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.customerPhoneRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.customerPhone,
-    value: meta.customerPhone
-  })}
-  ${storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.saleDateRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.saleDate,
-    value: meta.saleDateText
-  })}
-  ${includeReceiptRow && layout.receiptRowMm != null ? storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.receiptRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.receipt,
-    value: meta.receiptNumber
-  }) : ""}
-  ${includeSetRow && layout.setRowMm != null ? storageRowSvg({
-    labelXpx,
-    valueCenterXpx,
-    rowYpx: textBaseline(layout.setRowMm, layout.rowTextMm),
-    label: FIELD_LABELS3.setName,
-    value: meta.setName
-  }) : ""}
-</svg>`;
-  const base = rasterizeLabelSvg2(textSvg2);
-  return (0, import_sharp6.default)(base).composite([
-    { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
-    { input: imageQrPng, left: imageQrLeft, top: qrTop }
-  ]).png().toBuffer();
-}
-async function buildWarehouseStorageSaleLabelPngBase64(opts) {
-  const buf = await buildWarehouseStorageSaleLabelPngBuffer(opts);
-  return buf.toString("base64");
-}
-var import_resvg_js2, import_bwip_js2, import_sharp6, PX_PER_MM2, W2, H2, BORDER2, LABEL_COL_MM2, ROW_FONT_PX2, COMPANY_FONT_PX2, STORAGE_SALE_LABEL_SAMPLE;
-var init_warehouseStorageSaleLabelImage = __esm({
-  "server/lib/warehouseStorageSaleLabelImage.js"() {
-    import_resvg_js2 = require("@resvg/resvg-js");
-    import_bwip_js2 = __toESM(require("bwip-js"));
-    import_sharp6 = __toESM(require("sharp"));
-    init_dejavuSansFontPath();
-    init_productPhotoBySku();
-    init_warehouseProductionLabelLayout();
-    init_warehouseProductionLabelCatTime();
-    init_zebraWarehouseStorageSaleLabelZpl();
-    PX_PER_MM2 = 10;
-    W2 = Math.round(LABEL_WIDTH_MM * PX_PER_MM2);
-    H2 = Math.round(LABEL_HEIGHT_MM * PX_PER_MM2);
-    BORDER2 = "#1e3a5f";
-    LABEL_COL_MM2 = 3;
-    ROW_FONT_PX2 = 11;
-    COMPANY_FONT_PX2 = 11;
-    STORAGE_SALE_LABEL_SAMPLE = {
-      name: "Kenya L-Shaped Sofa",
-      sku: "KENYA-4421",
-      customerName: "Mary Mwamba",
-      customerPhone: "+260 97 123 4567",
-      receiptNumber: "KIT-2025-0842",
-      saleDate: /* @__PURE__ */ new Date()
-    };
   }
 });
 
@@ -45835,14 +49396,14 @@ function serializeJob3(job, assembliesById = null) {
 async function loadJob3(sb, jobId) {
   const id = String(jobId || "").trim();
   if (!id) throw new Error("job_id required");
-  const { data, error } = await sb.from(JOBS4).select("*").eq("id", id).maybeSingle();
+  const { data, error } = await sb.from(JOBS6).select("*").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message || "Failed to load job");
   if (!data?.id) throw new Error("Job not found");
   return data;
 }
 async function saveJobPatch3(sb, jobId, patch) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  const { data, error } = await sb.from(JOBS4).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
+  const { data, error } = await sb.from(JOBS6).update({ ...patch, updated_at: now2 }).eq("id", jobId).select("*");
   if (error) throw new Error(error.message || "Failed to update job");
   const row = Array.isArray(data) ? data[0] : data;
   if (!row?.id) {
@@ -45890,13 +49451,13 @@ async function startUpholsteryProductionJob(sb, {
     created_at: now2,
     updated_at: now2
   });
-  const { data: inserted, error: insErr } = await sb.from(JOBS4).insert(row).select("*").single();
+  const { data: inserted, error: insErr } = await sb.from(JOBS6).insert(row).select("*").single();
   if (insErr) throw new Error(insErr.message || "Failed to create production job");
   if (!inserted?.id) throw new Error("Failed to create production job (no row returned)");
   return { job: serializeJob3(inserted) };
 }
 async function listUpholsteryProductionJobs(sb, { activeOnly = true } = {}) {
-  const { data, error } = await sb.from(JOBS4).select("*");
+  const { data, error } = await sb.from(JOBS6).select("*");
   if (error) throw new Error(error.message || "Failed to list jobs");
   let rows = data || [];
   if (activeOnly) {
@@ -45911,7 +49472,7 @@ async function listUpholsteryProductionJobs(sb, { activeOnly = true } = {}) {
       usageRows: meta.material_usage_rows
     });
     if (manualMaterialLinesNeedMetadataRepair(meta.manual_material_lines, lines)) {
-      await sb.from(JOBS4).update({
+      await sb.from(JOBS6).update({
         metadata: { ...meta, manual_material_lines: lines },
         updated_at: now2
       }).eq("id", row.id);
@@ -46286,7 +49847,7 @@ async function finishUpholsteryProductionJob(sb, {
     delivery_admin_awaiting_driver: deliveryQueued
   };
 }
-var ASSEMBLIES18, JOBS4, RUNS7, USAGE5, ACTIVE_STATUSES4;
+var ASSEMBLIES18, JOBS6, RUNS7, USAGE5, ACTIVE_STATUSES4;
 var init_upholsteryProductionJobs = __esm({
   "server/lib/upholsteryProductionJobs.js"() {
     init_warehouseShowroomLocations();
@@ -46302,7 +49863,7 @@ var init_upholsteryProductionJobs = __esm({
     init_warehouseAssemblySpecs();
     init_warehouseFloor2WipImage();
     ASSEMBLIES18 = "warehouse_assemblies";
-    JOBS4 = "upholstery_production_jobs";
+    JOBS6 = "upholstery_production_jobs";
     RUNS7 = "carpentry_production_runs";
     USAGE5 = "carpentry_production_material_usage";
     ACTIVE_STATUSES4 = /* @__PURE__ */ new Set(["ready", "running", "paused"]);
@@ -47109,889 +50670,6 @@ var init_quoteArabicTranslate2 = __esm({
   }
 });
 
-// server/lib/zebraGraphicGfa.js
-function packMonoBitmapToGfaHex(pixels, width, height) {
-  const w = Math.floor(Number(width));
-  const h = Math.floor(Number(height));
-  if (!w || !h || !pixels || pixels.length < w * h) {
-    throw new Error("Invalid monochrome bitmap");
-  }
-  const bytesPerRow = Math.ceil(w / 8);
-  const bytes = Buffer.alloc(bytesPerRow * h, 0);
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const on = pixels[y * w + x] ? 1 : 0;
-      if (!on) continue;
-      const byteIndex = y * bytesPerRow + Math.floor(x / 8);
-      const bit = 7 - x % 8;
-      bytes[byteIndex] |= 1 << bit;
-    }
-  }
-  return {
-    bytesPerRow,
-    totalBytes: bytes.length,
-    hex: bytes.toString("hex").toUpperCase()
-  };
-}
-function decodeGfaHexToPixels(hex, width, height) {
-  const w = Math.floor(Number(width));
-  const h = Math.floor(Number(height));
-  const bytesPerRow = Math.ceil(w / 8);
-  const buf = Buffer.from(String(hex || "").replace(/\s+/g, ""), "hex");
-  const pixels = new Uint8Array(w * h);
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < w; x += 1) {
-      const byte = buf[y * bytesPerRow + Math.floor(x / 8)] || 0;
-      const bit = 7 - x % 8;
-      pixels[y * w + x] = byte >> bit & 1;
-    }
-  }
-  return pixels;
-}
-function buildGfaZplField({ hex, bytesPerRow, totalBytes, x = 0, y = 0 }) {
-  return `^FO${x},${y}^GFA,${totalBytes},${totalBytes},${bytesPerRow},${hex}^FS`;
-}
-var init_zebraGraphicGfa = __esm({
-  "server/lib/zebraGraphicGfa.js"() {
-  }
-});
-
-// src/utils/storeroomLabelV2.js
-function storeroomLabelDotsPerMm(dpi = 203) {
-  const n = Number(dpi);
-  if (!Number.isFinite(n) || n <= 0) return STOREROOM_LABEL_REF_DPMM;
-  if (Math.round(n) === 203) return STOREROOM_LABEL_REF_DPMM;
-  return n / 25.4;
-}
-function mmToStoreroomDots(mm, dpmm = STOREROOM_LABEL_REF_DPMM) {
-  return Math.round(Number(mm) * Number(dpmm));
-}
-function storeroomLabelFaceDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
-  return {
-    width: mmToStoreroomDots(STOREROOM_LABEL_FACE_WIDTH_MM, dpmm),
-    height: mmToStoreroomDots(STOREROOM_LABEL_FACE_HEIGHT_MM, dpmm),
-    gap: mmToStoreroomDots(STOREROOM_LABEL_GAP_MM, dpmm),
-    inset: mmToStoreroomDots(STOREROOM_LABEL_MIN_INSET_MM, dpmm)
-  };
-}
-function storeroomLabelPitchDots(dpmm = STOREROOM_LABEL_REF_DPMM) {
-  const face = storeroomLabelFaceDots(dpmm);
-  return face.height + face.gap;
-}
-function storeroomLabelV2Zones(dpmm = STOREROOM_LABEL_REF_DPMM) {
-  const s = Number(dpmm) / STOREROOM_LABEL_REF_DPMM;
-  const z = (n) => Math.round(n * s);
-  return {
-    header: { x: z(16), y: z(20), w: z(608), h: z(52) },
-    details: { x: z(26), y: z(84), w: z(374), h: z(219) },
-    qrPanel: { x: z(414), y: z(79), w: z(205), h: z(226) },
-    sepTop: { y: z(316) },
-    barcode: { x: z(26), y: z(337), w: z(588), h: z(82) },
-    skuText: { x: z(26), y: z(430), w: z(588), h: z(40) },
-    sepBottom: { y: z(483) },
-    footer: { x: z(16), y: z(494), w: z(608), h: z(31) },
-    face: storeroomLabelFaceDots(dpmm)
-  };
-}
-function storeroomLabelPitchMm() {
-  return STOREROOM_LABEL_FACE_HEIGHT_MM + STOREROOM_LABEL_GAP_MM;
-}
-function validateStoreroomLabelCopies(raw) {
-  const n = Math.floor(Number(raw));
-  if (!Number.isFinite(n) || n < 1) {
-    throw new Error("Copies must be a positive whole number.");
-  }
-  if (n > STOREROOM_LABEL_MAX_COPIES) {
-    throw new Error(`Copies cannot exceed ${STOREROOM_LABEL_MAX_COPIES}.`);
-  }
-  return n;
-}
-function dedupeStoreroomLabelSelections(items = []) {
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of items) {
-    const id = String(item?.assembly_id || item?.id || "").trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push(item);
-  }
-  return out;
-}
-function formatStoreroomLabelCatStamp(date) {
-  const d = date instanceof Date ? date : new Date(date);
-  if (Number.isNaN(d.getTime())) throw new Error("Invalid printedAt");
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Lusaka",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).formatToParts(d);
-  const pick = (type) => parts.find((p) => p.type === type)?.value ?? "";
-  const month = pick("month").replace(".", "").toUpperCase();
-  return `${pick("day")} ${month} ${pick("year")} ${pick("hour")}:${pick("minute")} CAT`;
-}
-function positiveMeasure(value) {
-  if (value == null || value === "") return null;
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return n;
-}
-function formatStoreroomLabelSize(input = {}) {
-  const unit = String(input.unit || input.dim_unit || "").trim();
-  const diameter = positiveMeasure(input.diameter ?? input.dim_diameter);
-  const length = positiveMeasure(input.length ?? input.dim_length);
-  const width = positiveMeasure(input.width ?? input.dim_width);
-  const height = positiveMeasure(input.height ?? input.dim_height);
-  const thickness = positiveMeasure(input.thickness ?? input.dim_thickness);
-  const known = [diameter, length, width, height, thickness].filter((v) => v != null);
-  if (!known.length) return { line: "", omitted: true, ambiguous: false };
-  if (!unit) {
-    return { line: "", omitted: true, ambiguous: true };
-  }
-  const fmt = (n) => String(n);
-  if (diameter != null && length == null && width == null && height == null && thickness == null) {
-    return { line: `\xD8 ${fmt(diameter)} ${unit}`, omitted: false, ambiguous: false };
-  }
-  if (known.length === 1 && height != null) {
-    return { line: `${fmt(height)} ${unit} (H)`, omitted: false, ambiguous: false };
-  }
-  if (known.length === 1 && length != null) {
-    return { line: `${fmt(length)} ${unit} (L)`, omitted: false, ambiguous: false };
-  }
-  if (known.length === 1 && width != null) {
-    return { line: `${fmt(width)} ${unit} (W)`, omitted: false, ambiguous: false };
-  }
-  if (known.length === 1 && thickness != null) {
-    return { line: `${fmt(thickness)} ${unit} (T)`, omitted: false, ambiguous: false };
-  }
-  if (width != null && height != null && length == null && thickness == null && diameter == null) {
-    return { line: `${fmt(width)} \xD7 ${fmt(height)} ${unit} (W \xD7 H)`, omitted: false, ambiguous: false };
-  }
-  if (length != null && width != null && thickness != null && height == null) {
-    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(thickness)} ${unit} (L \xD7 W \xD7 T)`, omitted: false, ambiguous: false };
-  }
-  if (length != null && width != null && height != null) {
-    return { line: `${fmt(length)} \xD7 ${fmt(width)} \xD7 ${fmt(height)} ${unit} (L \xD7 W \xD7 H)`, omitted: false, ambiguous: false };
-  }
-  if (length != null && width != null) {
-    return { line: `${fmt(length)} \xD7 ${fmt(width)} ${unit} (L \xD7 W)`, omitted: false, ambiguous: false };
-  }
-  return { line: "", omitted: true, ambiguous: true };
-}
-function wrapStoreroomLabelText(text, maxChars, maxLines) {
-  const raw = String(text || "").trim();
-  if (!raw) return [];
-  const width = Math.max(8, Math.floor(Number(maxChars) || 24));
-  const lines = [];
-  const words = raw.split(/\s+/);
-  let cur = "";
-  for (const word of words) {
-    const next = cur ? `${cur} ${word}` : word;
-    if (next.length <= width) {
-      cur = next;
-      continue;
-    }
-    if (cur) lines.push(cur);
-    if (word.length > width) {
-      for (let i = 0; i < word.length; i += width) {
-        lines.push(word.slice(i, i + width));
-      }
-      cur = "";
-    } else {
-      cur = word;
-    }
-  }
-  if (cur) lines.push(cur);
-  const cap = Math.max(1, Math.floor(Number(maxLines) || 2));
-  if (lines.length > cap) {
-    const err = new Error("Name does not fit the label.");
-    err.code = "label-fit";
-    err.field = "name";
-    throw err;
-  }
-  return lines;
-}
-function exactStoreroomLabelSku(raw) {
-  return String(raw ?? "");
-}
-function formatStoreroomLabelUom(code, label) {
-  const slug = String(code || "").trim().toLowerCase();
-  if (UOM_DISPLAY[slug]) return UOM_DISPLAY[slug];
-  const pretty = String(label || "").trim();
-  const c = String(code || "").trim();
-  if (pretty && c && pretty.toLowerCase() !== c.toLowerCase()) {
-    return `${pretty} (${c.toUpperCase()})`;
-  }
-  if (pretty) return pretty;
-  return c;
-}
-var STOREROOM_LABEL_KIND, STOREROOM_LABEL_FACE_WIDTH_MM, STOREROOM_LABEL_FACE_HEIGHT_MM, STOREROOM_LABEL_GAP_MM, STOREROOM_LABEL_MIN_INSET_MM, STOREROOM_LABEL_MAX_COPIES, STOREROOM_LABEL_REF_DPMM, UOM_DISPLAY;
-var init_storeroomLabelV2 = __esm({
-  "src/utils/storeroomLabelV2.js"() {
-    STOREROOM_LABEL_KIND = "storeroom";
-    STOREROOM_LABEL_FACE_WIDTH_MM = 80;
-    STOREROOM_LABEL_FACE_HEIGHT_MM = 68;
-    STOREROOM_LABEL_GAP_MM = 3;
-    STOREROOM_LABEL_MIN_INSET_MM = 2;
-    STOREROOM_LABEL_MAX_COPIES = 99;
-    STOREROOM_LABEL_REF_DPMM = 8;
-    UOM_DISPLAY = {
-      pcs: "Piece (PCS)",
-      piece: "Piece (PCS)",
-      ea: "Piece (PCS)",
-      each: "Piece (PCS)",
-      m: "Meter (m)",
-      meter: "Meter (m)",
-      metre: "Meter (m)",
-      l: "Liter (L)",
-      liter: "Liter (L)",
-      litre: "Liter (L)",
-      kg: "Kilogram (kg)",
-      kilogram: "Kilogram (kg)",
-      sheet: "Sheet",
-      roll: "Roll",
-      set: "Set",
-      pair: "Pair"
-    };
-  }
-});
-
-// server/lib/decodeMonoBarcode.js
-function rowRuns(pixels, width, y) {
-  const runs = [];
-  let cur = pixels[y * width];
-  let len = 1;
-  for (let x = 1; x < width; x += 1) {
-    const v = pixels[y * width + x];
-    if (v === cur) len += 1;
-    else {
-      runs.push({ color: cur, len });
-      cur = v;
-      len = 1;
-    }
-  }
-  runs.push({ color: cur, len });
-  return runs;
-}
-function modulesFromRuns(runs) {
-  const black = runs.filter((r) => r.color);
-  if (!black.length) return "";
-  const module2 = Math.max(1, Math.round(Math.min(...black.map((r) => r.len))));
-  let bits = "";
-  runs.forEach((r) => {
-    const n = Math.max(1, Math.round(r.len / module2));
-    bits += (r.color ? "1" : "0").repeat(n);
-  });
-  return bits.replace(/^0+/, "");
-}
-function code128Value(code, set) {
-  if (set === "C") {
-    return String(code).padStart(2, "0");
-  }
-  if (set === "A") {
-    if (code < 64) return String.fromCharCode(code + 32);
-    if (code < 96) return String.fromCharCode(code - 64);
-    return "";
-  }
-  if (code < 95) return String.fromCharCode(code + 32);
-  return "";
-}
-function decodeCode128FromMonoPixels(pixels, width, height) {
-  const mid = Math.floor(height / 2);
-  for (let y = mid - 8; y <= mid + 8; y += 1) {
-    if (y < 0 || y >= height) continue;
-    const bits = modulesFromRuns(rowRuns(pixels, width, y));
-    const stopAt = bits.indexOf(STOP);
-    if (stopAt < 11) continue;
-    const body = bits.slice(0, stopAt);
-    if (body.length % 11 !== 0) continue;
-    const codes = [];
-    for (let i = 0; i < body.length; i += 11) {
-      const sym = LOOKUP.get(body.slice(i, i + 11));
-      if (sym == null) {
-        codes.length = 0;
-        break;
-      }
-      codes.push(sym);
-    }
-    if (codes.length < 3) continue;
-    const start = codes[0];
-    if (start !== START_A && start !== START_B && start !== START_C) continue;
-    let set = start === START_A ? "A" : start === START_C ? "C" : "B";
-    const dataCodes = codes.slice(1, -1);
-    const check = codes[codes.length - 1];
-    let sum = start;
-    let text = "";
-    dataCodes.forEach((code, idx) => {
-      sum += code * (idx + 1);
-      if (code === 99) {
-        set = "C";
-        return;
-      }
-      if (code === 100) {
-        set = "B";
-        return;
-      }
-      if (code === 101) {
-        set = "A";
-        return;
-      }
-      text += code128Value(code, set);
-    });
-    if (sum % 103 !== check) continue;
-    return text;
-  }
-  return "";
-}
-var PATTERNS, START_A, START_B, START_C, STOP, LOOKUP;
-var init_decodeMonoBarcode = __esm({
-  "server/lib/decodeMonoBarcode.js"() {
-    PATTERNS = [
-      "11011001100",
-      "11001101100",
-      "11001100110",
-      "10010011000",
-      "10010001100",
-      "10001001100",
-      "10011001000",
-      "10011000100",
-      "10001100100",
-      "11001001000",
-      "11001000100",
-      "11000100100",
-      "10110011100",
-      "10011011100",
-      "10011001110",
-      "10111001100",
-      "10011101100",
-      "10011100110",
-      "11001110010",
-      "11001011100",
-      "11001001110",
-      "11011100100",
-      "11001110100",
-      "11101101110",
-      "11101001100",
-      "11100101100",
-      "11100100110",
-      "11101100100",
-      "11100110100",
-      "11100110010",
-      "11011011000",
-      "11011000110",
-      "11000110110",
-      "10100011000",
-      "10001011000",
-      "10001000110",
-      "10110001000",
-      "10001101000",
-      "10001100010",
-      "11010001000",
-      "11000101000",
-      "11000100010",
-      "10110111000",
-      "10110001110",
-      "10001101110",
-      "10111011000",
-      "10111000110",
-      "10001110110",
-      "11101110110",
-      "11010001110",
-      "11000101110",
-      "11011101000",
-      "11011100010",
-      "11011101110",
-      "11101011000",
-      "11101000110",
-      "11100010110",
-      "11101101000",
-      "11101100010",
-      "11100011010",
-      "11101111010",
-      "11001000010",
-      "11110001010",
-      "10100110000",
-      "10100001100",
-      "10010110000",
-      "10010000110",
-      "10000101100",
-      "10000100110",
-      "10110010000",
-      "10110000100",
-      "10011010000",
-      "10011000010",
-      "10000110100",
-      "10000110010",
-      "11000010010",
-      "11001010000",
-      "11110111010",
-      "11000010100",
-      "10001111010",
-      "10100111100",
-      "10010111100",
-      "10010011110",
-      "10111100100",
-      "10011110100",
-      "10011110010",
-      "11110100100",
-      "11110010100",
-      "11110010010",
-      "11011011110",
-      "11011110110",
-      "11110110110",
-      "10101111000",
-      "10100011110",
-      "10001011110",
-      "10111101000",
-      "10111100010",
-      "11110101000",
-      "11110100010",
-      "10111011110",
-      "10111101110",
-      "11101011110",
-      "11110101110",
-      "11010000100",
-      "11010010000",
-      "11010011100",
-      "11000111010"
-    ];
-    START_A = 103;
-    START_B = 104;
-    START_C = 105;
-    STOP = "1100011101011";
-    LOOKUP = new Map(PATTERNS.map((p, i) => [p, i]));
-  }
-});
-
-// server/lib/storeroomLabelV2Render.js
-var storeroomLabelV2Render_exports = {};
-__export(storeroomLabelV2Render_exports, {
-  buildStoreroomLabelPayload: () => buildStoreroomLabelPayload,
-  previewNeedsPhotoWarning: () => previewNeedsPhotoWarning,
-  renderStoreroomCalibrationLabel: () => renderStoreroomCalibrationLabel,
-  renderStoreroomLabelV2: () => renderStoreroomLabelV2,
-  storeroomLabelPrinterGeometry: () => storeroomLabelPrinterGeometry
-});
-function escapeXml3(text) {
-  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function labelFitError(sku, field, message) {
-  const err = new Error(message);
-  err.code = "label-fit";
-  err.field = field;
-  err.sku = sku;
-  return err;
-}
-function rectsOverlap(a, b, pad = 0) {
-  return !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y);
-}
-function assertInsideFace(box, face, inset, sku, field) {
-  if (box.x < inset || box.y < inset || box.x + box.w > face.width - inset || box.y + box.h > face.height - inset) {
-    throw labelFitError(sku, field, `${field} extends into the ${inset}-dot hardware inset.`);
-  }
-}
-function assertNoCollisions(boxes, sku) {
-  for (let i = 0; i < boxes.length; i += 1) {
-    for (let j = i + 1; j < boxes.length; j += 1) {
-      if (rectsOverlap(boxes[i], boxes[j])) {
-        throw labelFitError(
-          sku,
-          boxes[i].field,
-          `${boxes[i].field} intersects ${boxes[j].field}.`
-        );
-      }
-    }
-  }
-}
-function printerDpi() {
-  return Number(process.env.ZEBRA_PRINTER_DPI || 203);
-}
-function storeroomLabelPrinterGeometry() {
-  const dpi = printerDpi();
-  const dpmm = storeroomLabelDotsPerMm(dpi);
-  const face = storeroomLabelFaceDots(dpmm);
-  return {
-    dpi,
-    dpmm,
-    face,
-    pitchDots: storeroomLabelPitchDots(dpmm),
-    pitchMm: storeroomLabelPitchMm(),
-    gapMm: STOREROOM_LABEL_GAP_MM,
-    gapDots: face.gap,
-    widthMm: STOREROOM_LABEL_FACE_WIDTH_MM,
-    heightMm: STOREROOM_LABEL_FACE_HEIGHT_MM,
-    zones: storeroomLabelV2Zones(dpmm)
-  };
-}
-function estimateTextWidth(text, fontPx) {
-  return Math.ceil(String(text || "").length * fontPx * 0.62);
-}
-function uomCountWord(uomDisplay) {
-  if (/^Piece/i.test(uomDisplay)) return "Pieces";
-  if (/^Meter/i.test(uomDisplay)) return "Meters";
-  if (/^Liter/i.test(uomDisplay)) return "Liters";
-  if (/^Kilogram/i.test(uomDisplay)) return "Kilograms";
-  const base = String(uomDisplay || "Units").split(" ")[0];
-  return base || "Units";
-}
-function packagingLines(packaging, uomDisplay) {
-  if (!packagingIsEnabled(packaging)) return [];
-  return packagingHierarchyLines(packaging, uomCountWord(uomDisplay)).slice(0, 3);
-}
-function buildStoreroomLabelPayload(input = {}) {
-  const sku = exactStoreroomLabelSku(input.sku);
-  if (!sku) throw new Error("SKU is required.");
-  const productName = String(input.print_name || input.product_name || input.name || "").trim();
-  if (!productName) throw new Error("Product name is required.");
-  const variationName = String(input.variation_name || input.variant_name || "").trim();
-  const roomName = String(input.room_name || input.storeroom_name || "").trim();
-  if (!roomName) throw new Error("Storeroom name is required.");
-  const printedAt = input.printed_at ? new Date(input.printed_at) : /* @__PURE__ */ new Date();
-  const size = formatStoreroomLabelSize(input.size || input);
-  const skipQr = input.skip_qr === true || input.skipQr === true;
-  const photoUrl = buildProductPhotoQrUrl(sku);
-  return {
-    kind: STOREROOM_LABEL_KIND,
-    sku,
-    product_name: productName,
-    variation_name: variationName,
-    room_name: roomName,
-    company_name: String(input.company_name || COMPANY_NAME || "").trim().toUpperCase(),
-    size_line: size.line,
-    size_omitted: size.omitted,
-    size_ambiguous: size.ambiguous,
-    uom_display: formatStoreroomLabelUom(
-      input.defaultUom || input.default_uom,
-      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
-    ),
-    packaging_lines: packagingLines(input.packaging, formatStoreroomLabelUom(
-      input.defaultUom || input.default_uom,
-      labelFromMaterialUomCode(input.defaultUom || input.default_uom)
-    )),
-    printed_at: printedAt.toISOString(),
-    printed_stamp: formatStoreroomLabelCatStamp(printedAt),
-    photo_qr_url: skipQr ? "" : photoUrl,
-    skip_qr: skipQr
-  };
-}
-function stampMono(dest, destW, destH, src, srcW, srcH, dx, dy) {
-  for (let y = 0; y < srcH; y += 1) {
-    const ty = dy + y;
-    if (ty < 0 || ty >= destH) continue;
-    for (let x = 0; x < srcW; x += 1) {
-      const tx = dx + x;
-      if (tx < 0 || tx >= destW) continue;
-      dest[ty * destW + tx] = src[y * srcW + x];
-    }
-  }
-}
-async function pngBufferToMono(png) {
-  const { data, info } = await (0, import_sharp7.default)(png).greyscale().raw().toBuffer({ resolveWithObject: true });
-  const pixels = new Uint8Array(info.width * info.height);
-  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
-  return { pixels, width: info.width, height: info.height };
-}
-async function encodeCode128Mono(sku, maxWidth, maxHeight) {
-  let lastW = 0;
-  for (let scale = 4; scale >= 2; scale -= 1) {
-    const raw = await import_bwip_js3.default.toBuffer({
-      bcid: "code128",
-      text: sku,
-      scale,
-      height: 11,
-      includetext: false,
-      paddingwidth: 10,
-      paddingheight: 0,
-      backgroundcolor: "FFFFFF",
-      barcolor: "000000"
-    });
-    const mono = await pngBufferToMono(raw);
-    lastW = mono.width;
-    if (mono.width <= maxWidth && mono.height <= maxHeight) {
-      const decoded = decodeCode128FromMonoPixels(mono.pixels, mono.width, mono.height);
-      if (decoded !== sku) {
-        throw labelFitError(sku, "sku", `Encoded Code 128 decoded as "${decoded}" instead of "${sku}".`);
-      }
-      return { ...mono, scale };
-    }
-  }
-  throw labelFitError(sku, "sku", `Code 128 with quiet zones is ${lastW} dots wide and does not fit ${maxWidth} dots.`);
-}
-async function encodeQrMono(url, maxSize) {
-  let last = 0;
-  for (let scale = 6; scale >= 2; scale -= 1) {
-    const raw = await import_bwip_js3.default.toBuffer({
-      bcid: "qrcode",
-      text: url,
-      eclevel: "M",
-      scale,
-      paddingwidth: 4,
-      paddingheight: 4,
-      backgroundcolor: "FFFFFF",
-      barcolor: "000000"
-    });
-    const mono = await pngBufferToMono(raw);
-    last = mono.width;
-    if (mono.width <= maxSize && mono.height <= maxSize) {
-      return { ...mono, scale };
-    }
-  }
-  throw labelFitError("", "qr", `QR including quiet zone is ${last} dots and does not fit ${maxSize} dots.`);
-}
-function wrapName(text, maxChars, maxLines, sku, field) {
-  try {
-    return wrapStoreroomLabelText(text, maxChars, maxLines);
-  } catch (err) {
-    throw labelFitError(sku, field, err.message || `${field} does not fit. Enter a print-only short name.`);
-  }
-}
-function textSvg({ geo, payload, withQr }) {
-  const { face } = geo;
-  const font = "DejaVu Sans, sans-serif";
-  const detailsRight = withQr ? 400 : 613;
-  const detailsWidth = detailsRight - 26;
-  const nameChars = Math.max(12, Math.floor(detailsWidth / (withQr ? 14 : 16)));
-  const nameLines = wrapName(payload.product_name, nameChars, 3, payload.sku, "name");
-  const varLines = payload.variation_name ? wrapName(payload.variation_name, nameChars + 4, 2, payload.sku, "variation") : [];
-  const nameSize = nameLines.length > 2 ? 22 : nameLines.join("").length < 16 ? 36 : nameLines.join("").length < 28 ? 28 : 24;
-  const varSize = varLines.length > 1 ? 20 : 26;
-  let y = 84 + nameSize;
-  const parts = [];
-  nameLines.forEach((line, i) => {
-    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${nameSize}" font-weight="700" fill="#000">${escapeXml3(line)}</text>`);
-    if (i < nameLines.length - 1) y += nameSize + 2;
-  });
-  if (varLines.length) {
-    y += varSize + 6;
-    varLines.forEach((line, i) => {
-      parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="${varSize}" font-weight="700" fill="#000">${escapeXml3(line)}</text>`);
-      if (i < varLines.length - 1) y += varSize + 2;
-    });
-  }
-  y += 10;
-  parts.push(`<line x1="26" y1="${y}" x2="${detailsRight}" y2="${y}" stroke="#000" stroke-width="2"/>`);
-  y += 24;
-  if (payload.size_ambiguous && !payload.size_line) {
-    throw labelFitError(payload.sku, "size", "SIZE data is present but units or axes are ambiguous.");
-  }
-  if (payload.size_line) {
-    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">SIZE</text>`);
-    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml3(payload.size_line)}</text>`);
-    y += 22;
-  }
-  if (payload.uom_display) {
-    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="18" font-weight="700" fill="#000">UOM</text>`);
-    parts.push(`<text x="${detailsRight}" y="${y}" text-anchor="end" font-family="${font}" font-size="18" font-weight="600" fill="#000">${escapeXml3(payload.uom_display)}</text>`);
-    y += 22;
-  }
-  (payload.packaging_lines || []).forEach((line) => {
-    parts.push(`<text x="26" y="${y}" font-family="${font}" font-size="16" font-weight="600" fill="#000">${escapeXml3(line)}</text>`);
-    y += 20;
-  });
-  if (y > 310) {
-    throw labelFitError(payload.sku, "name", "Details overflow the product panel. Enter a print-only short name.");
-  }
-  const skuLabel = `SKU  ${payload.sku}`;
-  let skuSize = 32;
-  while (skuSize >= 18 && estimateTextWidth(skuLabel, skuSize) > 580) skuSize -= 2;
-  if (estimateTextWidth(skuLabel, skuSize) > 580) {
-    throw labelFitError(payload.sku, "sku", "Human-readable SKU does not fit.");
-  }
-  const badgeText = payload.room_name.toUpperCase();
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
-  <rect width="100%" height="100%" fill="#fff"/>
-  <text x="27" y="52" font-family="${font}" font-size="24" font-weight="700" fill="#000">${escapeXml3(payload.company_name)}</text>
-  <rect x="418" y="20" width="195" height="38" fill="#000"/>
-  <text x="515.5" y="46" text-anchor="middle" font-family="${font}" font-size="16" font-weight="700" fill="#fff">${escapeXml3(badgeText)}</text>
-  <line x1="27" y1="70" x2="613" y2="70" stroke="#000" stroke-width="3"/>
-  ${parts.join("\n")}
-  ${withQr ? `<text x="516" y="298" text-anchor="middle" font-family="${font}" font-size="14" font-weight="700" fill="#000">PRODUCT PHOTO</text>` : ""}
-  <line x1="27" y1="316" x2="613" y2="316" stroke="#000" stroke-width="2"/>
-  <text x="320" y="462" text-anchor="middle" font-family="${font}" font-size="${skuSize}" font-weight="700" fill="#000">${escapeXml3(skuLabel)}</text>
-  <line x1="27" y1="483" x2="613" y2="483" stroke="#000" stroke-width="2"/>
-  <text x="27" y="518" font-family="${font}" font-size="20" font-weight="700" fill="#000">PRINTED</text>
-  <text x="613" y="518" text-anchor="end" font-family="${font}" font-size="21" font-weight="700" fill="#000">${escapeXml3(payload.printed_stamp)}</text>
-</svg>`;
-}
-async function pngToMonoPixels(png, width, height) {
-  const img = (0, import_sharp7.default)(png).greyscale();
-  const meta = await (0, import_sharp7.default)(png).metadata();
-  const pipeline = meta.width === width && meta.height === height ? img : img.resize(width, height, { fit: "fill", kernel: "nearest" });
-  const { data } = await pipeline.raw().toBuffer({ resolveWithObject: true });
-  const pixels = new Uint8Array(width * height);
-  for (let i = 0; i < pixels.length; i += 1) pixels[i] = data[i] < 128 ? 1 : 0;
-  return pixels;
-}
-async function renderStoreroomLabelV2(input = {}) {
-  const geo = storeroomLabelPrinterGeometry();
-  const payload = buildStoreroomLabelPayload(input);
-  const withQr = Boolean(payload.photo_qr_url);
-  const boxes = [
-    { x: 27, y: 20, w: 370, h: 52, field: "header" },
-    { x: 418, y: 20, w: 195, h: 38, field: "badge" },
-    { x: 26, y: 84, w: withQr ? 374 : 587, h: 219, field: "details" },
-    { x: 27, y: 316, w: 586, h: 2, field: "sep-mid" },
-    { x: 27, y: 337, w: 586, h: 88, field: "barcode" },
-    { x: 27, y: 431, w: 586, h: 43, field: "sku-text" },
-    { x: 27, y: 483, w: 586, h: 2, field: "sep-foot" },
-    { x: 27, y: 494, w: 586, h: 34, field: "footer" }
-  ];
-  if (withQr) boxes.push({ x: 414, y: 79, w: 205, h: 226, field: "qr" });
-  boxes.forEach((b) => assertInsideFace(b, geo.face, 16, payload.sku, b.field));
-  assertNoCollisions(boxes, payload.sku);
-  const fontFile = dejavuSansFontPath();
-  const svg = textSvg({ geo, payload, withQr });
-  const resvg = new import_resvg_js3.Resvg(svg, {
-    fitTo: { mode: "width", value: geo.face.width },
-    font: {
-      fontFiles: fontFile ? [fontFile] : [],
-      loadSystemFonts: true,
-      defaultFontFamily: "DejaVu Sans"
-    }
-  });
-  const canvas = Buffer.from(resvg.render().asPng());
-  const pixels = await pngToMonoPixels(canvas, geo.face.width, geo.face.height);
-  const bar = await encodeCode128Mono(payload.sku, 586, 88);
-  const barX = 27 + Math.floor((586 - bar.width) / 2);
-  const barY = 337 + Math.floor((88 - bar.height) / 2);
-  stampMono(pixels, geo.face.width, geo.face.height, bar.pixels, bar.width, bar.height, barX, barY);
-  let qrMeta = null;
-  if (withQr) {
-    const qr = await encodeQrMono(payload.photo_qr_url, 200);
-    const qx = 414 + Math.floor((205 - qr.width) / 2);
-    const qy = 79 + Math.floor((200 - qr.height) / 2);
-    stampMono(pixels, geo.face.width, geo.face.height, qr.pixels, qr.width, qr.height, qx, qy);
-    qrMeta = { x: qx, y: qy, width: qr.width, height: qr.height, scale: qr.scale };
-  }
-  const gfa = packMonoBitmapToGfaHex(pixels, geo.face.width, geo.face.height);
-  const decodedGfa = decodeGfaHexToPixels(gfa.hex, geo.face.width, geo.face.height);
-  for (let i = 0; i < pixels.length; i += 1) {
-    if (pixels[i] !== decodedGfa[i]) throw new Error("GFA round-trip mismatch");
-  }
-  const barCrop = new Uint8Array(bar.width * bar.height);
-  for (let y = 0; y < bar.height; y += 1) {
-    for (let x = 0; x < bar.width; x += 1) {
-      barCrop[y * bar.width + x] = pixels[(barY + y) * geo.face.width + (barX + x)];
-    }
-  }
-  const decodedSku = decodeCode128FromMonoPixels(barCrop, bar.width, bar.height);
-  if (decodedSku !== payload.sku) {
-    throw labelFitError(payload.sku, "sku", `Final raster Code 128 decoded as "${decodedSku}".`);
-  }
-  const monoPng = await (0, import_sharp7.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
-    raw: { width: geo.face.width, height: geo.face.height, channels: 1 }
-  }).png().toBuffer();
-  const zpl = [
-    "^XA",
-    "^CI28",
-    `^PW${geo.face.width}`,
-    `^LL${geo.pitchDots}`,
-    "^LH0,0",
-    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
-    `^PQ${Math.max(1, Math.floor(Number(input.copies) || 1))},0,1,Y`,
-    "^XZ"
-  ].join("\n");
-  return {
-    payload,
-    geometry: geo,
-    png: monoPng,
-    png_base64: monoPng.toString("base64"),
-    pixels,
-    gfa,
-    zpl,
-    kind: STOREROOM_LABEL_KIND,
-    decoded_sku: decodedSku,
-    qr: qrMeta,
-    barcode: { x: barX, y: barY, width: bar.width, height: bar.height, scale: bar.scale }
-  };
-}
-async function renderStoreroomCalibrationLabel() {
-  const geo = storeroomLabelPrinterGeometry();
-  const { face } = geo;
-  const inset = face.inset;
-  const lineDots = mmToStoreroomDots(50, geo.dpmm);
-  const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${face.width}" height="${face.height}" viewBox="0 0 ${face.width} ${face.height}">
-  <rect width="100%" height="100%" fill="#fff"/>
-  <rect x="${inset}" y="${inset}" width="${face.width - inset * 2}" height="${face.height - inset * 2}" fill="none" stroke="#000" stroke-width="2"/>
-  <line x1="${inset}" y1="${inset}" x2="${inset + 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
-  <line x1="${inset}" y1="${inset}" x2="${inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
-  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset - 24}" y2="${inset}" stroke="#000" stroke-width="3"/>
-  <line x1="${face.width - inset}" y1="${inset}" x2="${face.width - inset}" y2="${inset + 24}" stroke="#000" stroke-width="3"/>
-  <line x1="${inset}" y1="${face.height - inset}" x2="${inset + 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
-  <line x1="${inset}" y1="${face.height - inset}" x2="${inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
-  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset - 24}" y2="${face.height - inset}" stroke="#000" stroke-width="3"/>
-  <line x1="${face.width - inset}" y1="${face.height - inset}" x2="${face.width - inset}" y2="${face.height - inset - 24}" stroke="#000" stroke-width="3"/>
-  <line x1="${inset + 20}" y1="${Math.round(face.height / 2)}" x2="${inset + 20 + lineDots}" y2="${Math.round(face.height / 2)}" stroke="#000" stroke-width="4"/>
-  <text x="${face.width / 2}" y="${Math.round(face.height / 2) - 16}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#000">50 mm REFERENCE</text>
-  <text x="${face.width / 2}" y="${face.height - inset - 12}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="14" fill="#000">CALIBRATION \xB7 ${STOREROOM_LABEL_FACE_WIDTH_MM}\xD7${STOREROOM_LABEL_FACE_HEIGHT_MM} mm face \xB7 gap ${STOREROOM_LABEL_GAP_MM} mm outside</text>
-</svg>`;
-  const fontFile = dejavuSansFontPath();
-  const resvg = new import_resvg_js3.Resvg(svg, {
-    fitTo: { mode: "width", value: face.width },
-    font: {
-      fontFiles: fontFile ? [fontFile] : [],
-      loadSystemFonts: true,
-      defaultFontFamily: "DejaVu Sans"
-    }
-  });
-  const png = Buffer.from(resvg.render().asPng());
-  const pixels = await pngToMonoPixels(png, face.width, face.height);
-  const gfa = packMonoBitmapToGfaHex(pixels, face.width, face.height);
-  const monoPng = await (0, import_sharp7.default)(Buffer.from(pixels.map((b) => b ? 0 : 255)), {
-    raw: { width: face.width, height: face.height, channels: 1 }
-  }).png().toBuffer();
-  const zpl = [
-    "^XA",
-    "^CI28",
-    `^PW${face.width}`,
-    `^LL${geo.pitchDots}`,
-    "^LH0,0",
-    buildGfaZplField({ ...gfa, x: 0, y: 0 }),
-    "^PQ1,0,1,Y",
-    "^XZ"
-  ].join("\n");
-  return {
-    kind: "storeroom_calibration",
-    geometry: geo,
-    png: monoPng,
-    png_base64: monoPng.toString("base64"),
-    zpl,
-    reference_line_mm: 50,
-    reference_line_dots: lineDots,
-    note: "Software proof only. Measure on the physical printer before bulk use."
-  };
-}
-async function previewNeedsPhotoWarning(db2, sku) {
-  if (!db2) return false;
-  try {
-    const url = await resolveProductImageUrlForSku(db2, sku);
-    return !String(url || "").trim();
-  } catch {
-    return true;
-  }
-}
-var import_resvg_js3, import_bwip_js3, import_sharp7;
-var init_storeroomLabelV2Render = __esm({
-  "server/lib/storeroomLabelV2Render.js"() {
-    import_resvg_js3 = require("@resvg/resvg-js");
-    import_bwip_js3 = __toESM(require("bwip-js"));
-    import_sharp7 = __toESM(require("sharp"));
-    init_warehouseProductionLabelLayout();
-    init_dejavuSansFontPath();
-    init_productPhotoBySku();
-    init_zebraGraphicGfa();
-    init_storeroomPackaging();
-    init_carpentryUom();
-    init_storeroomLabelV2();
-    init_decodeMonoBarcode();
-  }
-});
-
 // server/lib/storeroomLabelPrint.js
 var storeroomLabelPrint_exports = {};
 __export(storeroomLabelPrint_exports, {
@@ -48076,13 +50754,22 @@ async function buildStoreroomLabelRenderInput(sb, {
   assembly,
   room,
   printedAt,
-  printName,
   skipQr,
   copies
 }) {
   const meta = parseStoreroomMaterialMeta(assembly);
   const variantName = readVariantName(assembly);
-  const productName = String(printName || assembly.name || "").trim();
+  const groupId = readProductGroupId(assembly);
+  let productName = String(assembly.name || "").trim();
+  if (groupId) {
+    const { data: group, error } = await sb.from("warehouse_product_groups").select("id, name").eq("id", groupId).maybeSingle();
+    if (error) throw new Error(error.message || "Cannot read the product name.");
+    const parent = String(group?.name || assembly.metadata?.parent_name || "").trim();
+    if (parent) productName = parent;
+    else if (variantName && productName.endsWith(" " + variantName)) {
+      productName = productName.slice(0, -variantName.length).trimEnd();
+    }
+  }
   const sku = String(assembly.family_sku || "");
   const missingPhoto = await previewNeedsPhotoWarning(sb, sku);
   return {
@@ -48095,7 +50782,7 @@ async function buildStoreroomLabelRenderInput(sb, {
     printed_at: printedAt,
     skip_qr: skipQr === true,
     copies,
-    product_group_id: readProductGroupId(assembly),
+    product_group_id: groupId,
     missing_photo: missingPhoto,
     ...sizeFromAssembly(assembly)
   };
@@ -48110,7 +50797,16 @@ function classifyPrintStatus({ jobId, error, queued }) {
   if (!jobId) return { status: "unknown", error: "Printer did not confirm the job." };
   return { status: "sent", job_id: jobId };
 }
-async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
+async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name, assignedTemplateId }) {
+  if (!String(zpl || "").trim()) {
+    const empty = new Error("Assigned template produced empty ZPL. Refusing generic substitute.");
+    empty.code = "label-assigned-zpl-missing";
+    empty.status = 500;
+    throw empty;
+  }
+  if (String(process.env.LABEL_PRINT_MOCK || "").trim() === "1") {
+    return { jobId: "mock-printer", queued: false };
+  }
   if (isZebraWeblinkPrintConfigured()) {
     await sendZplToZebraPrinter({ zpl });
     return { jobId: "zebra-weblink", queued: false };
@@ -48125,6 +50821,7 @@ async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
       label_kind: STOREROOM_LABEL_KIND,
       source,
       printed_at: printedAt,
+      assigned_template_id: assignedTemplateId || null,
       items: [{ name, sku, qty: copies, zpl }]
     }
   }]).select("id").single();
@@ -48159,7 +50856,6 @@ async function previewStoreroomLabels(sb, body, { calibration = false } = {}) {
       assembly,
       room,
       printedAt,
-      printName: item.print_name,
       skipQr: item.skip_qr === true,
       copies
     });
@@ -48174,9 +50870,19 @@ async function previewStoreroomLabels(sb, body, { calibration = false } = {}) {
       });
       continue;
     }
-    const rendered = await renderStoreroomLabelV2({
-      ...renderInput,
-      skip_qr: item.skip_qr === true || item.allow_missing_photo === true
+    const routed = await resolveRouteLayout(sb, {
+      routeId: "storeroom.material.print",
+      handler: "storeroom-label-print",
+      source: "storeroom_portal"
+    });
+    const layout = routed.layout;
+    const rendered = await renderResolvedLabel({
+      template: layout.template,
+      roll: layout.roll || routed.roll,
+      input: {
+        ...renderInput,
+        skip_qr: item.skip_qr === true || item.allow_missing_photo === true
+      }
     });
     labels.push({
       assembly_id: assembly.id,
@@ -48217,7 +50923,6 @@ async function printStoreroomLabels(sb, body) {
         assembly,
         room,
         printedAt,
-        printName: item.print_name,
         skipQr: item.skip_qr === true || item.allow_missing_photo === true,
         copies
       });
@@ -48231,7 +50936,28 @@ async function printStoreroomLabels(sb, body) {
         });
         continue;
       }
-      const rendered = await renderStoreroomLabelV2(renderInput);
+      const routed = await resolveRouteLayout(sb, {
+        routeId: "storeroom.material.print",
+        handler: "storeroom-label-print",
+        source
+      });
+      const layout = routed.layout;
+      const rendered = await renderResolvedLabel({
+        template: layout.template,
+        roll: layout.roll || routed.roll,
+        input: renderInput
+      });
+      await snapshotLabelJob(sb, {
+        kind: STOREROOM_LABEL_KIND,
+        printer_id: layout.printer_id,
+        roll_id: layout.roll?.id,
+        template_id: layout.template_id,
+        template_revision: layout.template_revision,
+        dpi: layout.dpi,
+        sku: rendered.payload.sku,
+        copies,
+        printed_at: printedAt
+      });
       let jobId = null;
       let queued = false;
       try {
@@ -48241,7 +50967,8 @@ async function printStoreroomLabels(sb, body) {
           source,
           printedAt,
           sku: rendered.payload.sku,
-          name: rendered.payload.product_name
+          name: rendered.payload.product_name,
+          assignedTemplateId: layout.template_id
         });
         jobId = sent.jobId;
         queued = sent.queued;
@@ -48285,6 +51012,9 @@ var init_storeroomLabelPrint = __esm({
   "server/lib/storeroomLabelPrint.js"() {
     init_zebraSendFileToPrinter();
     init_storeroomLabelV2Render();
+    init_labelTemplateRender();
+    init_labelSettingsStore();
+    init_labelPrintRouting();
     init_storeroomLabelV2();
     init_carpentryWarehouses();
     init_productionPortalCatalog();
@@ -48720,8 +51450,8 @@ async function listDeliveryFollowUp(sb, filters = {}) {
   }
   const { data: refreshed } = await sb.from(FOLLOWUP_CASES).select("*").order("updated_at", { ascending: false }).limit(2e3);
   cases = refreshed || cases;
-  const hydrated = await hydrateCases(sb, cases);
-  let groups = groupByDelivery(hydrated).map((g) => matchGroup(g, filters)).filter(Boolean);
+  const hydrated2 = await hydrateCases(sb, cases);
+  let groups = groupByDelivery(hydrated2).map((g) => matchGroup(g, filters)).filter(Boolean);
   const allProducts = groups.flatMap((g) => g.products);
   const summary = {
     total_returned_deliveries: groups.length,
@@ -50470,287 +53200,7 @@ init_mobileAccessDefaults();
 init_productionLabelPrint();
 init_warehouseScanResolver();
 init_storageImageUrl();
-
-// server/lib/warehouseProductionLabelImage.js
-var import_resvg_js = require("@resvg/resvg-js");
-var import_bwip_js = __toESM(require("bwip-js"));
-var import_sharp5 = __toESM(require("sharp"));
-init_dejavuSansFontPath();
-init_productPhotoBySku();
-init_warehouseProductionLabelLayout();
-init_zebraProductionLabelZpl();
-init_warehouseProductionLabelColor2();
-init_warehouseProductionLabelBox();
-init_warehouseProductionLabelDimensions();
-
-// server/lib/warehouseProductionLabelName.js
-function wrapProductionLabelNameLines(name, maxLines = 2, maxCharsPerLine = 28) {
-  const text = String(name || "").trim();
-  if (!text) return [""];
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines = [];
-  let current = "";
-  for (const word of words) {
-    if (!current) {
-      current = word;
-    } else if (`${current} ${word}`.length <= maxCharsPerLine) {
-      current = `${current} ${word}`;
-    } else {
-      lines.push(current);
-      current = word;
-      if (lines.length >= maxLines) break;
-    }
-  }
-  if (lines.length < maxLines && current) lines.push(current);
-  if (lines.length > maxLines) {
-    return lines.slice(0, maxLines);
-  }
-  const usedWords = lines.join(" ").split(/\s+/).filter(Boolean).length;
-  if (usedWords < words.length && lines.length > 0) {
-    const last = lines[lines.length - 1];
-    lines[lines.length - 1] = last.length > maxCharsPerLine - 1 ? `${last.slice(0, maxCharsPerLine - 1)}\u2026` : `${last}\u2026`;
-  }
-  return lines.length ? lines : [text.slice(0, maxCharsPerLine)];
-}
-
-// server/lib/warehouseProductionLabelImage.js
-init_farmBoardCatalogNumber();
-var PX_PER_MM = 10;
-var W = Math.round(LABEL_WIDTH_MM * PX_PER_MM);
-var H = Math.round(LABEL_HEIGHT_MM * PX_PER_MM);
-var BORDER = "#1e3a5f";
-var COMPANY_FONT_PX = 11;
-var ROW_FONT_PX = FONT_PT;
-function buildProductionLabelMeta({
-  name,
-  sku,
-  printedAt,
-  color,
-  boxLine,
-  boxUnitsPerCarton,
-  boxRowKind,
-  boxRowLabel,
-  dimensionsLine,
-  dimLength,
-  dimWidth,
-  dimHeight,
-  photoFloor,
-  catalogNumber,
-  catalog_number
-} = {}) {
-  const at = printedAt ? new Date(printedAt) : /* @__PURE__ */ new Date();
-  if (Number.isNaN(at.getTime())) {
-    throw new Error("Invalid printedAt");
-  }
-  const cleanSku = String(sku || "").trim().toUpperCase();
-  const cleanName = String(name || "").trim();
-  const cleanColor = normalizeProductionLabelColor(color);
-  const cleanBoxLine = resolveProductionLabelBoxLine({ boxLine, boxUnitsPerCarton });
-  const cleanDimensions = formatProductionLabelDimensionsLine({
-    dimLength,
-    dimWidth,
-    dimHeight,
-    dimensionsLine
-  });
-  return {
-    sku: cleanSku,
-    name: cleanName,
-    color: cleanColor,
-    box_line: cleanBoxLine,
-    box_row_label: resolveProductionLabelBoxRowLabel({ boxRowKind, boxRowLabel }),
-    dimensions_line: cleanDimensions,
-    catalog_number: String(catalogNumber || catalog_number || "").trim().toUpperCase(),
-    image_qr_url: buildProductPhotoQrUrl(cleanSku, { photoFloor }),
-    printed_at: at.toISOString(),
-    print_date: formatProductionLabelBlockDate(at),
-    print_time: formatProductionLabelBlockTime(at)
-  };
-}
-function mmToPx(mm) {
-  return Math.round(mm * PX_PER_MM);
-}
-async function makeCode128Png(sku) {
-  const targetW = Math.round(BARCODE_WIDTH_MM * PX_PER_MM);
-  const targetH = Math.round(BARCODE_HEIGHT_MM * PX_PER_MM);
-  const raw = await import_bwip_js.default.toBuffer({
-    bcid: "code128",
-    text: String(sku || "").toUpperCase(),
-    scale: 5,
-    height: 14,
-    includetext: false,
-    paddingwidth: 8,
-    paddingheight: 0
-  });
-  return (0, import_sharp5.default)(raw).resize(targetW, targetH, { fit: "fill" }).png().toBuffer();
-}
-async function makeQrPng(text, sizePx) {
-  const qr = await import_bwip_js.default.toBuffer({
-    bcid: "qrcode",
-    text: String(text || "").trim(),
-    eclevel: "M",
-    scale: 6,
-    paddingwidth: 2,
-    paddingheight: 2
-  });
-  return (0, import_sharp5.default)(qr).resize(sizePx, sizePx, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 1 } }).png().toBuffer();
-}
-function rasterizeLabelSvg(textSvg2) {
-  const fontFile = dejavuSansFontPath();
-  const fontFiles = fontFile ? [fontFile] : [];
-  const resvg = new import_resvg_js.Resvg(textSvg2, {
-    fitTo: { mode: "width", value: W },
-    font: {
-      fontFiles,
-      loadSystemFonts: true,
-      defaultFontFamily: "DejaVu Sans"
-    }
-  });
-  return Buffer.from(resvg.render().asPng());
-}
-function escapeXml(text) {
-  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function rowSvg({
-  labelXpx,
-  valueXpx,
-  rowYpx,
-  label,
-  value
-}) {
-  return `
-  <text x="${labelXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="700" fill="#111">${escapeXml(label)}</text>
-  <text x="${valueXpx}" y="${rowYpx}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="600" fill="#000">${escapeXml(value)}</text>
-  `;
-}
-function catalogBadgeSvg({ leftPx, topPx, sizePx, value }) {
-  const cx = leftPx + sizePx / 2;
-  const cy = topPx + sizePx / 2;
-  const r = sizePx / 2 - 1;
-  const innerR = r * 0.62;
-  const fontSize = String(value || "").length <= 2 ? sizePx * 0.42 : String(value || "").length <= 4 ? sizePx * 0.3 : sizePx * 0.22;
-  return `
-  <polygon points="${cx - r * 0.55},${cy + r * 0.35} ${cx - r * 0.92},${cy + r * 0.95} ${cx - r * 0.22},${cy + r * 0.52}" fill="#c9a227"/>
-  <polygon points="${cx + r * 0.55},${cy + r * 0.35} ${cx + r * 0.92},${cy + r * 0.95} ${cx + r * 0.22},${cy + r * 0.52}" fill="#c9a227"/>
-  <circle cx="${cx}" cy="${cy}" r="${r}" fill="#e8c547" stroke="#8a6d12" stroke-width="2"/>
-  <circle cx="${cx}" cy="${cy}" r="${innerR}" fill="#fff8e1" stroke="#d4af37" stroke-width="2"/>
-  <text x="${cx}" y="${cy + fontSize * 0.35}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="700" fill="#7a5a00">${escapeXml(value)}</text>
-  `;
-}
-async function buildWarehouseProductionLabelPngBuffer({
-  name,
-  sku,
-  printedAt,
-  color,
-  boxLine,
-  boxUnitsPerCarton,
-  boxRowKind,
-  boxRowLabel,
-  dimensionsLine,
-  dimLength,
-  dimWidth,
-  dimHeight,
-  photoFloor,
-  catalogNumber,
-  catalog_number
-} = {}) {
-  const meta = buildProductionLabelMeta({
-    name,
-    sku,
-    printedAt,
-    color,
-    boxLine,
-    boxUnitsPerCarton,
-    boxRowKind,
-    boxRowLabel,
-    dimensionsLine,
-    dimLength,
-    dimWidth,
-    dimHeight,
-    photoFloor,
-    catalogNumber,
-    catalog_number
-  });
-  const layout = computeProductionLabelLayout({
-    heightMm: LABEL_HEIGHT_MM,
-    marginMm: LABEL_MARGIN_MM,
-    includeCatalogBadge: productionLabelIncludesCatalogRow(meta.catalog_number),
-    includeColorRow: productionLabelIncludesColorRow(meta.color),
-    includeBoxRow: productionLabelIncludesBoxRow(meta.box_line),
-    includeDimensionsRow: productionLabelIncludesDimensionsRow(meta.dimensions_line),
-    imageQrDataLength: buildProductPhotoQrUrl(meta.sku).length
-  });
-  const nameLines = wrapProductionLabelNameLines(meta.name, layout.nameValueMaxLines, 26);
-  assertProductionLabelFits(layout);
-  const marginPx = mmToPx(layout.marginMm);
-  const mainWidthPx = mmToPx(layout.mainWidthMm);
-  const centerXPx = mmToPx(layout.centerXMm);
-  const labelXpx = mmToPx(LABEL_COL_MM);
-  const valueXpx = mmToPx(layout.nameValueLeftMm);
-  const textBaseline = (rowMm, rowHeightMm) => mmToPx(rowTextBaselineMm(rowMm, rowHeightMm));
-  const companyY = textBaseline(layout.companyTextTopMm, COMPANY_TEXT_HEIGHT_MM);
-  const barcodeTop = mmToPx(layout.barcodeTopMm);
-  const barcodeLeft = mmToPx(layout.barcodeLeftMm);
-  const barcodeResized = await makeCode128Png(meta.sku);
-  const qrFootprintPx = mmToPx(layout.qrFootprintMm);
-  const imageQrPng = await makeQrPng(meta.image_qr_url, qrFootprintPx);
-  const imageQrLeft = mmToPx(layout.imageQrLeftMm);
-  const qrTop = mmToPx(layout.qrBlockYMm);
-  const textSvg2 = `
-<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">
-  <rect width="100%" height="100%" fill="#ffffff"/>
-  <rect x="${marginPx}" y="${marginPx}" width="${mainWidthPx}" height="${H - marginPx * 2}" fill="none" stroke="${BORDER}" stroke-width="3"/>
-  <text x="${centerXPx}" y="${companyY}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${COMPANY_FONT_PX}" font-weight="700" fill="#1e3a5f">${escapeXml(COMPANY_NAME)}</text>
-  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.skuRowMm, ROW_TEXT_MM), label: FIELD_LABELS.sku, value: meta.sku })}
-  <text x="${labelXpx}" y="${textBaseline(layout.nameBlockTopMm, NAME_LINE_HEIGHT_MM)}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="700" fill="#111">${escapeXml(FIELD_LABELS.name)}</text>
-  ${nameLines.map((line, idx) => {
-    const lineY = textBaseline(
-      layout.nameBlockTopMm + idx * NAME_LINE_HEIGHT_MM,
-      NAME_LINE_HEIGHT_MM
-    );
-    return `<text x="${valueXpx}" y="${lineY}" text-anchor="start" font-family="DejaVu Sans, sans-serif" font-size="${ROW_FONT_PX}" font-weight="600" fill="#000">${escapeXml(line)}</text>`;
-  }).join("")}
-  ${meta.catalog_number && layout.includeCatalogBadge ? catalogBadgeSvg({
-    leftPx: mmToPx(layout.catalogBadgeLeftMm),
-    topPx: mmToPx(layout.catalogBadgeTopMm),
-    sizePx: mmToPx(layout.catalogBadgeSizeMm),
-    value: meta.catalog_number
-  }) : ""}
-  ${meta.color && layout.colorRowMm != null ? rowSvg({
-    labelXpx,
-    valueXpx,
-    rowYpx: textBaseline(layout.colorRowMm, ROW_TEXT_MM),
-    label: FIELD_LABELS.color,
-    value: meta.color
-  }) : ""}
-  ${meta.box_line && layout.boxRowMm != null ? rowSvg({
-    labelXpx,
-    valueXpx,
-    rowYpx: textBaseline(layout.boxRowMm, ROW_TEXT_MM),
-    label: meta.box_row_label || FIELD_LABELS.pack,
-    value: meta.box_line
-  }) : ""}
-  ${meta.dimensions_line && layout.dimensionsRowMm != null ? rowSvg({
-    labelXpx,
-    valueXpx,
-    rowYpx: textBaseline(layout.dimensionsRowMm, ROW_TEXT_MM),
-    label: FIELD_LABELS.dims,
-    value: meta.dimensions_line
-  }) : ""}
-  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.dateRowMm, ROW_TEXT_MM), label: FIELD_LABELS.date, value: meta.print_date })}
-  ${rowSvg({ labelXpx, valueXpx, rowYpx: textBaseline(layout.timeRowMm, ROW_TEXT_MM), label: FIELD_LABELS.time, value: meta.print_time })}
-</svg>`;
-  const base = rasterizeLabelSvg(textSvg2);
-  return (0, import_sharp5.default)(base).composite([
-    { input: barcodeResized, left: barcodeLeft, top: barcodeTop },
-    { input: imageQrPng, left: imageQrLeft, top: qrTop }
-  ]).png().toBuffer();
-}
-async function buildWarehouseProductionLabelPngBase64(opts) {
-  const buf = await buildWarehouseProductionLabelPngBuffer(opts);
-  return buf.toString("base64");
-}
-
-// server/lib/warehouseProductionPhotoAttach.js
+init_warehouseProductionLabelImage();
 init_sendWarehouseProductionWhatsApp();
 init_warehouseProductionPresets();
 init_warehouseCatalogMobile();
@@ -51098,6 +53548,7 @@ init_warehouseReturnOrders();
 init_productionExpoPush();
 init_warehouseStorageSends();
 init_firebaseStorage();
+init_warehouseProductionLabelImage();
 
 // server/lib/resolveWarehouseProductionLabelColor.js
 init_warehouseProductionLabelColor();
@@ -54119,6 +56570,10 @@ async function opProductionLabelPrint(body, user) {
       boxLine,
       boxRowKind,
       catalogNumber,
+      labelKind: body.label_kind || body.labelKind || null,
+      customerName: body.customer_name || body.customerName || "",
+      customerPhone: body.customer_phone || body.customerPhone || "",
+      quoteNumber: body.quote_number || body.quoteNumber || "",
       ...productionLabelDimArgs(body),
       ...productionLabelPhotoFloorArgs2({ ...body, client_source: printSource })
     });
@@ -54177,6 +56632,178 @@ async function opStoreroomLabelPrint(body, user) {
     ...body,
     client_source: String(body.client_source || "").trim() || "storeroom_portal"
   });
+}
+async function assertLabelSettingsAdmin(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
+  const err = new Error("Only catalog administrators can change label settings.");
+  err.status = 403;
+  throw err;
+}
+async function opLabelSettingsLibrary(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.listLabelLibrary(getService2());
+}
+async function opLabelSettingsSaveRoll(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.saveRollProfile(getService2(), body);
+}
+async function opLabelSettingsDeleteRoll(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.deleteRollProfile(getService2(), body.id || body.roll_id);
+}
+async function opLabelSettingsImportTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.importTemplateRevision(getService2(), body.template || body.json, { actor: user?.email });
+}
+async function opLabelSettingsDuplicateTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.duplicateTemplate(getService2(), body.template_id, body.name);
+}
+async function opLabelSettingsGetTemplate(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.getTemplate(getService2(), body.template_id);
+}
+async function opLabelSettingsActivate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.activateOnPrinter(getService2(), {
+    rollId: body.roll_id,
+    templateId: body.template_id,
+    labelKind: body.label_kind || "storeroom",
+    expectedRevision: body.expected_revision,
+    actor: user?.email
+  });
+}
+async function opLabelSettingsPreview(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  const { renderResolvedLabel: renderResolvedLabel2 } = await Promise.resolve().then(() => (init_labelTemplateRender(), labelTemplateRender_exports));
+  const {
+    classicStoreroomTemplate: classicStoreroomTemplate2,
+    fitTemplateToRoll: fitTemplateToRoll2,
+    portablePriceTagTemplate: portablePriceTagTemplate2,
+    PRICE_TEMPLATE_ID: PRICE_TEMPLATE_ID2,
+    validateLabelTemplate: validateLabelTemplate2,
+    validateRollProfile: validateRollProfile2
+  } = await Promise.resolve().then(() => (init_labelTemplateContract(), labelTemplateContract_exports));
+  async function loadPreviewTemplate() {
+    if (body.template) return validateLabelTemplate2(body.template);
+    const id = String(body.template_id || "").trim();
+    if (!id) return classicStoreroomTemplate2();
+    try {
+      const row = await store.getTemplate(getService2(), id);
+      return validateLabelTemplate2(row.template);
+    } catch (err) {
+      if (id === PRICE_TEMPLATE_ID2) return portablePriceTagTemplate2();
+      throw err;
+    }
+  }
+  let template;
+  try {
+    template = await loadPreviewTemplate();
+  } catch (err) {
+    if (String(body.template_id || "") === PRICE_TEMPLATE_ID2) template = portablePriceTagTemplate2();
+    else throw err;
+  }
+  const faceRoll = {
+    name: "preview",
+    widthMm: template.face.widthMm,
+    heightMm: template.face.heightMm,
+    gapMm: template.recommendedGapMm
+  };
+  const roll = body.fit_to_roll === true && body.roll ? validateRollProfile2({ name: body.roll.name || "draft", ...body.roll }) : faceRoll;
+  if (body.fit_to_roll === true) template = fitTemplateToRoll2(template, roll);
+  const sample = body.sample || {
+    sku: "0000000000001037",
+    product_name: "Gate hinge pin",
+    variation_name: "250 mm",
+    room_name: "Storeroom 1",
+    defaultUom: "pcs",
+    printed_at: body.printed_at || "2026-12-31T10:00:00.000Z",
+    skip_qr: body.skip_qr === true
+  };
+  const rendered = await renderResolvedLabel2({ template, roll, input: { ...sample, copies: 1 } });
+  return {
+    png_base64: rendered.png_base64,
+    geometry: rendered.geometry,
+    decoded_sku: rendered.decoded_sku,
+    template_name: template.name,
+    mock: String(process.env.LABEL_PRINT_MOCK || "") === "1"
+  };
+}
+async function opLabelSettingsTestPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+  return routing.dispatchLabelSettingsTestPrint(getService2(), body || {});
+}
+async function opLabelSettingsDestinations(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+  return routing.listPrintDestinations(getService2(), {
+    includeDiscoveryMock: String(process.env.LABEL_PRINT_DISCOVERY_MOCK || "") === "1"
+  });
+}
+async function opLabelSettingsAssignmentsSave(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+  return routing.saveAssignments(getService2(), {
+    changes: body.changes || [],
+    expectedRevision: body.expected_revision,
+    actor: user?.email
+  });
+}
+async function opLabelSettingsSaveTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.saveTemplateRevision(getService2(), {
+    templateId: body.template_id,
+    template: body.template,
+    asNew: body.as_new === true,
+    actor: user?.email
+  });
+}
+async function opLabelSettingsDeleteTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.softDeleteTemplate(getService2(), body.template_id, { actor: user?.email });
+}
+async function opLabelSettingsRestoreTemplate(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await Promise.resolve().then(() => (init_labelSettingsStore(), labelSettingsStore_exports));
+  return store.restoreTemplate(getService2(), body.template_id);
+}
+async function opPriceLabelPrint(body, user) {
+  await assertStoreroomLabelPrintUser(user);
+  const routing = await Promise.resolve().then(() => (init_labelPrintRouting(), labelPrintRouting_exports));
+  const items = Array.isArray(body.items) ? body.items : [];
+  const results = [];
+  for (const item of items) {
+    const out = await routing.renderAssignedLabel(getService2(), {
+      routeId: "retail.price.tag",
+      handler: "price-label-queue",
+      source: "price_labels_page",
+      input: {
+        sku: item.sku,
+        product_name: item.name,
+        copies: item.qty || 1,
+        skip_qr: true
+      }
+    });
+    results.push({
+      sku: item.sku,
+      mock: String(process.env.LABEL_PRINT_MOCK || "") === "1",
+      decoded_sku: out.rendered?.decoded_sku || null,
+      builtin: out.builtin === true,
+      png_base64: out.rendered?.png_base64 || null
+    });
+  }
+  return { results };
 }
 async function opProductionSuggestBaseName(body, user) {
   await assertProductionKioskUser2(user);
@@ -56854,6 +59481,51 @@ async function handler2(req, res) {
         break;
       case "storeroom-label-print":
         result = await opStoreroomLabelPrint(body, user);
+        break;
+      case "label-settings-library":
+        result = await opLabelSettingsLibrary(body, user);
+        break;
+      case "label-settings-save-roll":
+        result = await opLabelSettingsSaveRoll(body, user);
+        break;
+      case "label-settings-delete-roll":
+        result = await opLabelSettingsDeleteRoll(body, user);
+        break;
+      case "label-settings-import-template":
+        result = await opLabelSettingsImportTemplate(body, user);
+        break;
+      case "label-settings-duplicate-template":
+        result = await opLabelSettingsDuplicateTemplate(body, user);
+        break;
+      case "label-settings-get-template":
+        result = await opLabelSettingsGetTemplate(body, user);
+        break;
+      case "label-settings-activate":
+        result = await opLabelSettingsActivate(body, user);
+        break;
+      case "label-settings-preview":
+        result = await opLabelSettingsPreview(body, user);
+        break;
+      case "label-settings-test-print":
+        result = await opLabelSettingsTestPrint(body, user);
+        break;
+      case "label-settings-destinations":
+        result = await opLabelSettingsDestinations(body, user);
+        break;
+      case "label-settings-assignments-save":
+        result = await opLabelSettingsAssignmentsSave(body, user);
+        break;
+      case "label-settings-save-template":
+        result = await opLabelSettingsSaveTemplate(body, user);
+        break;
+      case "label-settings-delete-template":
+        result = await opLabelSettingsDeleteTemplate(body, user);
+        break;
+      case "label-settings-restore-template":
+        result = await opLabelSettingsRestoreTemplate(body, user);
+        break;
+      case "price-label-print":
+        result = await opPriceLabelPrint(body, user);
         break;
       case "production-packet-create":
         result = await opProductionPacketCreate(body, user);

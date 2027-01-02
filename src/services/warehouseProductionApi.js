@@ -1,3 +1,4 @@
+import { labelErrorText } from '../utils/storeroomPrintStatus';
 import { canManageCatalog, getCurrentUser } from '../accessControl';
 import {
   defaultMobileAccessGrant,
@@ -26,7 +27,7 @@ async function productionOp(op, body = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.error || `Request failed (${response.status})`);
+    throw new Error(labelErrorText(payload, `Request failed (${response.status})`));
   }
   return payload;
 }
@@ -325,6 +326,66 @@ export async function fetchStoreroomLabelPreview(body) {
 
 export async function printStoreroomLabels(body) {
   return productionOp('storeroom-label-print', body);
+}
+
+export async function fetchLabelSettingsLibrary() {
+  return productionOp('label-settings-library');
+}
+
+export async function saveLabelRollProfile(body) {
+  return productionOp('label-settings-save-roll', body);
+}
+
+export async function deleteLabelRollProfile(id) {
+  return productionOp('label-settings-delete-roll', { id });
+}
+
+export async function importLabelTemplate(template) {
+  return productionOp('label-settings-import-template', { template });
+}
+
+export async function duplicateLabelTemplate(templateId, name) {
+  return productionOp('label-settings-duplicate-template', { template_id: templateId, name });
+}
+
+export async function getLabelTemplate(templateId) {
+  return productionOp('label-settings-get-template', { template_id: templateId });
+}
+
+export async function activateLabelSettings(body) {
+  return productionOp('label-settings-activate', body);
+}
+
+export async function previewLabelSettings(body) {
+  return productionOp('label-settings-preview', body);
+}
+
+export async function printLabelSettingsTest(body) {
+  return productionOp('label-settings-test-print', body);
+}
+
+export async function fetchLabelPrintDestinations() {
+  return productionOp('label-settings-destinations');
+}
+
+export async function saveLabelPrintAssignments(body) {
+  return productionOp('label-settings-assignments-save', body);
+}
+
+export async function saveLabelTemplateRevision(body) {
+  return productionOp('label-settings-save-template', body);
+}
+
+export async function deleteLabelTemplate(id) {
+  return productionOp('label-settings-delete-template', { template_id: id });
+}
+
+export async function restoreLabelTemplate(id) {
+  return productionOp('label-settings-restore-template', { template_id: id });
+}
+
+export async function printPriceLabelsViaRoute(body) {
+  return productionOp('price-label-print', body);
 }
 
 export async function printWarehouseProductionLabel({
