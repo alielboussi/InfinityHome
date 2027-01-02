@@ -1,3 +1,4 @@
+import { orderedStockGroups, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import db from './dataClient';
@@ -346,7 +347,7 @@ export default function FarmWarehouse1Page({
 
   const filteredStockFamilyGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return stockFamilyGroups.filter((group) => {
+    const visible = stockFamilyGroups.filter((group) => {
       const aid = String(group.assemblyIds?.[0] || group.rows?.[0]?.assembly_id || '');
       const source = rows.find((r) => String(r.assembly_id || r.id) === aid);
       const listed = pinnedAssemblyIds.has(aid) || isFarmProductListedAtWarehouse(
@@ -398,6 +399,9 @@ export default function FarmWarehouse1Page({
       if (listed) return true;
       return Boolean(q) && !qtyZeroActive;
     });
+    const peers = [...assemblyById.values()];
+    return orderedStockGroups(visible, assemblyById, (item, group) =>
+      overlaySkuFamilyIdentity(item, peers)?.name || group.familyBase);
   }, [
     stockFamilyGroups,
     search,
@@ -534,6 +538,20 @@ export default function FarmWarehouse1Page({
     });
     return map;
   }, [filteredStockFamilyGroups, assemblyById, rows, locationQtyByAssembly, activeWarehouse.id]);
+
+  const familyHeaders = useMemo(() => {
+    const families = new Map();
+    for (const group of filteredStockFamilyGroups) {
+      const id = String(group.rows[0]?.assembly_id || '');
+      const item = assemblyById.get(id);
+      const key = item?.product_group_id || item?.metadata?.product_group_id;
+      const name = item?.metadata?.parent_name || item?.parent_name;
+      if (!key || !name || !farmBulkLabelById.has(id)) continue;
+      if (!families.has(key)) families.set(key, { name, ids: [] });
+      families.get(key).ids.push(id);
+    }
+    return new Map([...families.values()].map((family) => [family.ids[0], family]));
+  }, [filteredStockFamilyGroups, assemblyById, farmBulkLabelById]);
 
   const farmBulkLabelIds = useMemo(
     () => new Set(farmBulkLabelById.keys()),
@@ -1386,7 +1404,7 @@ export default function FarmWarehouse1Page({
               const sku = displayAsm?.family_sku || asm?.family_sku || '—';
               const skuVariantAsms = (group.assemblyIds || [])
                 .map((id) => assemblyById.get(String(id)))
-                .filter(Boolean);
+                .filter(Boolean).sort(compareVariants);
               const locQtyOf = (a) => {
                 const id = String(a.id);
                 const src = rows.find((r) => String(r.assembly_id || r.id) === id);
@@ -1404,9 +1422,29 @@ export default function FarmWarehouse1Page({
               const displayName = String(displayAsm?.name || asm?.name || group.familyBase || '').trim() || aid;
               const nameEditing = nameEdit?.aid === aid;
               const nameSaving = busyId === `name-${aid}`;
+              const family = familyHeaders.get(aid);
+              const count = family?.ids.filter((id) => bulkLabelSelected.has(id)).length;
               return (
+                <React.Fragment key={group.key}>
+                  {family && (
+                    <div role="listitem" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 10 }}>
+                      {canPrintLabels && (
+                        <WarehouseBulkLabelSelectCheckbox
+                          assemblyId={aid}
+                          groupName={family.name}
+                          checked={count === family.ids.length}
+                          indeterminate={count > 0 && count < family.ids.length}
+                          disabled={bulkLabelBusy}
+                          onChange={(_, checked) => {
+                            const update = checked ? addBulkLabelIds : removeBulkLabelIds;
+                            setBulkLabelSelected((prev) => update(prev, family.ids));
+                          }}
+                        />
+                      )}
+                      <strong>{family.name} ({family.ids.length})</strong>
+                    </div>
+                  )}
                 <article
-                  key={group.key}
                   className={`kitwe-catalog-product-row kitwe-catalog-product-row--floor2 kitwe-catalog-product-row--farm-cat${
                     showFarmActions ? '' : ' kitwe-catalog-product-row--floor2-readonly'
                   }${canPrintLabels ? ' kitwe-catalog-product-row--farm-bulk' : ''}`}
@@ -1620,6 +1658,7 @@ export default function FarmWarehouse1Page({
                     </div>
                   ) : null}
                 </article>
+                </React.Fragment>
               );
             })}
           </div>

@@ -183,6 +183,9 @@ export default function WarehouseAssemblyThumbnail({
     setZoom(null);
   }, []);
 
+  // A read-only photo is content. Disabled button styling would dim it.
+  const readOnlyPhoto = !canEdit && !unavailable && !busy && Boolean(displayUrl);
+  const PhotoFrame = readOnlyPhoto ? 'span' : 'button';
   return (
     <>
       <div
@@ -201,12 +204,14 @@ export default function WarehouseAssemblyThumbnail({
         onFocus={displayUrl ? showZoom : undefined}
         onBlur={displayUrl ? hideZoom : undefined}
       >
-        <button
-          type="button"
+        <PhotoFrame
+          type={readOnlyPhoto ? undefined : 'button'}
+          role={readOnlyPhoto ? 'img' : undefined}
+          tabIndex={readOnlyPhoto ? 0 : undefined}
           className={`warehouse-assembly-thumb${displayUrl ? ' has-image' : ''}${busy ? ' is-busy' : ''}`}
-          onClick={unavailable
+          onClick={readOnlyPhoto ? undefined : unavailable
             ? () => setRetry((value) => value + 1) : openPicker}
-          disabled={(!canEdit && !unavailable) || busy}
+          disabled={readOnlyPhoto ? undefined : (!canEdit && !unavailable) || busy}
           aria-label={unavailable ? 'Retry photo' : label}
           title={unavailable ? 'Retry photo' : canEdit ? label : undefined}
         >
@@ -238,7 +243,7 @@ export default function WarehouseAssemblyThumbnail({
           </span>
         )}
           {busy ? <span className="warehouse-assembly-thumb__busy" aria-hidden>…</span> : null}
-        </button>
+        </PhotoFrame>
         {canEdit && unavailable && (
           <button type="button" className="warehouse-assembly-thumb__remove" disabled={busy}
             onClick={openPicker}>Replace</button>

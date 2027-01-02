@@ -1,3 +1,4 @@
+import { compareCatalogNames, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import BackToDashboard from './BackToDashboard';
@@ -909,7 +910,12 @@ export default function CarpentryWarehouseStockPage({
       if (!entries.has(key)) entries.set(key, { key, groupId, children: [] });
       entries.get(key).children.push(row);
     }
-    return Array.from(entries.values());
+    const name = (entry) => entry.groupId
+      ? entry.children.find((item) => item.parent_name)?.parent_name || 'Unnamed product'
+      : entry.children[0].name;
+    const grouped = Array.from(entries.values());
+    grouped.forEach((entry) => entry.children.sort(compareVariants));
+    return grouped.sort((a, b) => compareCatalogNames(name(a), name(b)));
   }, [rows]);
   const pageCount = Math.max(1, Math.ceil(products.length / STOREROOM_INV_PAGE_SIZE));
   useEffect(() => {
@@ -976,6 +982,8 @@ export default function CarpentryWarehouseStockPage({
 
   const renderProductHeader = ({ key, groupId, children }) => {
     const first = children.find((item) => item.parent_name) || children[0];
+    const ids = children.filter(rowHasPrintableSku).map((item) => String(item.assembly_id));
+    const selection = checkboxHeaderState(ids, labelSelected);
     const expanded = expandedProducts.has(groupId);
     const totals = new Map();
     for (const item of children) {
@@ -999,7 +1007,21 @@ export default function CarpentryWarehouseStockPage({
     );
     return (
       <tr key={key} className="sr-product-header">
-        {canPrintLabels && <td className="col-check" />}
+        {canPrintLabels && (
+          <td className="col-check">
+            <input
+              type="checkbox"
+              aria-label={`Select all variants of ${first.parent_name || 'this product'}`}
+              checked={selection.checked}
+              ref={(el) => { if (el) el.indeterminate = selection.indeterminate; }}
+              disabled={!ids.length}
+              onChange={(event) => {
+                const update = event.target.checked ? addBulkLabelIds : removeBulkLabelIds;
+                setLabelSelected((prev) => update(prev, ids));
+              }}
+            />
+          </td>
+        )}
         <td className="col-sku">—</td>
         <td className="col-product col-material">
           <div className="sr-material-content">

@@ -85,6 +85,8 @@ export default function WarehouseCatalogBulkLabelToolbar({
 
 export function WarehouseBulkLabelSelectCheckbox({
   assemblyId,
+  indeterminate = false,
+  groupName,
   checked,
   disabled,
   onChange,
@@ -93,7 +95,7 @@ export function WarehouseBulkLabelSelectCheckbox({
   return (
     <label
       className="warehouse-assembly-card__bulk-check"
-      title={copies > 0 ? `${copies} label${copies === 1 ? '' : 's'} at warehouse qty` : 'No warehouse stock — skipped for bulk print'}
+      title={groupName ? `Select all variants of ${groupName}` : copies > 0 ? `${copies} label${copies === 1 ? '' : 's'} at warehouse qty` : 'No warehouse stock — skipped for bulk print'}
     >
       <input
         type="checkbox"
@@ -101,7 +103,8 @@ export function WarehouseBulkLabelSelectCheckbox({
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(assemblyId, e.target.checked)}
-        aria-label="Select for bulk label print"
+        ref={(el) => { if (el) el.indeterminate = indeterminate; }}
+        aria-label={groupName ? `Select all variants of ${groupName}` : 'Select for bulk label print'}
       />
     </label>
   );
