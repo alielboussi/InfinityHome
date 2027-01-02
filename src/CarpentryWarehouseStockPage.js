@@ -1,3 +1,4 @@
+import { orderLabelBatch } from './utils/warehouseLabelOrder.js';
 import { compareCatalogNames, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
@@ -1086,7 +1087,7 @@ export default function CarpentryWarehouseStockPage({
       setError('Select products that have their own SKU.');
       return;
     }
-    setLabelDialogItems(unique);
+    setLabelDialogItems(orderLabelBatch(unique));
   };
 
   const openPrintForRow = (row) => {

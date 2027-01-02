@@ -1,3 +1,4 @@
+import { orderLabelBatch } from './warehouseLabelOrder.js';
 import { assemblyUsesWarehouseBoxLabels } from './warehouseDeliveryBoxUnits.js';
 import { formatWarehouseProductionLabelColor } from './warehouseProductionLabelColor.js';
 import {
@@ -95,7 +96,8 @@ export function buildWarehouseBulkLabelPrintJobs(assemblies, {
       ...warehouseLabelDimensionFields(assembly),
     });
   });
-  return jobs;
+  const byId = new Map((assemblies || []).map((assembly) => [String(assembly.id), assembly]));
+  return orderLabelBatch(jobs, (job) => byId.get(job.assemblyId));
 }
 
 export function warehouseBulkLabelPrintSummary(jobs) {
@@ -150,6 +152,5 @@ export function buildWarehouseBulkLabelDialogRows(assemblies, {
       ...warehouseLabelDimensionFields(assembly),
     });
   });
-  rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  return rows;
+  return orderLabelBatch(rows, (row) => byId.get(row.assemblyId));
 }

@@ -1,3 +1,4 @@
+import { orderLabelBatch } from './utils/warehouseLabelOrder.js';
 import { orderedStockGroups, compareVariants } from './utils/warehouseCatalogOrder';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -587,8 +588,9 @@ export default function FarmWarehouse1Page({
         dimHeight: asm?.dim_height ?? source?.dim_height,
       });
     });
-    list.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    return list;
+    return orderLabelBatch(list,
+      (row) => assemblyById.get(row.assemblyId),
+      (row) => rowsByAssemblyId.get(row.assemblyId));
   }, [
     bulkLabelSelected,
     farmBulkLabelById,
