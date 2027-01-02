@@ -1,3 +1,4 @@
+import { readCountryOfOrigin } from '../../src/utils/countryOfOrigin.js';
 import { isZebraWeblinkPrintConfigured, sendZplToZebraPrinter } from './zebraSendFileToPrinter.js';
 import { previewNeedsPhotoWarning } from './storeroomLabelV2Render.js';
 import { renderResolvedLabel } from './labelTemplateRender.js';
@@ -127,6 +128,7 @@ export async function buildStoreroomLabelRenderInput(sb, {
   return {
     sku,
     product_name: productName,
+    country_of_origin: readCountryOfOrigin(assembly),
     variation_name: variantName,
     room_name: room.label || room.name,
     defaultUom: meta.default_uom,
@@ -144,7 +146,7 @@ function classifyPrintStatus({ jobId, error, queued }) {
   if (error && /timeout|timed out|abort/i.test(String(error.message || error))) {
     return { status: 'unknown', error: error.message };
   }
-  if (error) return { status: 'failed', error: formatZebraPrintError(error) };
+  if (error) return { status: 'unknown', error: formatZebraPrintError(error) };
   if (jobId === 'zebra-weblink') return { status: 'sent', job_id: jobId };
   if (queued && jobId) return { status: 'queued', job_id: jobId };
   if (!jobId) return { status: 'unknown', error: 'Printer did not confirm the job.' };
@@ -337,7 +339,6 @@ export async function printStoreroomLabels(sb, body) {
           assembly_id: assembly.id,
           sku: rendered.payload.sku,
           copies,
-          png_base64: rendered.png_base64,
           ...classifyPrintStatus({ error: printErr }),
         });
         continue;
@@ -346,7 +347,6 @@ export async function printStoreroomLabels(sb, body) {
         assembly_id: assembly.id,
         sku: rendered.payload.sku,
         copies,
-        png_base64: rendered.png_base64,
         printed_stamp: rendered.payload.printed_stamp,
         ...classifyPrintStatus({ jobId, queued }),
       });
