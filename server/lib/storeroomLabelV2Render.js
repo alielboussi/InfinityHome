@@ -333,14 +333,14 @@ function textSvg({ geo, payload, withQr, fontOptions }) {
   const badgeText = payload.room_name.toUpperCase();
   // Reserve the right side for the timestamp, including its CAT suffix.
   const code = payload.country_of_origin;
-  let footer = 'ORIGIN  Not set';
+  let footer = 'Not set';
   let footerSize = 20;
   if (code) {
-    footer = 'ORIGIN  ' + countryOfOriginName(code);
+    footer = countryOfOriginName(code);
     const proof = `<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="40"><text x="0" y="25" font-family="${font}" font-weight="700" font-size="20">${escapeXml(footer)}</text></svg>`;
     const width = new Resvg(proof, { font: fontOptions }).getBBox()?.width;
     const size = width ? Math.floor(20 * 280 / width) : 0;
-    if (size < 16) footer = 'ORIGIN  ' + code;
+    if (size < 16) footer = code;
     else footerSize = Math.min(20, size);
   }
   return `<?xml version="1.0" encoding="UTF-8"?>

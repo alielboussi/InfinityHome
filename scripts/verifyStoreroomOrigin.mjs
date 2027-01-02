@@ -12,7 +12,7 @@ async function verify() {
   const sample = sampleForDestination({ labelKind: 'storeroom' });
   assert.equal(sample.country_of_origin, 'CN');
   let reference;
-  for (const code of ['CN', 'ZM', '', 'GS']) {
+  for (const code of ['CN', 'EG', 'ZM', '', 'GS']) {
     const input = { ...sample, country_of_origin: code, copies: 1 };
     const preview = await renderResolvedLabel({ template, roll, input });
     const print = await renderStoreroomLabelV2({ ...input, copies: 3 });
@@ -28,6 +28,18 @@ async function verify() {
       if (png[i] !== (dots[i] ? 0 : 255)) throw new Error('Preview differs at pixel ' + i);
     }
     const footer = Math.floor(height * 490 / 544) * width;
+    if (code === 'EG') {
+      // Egypt should fit the first 90 reference dots. A prefixed footer spills past them.
+      let ink = 0;
+      for (let y = Math.floor(height * 490 / 544); y < height; y++) {
+        for (let x = 0; x < width / 2; x++) {
+          if (!dots[y * width + x]) continue;
+          assert.ok(x < width * 117 / 640, 'Unexpected prefix in Egypt footer');
+          ink++;
+        }
+      }
+      assert.ok(ink > 0, 'Missing Egypt footer');
+    }
     if (reference) {
       assert.ok(reference.subarray(0, footer).equals(png.subarray(0, footer)));
       assert.ok(!reference.subarray(footer).equals(png.subarray(footer)));
