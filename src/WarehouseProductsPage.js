@@ -790,6 +790,7 @@ export default function WarehouseProductsPage({ embedInHub = false, initialFloor
       for (let i = 0; i < jobs.length; i += 1) {
         const job = jobs[i];
         const result = await printWarehouseProductionLabel({
+          bulk: true,
           name: job.name,
           sku: job.sku,
           copies: job.copies,

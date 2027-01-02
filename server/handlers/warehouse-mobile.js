@@ -3031,6 +3031,7 @@ async function opProductionPacketCreate(body, user) {
             qty: labelCopies,
             printedBy: labelPrintedBy,
             source: clientSource,
+            printHandler: 'production-packet-create',
             printedAt,
           }),
           fastMobileCreate ? 12000 : 25000,
@@ -3259,6 +3260,7 @@ async function opProductionStockIncrease(body, user) {
         qty: delta,
         printedBy: labelPrintedBy,
         source: printSource,
+        printHandler: 'production-stock-increase',
         printedAt,
       }),
       fastMobile ? 12000 : 25000,
@@ -3700,6 +3702,49 @@ async function opStoreroomLabelPrint(body, user) {
   return printStoreroomLabels(getService(), {
     ...body,
     client_source: String(body.client_source || '').trim() || 'storeroom_portal',
+  });
+}
+
+async function assertLabelSettingsAdmin(user) {
+  if (canManageCatalog(user) || isLoginAccessAdmin(user?.email)) return;
+  const err = new Error('Only catalog administrators can change label settings.');
+  err.status = 403;
+  throw err;
+}
+
+async function opLabelSettingsPreview(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const store = await import('../lib/labelSettingsStore.js');
+  const { renderResolvedLabel } = await import('../lib/labelTemplateRender.js');
+  const id = String(body.template_id || '').trim();
+  if (!id || id.includes('/')) throw Object.assign(new Error('Invalid template ID.'), {status: 400});
+  const { template } = await store.getTemplate(getService(), id);
+  const roll = { name: 'Preview', ...template.face, gapMm: template.recommendedGapMm };
+  const rendered = await renderResolvedLabel({ template, roll, input: { ...body.sample, copies: 1 } });
+  return {
+    png_base64: rendered.png_base64,
+    geometry: rendered.geometry,
+    decoded_sku: rendered.decoded_sku,
+    template_name: template.name,
+    mock: String(process.env.LABEL_PRINT_MOCK || '') === '1',
+  };
+}
+
+async function opLabelSettingsDestinations(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.listPrintDestinations(getService(), {
+    includeDiscoveryMock: String(process.env.LABEL_PRINT_DISCOVERY_MOCK || '') === '1',
+  });
+}
+
+async function opLabelSettingsAssignmentsSave(body, user) {
+  await assertLabelSettingsAdmin(user);
+  const routing = await import('../lib/labelPrintRouting.js');
+  return routing.saveAssignments(getService(), {
+    changes: body.changes || [],
+    expectedRevision: body.expected_revision,
+    actor: user?.email,
   });
 }
 
@@ -6728,6 +6773,15 @@ export default async function handler(req, res) {
         break;
       case 'storeroom-label-print':
         result = await opStoreroomLabelPrint(body, user);
+        break;
+      case 'label-settings-preview':
+        result = await opLabelSettingsPreview(body, user);
+        break;
+      case 'label-settings-destinations':
+        result = await opLabelSettingsDestinations(body, user);
+        break;
+      case 'label-settings-assignments-save':
+        result = await opLabelSettingsAssignmentsSave(body, user);
         break;
       case 'production-packet-create':
         result = await opProductionPacketCreate(body, user);

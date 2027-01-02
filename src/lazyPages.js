@@ -107,6 +107,7 @@ export const CarpentryProductionReportPage = lazyRoute(() => import('./Carpentry
 export const PaintingReportPage = lazyRoute(() => import('./PaintingReportPage'));
 export const RepairReportPage = lazyRoute(() => import('./RepairReportPage'));
 export const WarehouseFloorsHubPage = lazyRoute(() => import('./hubs/WarehouseFloorsHubPage'));
+export const WarehouseLabelSettingsPage = lazyRoute(() => import('./WarehouseLabelSettingsPage'));
 export const WarehouseStoreroomsHubPage = lazyRoute(() => import('./hubs/WarehouseStoreroomsHubPage'));
 export const ProductionWorkspaceHubPage = lazyRoute(() => import('./hubs/ProductionWorkspaceHubPage'));
 export const ProductionCatalogsHubPage = lazyRoute(() => import('./hubs/ProductionCatalogsHubPage'));
@@ -134,6 +135,7 @@ export const routePreloadByPath = {
   '/production': () => ProductionAdminPage.preload(),
   '/kitwe-products': () => KitweProductsPage.preload(),
   '/warehouse-floors': () => WarehouseFloorsHubPage.preload(),
+  '/warehouse-label-settings': () => WarehouseLabelSettingsPage.preload(),
   '/warehouse-storerooms': () => WarehouseStoreroomsHubPage.preload(),
   '/production-workspace': () => ProductionWorkspaceHubPage.preload(),
   '/production-catalogs': () => ProductionCatalogsHubPage.preload(),
