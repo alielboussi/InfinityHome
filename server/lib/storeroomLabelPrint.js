@@ -1,3 +1,4 @@
+import { readCountryOfOrigin } from '../../src/utils/countryOfOrigin.js';
 import { isZebraWeblinkPrintConfigured, sendZplToZebraPrinter } from './zebraSendFileToPrinter.js';
 import { renderStoreroomLabelV2, previewNeedsPhotoWarning } from './storeroomLabelV2Render.js';
 import {
@@ -124,6 +125,7 @@ export async function buildStoreroomLabelRenderInput(sb, {
   return {
     sku,
     product_name: productName,
+    country_of_origin: readCountryOfOrigin(assembly),
     variation_name: variantName,
     room_name: room.label || room.name,
     defaultUom: meta.default_uom,

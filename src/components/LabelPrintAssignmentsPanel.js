@@ -207,6 +207,7 @@ export default function LabelPrintAssignmentsPanel({ onNotice, onError }) {
     return (
       <>
         <div className="wls-tmpl-name">{displayTemplateName(row.templateName)}</div>
+        {row.labelKind === 'storeroom' && <div className="wls-hint">Sample product. Use Preview in Storerooms to see the selected item’s saved origin.</div>}
         {row.id === 'warehouse.kitwe.catalog.print' && <div className="wls-hint">Warehouse catalog jobs only. Kitwe retail tags use the separate price queue.</div>}
         {row.reason && <div className="wls-hint">{row.reason}</div>}
         {!row.readOnly && <div className="wls-hint">rev {row.templateRevision} · {row.source}</div>}
@@ -314,7 +315,7 @@ export default function LabelPrintAssignmentsPanel({ onNotice, onError }) {
         open={Boolean(preview?.png)}
         onClose={() => setPreview(null)}
         pngBase64={preview?.png}
-        title={preview?.row?.name}
+        title={preview?.row?.labelKind === 'storeroom' ? preview.row.name + ' · Sample' : preview?.row?.name}
         destination={preview?.row?.name}
         templateName={displayTemplateName(preview?.row?.templateName)}
         printerName={preview?.row?.printerName}
