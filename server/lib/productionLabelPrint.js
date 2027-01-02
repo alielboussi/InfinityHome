@@ -20,6 +20,7 @@ export async function enqueueWarehouseProductionLabelJob(db, {
   qty = 1,
   printedBy,
   source = 'warehouse_production_kiosk',
+  printHandler = 'production-label-print',
   printedAt: printedAtInput,
   color,
   boxUnitsPerCarton,
@@ -65,6 +66,75 @@ export async function enqueueWarehouseProductionLabelJob(db, {
   const tempBoxLine = useTempWarehouseTemplate && quoteNumber
     ? `Order: ${quoteNumber}${originDepartment ? ` | ${originDepartment}` : ''}`
     : boxLine;
+
+  const { resolveRouteLayout } = await import('./labelPrintRouting.js');
+  const { layout } = await resolveRouteLayout(db, {
+    source, labelKind: kind || (useCustomerTemplate ? 'customer_order' : ''), handler: printHandler,
+  });
+  if (!layout.original) {
+    const printedAt = printedAtInput ? new Date(printedAtInput) : new Date();
+    if (Number.isNaN(printedAt.getTime())) {
+      throw new Error('Invalid printedAt');
+    }
+    const operator = String(printedBy || '').trim() || 'Production kiosk';
+    const photoFloor = resolveLabelPhotoFloor({
+      explicit: photoFloorInput,
+      clientSource: source,
+    });
+    const imageQrUrl = buildProductPhotoQrUrl(labelSku, { photoFloor });
+    const catalogNumber = String(catalogNumberInput || '').trim().toUpperCase();
+
+    const { renderResolvedLabel } = await import('./labelTemplateRender.js');
+    const { zpl } = await renderResolvedLabel({
+        template: layout.template, roll: layout.roll,
+        input: {
+          sku: labelSku, product_name: labelName, name: labelName, copies,
+          printed_at: printedAt.toISOString(), customer_name: customerName,
+          customer_phone: customerPhone, quote_number: quoteNumber,
+          destination_banner: bannerLine, photo_qr_url: imageQrUrl,
+          color, catalog_number: catalogNumber, size_line: dimensionsLine,
+          packaging_lines: tempBoxLine ? [tempBoxLine] : [],
+        },
+    });
+    if (!String(zpl || '').trim()) {
+      throw Object.assign(new Error('Assigned template produced empty ZPL. Refusing generic substitute.'), {
+        code: 'label-assigned-zpl-missing', status: 500,
+      });
+    }
+    if (String(process.env.LABEL_PRINT_MOCK || '').trim() === '1') return 'mock-printer';
+    if (isZebraWeblinkPrintConfigured()) {
+      await sendZplToZebraPrinter({ zpl });
+      return 'zebra-weblink';
+    }
+    if (String(process.env.WAREHOUSE_LABEL_CLOUD_ONLY || 'true').trim().toLowerCase() !== 'false') {
+      throw new Error('Zebra printer is not configured on the server.');
+    }
+
+    const payload = {
+      job_type: useCustomerTemplate ? 'warehouse_customer_order' : 'warehouse_production',
+      assigned_template_id: layout.template_id,
+      source,
+      label_kind: kind || (useCustomerTemplate ? PRODUCTION_COMPLETION_LABEL_KIND.CUSTOMER_DELIVERY : PRODUCTION_COMPLETION_LABEL_KIND.PERMANENT_FLOOR1),
+      completion_idempotency_key: completionIdempotencyKey,
+      quote_id: quoteId,
+      item_id: itemId,
+      print_date: formatProductionLabelBlockDate(printedAt),
+      printed_at: printedAt.toISOString(),
+      printed_by: operator,
+      items: [{ name: labelName, sku: labelSku, qty: copies, assigned_template_id: layout.template_id, zpl, image_qr_url: imageQrUrl }],
+    };
+
+    const { data, error } = await db
+      .from('label_print_jobs')
+      .insert([{ payload }])
+      .select('id')
+      .single();
+    if (error) {
+      console.warn('[productionLabelPrint] enqueue failed:', error.message || error);
+      return null;
+    }
+    return data?.id ? String(data.id) : null;
+  }
 
   if (useCustomerTemplate) {
     const zpl = buildWarehouseReturnCustomerLabelZpl({

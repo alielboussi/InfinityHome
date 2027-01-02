@@ -360,3 +360,15 @@ export async function printWarehouseProductionLabel({
     throw err;
   }
 }
+
+export async function previewLabelSettings(body) {
+  return productionOp('label-settings-preview', body);
+}
+
+export async function fetchLabelPrintDestinations() {
+  return productionOp('label-settings-destinations');
+}
+
+export async function saveLabelPrintAssignments(body) {
+  return productionOp('label-settings-assignments-save', body);
+}

@@ -55,7 +55,7 @@ function qrEscape(data) {
     .replace(/\^/g, '\\^');
 }
 
-function computeReturnCustomerLabelDots({ dpi = 203, qrDataLength = 110 } = {}) {
+export function computeReturnCustomerLabelDots({ dpi = 203, qrDataLength = 110 } = {}) {
   const base = computeProductionLabelLayout({ dpi });
   const toDots = (mm) => mmToDots(mm, dpi);
   const textTopDots = (rowStartMm, padMm = 0.35) => toDots(rowStartMm + padMm);

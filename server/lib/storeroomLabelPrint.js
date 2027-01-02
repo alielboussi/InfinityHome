@@ -148,6 +148,16 @@ function classifyPrintStatus({ jobId, error, queued }) {
   return { status: 'sent', job_id: jobId };
 }
 
+async function renderMaterial(sb, input) {
+  const { resolveRouteLayout } = await import('./labelPrintRouting.js');
+  const { layout } = await resolveRouteLayout(sb, { routeId: 'storeroom.material.print' });
+  if (layout.original) return renderStoreroomLabelV2(input);
+  const { renderResolvedLabel } = await import('./labelTemplateRender.js');
+  const rendered = await renderResolvedLabel({ template: layout.template, roll: layout.roll, input });
+  if (!String(rendered?.zpl || '').trim()) throw new Error('Assigned layout produced no print data.');
+  return rendered;
+}
+
 async function submitZpl(sb, { zpl, copies, source, printedAt, sku, name }) {
   if (isZebraWeblinkPrintConfigured()) {
     await sendZplToZebraPrinter({ zpl });
@@ -216,7 +226,7 @@ export async function previewStoreroomLabels(sb, body, { calibration = false } =
       });
       continue;
     }
-    const rendered = await renderStoreroomLabelV2({
+    const rendered = await renderMaterial(sb, {
       ...renderInput,
       skip_qr: item.skip_qr === true || item.allow_missing_photo === true,
     });
@@ -273,7 +283,7 @@ export async function printStoreroomLabels(sb, body) {
         });
         continue;
       }
-      const rendered = await renderStoreroomLabelV2(renderInput);
+      const rendered = await renderMaterial(sb, renderInput);
       let jobId = null;
       let queued = false;
       try {
